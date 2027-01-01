@@ -43,11 +43,13 @@ export function resolveContext(context: SavedViewContext, anchor: string | null)
   return relativePeriod && anchor !== null ? { ...rest, from: shift(anchor, -relativePeriod.hours), to: anchor } : rest;
 }
 
-/** Canonical text of a state, so two states are equal exactly when their address would be. */
-export function stateKey(state: SavedState): string {
+/** Canonical text of a state. Two states are equal when their address would be, except that the values of `setKeys` (selections declared as a set) have no order (#4764). */
+export function stateKey(state: SavedState, setKeys: ReadonlySet<string> = NO_KEYS): string {
   const g = parseQuery(buildQuery({ ...EMPTY, ...(state.context as Partial<GlobalContext>) } as GlobalContext, state.page), state.page.map(([k]) => k), { repeated: state.page.map(([k]) => k) }).global;
-  return JSON.stringify([buildQuery(g), pagePairs(state.page)]);
+  const page = pagePairs(state.page).sort(([ak, av], [bk, bv]) => (ak < bk ? -1 : ak > bk ? 1 : !setKeys.has(ak) || av === bv ? 0 : av < bv ? -1 : 1));
+  return JSON.stringify([buildQuery(g), page]);
 }
+const NO_KEYS: ReadonlySet<string> = new Set();
 const EMPTY: GlobalContext = { scopeId: null, from: null, to: null, roomNames: null, condition: null, lineNames: null, prcGroups: null, membershipBasis: null, selection: null, lotIds: null, ppid: null, recipeIds: null, metricId: null, metricVersion: null };
 
 export type ViewState = {
@@ -59,8 +61,8 @@ export type ViewState = {
   unapplied: boolean;
 };
 /** The three states the selector shows; they never merge (06 §21.3). `saved` is the selected view resolved at `anchor`, null without a selection. */
-export function viewState(input: { applied: SavedState; saved: SavedState | null; draftDirty: readonly string[]; slotModified?: boolean }): ViewState {
-  const same = input.saved !== null && stateKey(input.applied) === stateKey(input.saved);
+export function viewState(input: { applied: SavedState; saved: SavedState | null; draftDirty: readonly string[]; slotModified?: boolean; setKeys?: ReadonlySet<string> }): ViewState {
+  const same = input.saved !== null && stateKey(input.applied, input.setKeys) === stateKey(input.saved, input.setKeys);
   const hasContent = Object.keys(input.applied.context).length > 0 || input.applied.page.length > 0;
   const modified = input.saved !== null && (!same || input.slotModified === true);
   return { modified, unsaved: modified || (input.saved === null && hasContent), unapplied: input.draftDirty.length > 0 };

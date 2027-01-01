@@ -587,6 +587,27 @@ it('C9: keyboard pick of «이 지점만 선택» while a range preview is pendi
   await waitFor(() => expect(told()).toEqual([false, false]));
 });
 
+it('a keyboard pick while a range preview is pending ends both outputs of the non-match notice', async () => {
+  const missing = '선택한 설비 중 현재 조건에 해당하지 않는 설비가 있습니다.';
+  const tells = () => [summary().textContent?.includes(missing), screen.getAllByRole('status').some(node => node.textContent === missing)];
+  const view = makeView('old', { page: [...basePage, [MOTION_EQUIPMENT_KEY, 'PHOTO0105'], [MOTION_EQUIPMENT_KEY, 'ETCH0101']] });
+  await renderOverview(step, twoDayRespond, { savedViews: createFakeSavedViewStore([view]), realChart: ['hw-current', 'hw-overview-runs-trend'], children: <Controls /> });
+  await waitReady();
+  await openView('old');
+  await waitFor(() => expect(tells()).toEqual([true, true]));
+  fireEvent.keyDown(await screen.findByRole('slider', { name: '구간 시작' }), { key: 'ArrowRight' });
+  await waitFor(() => expect(summary().textContent).toContain('2026-09-20'));
+  expect(tells()).toEqual([true, true]);
+  const selectOnly = await within(screen.getByRole('region', { name: 'hw-current' })).findByRole('button', { name: '이 지점만 선택' });
+  act(() => { selectOnly.focus(); });
+  fireEvent.keyDown(selectOnly, { key: 'Enter' });
+  fireEvent.click(selectOnly, { detail: 0 });
+  await waitFor(() => expect(pickedEquipment()).not.toContain('ETCH0101'));
+  expect(new URLSearchParams(window.location.search).get('trendRange')).toBeNull();
+  expect(summary().textContent).toContain('2026-09-20');
+  await waitFor(() => expect(tells()).toEqual([false, false]));
+});
+
 it('C10: a real raw-table pager clamp after opening an equipment-free view with a shorter period keeps both notice outputs', async () => {
   const shorter = makeView('shorter', {
     context: { roomNames: ['PHOTO'], from: '2026-09-20T09:00:00', to: '2026-09-26T09:00:00' },

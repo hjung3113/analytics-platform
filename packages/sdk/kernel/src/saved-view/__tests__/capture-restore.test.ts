@@ -1,3 +1,4 @@
+import { differs } from '../selection-judgement';
 import { describe, expect, it } from 'vitest';
 import { DATE_SELECTION_DIMENSION, EQUIPMENT_SELECTION_DIMENSION, emptyGlobal, parseQuery, validateSavedView, type SavedViewSupport } from '@ap/contracts';
 import { captureApplied, stateKey, viewState } from '../capture';
@@ -314,6 +315,13 @@ describe('saved Scope rule (#2175)', () => {
       expect(viewState({ applied: captureApplied(result.next, eqSupport), saved, draftDirty: [] }).modified).toBe(false);
     });
 
+    it('the same declared set in another order is not modified; a different set, and another order of an undeclared key, are (#4764)', () => {
+      const pairs = (key: string, values: string[]): [string, string][] => values.map(value => [key, value]);
+      const modified = (saved: [string, string][], now: [string, string][]) => differs(menuView({ page: saved }), { global: { ...at('MEM').global, ...menuView().context }, page: now }, eqSupport, anchor, 'MEM', menu);
+      expect(modified(pairs('motionEquipment', ['B', 'A']), pairs('motionEquipment', ['A', 'B']))).toBe(false);
+      expect(modified(pairs('motionEquipment', ['B', 'A']), pairs('motionEquipment', ['A', 'C']))).toBe(true);
+      expect(modified(pairs('filter', ['B', 'A']), pairs('filter', ['A', 'B']))).toBe(true);
+    });
     it('keeps Site-bound analysis selection page keys in the same Scope', () => {
       const result = restoreSavedView({ view: eqView, support: eqSupport, current: at('MEM'), extras: [], pathname: '/home', anchor, source: 'selected', menu });
       if (!result.ok || !result.applied) throw new Error('unreachable');

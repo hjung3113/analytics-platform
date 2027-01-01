@@ -16,11 +16,14 @@ export function useRunPeriod(range: MotionDateRange | null, date?: string) {
   return date && date !== selection ? `${selection} · ${date}` : selection;
 }
 
-/** Holds a line around the chart as it was until the drag settles, so the plot stays still under the pointer. */
-function useSettledLine(visible: boolean, dragging: boolean) {
-  const [settled, setSettled] = useState(visible);
-  if (!dragging && settled !== visible) setSettled(visible);
-  return dragging ? settled : visible;
+/**
+ * Holds a line around the chart as it was until the drag settles, so the plot stays still under the pointer. What the line is `about` is not held:
+ * once that changes in the middle of a drag, the line says what is true now (#4764).
+ */
+function useSettledLine(visible: boolean, dragging: boolean, about = '') {
+  const [settled, setSettled] = useState({ visible, about });
+  if (!dragging && (settled.visible !== visible || settled.about !== about)) setSettled({ visible, about });
+  return dragging && settled.about === about ? settled.visible : visible;
 }
 
 export type NoticeReason = 'hierarchy' | 'trend' | 'summary' | 'sourceRange' | 'held' | 'scatter' | 'detached' | 'conditions' | 'history';
@@ -72,8 +75,7 @@ export function SelectionSummary({ equipment, link, query, date, changedTarget =
   const dragging = !!dragUpdate;
   const showChangedTarget = useSettledLine(changedTarget && !range && !requestedRange, dragging);
   const showDroppedRange = useSettledLine(requestedRange && !range && !loading && !failure, dragging);
-  const showMissing = useSettledLine(missing, dragging);
-  // Not held during a drag as the lines above are: once equipment is picked, this sentence is untrue (#4764).
+  const showMissing = useSettledLine(missing, dragging, selected);
   const showClearedEquipment = clearedEquipment && equipment.length === 0;
   const equipmentAnnouncement = showClearedEquipment ? m('clearedEquipment') : showMissing ? m('droppedEquipment') : '';
   useEffect(() => {

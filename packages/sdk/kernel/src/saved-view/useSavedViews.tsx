@@ -12,7 +12,7 @@ import { useMainTabIdentity } from '../platform/useMainTab';
 import { pathFor } from '../registry/registry';
 import { type MyMenuPick } from './my-menus';
 import { captureApplied, pagePairs, viewState, type ViewState } from './capture';
-import { comparableApplied, overwritePatch, panelsInScope, restoreSavedView, savedInOtherScope, savedStateOf, scopeLossOf, unsupportedOf, type MenuPanels, type RestoreFailure, type ScopeLoss, type Unsupported } from './restore';
+import { comparableApplied, overwritePatch, panelsInScope, restoreSavedView, savedInOtherScope, savedStateOf, setPageKeysOf, scopeLossOf, unsupportedOf, type MenuPanels, type RestoreFailure, type ScopeLoss, type Unsupported } from './restore';
 import type { SavedViewOpenDetail } from '../context/analysisSelectionAvailability';
 import { PANELS_SLOT, useMainScreenPanelSlots, type SavedViewPanelsOutcome, type UnsavedPanels } from './useSavedViewPanels';
 import { resolveSavedViewSupport } from './useSavedViewSupport';
@@ -774,7 +774,7 @@ function useSavedViewController(
   const unsavedPanels = enabled && (absent || holderAsks || panelsDiffer || !comparesPanels) ? panelsNow().unsaved : null;
   useLeaveGuard(!absent && unsavedPanels === 'costly', { staysInTab: panelSlots?.staysInTab(PANELS_SLOT) });
   // Judged without the panels first; with a view selected, changed panels alone also modify it.
-  const conditionState = useMemo(() => support === undefined ? OFF_STATE : viewState({ applied: selected ? comparableApplied(selected.view, captureApplied(applied, support)) : captureApplied(applied, support), saved: selected ? savedStateOf(selected.view, support, anchor, host.global.scopeId, menu) : null, draftDirty: host.queryDraft.dirty, slotModified: tablesDiffer }), [support, applied, selected, anchor, host.global.scopeId, host.queryDraft.dirty, tablesDiffer, menu]);
+  const conditionState = useMemo(() => support === undefined ? OFF_STATE : viewState({ applied: selected ? comparableApplied(selected.view, captureApplied(applied, support)) : captureApplied(applied, support), saved: selected ? savedStateOf(selected.view, support, anchor, host.global.scopeId, menu) : null, draftDirty: host.queryDraft.dirty, slotModified: tablesDiffer, setKeys: setPageKeysOf(menu) }), [support, applied, selected, anchor, host.global.scopeId, host.queryDraft.dirty, tablesDiffer, menu]);
   const state = useMemo(() => panelsDiffer && !conditionState.modified && support !== undefined ? { ...conditionState, modified: true, unsaved: true } : conditionState, [conditionState, panelsDiffer, support]);
   // Derived from the saved copy, so a selection recovered after a reload lists the same Context as right after the pick.
   const unsupported = useMemo(() => selected && support ? unsupportedOf(selected.view, support, anchor) : NO_UNSUPPORTED, [selected, support, anchor]);

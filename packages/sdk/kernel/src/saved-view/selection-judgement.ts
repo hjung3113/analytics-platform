@@ -1,7 +1,7 @@
 import type { SavedView, SavedViewSupport } from '@ap/contracts';
 import type { SavedViewTraversal } from '../platform/contexts';
 import { captureApplied, viewState, type Applied } from './capture';
-import { comparableApplied, savedStateOf, type MenuPanels } from './restore';
+import { comparableApplied, savedStateOf, setPageKeysOf, type MenuPanels } from './restore';
 
 type Traversal =
   | { kind: 'none' }
@@ -45,6 +45,7 @@ export function differs(view: SavedView, applied: Applied, support: SavedViewSup
     applied: comparableApplied(view, captureApplied(applied, support)),
     saved: savedStateOf(view, support, anchor, scope, menu),
     draftDirty: [],
+    setKeys: setPageKeysOf(menu),
   }).modified;
 }
 

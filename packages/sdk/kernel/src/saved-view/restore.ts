@@ -15,16 +15,14 @@ const SITE_BOUND_SAVED = SITE_BOUND_FIELDS.filter(field => SAVED_FIELDS.has(fiel
 const SITE_BOUND_SELECTION_DIMENSIONS: ReadonlySet<string> = new Set([EQUIPMENT_SELECTION_DIMENSION]);
 export type MenuPanels = { readonly panels?: MenuEntry['panels'] };
 
-/** Page keys that publish a declared analysis selection of a Site-bound dimension (#4764). */
-export function siteBoundPageKeysOf(menu: MenuPanels | null): ReadonlySet<string> {
-  const keys = new Set<string>();
-  for (const panel of menu?.panels ?? []) {
-    for (const output of panel.outputs) {
-      if (output.selection && SITE_BOUND_SELECTION_DIMENSIONS.has(output.selection.dimension)) keys.add(output.key);
-    }
-  }
-  return keys;
+type OutputSelection = NonNullable<NonNullable<MenuEntry['panels']>[number]['outputs'][number]['selection']>;
+function selectionPageKeys(menu: MenuPanels | null, test: (selection: OutputSelection) => boolean): ReadonlySet<string> {
+  return new Set((menu?.panels ?? []).flatMap(panel => panel.outputs.flatMap(output => (output.selection && test(output.selection) ? [output.key] : []))));
 }
+/** Page keys that publish a declared analysis selection of a Site-bound dimension (#4764). */
+export const siteBoundPageKeysOf = (menu: MenuPanels | null) => selectionPageKeys(menu, selection => SITE_BOUND_SELECTION_DIMENSIONS.has(selection.dimension));
+/** Page keys that publish a declared `set` selection: picking the same members in another order is the same selection (#4764). */
+export const setPageKeysOf = (menu: MenuPanels | null) => selectionPageKeys(menu, selection => selection.shape === 'set');
 
 /** Site-bound analysis selection page keys this menu view stores that must not apply in `scopeId` (#4764). */
 export function siteBoundPageKeysDropped(view: SavedView, scopeId: string | null, menu: MenuPanels | null, support?: Pick<SavedViewSupport, 'pageKeys'>): string[] {

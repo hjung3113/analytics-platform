@@ -360,7 +360,7 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   // Context keys read as condition names; panel input keys (#2862) and Site-bound analysis selection page keys (#4764) read as the menu's declared selection label, the key only
   // when none is declared (#3139, ADR-0034); any other key stays as declared.
   const panelText = (key: string) => { const label = selectionLabel(key); return label ? tx(label) : key; };
-  const keyText = (keys: readonly string[], panelKeys: readonly string[] = []) => keys.map(key => panelKeys.includes(key) ? panelText(key) : Object.hasOwn(CONTEXT_LABELS, key) ? tx(CONTEXT_LABELS[key as keyof typeof CONTEXT_LABELS]) : panelText(key)).join(', ');
+  const contextLabel = (key: string) => Object.hasOwn(CONTEXT_LABELS, key) ? tx(CONTEXT_LABELS[key as keyof typeof CONTEXT_LABELS]) : panelText(key);
   // The store can answer while another view is open: only the saved view is then named.
   const updatedMessage = (start: SaveStart) => start.view && !start.isSelected() ? m('savedViewSavedAs', { name: start.view.view.name }) : m('savedViewUpdated');
   /** «나만» over a view that others can see (#4799). `picker` is the open share step: it takes the focus back. */
@@ -602,12 +602,11 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   };
 
   // Context keys read as Korean condition names; a menu-declared page key has no shared label and stays as declared.
-  const excluded = views.unsupported.map(item => item.kind === 'context' ? keyText([item.key]) : item.key);
+  const excluded = views.unsupported.map(item => item.kind === 'context' ? contextLabel(item.key) : item.key);
   const panelCount = (view: SavedView) => view.kind === 'menu-view' && !view.panelsUnreadable
     ? view.panels?.instances?.length ?? 0 : 0;
   const panels = selected ? panelCount(selected.view) : 0;
   const scoped = views.scopeExcluded;
-  const contextLabel = (key: string) => Object.hasOwn(CONTEXT_LABELS, key) ? tx(CONTEXT_LABELS[key as keyof typeof CONTEXT_LABELS]) : panelText(key);
   const scopeExcludedKeys = !scoped ? '' : [...new Set(
     scoped.contextKeys || scoped.pageKeys || scoped.panelKeys
       ? [...(scoped.contextKeys ?? []).map(contextLabel), ...(scoped.pageKeys ?? []).map(panelText), ...(scoped.panelKeys ?? []).map(panelText)]
