@@ -269,9 +269,24 @@ it('a day without runs of the picked equipment is told of when the range settles
   await waitFor(() => expect(line().getByText(/설비 0대/)).toBeTruthy());
   await settle();
   expect({ range: range(), seen: seen(), announced: announced() }).toEqual({ range: null, seen: 0, announced: 0 });
+  // The query did return runs: only the range has none.
+  const answers = ['motion-breakdown', 'motion-distribution', 'motion-equipment'].map(id => within(screen.getByRole('region', { name: `panel ${id}` })));
+  const reasons = () => answers.map(answer => [answer.queryAllByText('이 구간에는 회차가 없습니다.').length, answer.queryAllByText(/조회는 성공했고/).length]);
+  expect(reasons()).toEqual([[1, 0], [1, 0], [1, 0]]);
   release();
   await settle();
   await waitFor(() => expect({ range: range(), seen: seen(), announced: announced() }).toEqual({ range: '09-20/09-20', seen: 1, announced: 1 }));
+});
+
+// The preview reaches only the panels that are linked to the trend's range (#4764).
+it('a detached distribution keeps its own chart while the first range is dragged', async () => {
+  await renderOverview('&moduleType=PM&drillMotion=Chuck&trend=PM1/Chuck&pins=trend&pins=distribution&distributionLink=detached', request => request.endpoint === 'hwTime.distribution'
+    ? { ...answer(request), data: { bins: [{ start: 0, end: 50, count: 82 }], total: 82, equipment: 2, bounds: { lower: null, upper: null } } } : respond(request), trendChart);
+  const own = () => [screen.queryAllByTestId('hw-overview-distribution').length, screen.queryAllByTestId('hw-motion-distribution').length];
+  await waitFor(() => expect(own()).toEqual([1, 0]));
+  await holdStart('ArrowRight');
+  await waitFor(() => expect(line().getByText(/61회차/)).toBeTruthy());
+  expect(own()).toEqual([1, 0]);
 });
 
 const motionStep = '&moduleType=PM&drillMotion=Chuck';

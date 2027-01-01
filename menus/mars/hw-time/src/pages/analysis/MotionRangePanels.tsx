@@ -7,7 +7,7 @@ import { Button, Table, TableBody, TableCaption, TableCell, TableHead, TableHead
 import { HW_TIME_UNIT, type HwTimeMotionDays, MOTION_EQUIPMENT_KEY, type HwTimeRunParams, type HwTimeRunSelection } from '../../endpoints';
 import { HW_TIME_OVERVIEW_MESSAGES as O, HW_TIME_RANGE_MESSAGES as R, HW_TIME_STEPPED_MESSAGES as S } from '../../messages';
 import { formatSeconds } from '../../shared/format';
-import { EmptyPanelNotice } from './PanelNotice';
+import { EmptyPanelNotice, PanelNotice } from './PanelNotice';
 import { isHwTimeMotionDays, summarizeMotionRange, type MotionDateRange } from './motionRangeData';
 import { useMotionRangeSelection, usePanelMotionLink, type MotionRangeLink } from './motionRangeSelection';
 
@@ -85,12 +85,15 @@ export function MotionAnswer({ id, panel = id, inputs, link, query, color, focus
   focus: string | null;
   onOpen: (equipmentId: string) => void;
 }) {
+  const m = useMessages(R);
   const { response, loading, failure, data, result, full, dragUpdate } = useMotionPopulation(query, usePanelMotionLink(panel, link, inputs));
   if (failure) return <MotionRangeFailure failure={failure} />;
   if (loading) return <LoadingBlock />;
   if (!response) return <QueryView fill compact query={query}>{() => null}</QueryView>;
   return <OutcomeView compact response={response} onRetry={query.refetch}>{() => {
-    if (!result?.runs || !data || !full) return <EmptyPanelNotice />;
+    if (!full?.runs || !result || !data) return <EmptyPanelNotice />;
+    // The query returned runs and only the range has none, so the conditions are not what to change.
+    if (!result.runs) return <PanelNotice neutral title={m('rangeEmpty')} />;
     switch (id) {
       case 'motion-breakdown': return <EquipmentMeans rows={result.rows} color={color} />;
       case 'motion-distribution': return <RangeDistribution bins={result.bins} full={full.bins} bounds={data.bounds} />;

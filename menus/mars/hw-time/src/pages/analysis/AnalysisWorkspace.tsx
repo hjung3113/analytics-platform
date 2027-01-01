@@ -73,7 +73,9 @@ function SelectionDistribution({ link, inputs, query, equipment, color, onOpen, 
   fallback: ReactNode;
 }) {
   const { range } = useMotionRangeSelection(link);
-  if (!link || (!equipment && !range && !link.brush)) return fallback;
+  // A preview reaches a linked panel only; a detached one keeps its own chart (#4764).
+  const previewed = link?.distributionLinked && range;
+  if (!link || (!equipment && !previewed && !link.brush)) return fallback;
   return <NoticedBody notice={!link.distributionLinked && <SelectionNotice reason="detached" equipment={equipment} requestedRange={!!link.brush} />}>
     <MotionAnswer id="motion-distribution" panel={panelDeclarations.distribution.id} link={link} inputs={inputs}
       query={query} color={color} focus={null} onOpen={onOpen} />
