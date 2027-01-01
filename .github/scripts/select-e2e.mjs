@@ -95,10 +95,10 @@ const WATCHED = [
   { path: /^packages\/sdk\/ui\/src\/focusHome\.ts$/, specs: ['dialog-focus.spec.ts', 'drawer-focus.spec.ts', 'screen-focus.spec.ts'] },
   { path: /^packages\/sdk\/ui\/src\/components\/(?:shadcn\/tooltip\.tsx|nameTagFocus\.ts)$/, specs: ['contract-live-tabs.spec.ts'] },
   // #4694: source-only changes to axe-audited surfaces select their guard specs.
-  { path: /^packages\/(?:sdk\/ui\/src\/panel\/InfoTip|sdk\/components\/src\/chart\/timeline\/TimelineTools)\.tsx$/, specs: ['mcc-highlight-tabs.spec.ts'] },
-  { path: /^packages\/sdk\/components\/src\/chart\/(?:analysisChartFrameParts|FrameLegend|ChartStatusLegend)\.tsx$/, specs: ['hw-time.spec.ts'] },
+  { path: /^packages\/(?:sdk\/ui\/src\/panel\/InfoTip|sdk\/components\/src\/chart\/(?:Timeline|timeline\/TimelineTools))\.tsx$/, specs: ['mcc-highlight-tabs.spec.ts'] },
+  { path: /^packages\/sdk\/components\/src\/chart\/(?:analysisChartFrameParts|ChartInteractionToolbar|FrameLegend|ChartStatusLegend)\.tsx$/, specs: ['hw-time.spec.ts'] },
   { path: /^packages\/eqv\/renderer\/src\/(?:scene\.ts|TopViewer\.tsx)$/, specs: ['eqv-studio.spec.ts'] },
-  { path: /^(?:menus\/log-dev\/log-analysis\/src\/pages\/LogExplorer|packages\/sdk\/ui\/src\/toolbar\/ListTabs)\.tsx$/, specs: ['features-log-explorer.spec.ts'] },
+  { path: /^(?:menus\/log-dev\/log-analysis\/src\/pages\/LogExplorer|packages\/sdk\/ui\/src\/components\/shadcn\/tabs)\.tsx$/, specs: ['features-log-explorer.spec.ts'] },
   { path: /^packages\/sdk\/ui\/src\/(?:useFocusHome|components\/shadcn\/popover)\.tsx?$/, specs: ['drawer-focus.spec.ts'] },
   // #4968 and #5065: shared popup focus, and the drawer that must not claim focus from a modal dialog.
   { path: /^packages\/sdk\/(?:components\/src\/drawer\/DetailDrawer|ui\/src\/(?:useFocusHome|components\/(?:useDialogKeepsFocus|shadcn\/(?:dialog|alert-dialog|sheet|dropdown-menu|popover|select))))\.tsx?$/, specs: ['dialog-focus.spec.ts'] },
@@ -381,11 +381,13 @@ function selfTest() {
     [`${C}chart/timeline/TimelineTools.tsx`, ['mcc-highlight-tabs.spec.ts']],
     [`${C}chart/analysisChartFrameParts.tsx`, ['hw-time.spec.ts']],
     [`${C}chart/FrameLegend.tsx`, ['hw-time.spec.ts']],
+    [`${C}chart/ChartInteractionToolbar.tsx`, ['hw-time.spec.ts']],
+    [`${C}chart/Timeline.tsx`, ['mcc-highlight-tabs.spec.ts']],
     [`${C}chart/ChartStatusLegend.tsx`, ['hw-time.spec.ts']],
     ['packages/eqv/renderer/src/scene.ts', ['eqv-studio.spec.ts']],
     ['packages/eqv/renderer/src/TopViewer.tsx', ['eqv-studio.spec.ts']],
     ['menus/log-dev/log-analysis/src/pages/LogExplorer.tsx', ['features-log-explorer.spec.ts']],
-    ['packages/sdk/ui/src/toolbar/ListTabs.tsx', ['features-log-explorer.spec.ts']],
+    ['packages/sdk/ui/src/components/shadcn/tabs.tsx', ['features-log-explorer.spec.ts']],
   ]) check(`watch: #4694 PR ${f} selects ${want.join(', ')}`, [existsSync(join(repo, f)), want.every(spec => pr([f], all).e2e.split(' ').includes(spec))], [true, true]);
   // #3660: workspace code also runs the workspace and baseline-host specs.
   for (const f of [`${W}PanelWorkspace.tsx`, `${W}state/placement.ts`]) check(`watch: PR ${f}`, pr([f], all),
