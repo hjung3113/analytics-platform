@@ -140,7 +140,7 @@
 
 ### 메뉴 고유
 
-- **P6** 드릴 계층은 Module 타입(`moduleType`) → Motion(`drillMotion`) → Module(`drillModule`)이고 단계 수 상한은 없다. 단계가 바뀌면 행·상세·표 정렬·페이지를 초기화한다. 경로 바·계층·차트 동작으로 이동할 때 현재 Module과 Motion을 계속 열 수 있으면 추세 대상과 선택 구간을 단계 키와 같은 주소 변경에 담는다. 추세 대상이 달라져 구간을 지우는 이동에서는 선택 요약에 이유를 표시한다. 선택한 설비가 현재 모집단에 없어도 이유를 표시한다.
+- **P6** 드릴 계층은 Module 타입(`moduleType`) → Motion(`drillMotion`) → Module(`drillModule`)이고 단계 수 상한은 없다. 단계가 바뀌면 상세·표 정렬·페이지를 초기화한다. 보던 행은 P7을 따르고, 상하위가 아닌 이동(다른 타입, 표에서 내려가기)에서만 지운다. 경로 바·계층·차트 동작으로 이동할 때 현재 Module과 Motion을 계속 열 수 있으면 추세 대상과 선택 구간을 단계 키와 같은 주소 변경에 담는다. 추세 대상이 달라져 구간을 지우는 이동에서는 선택 요약에 이유를 표시한다. 선택한 설비가 현재 모집단에 없어도 이유를 표시한다.
   - 현재 단계를 다시 고르면 추세 대상과 구간을 유지한다. 추세에서 끌어 고른 구간은 손을 뗄 때 Brush와 같은 주소 값(`trendRange`)이 되므로 드릴의 구간 규칙도 같다.
   - 이유: Motion 이름이 타입마다 반복되므로 타입 다음에 Motion으로 좁히고, 그 Motion을 가진 Module로 내려간다. 단계 이동 때의 선택 유지와 이유 표시는 #4390 소유자 결정 B다(«추천», 2026-12-19).
   - 제안: 역채움, `menus/mars/hw-time/src/shared/historySummary.ts` `HW_TIME_DRILL`, [ADR-0063](../../../../docs/adr/0063-consumer-owned-chart-pieces-and-unbounded-drill.md)

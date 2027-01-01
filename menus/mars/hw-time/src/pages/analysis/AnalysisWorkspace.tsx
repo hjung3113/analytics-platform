@@ -302,7 +302,8 @@ const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, m
     }
     return statuses.barStatusOf(depth === 4 ? { ...point, x: label } : point);
   };
-  const [equipmentId, sourceModule] = row?.split(' · ') ?? [];
+  // At the Module step a row is only an equipment; the step itself says which Module is being read.
+  const [equipmentId, sourceModule = moduleId] = row?.split(' · ') ?? [];
   const exposedRows = shaped.series.filter(series => shaped.visibleSeriesIds.includes(series.id));
   const drawn = (category: string) => exposedRows.some(series => series.points.some(([x, value]) => x === category && value !== null));
   const activeCategory = !equipmentId ? null : allMotions
@@ -489,7 +490,7 @@ function workspaceTrendTarget(path: Parameters<typeof workspacePanelContext>[0])
   return panelRunTarget('trend', projectQueryInputs(panelDeclarations.trend, workspacePanelContext(path)));
 }
 
-/** Keep the active row when moving up to an ancestor; at a step with no Module (root), keep only its equipment part. */
+/** Keep the active row when moving up to an ancestor, with the Module of the step being left when the row names none; at root keep only its equipment part. */
 function ancestorDrillRow(current: MotionDrillPath, next: MotionDrillPath, row: string | null): string | undefined {
   if (!row) return undefined;
   const isAncestor = stepOf(next.type, next.motion, next.module) < stepOf(current.type, current.motion, current.module)
@@ -497,7 +498,8 @@ function ancestorDrillRow(current: MotionDrillPath, next: MotionDrillPath, row: 
     && (next.motion === null || next.motion === current.motion)
     && (next.module === null || next.module === current.module);
   if (!isAncestor) return undefined;
-  return next.type ? row : row.split(' · ')[0];
+  const [equipmentId, module = current.module] = row.split(' · ');
+  return next.type && module ? rowLabel(equipmentId, module) : equipmentId;
 }
 
 export function AnalysisWorkspace() {

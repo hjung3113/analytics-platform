@@ -113,6 +113,20 @@ it('keeps the source row when moving up through the hierarchy and clears it on a
   expect(row('hw-current')).toBeNull();
 });
 
+it.each([equipment, 'PHOTO0103'])('keeps the Module of the step when the %s bar is clicked there, on the previous chart and on the way up', async clicked => {
+  await renderOverview('&moduleType=PM&drillMotion=Chuck');
+  fireEvent.doubleClick(screen.getByRole('button', { name: `activate hw-current ${equipment} · PM2` }));
+  await settle();
+  fireEvent.click(screen.getByRole('button', { name: `select hw-current ${clicked}` }));
+  await settle();
+  expect(row('hw-current')).toBe(clicked);
+  expect(row('hw-previous')).toBe(`${clicked} · PM2`);
+
+  fireEvent.click(within(screen.getByRole('navigation', { name: '드릴 경로' })).getByRole('button', { name: /Chuck/ }));
+  await settle();
+  expect(row('hw-current')).toBe(`${clicked} · PM2`);
+});
+
 type WayDown = {
   name: string;
   start: string;
