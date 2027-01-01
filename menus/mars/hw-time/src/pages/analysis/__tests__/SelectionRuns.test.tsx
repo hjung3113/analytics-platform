@@ -4,7 +4,7 @@ import type { MenuQuery, Pair } from '@ap/contracts';
 import { usePlatform } from '@ap/kernel';
 import { memoryStorage } from '@ap/kernel/testing';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { HwTimeRunRow, HwTimeRunSelection, HwTimeRuns } from '../../../endpoints';
+import type { HwTimeMotionDays, HwTimeRunRow, HwTimeRunSelection, HwTimeRuns } from '../../../endpoints';
 import { createMotionRangeSelection, useMotionRangeSelection, useTrendRangeDates } from '../motionRangeSelection';
 import { answer, chartRenders, renderOverview, requests, settle } from '../test-support';
 import { drawn } from '../../../shared/test-support';
@@ -232,6 +232,40 @@ it.each([
   await settle();
   expect(line().queryAllByRole('status')).toHaveLength(0);
   expect(screen.queryAllByText(/^선택 미적용/)).not.toHaveLength(0);
+});
+
+// The lines tell of the settled selection: a pick in the middle of a drag settles at once, the preview never does (#4764).
+it('a pick during a drag is told of at once, and ends the line of the earlier target change', async () => {
+  await renderOverview(step + savedRange, respond, { ...trendChart, children: <Controls /> });
+  chooseModule('PM2');
+  const targetLine = '추세 대상이 바뀌어 기존 선택 구간을 지웠습니다.';
+  expect(await screen.findByText(targetLine)).toBeTruthy();
+  const tree = () => within(screen.getByRole('region', { name: 'panel tree' })).queryAllByText(/^선택 미적용/).length;
+  await holdStart('ArrowRight');
+  await settle();
+  expect([screen.queryAllByText(targetLine).length, tree()]).toEqual([1, 0]);
+  fireEvent.click(screen.getByRole('button', { name: 'Choose second equipment' }));
+  await settle();
+  expect(new URLSearchParams(location.search).get('trendRange')).toBeNull();
+  expect(line().getByText(/2026-09-20/)).toBeTruthy();
+  expect([screen.queryAllByText(targetLine).length, tree()]).toEqual([0, 1]);
+});
+
+it('a day without runs of the picked equipment is told of when the range settles on it, not while it is previewed', async () => {
+  const firstDayOnly = (request: MenuQuery) => {
+    const reply = respond(request);
+    if (request.endpoint !== 'hwTime.motionDays' || reply.outcome !== 'ok') return reply;
+    const data = reply.data as HwTimeMotionDays;
+    return { ...reply, data: { ...data, days: data.days.map(day => ({ ...day, equipment: day.equipment.filter(item => day.date === start || item.equipmentId !== first) })) } };
+  };
+  await renderOverview(`${step}&motionEquipment=${first}`, firstDayOnly, trendChart);
+  const told = () => screen.queryAllByText('선택한 설비 중 현재 조건에 해당하지 않는 설비가 있습니다.').length > 0;
+  await waitFor(() => expect(line().getByText(/설비 1대/)).toBeTruthy());
+  await holdStart('ArrowRight');
+  await waitFor(() => expect(line().getByText(/설비 0대/)).toBeTruthy());
+  expect(told()).toBe(false);
+  release();
+  await waitFor(() => expect(told()).toBe(true));
 });
 
 const motionStep = '&moduleType=PM&drillMotion=Chuck';

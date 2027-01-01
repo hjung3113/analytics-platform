@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, type ReactNode } from 'react';
 import { formatNumber, formatPeriod } from '@ap/contracts';
 import { useI18n, useMessages, useQueryContext } from '@ap/kernel';
 import { Button } from '@ap/ui';
@@ -16,16 +16,6 @@ export function useRunPeriod(range: MotionDateRange | null, date?: string) {
   return date && date !== selection ? `${selection} · ${date}` : selection;
 }
 
-/**
- * Holds a line around the chart as it was until the drag settles, so the plot stays still under the pointer. What the line is `about` is not held:
- * once that changes in the middle of a drag, the line says what is true now (#4764).
- */
-function useSettledLine(visible: boolean, dragging: boolean, about = '') {
-  const [settled, setSettled] = useState({ visible, about });
-  if (!dragging && (settled.visible !== visible || settled.about !== about)) setSettled({ visible, about });
-  return dragging && settled.about === about ? settled.visible : visible;
-}
-
 export type NoticeReason = 'hierarchy' | 'trend' | 'summary' | 'sourceRange' | 'held' | 'scatter' | 'detached' | 'conditions' | 'history';
 
 export function SelectionNotice({ reason, link, equipment, requestedRange }: {
@@ -35,9 +25,8 @@ export function SelectionNotice({ reason, link, equipment, requestedRange }: {
   requestedRange: boolean;
 }) {
   const m = useMessages(R);
-  const { range, dragUpdate } = useMotionRangeSelection(link);
-  const visible = useSettledLine(!!range || requestedRange || (equipment && reason !== 'sourceRange'), !!dragUpdate);
-  if (!visible) return null;
+  const { settled } = useMotionRangeSelection(link);
+  if (!settled && !requestedRange && !(equipment && reason !== 'sourceRange')) return null;
   return <p className="shrink-0 px-2 py-1 t-caption text-text-secondary break-keep">{m('ignored', { reason: m(reason) })}</p>;
 }
 
@@ -63,7 +52,7 @@ export function SelectionSummary({ equipment, link, query, date, changedTarget =
   const { lang, t } = useI18n();
   const rangeMessages = useMessages(HW_TIME_RANGE_MESSAGES);
   const reasonId = useId();
-  const { range, dragUpdate, runs, equipment: count, loading, failure, result, response } = useMotionPopulation(query, link);
+  const { range, settled, runs, equipment: count, loading, failure, settledResult, response } = useMotionPopulation(query, link);
   const period = useRunPeriod(range, date);
   const selected = equipment.join(', ');
   const equipmentCount = count === undefined ? undefined : m('equipment', { count: formatNumber(count, lang) });
@@ -71,11 +60,10 @@ export function SelectionSummary({ equipment, link, query, date, changedTarget =
   const countText = !link ? undefined : runs === undefined ? (loading ? t('loading') : m('unavailable'))
     : m('runCount', { count: formatNumber(runs, lang) });
   const summary = [equipmentText, period, countText].filter(Boolean).join(' · ');
-  const missing = missingEquipment || (count !== undefined && isConclusivePopulation(response) && equipment.some(id => !result?.rows.some(row => row.equipmentId === id)));
-  const dragging = !!dragUpdate;
-  const showChangedTarget = useSettledLine(changedTarget && !range && !requestedRange, dragging);
-  const showDroppedRange = useSettledLine(requestedRange && !range && !loading && !failure, dragging);
-  const showMissing = useSettledLine(missing, dragging, selected);
+  // The lines below tell of the settled selection. A range gesture previews its counts in the summary and changes no line, so the plot stays still under the pointer (#4764).
+  const showMissing = missingEquipment || (count !== undefined && isConclusivePopulation(response) && equipment.some(id => !settledResult?.rows.some(row => row.equipmentId === id)));
+  const showChangedTarget = changedTarget && !settled && !requestedRange;
+  const showDroppedRange = requestedRange && !settled && !loading && !failure;
   const showClearedEquipment = clearedEquipment && equipment.length === 0;
   const equipmentAnnouncement = showClearedEquipment ? m('clearedEquipment') : showMissing ? m('droppedEquipment') : '';
   useEffect(() => {

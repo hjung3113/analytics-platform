@@ -319,7 +319,9 @@ describe('saved Scope rule (#2175)', () => {
       const pairs = (key: string, values: string[]): [string, string][] => values.map(value => [key, value]);
       const modified = (saved: [string, string][], now: [string, string][]) => differs(menuView({ page: saved }), { global: { ...at('MEM').global, ...menuView().context }, page: now }, eqSupport, anchor, 'MEM', menu);
       expect(modified(pairs('motionEquipment', ['B', 'A']), pairs('motionEquipment', ['A', 'B']))).toBe(false);
+      expect(modified(pairs('motionEquipment', ['B', 'A']), pairs('motionEquipment', ['A', 'B', 'A']))).toBe(false);
       expect(modified(pairs('motionEquipment', ['B', 'A']), pairs('motionEquipment', ['A', 'C']))).toBe(true);
+      expect(modified(pairs('filter', ['A']), pairs('filter', ['A', 'A']))).toBe(true);
       expect(modified(pairs('filter', ['B', 'A']), pairs('filter', ['A', 'B']))).toBe(true);
     });
     it('keeps Site-bound analysis selection page keys in the same Scope', () => {

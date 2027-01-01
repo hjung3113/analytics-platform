@@ -602,7 +602,7 @@ it('a keyboard pick while a range preview is pending ends both outputs of the no
   act(() => { selectOnly.focus(); });
   fireEvent.keyDown(selectOnly, { key: 'Enter' });
   fireEvent.click(selectOnly, { detail: 0 });
-  await waitFor(() => expect(pickedEquipment()).not.toContain('ETCH0101'));
+  await waitFor(() => expect(pickedEquipment()).toEqual(['PHOTO0103']));
   expect(new URLSearchParams(window.location.search).get('trendRange')).toBeNull();
   expect(summary().textContent).toContain('2026-09-20');
   await waitFor(() => expect(tells()).toEqual([false, false]));

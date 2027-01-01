@@ -53,7 +53,7 @@ type MotionDaysParams = HwTimeRunParams & Pick<HwTimeRunSelection, typeof MOTION
 export type MotionDaysQuery = MenuQueryState<MotionDaysParams, HwTimeMotionDays>;
 
 export function useMotionPopulation(query?: MotionDaysQuery, link?: MotionRangeLink) {
-  const { range, dragUpdate, waiting, failure } = useMotionRangeSelection(link);
+  const { range, settled, dragUpdate, waiting, failure } = useMotionRangeSelection(link);
   const response = useMemo(() => {
     const reply = query?.response;
     if (reply?.outcome !== 'ok' || isHwTimeMotionDays(reply.data)) return reply;
@@ -64,8 +64,10 @@ export function useMotionPopulation(query?: MotionDaysQuery, link?: MotionRangeL
   const full = useMemo(() => data ? summarizeMotionRange(data, null) : undefined, [data]);
   const { from, to } = range ?? {};
   const result = useMemo(() => from && to && data ? summarizeMotionRange(data, { from, to }, full) : full, [data, full, from, to]);
+  const { from: settledFrom, to: settledTo } = settled ?? {};
+  const settledResult = useMemo(() => settledFrom && settledTo && data ? summarizeMotionRange(data, { from: settledFrom, to: settledTo }, full) : full, [data, full, settledFrom, settledTo]);
   return {
-    range, dragUpdate, response: loading ? null : response, loading, failure, data, full, result,
+    range, settled, settledResult, dragUpdate, response: loading ? null : response, loading, failure, data, full, result,
     runs: result?.runs ?? (response?.outcome === 'empty' && !loading && !failure ? 0 : undefined),
     equipment: result?.rows.length ?? (response?.outcome === 'empty' && !loading && !failure ? 0 : undefined),
   };

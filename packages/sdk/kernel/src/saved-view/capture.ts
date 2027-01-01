@@ -43,10 +43,11 @@ export function resolveContext(context: SavedViewContext, anchor: string | null)
   return relativePeriod && anchor !== null ? { ...rest, from: shift(anchor, -relativePeriod.hours), to: anchor } : rest;
 }
 
-/** Canonical text of a state. Two states are equal when their address would be, except that the values of `setKeys` (selections declared as a set) have no order (#4764). */
+/** Canonical text of a state. Two states are equal when their address would be, except that the values of `setKeys` (selections declared as a set) have no order and no repeats (#4764). */
 export function stateKey(state: SavedState, setKeys: ReadonlySet<string> = NO_KEYS): string {
   const g = parseQuery(buildQuery({ ...EMPTY, ...(state.context as Partial<GlobalContext>) } as GlobalContext, state.page), state.page.map(([k]) => k), { repeated: state.page.map(([k]) => k) }).global;
-  const page = pagePairs(state.page).sort(([ak, av], [bk, bv]) => (ak < bk ? -1 : ak > bk ? 1 : !setKeys.has(ak) || av === bv ? 0 : av < bv ? -1 : 1));
+  const page = pagePairs(state.page).sort(([ak, av], [bk, bv]) => (ak < bk ? -1 : ak > bk ? 1 : !setKeys.has(ak) || av === bv ? 0 : av < bv ? -1 : 1))
+    .filter(([key, value], index, pairs) => !(setKeys.has(key) && pairs[index - 1]?.[0] === key && pairs[index - 1]?.[1] === value));
   return JSON.stringify([buildQuery(g), page]);
 }
 const NO_KEYS: ReadonlySet<string> = new Set();
