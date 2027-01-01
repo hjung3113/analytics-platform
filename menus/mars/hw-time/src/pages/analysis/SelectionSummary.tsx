@@ -6,7 +6,7 @@ import { HW_TIME_RANGE_MESSAGES, HW_TIME_RUN_SOURCE_MESSAGES as R } from '../../
 import { isConclusivePopulation } from './equipmentNotice';
 import type { MotionDateRange } from './motionRangeData';
 import { useMotionPopulation, type MotionDaysQuery } from './MotionRangePanels';
-import { useMotionRangeSelection, type MotionRangeLink } from './motionRangeSelection';
+import type { MotionRangeLink } from './motionRangeSelection';
 
 export function useRunPeriod(range: MotionDateRange | null, date?: string) {
   const { lang } = useI18n();
@@ -18,15 +18,13 @@ export function useRunPeriod(range: MotionDateRange | null, date?: string) {
 
 export type NoticeReason = 'hierarchy' | 'trend' | 'summary' | 'sourceRange' | 'held' | 'scatter' | 'detached' | 'conditions' | 'history';
 
-export function SelectionNotice({ reason, link, equipment, requestedRange }: {
+export function SelectionNotice({ reason, equipment, requestedRange }: {
   reason: NoticeReason;
-  link?: MotionRangeLink;
   equipment: boolean;
   requestedRange: boolean;
 }) {
   const m = useMessages(R);
-  const { settled } = useMotionRangeSelection(link);
-  if (!settled && !requestedRange && !(equipment && reason !== 'sourceRange')) return null;
+  if (!requestedRange && !(equipment && reason !== 'sourceRange')) return null;
   return <p className="shrink-0 px-2 py-1 t-caption text-text-secondary break-keep">{m('ignored', { reason: m(reason) })}</p>;
 }
 

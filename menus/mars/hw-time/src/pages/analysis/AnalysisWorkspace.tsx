@@ -74,7 +74,7 @@ function SelectionDistribution({ link, inputs, query, equipment, color, onOpen, 
 }) {
   const { range } = useMotionRangeSelection(link);
   if (!link || (!equipment && !range && !link.brush)) return fallback;
-  return <NoticedBody notice={!link.distributionLinked && <SelectionNotice reason="detached" link={link} equipment={equipment} requestedRange={!!link.brush} />}>
+  return <NoticedBody notice={!link.distributionLinked && <SelectionNotice reason="detached" equipment={equipment} requestedRange={!!link.brush} />}>
     <MotionAnswer id="motion-distribution" panel={panelDeclarations.distribution.id} link={link} inputs={inputs}
       query={query} color={color} focus={null} onOpen={onOpen} />
   </NoticedBody>;
@@ -1071,7 +1071,7 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
     return <p role="status" className="text-sm text-text-secondary">{filter.empty ? common('filterNoneSelected') : N.equipmentDaysUnavailable[lang]}</p>;
   };
   const selectionNote = (reason: NoticeReason) => <SelectionNotice
-    reason={reason} link={motionLink} equipment={!!equipment} requestedRange={!!brushRange} />;
+    reason={reason} equipment={!!equipment} requestedRange={!!brushRange} />;
   /** Goes to a page and then runs `arrived`, also when the address already holds every value: that writes no history step. */
   const goTo = (patch: Record<string, string | string[] | null>, arrived: () => void) => {
     const held = Object.entries(patch).every(([key, value]) => {
