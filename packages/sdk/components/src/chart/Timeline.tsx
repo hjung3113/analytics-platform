@@ -49,7 +49,7 @@ import { exactTime, exactTimes, secondTimes, type NamedTicks } from './timeline/
 import { rowValueText, type RowValues } from './timeline/timelineRowValues';
 import { timelinePaletteCss } from './timeline/timelinePalette';
 import { emptyTimes, type EmptyTime } from './timeline/timelineTimes';
-import { DEFAULT_ROW, storeOf, useTimelineView, type EscapeTarget, type TimelineView, type TimelineViewStore } from './timeline/timelineView';
+import { DEFAULT_ROW, storeOf, useTimelineCanUndo, useTimelineView, type EscapeTarget, type TimelineView, type TimelineViewStore } from './timeline/timelineView';
 import { useRowNames } from './timeline/useRowNames';
 import { useRangeBrush, type AxisRange } from './useRangeBrush';
 import { ChartActionMenuContent, ChartAnchoredActionMenu, type ChartMenuEntry, type ChartMenuItem } from './FramePointTools';
@@ -174,9 +174,7 @@ const NAME_ROOM = { width: NAME_GUTTER - 16, height: DEFAULT_ROW };
 
 function TimelineViewTools({ view, ...tools }: Omit<ComponentProps<typeof TimelineTools>, 'allRows' | 'canGoBack'> & { view: TimelineView }) {
   const allRows = useSyncExternalStore(useCallback(changed => view.subscribe(changed, { when: 'frame' }), [view]), () => view.get().rowHeight === 'all', () => false);
-  const { steps } = storeOf(view);
-  const subscribeUndo = useCallback((changed: () => void) => storeOf(view).steps.subscribe(changed), [view]);
-  const canGoBack = useSyncExternalStore(subscribeUndo, steps.canGoBack, steps.canGoBack);
+  const canGoBack = useTimelineCanUndo(view);
   return <TimelineTools {...tools} allRows={allRows} canGoBack={canGoBack} />;
 }
 

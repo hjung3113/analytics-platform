@@ -10,6 +10,7 @@ export const PICKER_BORDER_PX = 2;
 
 export const PICKER_CHOSEN_MIN_HEIGHT = Math.round(PICKER_CHOSEN_MIN_VISIBLE * PICKER_ROW_HEIGHT) + PICKER_CHOSEN_PADDING;
 export const PICKER_RESULTS_MIN_HEIGHT = Math.round(PICKER_RESULTS_MIN_VISIBLE * PICKER_ROW_HEIGHT) + PICKER_RESULTS_PADDING;
+export const PICKER_RESERVED_HEIGHT = PICKER_BORDER_PX + PICKER_KINDS_HEIGHT + PICKER_RESULTS_MIN_HEIGHT;
 
 export function chosenBlockWantedHeight(count: number, loading: boolean): number {
   if (!loading && count <= 0) return 0;
@@ -25,6 +26,6 @@ export function chosenBlockHeight(room: number, wanted: number): number {
   const clampedWanted = Math.max(0, Math.floor(wanted));
   if (clampedWanted <= 0) return 0;
   const chosenMin = Math.min(clampedWanted, PICKER_CHOSEN_MIN_HEIGHT);
-  const available = Math.max(0, Math.floor(room) - PICKER_BORDER_PX) - PICKER_KINDS_HEIGHT - PICKER_RESULTS_MIN_HEIGHT;
+  const available = Math.floor(room) - PICKER_RESERVED_HEIGHT;
   return Math.min(clampedWanted, Math.max(chosenMin, available));
 }

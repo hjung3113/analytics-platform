@@ -3,7 +3,7 @@ import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useI
 import { useI18n, type Lang, type VocComposeContext, type VocComposeSlot } from '@ap/kernel';
 import { emptyGlobal } from '@ap/contracts';
 import { LoadingBlock } from '@ap/components';
-import { Button, useFocusHome, cn, DetailPanelFullscreenContext, DetailPanelFullscreenToggle, DetailPanelReadingColumn, TransientOverlayScope, useDetailPanelEscape } from '@ap/ui';
+import { Button, useFocusHome, cn, DetailPanelFullscreenContext, DetailPanelFullscreenToggle, DetailPanelReadingColumn, isFocusUnclaimed, TransientOverlayScope, useDetailPanelEscape } from '@ap/ui';
 import { expandedDetailClass } from '../frame/expandedDetailClass';
 import { ScreenPartImportError, ShellBoundary } from '../frame/ShellBoundary';
 import { freezeVocContext, type VocFreezeInput } from './vocContext';
@@ -85,6 +85,7 @@ export type VocDrawerController = {
   heading: RefObject<HTMLHeadingElement | null>;
   keepButton: RefObject<HTMLButtonElement | null>;
   toggle: () => void;
+  openFrom: (source: HTMLButtonElement | null, readScreen?: () => VocFreezeInput) => void;
   /** Opens the drawer from a screen's error view with the trace and menu chips added (#606); `screen` is the snapshot of the failing screen itself (a board pane's own route and Context, not the main screen's); a dirty draft is kept until the user discards it. */
   openError: (traceId: string, screen: VocFreezeInput) => void;
   /** Counts the ended drafts: the Compose of a new draft is a new instance. */
@@ -132,7 +133,7 @@ export function useVocDrawer(slot: VocComposeSlot | undefined, snapshot: () => V
   const railButton = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const keepButton = useRef<HTMLButtonElement>(null);
-  // The element that opened the drawer from an error view; closing returns focus there while it is still on the page, else to the rail button.
+  // A page or error action opens from its own control. The rail is the fallback if that control goes away.
   const opener = useRef<HTMLElement | null>(null);
   // The visible flag follows the activation in the same render, so a new detail's first focus lands in a visible aside; the effect only syncs the stored state.
   const visible = state.visible && state.activation === activation;
@@ -140,7 +141,20 @@ export function useVocDrawer(slot: VocComposeSlot | undefined, snapshot: () => V
   useEffect(() => { if (stale) dispatch({ type: 'hide' }); }, [stale]);
   useEffect(() => {
     if (state.focus === null) return;
-    if (state.focus.to === 'rail' && opener.current?.isConnected) { opener.current.focus(); return; }
+    if (state.focus.to === 'rail') {
+      const source = opener.current;
+      opener.current = null;
+      if (source && source !== railButton.current) {
+        const doc = source.ownerDocument;
+        const active = doc.activeElement;
+        if (active !== source && active !== railButton.current &&
+          !isFocusUnclaimed(doc) && !doc.getElementById(panelId)?.contains(active)) return;
+      }
+      if (source?.isConnected) {
+        source.focus({ preventScroll: true });
+        if (source.ownerDocument.activeElement === source) return;
+      }
+    }
     const target = state.focus.to === 'rail' ? railButton : state.focus.to === 'heading' ? heading : keepButton;
     target.current?.focus();
   }, [state.focus, panelId]);
@@ -165,11 +179,19 @@ export function useVocDrawer(slot: VocComposeSlot | undefined, snapshot: () => V
   const confirming = visible && state.confirming;
   const submittedTraces = state.submittedTraces;
   const latest = useLatestRef({ activation, snapshot, canOpen });
-  const toggle = useCallback(() => {
-    opener.current = null;
+  const openFrom = useCallback((source: HTMLButtonElement | null, readScreen?: () => VocFreezeInput) => {
+    if (visible) {
+      (confirming ? keepButton : heading).current?.focus();
+      return;
+    }
+    opener.current = source;
     const { activation, snapshot, canOpen } = latest.current;
-    dispatch(visible ? { type: 'requestClose' } : { type: 'open', frozen: admittedContext(snapshot(), canOpen), activation });
-  }, [latest, visible]);
+    dispatch({ type: 'open', frozen: admittedContext((readScreen ?? snapshot)(), canOpen), activation });
+  }, [confirming, latest, visible]);
+  const toggle = useCallback(() => {
+    if (visible) requestClose();
+    else openFrom(railButton.current);
+  }, [openFrom, requestClose, visible]);
   const openError = useCallback((traceId: string, frozen: VocFreezeInput) => {
     const { activation, canOpen } = latest.current;
     opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -177,11 +199,11 @@ export function useVocDrawer(slot: VocComposeSlot | undefined, snapshot: () => V
     dispatch({ type: 'openError', activation, frozen: admittedContext({ ...frozen, error }, canOpen) });
   }, [latest]);
   return useMemo(() => slot === undefined ? null : {
-    slot, panelId, visible, confirming, context, railButton, heading, keepButton, toggle, openError,
+    slot, panelId, visible, confirming, context, railButton, heading, keepButton, toggle, openFrom, openError,
     generation: gen, submittedTraces, forgetTrace,
     requestClose, drop, keepWriting, removeChip, onDirtyChange, onSubmitted, onCancel,
     draftHidden,
-  }, [slot, panelId, visible, confirming, context, toggle, openError, gen, submittedTraces,
+  }, [slot, panelId, visible, confirming, context, toggle, openFrom, openError, gen, submittedTraces,
     forgetTrace, requestClose, drop, keepWriting, removeChip, onDirtyChange, onSubmitted, onCancel, draftHidden]);
 }
 

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { ArrowDownToLine, ArrowUpToLine, ChevronLeft, ChevronRight, Ellipsis, Eye, EyeOff, GripVertical, X } from 'lucide-react';
+import { ArrowDownToLine, ArrowUpToLine, ChevronLeft, ChevronRight, Ellipsis, Eye, EyeOff, GripVertical, Undo2, X } from 'lucide-react';
 import {
-  FloatingWindow, fitsArea, useListReorder,
-  type FloatingArea, type FloatingGeometry, type FloatingWindowLabels,
+  FloatingWindow, fitsArea, useListReorder, useTimelineCanUndo,
+  type FloatingArea, type FloatingGeometry, type FloatingWindowLabels, type TimelineView,
 } from '@ap/components';
 import { formatNumber } from '@ap/contracts';
 import { useI18n, useMessages } from '@ap/kernel';
@@ -14,6 +14,7 @@ import { type HighlightTarget } from './barHighlight';
 import { HIGHLIGHT_COLORS, MAX_HIGHLIGHT_LINES, type AddHighlightsResult, type HighlightColor } from './highlightList';
 import { type HighlightLineView, type WaferProblem } from './highlightLineView';
 import { HIGHLIGHT_WINDOW_MIN, type HighlightCandidate } from './highlightSearch';
+import { PICKER_RESERVED_HEIGHT } from './pickerLayout';
 import {
   HighlightCandidateBrowser, piecesOf, useCandidateBrowser,
   type ChosenBarHighlightInfo, type WaferVisitsReadStatus,
@@ -28,10 +29,11 @@ export const EMPTY_HIGHLIGHT_DRAFT: HighlightSearchDraft = {
   text: '',
 };
 
-const TITLE_BAR_HEIGHT_PX = 40;
-const FALLBACK_FIELD_BLOCK_PX = 44;
-const DROPDOWN_OVERLAP_PX = 4;
-const PICKER_BOTTOM_MARGIN_PX = 8;
+const PICKER_MAX_HEIGHT_PX = 212;
+const TITLE_HEIGHT_PX = 40;
+const SEARCH_BLOCK_HEIGHT_PX = 44;
+// Keep room for the title, search, gap, one selected row, footer and window border.
+const NON_PICKER_HEIGHT_PX = TITLE_HEIGHT_PX + SEARCH_BLOCK_HEIGHT_PX + 4 + 32 + 32 + 2;
 
 function HighlightSwatch({ color, round = false, className }: { color: HighlightColor | 'remainder'; round?: boolean; className?: string }) {
   if (color === 'remainder') {
@@ -56,6 +58,7 @@ export type HighlightWindowProps = {
   onGeometryChange: (next: FloatingGeometry) => void;
   onClose: () => void;
   onUndo: () => void;
+  view: TimelineView;
   focusSearchOnOpen?: boolean;
   onFocusedSearch?: () => void;
   draft: HighlightSearchDraft;
@@ -125,15 +128,17 @@ function ColorChoice({
 
 export function HighlightWindow(props: HighlightWindowProps) {
   const {
-    area, geometry, onGeometryChange, onClose, onUndo, focusSearchOnOpen = true, onFocusedSearch,
+    area, geometry, onGeometryChange, onClose, onUndo, view, focusSearchOnOpen = true, onFocusedSearch,
     draft, onDraftChange, lines, grey, candidates, namesKnown, waferDenied, waferVisitsStatus,
     chosenBar, notices, onPickerOpen,
     onAddMany, onAddChosenBarTarget, onMove, onRecolor, onSetOff, onRemove, onRemoveMany, onSetGrey, onStep,
   } = props;
   const m = useMessages(MCC_MESSAGES);
   const { lang, t } = useI18n();
+  const canUndo = useTimelineCanUndo(view);
   const titleId = useId();
   const windowBoxRef = useRef<HTMLDivElement>(null);
+  const undoRef = useRef<HTMLButtonElement>(null);
   const pickerFocusHome = useFocusHome<HTMLDivElement>();
   const pickerSurfaceRef = pickerFocusHome.ref;
   const pickerDropdownRef = useRef<HTMLDivElement>(null);
@@ -157,22 +162,17 @@ export function HighlightWindow(props: HighlightWindowProps) {
   }, [pickerOpen, onPickerOpen]);
 
   const mode = area.width > 0 && area.height > 0 && !fitsArea(area, HIGHLIGHT_WINDOW_MIN) ? 'fill' : 'window';
-  const clampedWindowHeight = area.height > 0
+  const windowHeight = mode === 'fill' ? area.height : area.height > 0
     ? Math.min(Math.max(geometry.height, HIGHLIGHT_WINDOW_MIN.height), area.height)
     : geometry.height;
-  const windowTop = mode === 'fill'
-    ? 0
-    : Math.max(0, Math.min(geometry.y, Math.max(0, area.height - clampedWindowHeight)));
-  const fieldBlockHeight = pickerSurfaceRef.current?.offsetHeight || FALLBACK_FIELD_BLOCK_PX;
-  const pickerTopOffset = TITLE_BAR_HEIGHT_PX + fieldBlockHeight - DROPDOWN_OVERLAP_PX;
-  const pickerRoom = area.height > 0
-    ? Math.max(0, area.height - (windowTop + pickerTopOffset) - PICKER_BOTTOM_MARGIN_PX)
-    : 600;
+  const windowTop = mode === 'fill' ? 0 : Math.max(0, Math.min(geometry.y, area.height - windowHeight));
+  // Keep the chosen-bar group's opening size based on plot room. The window itself clips and scrolls the candidate surface.
+  const chosenRoom = (area.height || windowHeight) - windowTop - TITLE_HEIGHT_PX - SEARCH_BLOCK_HEIGHT_PX - 4;
 
   const browser = useCandidateBrowser({
     text: draft.text,
     pickerOpen,
-    room: pickerRoom,
+    room: chosenRoom,
     candidates,
     lines,
     waferDenied,
@@ -183,24 +183,28 @@ export function HighlightWindow(props: HighlightWindowProps) {
     onRemove,
     onRemoveMany,
   });
+  const pickerHeight = Math.max(0, Math.min(
+    windowHeight - NON_PICKER_HEIGHT_PX,
+    Math.max(PICKER_MAX_HEIGHT_PX, browser.chosenHeight + PICKER_RESERVED_HEIGHT),
+  ));
 
   const closePicker = useCallback(() => {
     setPickerOpen(false);
     browser.setActiveIndex(-1);
   }, [browser]);
 
-  // Rule 1: close the list once when a pointer press goes outside the picker surface,
-  // without preventing the press from doing its own work (title bar drag, resize, row click).
+  const keepsPickerOpen = useCallback((target: EventTarget | null) =>
+    target instanceof Node && (pickerSurfaceRef.current?.contains(target) || listRef.current?.contains(target) || undoRef.current?.contains(target)), [pickerSurfaceRef]);
+
+  // Candidate and selected rows share the window body. A press on a selected row must not move it.
   useEffect(() => {
     if (!pickerOpen) return;
     const onPointerDown = (event: PointerEvent) => {
-      const target = event.target instanceof Node ? event.target : null;
-      if (target && pickerSurfaceRef.current?.contains(target)) return;
-      closePicker();
+      if (!keepsPickerOpen(event.target)) closePicker();
     };
     document.addEventListener('pointerdown', onPointerDown, true);
     return () => document.removeEventListener('pointerdown', onPointerDown, true);
-  }, [pickerOpen, closePicker, pickerSurfaceRef]);
+  }, [pickerOpen, closePicker, keepsPickerOpen]);
 
   useEffect(() => {
     if (!focusSearchOnOpen) return;
@@ -296,8 +300,7 @@ export function HighlightWindow(props: HighlightWindowProps) {
     resized: () => m('highlightWindowResized'),
   }), [m]);
 
-  const pickerNotices = notices.filter(notice => notice.kind !== 'reading');
-  const hasPickerMessages = browser.limitAlert || browser.unmatchedNames.length > 0 || pickerNotices.length > 0;
+  const hasPickerMessages = browser.limitAlert || browser.unmatchedNames.length > 0 || notices.some(notice => notice.kind !== 'reading');
 
   const coveredText = (item: HighlightLineView) => {
     const summary = item.summary;
@@ -365,8 +368,8 @@ export function HighlightWindow(props: HighlightWindowProps) {
     item.label ?? m('highlightHiddenRow', { field: item.field, position: formatNumber(index + 1, lang) });
   const quiet = 'opacity-0 group-hover/line:opacity-100 has-[[data-state=open]]:opacity-100 group-has-[:focus-visible]/line:opacity-100 group-focus-visible/line:opacity-100';
 
-  const pickerFooter = hasPickerMessages ? (
-    <div data-picker-messages="" className="grid shrink-0 gap-1 border-t border-border-subtle bg-surface-sunken px-2.5 py-1.5">
+  const pickerFooter = hasPickerMessages || notices.length > 0 ? (
+    <div data-picker-messages={hasPickerMessages ? '' : undefined} className="grid shrink-0 gap-1 border-t border-border-subtle bg-surface-sunken px-2.5 py-1.5">
       {browser.limitAlert && (
         <p role="alert" className="text-xs text-text-danger-label">
           {m('highlightLimitReached', { max: formatNumber(MAX_HIGHLIGHT_LINES, lang) })}
@@ -382,9 +385,9 @@ export function HighlightWindow(props: HighlightWindowProps) {
           {m('highlightNotFound', { names: browser.unmatchedNames.join(', ') })}
         </p>
       )}
-      {pickerNotices.map(({ kind, text, action }) => (
+      {notices.map(({ kind, text, action }) => (
         <div key={kind} className="flex items-center justify-between gap-2 text-xs text-text-secondary">
-          <span className="min-w-0 break-words">{text}</span>
+          <span role={kind === 'reading' ? 'status' : undefined} className="min-w-0 break-words">{text}</span>
           {action && <Button type="button" size="toolbar" variant="outline" className="shrink-0" onClick={action.run}>{action.label}</Button>}
         </div>
       ))}
@@ -398,22 +401,31 @@ export function HighlightWindow(props: HighlightWindowProps) {
       onGeometryChange={onGeometryChange}
       minSize={HIGHLIGHT_WINDOW_MIN}
       mode={mode}
-      allowOverflow
       title={m('highlight')}
       titleId={titleId}
       labels={labels}
-      actions={
+      actions={<>
+        <Button ref={undoRef} type="button" size="icon-xs" variant="ghost"
+          aria-label={m('highlightUndoView')} title={m('highlightUndoView')} aria-disabled={!canUndo}
+          onClick={() => { if (canUndo) onUndo(); }}>
+          <Undo2 className="size-3.5" aria-hidden />
+        </Button>
         <Button type="button" size="icon-xs" variant="ghost" aria-label={t('close')} title={t('close')} onClick={onClose}>
           <X className="size-3.5" aria-hidden />
         </Button>
-      }
+      </>}
     >
-      <section aria-label={m('highlightPanelLabel')} className="flex h-full min-h-0 flex-col">
+      <section aria-label={m('highlightPanelLabel')} className="flex h-full min-h-0 flex-col"
+        onBlur={event => {
+          if (!pickerOpen || keepsPickerOpen(event.relatedTarget)) return;
+          if (!event.relatedTarget && (!event.target.isConnected || isFocusUnclaimed(event.currentTarget.ownerDocument))) return;
+          closePicker();
+        }}>
         {/* Rule 1 / C18: one persistent picker surface and focus home in the window DOM. */}
         <div
           ref={pickerSurfaceRef}
           tabIndex={pickerFocusHome.tabIndex}
-          className="relative z-20 shrink-0 px-3 py-2 outline-none"
+          className="shrink-0 px-3 py-2 outline-none"
           data-untouched={draft.text.length === 0 ? 'true' : 'false'}
           onFocus={event => {
             pickerFocusHome.onFocus(event);
@@ -421,13 +433,7 @@ export function HighlightWindow(props: HighlightWindowProps) {
               searchInputRef.current?.focus({ preventScroll: true });
             }
           }}
-          onBlur={event => {
-            pickerFocusHome.onBlur(event);
-            const related = event.relatedTarget instanceof Node ? event.relatedTarget : null;
-            if (related && pickerSurfaceRef.current?.contains(related)) return;
-            if (!related && (!event.target.isConnected || isFocusUnclaimed(event.currentTarget.ownerDocument))) return;
-            if (pickerOpen) closePicker();
-          }}
+          onBlur={pickerFocusHome.onBlur}
           onKeyDown={event => {
             if (event.key === 'Escape') handleEscape(event);
           }}
@@ -464,7 +470,7 @@ export function HighlightWindow(props: HighlightWindowProps) {
               aria-activedescendant={pickerOpen ? browser.activeDescendantId : undefined}
               className="w-full"
               aria-label={m('highlightSearchLabel')}
-              placeholder={m('highlightSearchPlaceholder')}
+              placeholder={m('highlightSearchLabel')}
               clearLabel={m('highlightClear')}
               value={draft.text}
               inputRef={searchInputRef}
@@ -493,9 +499,9 @@ export function HighlightWindow(props: HighlightWindowProps) {
             <div
               ref={pickerDropdownRef}
               data-picker-dropdown=""
-              // eslint-disable-next-line shadcn/no-inline-styles -- available room between field and lower edge of floating area
-              style={{ maxHeight: Math.max(0, Math.floor(pickerRoom)) }}
-              className="scrollbar-panel absolute inset-x-3 top-full z-20 -mt-1 flex flex-col overflow-y-auto rounded-md border border-border-subtle bg-surface-card shadow-md"
+              // eslint-disable-next-line shadcn/no-inline-styles -- space left in the resized window for scrolling candidates
+              style={{ maxHeight: pickerHeight }}
+              className="scrollbar-panel mt-1 flex flex-col overflow-y-auto rounded-md border border-border-subtle bg-surface-card"
             >
               <HighlightCandidateBrowser model={browser} surfaceRef={pickerDropdownRef} footer={pickerFooter} />
             </div>
@@ -503,13 +509,9 @@ export function HighlightWindow(props: HighlightWindowProps) {
         </div>
 
         <div className="scrollbar-panel flex min-h-0 flex-1 flex-col overflow-y-auto">
-          {/* The notices keep their place while the picker covers them, so a press that closes it never moves the rows. */}
-          {notices.map(({ kind, text, action }) => (
-            <div key={kind} inert={pickerOpen}
-              className={cn(
-                'flex shrink-0 items-center justify-between gap-2 border-t border-border-subtle bg-surface-sunken px-3 py-1.5 text-xs text-text-secondary',
-                pickerOpen && 'invisible',
-              )}>
+          {!pickerOpen && notices.map(({ kind, text, action }) => (
+            <div key={kind}
+              className="flex shrink-0 items-center justify-between gap-2 border-t border-border-subtle bg-surface-sunken px-3 py-1.5 text-xs text-text-secondary">
               <span role={kind === 'reading' ? 'status' : undefined} className="min-w-0 break-words">{text}</span>
               {action && <Button type="button" size="toolbar" variant="outline" className="shrink-0" onClick={action.run}>{action.label}</Button>}
             </div>
@@ -571,7 +573,7 @@ export function HighlightWindow(props: HighlightWindowProps) {
               )}>
               <span aria-hidden data-grip title={m('highlightReorder')}
                 ref={row.handleProps.ref} onPointerDown={row.handleProps.onPointerDown}
-                className={cn('absolute left-0.5 top-1 flex h-6 w-3.5 cursor-grab touch-none items-center justify-center text-text-muted', quiet, row.dragging && 'cursor-grabbing opacity-100')}>
+                className={cn('absolute left-0.5 top-1 flex h-6 w-3.5 cursor-grab touch-none items-center justify-center text-text-muted', lines.length < 2 && quiet, row.dragging && 'cursor-grabbing opacity-100')}>
                 <GripVertical className="size-3.5" />
               </span>
 

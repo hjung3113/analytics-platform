@@ -19,7 +19,7 @@ export const HIGHLIGHT_KINDS = ['Module', 'Motion', 'Lot', 'wafer'] as const;
 export type HighlightKind = (typeof HIGHLIGHT_KINDS)[number];
 
 export const HIGHLIGHT_WINDOW_MIN: FloatingSize = { width: 288, height: 224 };
-export const HIGHLIGHT_WINDOW_DEFAULT: FloatingSize = { width: 352, height: 336 };
+export const HIGHLIGHT_WINDOW_DEFAULT: FloatingSize = { width: 352, height: 420 };
 
 export function buildHighlightCandidates(
   summary: MccSummary,

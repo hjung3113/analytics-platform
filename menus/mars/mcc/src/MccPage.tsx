@@ -1076,6 +1076,7 @@ function MccTimeline({
       onGeometryChange={next => { setHighlightGeometry(next); setHighlightPlaced(true); }}
       onClose={closeHighlightWindow}
       onUndo={undoFromHighlightWindow}
+      view={view}
       focusSearchOnOpen={focusHighlightSearch}
       onFocusedSearch={() => setFocusHighlightSearch(false)}
       draft={highlightDraft}

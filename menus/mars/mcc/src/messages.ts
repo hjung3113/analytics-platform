@@ -62,7 +62,7 @@ export const MCC_MESSAGES = {
   highlightNext: { ko: '다음 강조 막대', en: 'Next highlighted bar' },
   highlightRemove: { ko: '강조 지우기', en: 'Remove highlight' },
   highlightSearchLabel: { ko: '강조할 이름', en: 'Name to highlight' },
-  highlightSearchPlaceholder: { ko: '이름 찾기: W03, L398, PM2', en: 'Find name: W03, L398, PM2' },
+  highlightUndoView: { ko: '보기 되돌리기', en: 'Undo view' },
   highlightClear: { ko: '지우기', en: 'Clear' },
   highlightCandidates: { ko: '이름 후보', en: 'Name candidates' },
   highlightChosenBarNames: { ko: '고른 막대의 이름', en: 'Names on the chosen bar' },

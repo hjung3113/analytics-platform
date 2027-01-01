@@ -9,6 +9,7 @@ export const MY_ACTIVITY_MESSAGES = {
   myVocNothingWasSubstituted: { ko: '다른 값으로 바꾸지 않았습니다.', en: 'Nothing was substituted.' },
   myVocClearValue: { ko: '값 지우기', en: 'Clear value' },
   myVocVOCDetails: { ko: 'VOC 상세', en: 'VOC details' },
+  myVocCompose: { ko: 'VOC 남기기', en: 'File a VOC' },
   myVocPickAVOCInTheListTo: { ko: '목록에서 VOC를 고르면 여기에 보입니다.', en: 'Pick a VOC in the list to read it here.' },
   myVocShowList: { ko: '목록 보기', en: 'Show list' },
   myVocHandleInWorkflow: { ko: '업무 흐름에서 처리', en: 'Handle in workflow' },

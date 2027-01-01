@@ -41,6 +41,7 @@ shell structure and behavior remain owned by the platform UI contract.
 ## 문구
 
 - 제목·상태·필터는 핵심 명사부터 쓰고, 제목을 되풀이하는 설명은 지운다.
+- MCC 강조 창은 검색 칸, 후보 목록, 순서가 있는 강조 줄을 위에서 아래로 두고 되돌리기 아이콘을 창 머리에 둔다. FAQ는 준비 상태와 «VOC 남기기»만 표시한다.
 - 오류·복구·손실 경고는 짧고 완전한 문장으로 쓴다. 제목과 오류를 가운뎃점으로 잇지 않는다.
 - 함수·필드·어댑터 같은 내부 이름을 쓰지 않는다([ADR-0034](docs/adr/0034-user-facing-copy-no-contract-vocabulary.md)). 낱말은 [GLOSSARY.md](GLOSSARY.md)를 따른다.
 - 막힌 조작에는 이유를, 순서가 있는 선택에는 결과를 함께 쓴다(«A → B → C 선택 시 표시»). 지원하지 않는 것과 잠깐 실패한 것을 구분한다.

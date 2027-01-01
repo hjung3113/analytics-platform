@@ -3,10 +3,8 @@ import type { Text } from '@ap/contracts';
 export const NOTICE_VOC_MESSAGES = {
 
   // Faq
-  faqFrequentlyAskedQuestions: { ko: '자주 묻는 질문', en: 'Frequently asked questions' },
   faqComingSoon: { ko: '준비 중입니다', en: 'Coming soon' },
-  faqFrequentlyAskedQuestionsAreBeingPreparedLeave: { ko: '자주 묻는 질문은 준비 중입니다. 궁금한 점은 VOC로 남겨 주세요.', en: 'Frequently asked questions are being prepared. Leave a VOC for anything you want to know.' },
-  faqOpenVOC: { ko: 'VOC 남기기', en: 'Open VOC' },
+  faqOpenVOC: { ko: 'VOC 남기기', en: 'File a VOC' },
 
   // NoticeDialogs
   noticeDialogsChangedElsewhereFirst: { ko: '다른 곳에서 먼저 바뀌었습니다', en: 'Changed elsewhere first' },

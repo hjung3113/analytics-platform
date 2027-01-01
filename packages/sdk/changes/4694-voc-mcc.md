@@ -1,0 +1,1 @@
+| 다음 릴리스 (#4694) | `@ap/components`, `@ap/shell` | 화면에서 `useVocCompose()`로 레일과 같은 VOC 등록 드로어를 열고, 닫을 때 누른 버튼으로 돌아갑니다. `useTimelineCanUndo(view)`는 같은 시간선 보기의 되돌리기 가능 여부를 구독합니다. | 기존 사용처에서 바꿀 것이 없습니다. |

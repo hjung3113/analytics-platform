@@ -209,6 +209,33 @@ function defaultQuery(visits: readonly MccWaferVisitRow[] = defaultVisits): Plat
 }
 
 describe('MCC name picker (#4922)', () => {
+  it('keeps the picker above the selected names and offers undo in the window', async () => {
+    load(defaultQuery());
+    await wait(() => expect(drawn()).toBe(true));
+    act(() => { highlightTrigger()?.click(); });
+    await wait(() => expect(searchInput()).toBeTruthy());
+    const search = searchInput()!;
+    const picker = floatingWindow()!.querySelector<HTMLElement>('[data-picker-dropdown]')!;
+    const undo = floatingWindow()!.querySelector<HTMLButtonElement>('button[aria-label="보기 되돌리기"]');
+    expect(Boolean(undo)).toBe(true);
+    expect(undo?.getAttribute('aria-disabled')).toBe('true');
+    expect(search.placeholder).toBe(search.getAttribute('aria-label'));
+    expect(picker.classList.contains('absolute')).toBe(false);
+
+    for (const name of ['PM1', 'VTM1']) {
+      setInputValue(search, name);
+      await wait(() => expect(options().some(el => el.textContent?.includes(name))).toBe(true));
+      act(() => { options().find(el => el.textContent?.includes(name))?.click(); });
+    }
+    expect(ruleRows().map(row => row.dataset.rule)).toEqual(['Module VTM1', 'Module PM1']);
+    expect(searchInput() === search).toBe(true);
+    expect(picker.isConnected).toBe(true);
+    expect(picker.compareDocumentPosition(ruleRows()[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(undo?.getAttribute('aria-disabled')).toBe('false');
+    act(() => { undo?.click(); });
+    expect(ruleRows().map(row => row.dataset.rule)).toEqual(['Module PM1']);
+  });
+
   it('1: opens under search field without empty guide, Escape closes list then window, and reopens with lines closed', async () => {
     load(defaultQuery());
     await wait(() => expect(drawn()).toBe(true));
@@ -835,7 +862,7 @@ describe('MCC name picker (#4922)', () => {
     expect(ruleRows()[0]?.textContent).toContain('2/2');
   });
 
-  it('C13: constrained window uses real room without 140px floor, scrolls body when minimums do not fit, and resize strip sits above list', async () => {
+  it('C13: the picker scrolls inside the constrained window and the resize strip remains reachable', async () => {
     load(defaultQuery());
     await wait(() => expect(drawn()).toBe(true));
 
@@ -849,12 +876,12 @@ describe('MCC name picker (#4922)', () => {
     act(() => { highlightTrigger()?.click(); });
     await wait(() => expect(document.querySelector('[data-picker-dropdown]')).toBeTruthy());
 
-    // South resize strip must sit above the picker dropdown (z-30 vs z-20).
+    // The south resize strip stays above the window body.
     const southHandle = floatingWindow()?.querySelector<HTMLElement>('[data-resize="s"]');
     expect(southHandle).toBeTruthy();
     expect(southHandle?.className).toContain('z-30');
 
-    // Shrink window to minimum 224px and move to bottom of 480px area (windowTop = 256, room = 480 - 256 - 80 - 8 = 136px < 140px!).
+    // Shrink the window and move it to the bottom of the plot.
     const titleBar = floatingWindow()!.querySelector<HTMLElement>('[role="group"][aria-label="강조 창 옮기기"]')!;
     act(() => { titleBar.focus(); });
     for (let i = 0; i < 6; i++) key(titleBar, 'ArrowUp', { altKey: true, shiftKey: true });
@@ -1521,7 +1548,7 @@ describe('MCC name picker (#4922)', () => {
     expect(unselected.textContent?.trim()).toMatch(/\d+/);
   });
 
-  it('C19: pressing a row control outside the open picker with a link notice keeps DOM place and removes that row on click', async () => {
+  it('C19: pressing a selected row control keeps the picker, link notice and row in place until the click', async () => {
     load(async req => {
       if (req.endpoint === 'mcc.waferVisits') return good(packVisits(defaultVisits));
       if (req.endpoint === 'mcc.waferLinks') return answer('too_large');
@@ -1549,21 +1576,18 @@ describe('MCC name picker (#4922)', () => {
     act(() => { options().find(el => el.textContent?.includes('VTM1'))?.click(); });
     await wait(() => expect(ruleRows()).toHaveLength(2));
 
-    const ul = floatingWindow()!.querySelector<HTMLUListElement>('ul[aria-label="강조 목록"]')!;
-    const noticeBefore = ul.previousElementSibling as HTMLElement | null;
-    expect(noticeBefore).toBeTruthy();
-    expect(noticeBefore?.className).toContain('invisible');
+    const picker = floatingWindow()!.querySelector('[data-picker-dropdown]');
+    const notice = picker?.querySelector('[data-picker-messages]');
+    expect(notice?.textContent).toContain('조회 기간을 줄이세요');
     const rowOrderBefore = ruleRows().map(r => r.dataset.ruleId);
 
-    // Press (pointerdown) on PM1's delete X outside the picker
+    // Press (pointerdown) on PM1's delete X below the picker.
     const pm1Row = ruleRows().find(r => r.textContent?.includes('PM1'))!;
     const deleteBtn = pm1Row.querySelector<HTMLButtonElement>('button[aria-label*="지우기"]')!;
     act(() => { deleteBtn.dispatchEvent(new Event('pointerdown', { bubbles: true, cancelable: true })); });
 
-    // Picker closed, nothing inserted above <ul>, same notice element now visible, rows untouched
-    expect(document.querySelector('[data-picker-dropdown]')).toBeNull();
-    expect(ul.previousElementSibling).toBe(noticeBefore);
-    expect(noticeBefore?.className).not.toContain('invisible');
+    expect(document.querySelector('[data-picker-dropdown]') === picker).toBe(true);
+    expect(picker?.querySelector('[data-picker-messages]') === notice).toBe(true);
     expect(ruleRows().map(r => r.dataset.ruleId)).toEqual(rowOrderBefore);
 
     // Completing the click removes PM1
