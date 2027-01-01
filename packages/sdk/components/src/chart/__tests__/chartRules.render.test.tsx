@@ -424,10 +424,10 @@ describe('M2 one mark size (12/24/12) and 12px text across all legends', () => {
     for (const sample of samples) {
       const item = sample.parentElement!;
       expect(gapsOf(item).across, item.outerHTML).toBe(4);
-      expect(gapsOf(rowOf(item)), rowOf(item).className).toEqual({ across: 12, down: 4 });
+      expect(gapsOf(rowOf(item)), rowOf(item).className).toEqual({ across: 12, down: 8 });
     }
   };
-  it.each(spacedCharts)('%s: 4px from mark to text, 12px between entries, 4px between lines', async (_, chart) => {
+  it.each(spacedCharts)('%s: 4px from mark to text, 12px between entries, 8px between lines', async (_, chart) => {
     await mount(chart, SIZE);
     expectOneSpacing();
   });
@@ -446,7 +446,7 @@ describe('M2 one mark size (12/24/12) and 12px text across all legends', () => {
       t={useI18n().t} m={useMessages(CHART_MESSAGES)} />;
     await mount(<Periods />, SIZE);
     expect(legend()!.querySelectorAll('[role="group"]')).toHaveLength(2);
-    for (const grid of legend()!.querySelectorAll('[data-period-legend-grid]')) expect(gapsOf(grid)).toEqual({ across: 12, down: 4 });
+    for (const grid of legend()!.querySelectorAll('[data-period-legend-grid]')) expect(gapsOf(grid)).toEqual({ across: 12, down: 8 });
     expectOneSpacing();
   });
   it('the whole entry of a series switches it', async () => {

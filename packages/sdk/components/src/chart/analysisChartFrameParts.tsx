@@ -114,7 +114,7 @@ export function ChartLegendLayout({ enabled, row = true, keys: named = true, pla
   const centerSide = side && round && row;
   const fittedLegend = fit != null;
   const cut = fit?.cut;
-  const list = <div {...fillPart(side ? 'side' : 'legend')} tabIndex={named ? 0 : undefined} role={named ? 'group' : undefined} aria-label={named ? m('chartLegend') : undefined} className={cn('t-caption', !side && !fitted && 'shrink-0', side ? cn('flex min-h-0 flex-1 flex-col gap-1 overflow-x-hidden px-2 py-1 [&>*]:shrink-0', fittedLegend ? 'overflow-hidden' : 'overflow-y-auto [scrollbar-gutter:stable]') : cn(CHART_LEGEND_ROW, 'max-h-20 min-w-0 whitespace-nowrap px-2 py-1', fittedLegend ? 'overflow-hidden' : 'overflow-y-auto'), side && fitted && 'basis-0', !side && fitted && 'min-h-6 shrink', cut && 'relative overflow-hidden [&_[data-legend-hidden]]:invisible')}
+  const list = <div {...fillPart(side ? 'side' : 'legend')} tabIndex={named ? 0 : undefined} role={named ? 'group' : undefined} aria-label={named ? m('chartLegend') : undefined} className={cn('t-caption', !side && !fitted && 'shrink-0', side ? cn('flex min-h-0 flex-1 flex-col gap-2 overflow-x-hidden px-2 py-1 [&>*]:shrink-0', fittedLegend ? 'overflow-hidden' : 'overflow-y-auto [scrollbar-gutter:stable]') : cn(CHART_LEGEND_ROW, 'max-h-20 min-w-0 whitespace-nowrap px-2 py-1', fittedLegend ? 'overflow-hidden' : 'overflow-y-auto'), side && fitted && 'basis-0', !side && fitted && 'min-h-6 shrink', cut && 'relative overflow-hidden [&_[data-legend-hidden]]:invisible')}
     // eslint-disable-next-line shadcn/no-inline-styles -- the height of the lines that the panel has room for
     style={cut && (side ? { maxHeight: 'none' } : { height: cut.height, maxHeight: 'none' })}>
     {legend}

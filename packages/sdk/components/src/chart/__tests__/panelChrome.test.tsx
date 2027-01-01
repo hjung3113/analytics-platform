@@ -21,12 +21,11 @@ describe('Panel chart chrome', () => {
     mount();
     expect(screen.getByRole('button', { name: 'Chart 더보기' })).toHaveClass('shrink-0');
   });
-  it('extends side legend targets past their painted checkbox', () => {
-    mount(<AnalysisChartFrame chartId="panel" title="Chart" unit="s" xType="category" series={series} size="fill" legendPlacement="side" />);
-    const legend = screen.getByTestId('chart-side-legend');
-    const checkbox = within(legend).getByRole('checkbox', { name: 'Series' });
-    expect(checkbox).toHaveClass('absolute', 'size-6', 'group-even/legend-key:start-6');
-    expect(legend.querySelector('input[inert].size-3\\.5') != null).toBe(true);
+  it.each(['side', 'bottom'] as const)('stands the %s legend rows one target apart', legendPlacement => {
+    mount(<AnalysisChartFrame chartId="panel" title="Chart" unit="s" xType="category" series={series} size="fill" legendPlacement={legendPlacement} />);
+    const row = screen.getByRole('checkbox', { name: 'Series' }).closest('label')!.parentElement!;
+    // 16px of text and 8px between: 24px from one checkbox to the next.
+    expect(row).toHaveClass(legendPlacement === 'side' ? 'gap-2' : 'gap-y-2');
   });
   it('describes the ⓘ button with the chart description and gestures, without opening the tooltip (#2364)', () => {
     mount();
