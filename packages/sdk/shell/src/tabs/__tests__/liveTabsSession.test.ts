@@ -6,6 +6,7 @@ import { freshBoard } from '../../board/boardModel';
 import { resetBoardSessionsForTests, updateBoardSession } from '../../board/boardSession';
 import { closeTab, MAX_CLOSED, showTab, startTabs } from '../liveTabs';
 import { liveTabsKey, resetLiveTabsForTests, useLiveTabs } from '../liveTabsSession';
+import { registry } from './test-support';
 
 const screen = (menuId: string): PaneScreen => ({ menuId, params: {}, query: '?v=1' });
 const side: PaneScreen = { ...screen('trend'), carried: { menuId: 'htm', before: { from: 'x', to: null } } };
@@ -13,26 +14,26 @@ const OWNER = 'https://site.example/ u1';
 const two = () => showTab(startTabs(null, { tab: 'a', screens: [screen('a')] }), { tab: 'b', screens: [screen('b'), side] });
 const list = two();
 /** What another document of the same window reads. */
-const reload = () => { resetLiveTabsForTests(); return renderHook(() => useLiveTabs(OWNER)); };
+const reload = () => { resetLiveTabsForTests(); return renderHook(() => useLiveTabs(OWNER, registry)); };
 
 beforeEach(() => { vi.stubGlobal('sessionStorage', memoryStorage()); vi.stubGlobal('localStorage', memoryStorage()); });
 afterEach(() => { resetLiveTabsForTests(); resetBoardSessionsForTests(); vi.unstubAllGlobals(); });
 
 describe('the live tabs of a window (#4523)', () => {
   it('is null until there are any, and writes nothing by being read', () => {
-    const { result } = renderHook(() => useLiveTabs(OWNER));
+    const { result } = renderHook(() => useLiveTabs(OWNER, registry));
     expect([result.current.tabs, sessionStorage.length, localStorage.length]).toEqual([null, 0, 0]);
   });
 
   it('comes back after a reload with its closed tabs and the period a side screen carries', () => {
-    const { result } = renderHook(() => useLiveTabs(OWNER));
+    const { result } = renderHook(() => useLiveTabs(OWNER, registry));
     const closed = closeTab(showTab(two(), { tab: 'c', screens: [screen('c')] }), 'a')!.tabs;
     act(() => { result.current.update(() => closed); });
     expect(reload().result.current.tabs).toEqual(closed);
   });
 
   it('keeps the promoted first id on both open and recently closed sheets after reload', () => {
-    const { result } = renderHook(() => useLiveTabs(OWNER));
+    const { result } = renderHook(() => useLiveTabs(OWNER, registry));
     const tab = 'b';
     const promoted = showTab(two(), { tab, screens: [side], first: 'side' });
     act(() => { result.current.update(() => promoted); });
@@ -62,7 +63,7 @@ describe('the live tabs of a window (#4523)', () => {
   it('keeps its own list in each window, and out of the saved board', () => {
     const board = updateBoardSession('u1', '시트', () => ({ ...freshBoard('시트') })).board;
     const saved = localStorage.getItem('platform:board:v2:u1');
-    const { result } = renderHook(() => useLiveTabs(OWNER));
+    const { result } = renderHook(() => useLiveTabs(OWNER, registry));
     act(() => { result.current.update(() => list); });
     expect([localStorage.getItem('platform:board:v2:u1'), localStorage.length]).toEqual([saved, 1]);
     vi.stubGlobal('sessionStorage', memoryStorage());
@@ -71,10 +72,10 @@ describe('the live tabs of a window (#4523)', () => {
   });
 
   it('holds one list for each owner', () => {
-    const mine = renderHook(() => useLiveTabs(OWNER));
+    const mine = renderHook(() => useLiveTabs(OWNER, registry));
     act(() => { mine.result.current.update(() => list); });
-    expect(renderHook(() => useLiveTabs('https://site.example/ u2')).result.current.tabs).toBeNull();
-    expect(renderHook(() => useLiveTabs('https://site.example/next/ u1')).result.current.tabs).toBeNull();
+    expect(renderHook(() => useLiveTabs('https://site.example/ u2', registry)).result.current.tabs).toBeNull();
+    expect(renderHook(() => useLiveTabs('https://site.example/next/ u1', registry)).result.current.tabs).toBeNull();
   });
 
   it.each([
@@ -89,7 +90,7 @@ describe('the live tabs of a window (#4523)', () => {
 
   it('comes back with a tab that has shown no menu yet', () => {
     const blank = showTab(startTabs(null, { tab: 'start', screens: [] }), { tab: 'b', screens: [screen('b')] });
-    const { result } = renderHook(() => useLiveTabs(OWNER));
+    const { result } = renderHook(() => useLiveTabs(OWNER, registry));
     act(() => { result.current.update(() => blank); });
     expect(reload().result.current.tabs).toEqual(blank);
   });
@@ -160,7 +161,7 @@ describe('the live tabs of a window (#4523)', () => {
   });
 
   it('stays with the document while another person is signed in, also when sessionStorage cannot be read', async () => {
-    const { result, rerender } = renderHook(({ owner }) => useLiveTabs(owner), { initialProps: { owner: OWNER } });
+    const { result, rerender } = renderHook(({ owner }) => useLiveTabs(owner, registry), { initialProps: { owner: OWNER } });
     act(() => { result.current.update(() => list); });
     const read = vi.spyOn(sessionStorage, 'getItem').mockImplementation(() => { throw new Error('unavailable'); });
     await act(async () => { rerender({ owner: 'https://site.example/ u2' }); await Promise.resolve(); });
@@ -172,13 +173,13 @@ describe('the live tabs of a window (#4523)', () => {
 
   it('reads back more tabs than a person may open', () => {
     const many = Array.from({ length: 22 }, (_, i) => `t${i}`).reduce((doc, tab) => showTab(doc, { tab, screens: [screen(tab)] }), two());
-    const { result } = renderHook(() => useLiveTabs(OWNER));
+    const { result } = renderHook(() => useLiveTabs(OWNER, registry));
     act(() => { result.current.update(() => many); });
     expect(reload().result.current.tabs).toEqual(many);
   });
 
   it('leaves no older list behind when a write fails', () => {
-    const first = renderHook(() => useLiveTabs(OWNER));
+    const first = renderHook(() => useLiveTabs(OWNER, registry));
     act(() => { first.result.current.update(() => list); });
     expect(sessionStorage.getItem(liveTabsKey(OWNER))).not.toBeNull();
     const write = vi.spyOn(sessionStorage, 'setItem').mockImplementation(() => { throw new Error('full'); });
@@ -189,10 +190,10 @@ describe('the live tabs of a window (#4523)', () => {
 
   it('lives as long as the document where sessionStorage cannot be written, and is kept when it is cleared', () => {
     const write = vi.spyOn(sessionStorage, 'setItem').mockImplementation(() => { throw new Error('unavailable'); });
-    const first = renderHook(() => useLiveTabs(OWNER));
+    const first = renderHook(() => useLiveTabs(OWNER, registry));
     act(() => { first.result.current.update(() => list); });
     first.unmount();
-    const again = renderHook(() => useLiveTabs(OWNER));
+    const again = renderHook(() => useLiveTabs(OWNER, registry));
     expect(again.result.current.tabs).toEqual(list);
     write.mockRestore();
     act(() => { again.result.current.update(doc => doc && { ...doc }); });
@@ -207,10 +208,39 @@ it('reads a tab list from a development build without restoring its record point
   const current = startTabs(null, { tab: 'host-list', screens: [screen('host-list'), hosted] });
   const sheet = current.board.sheets[0]!;
   const panes = sheet.panes.map((pane, i) => i === 1 ? { ...pane, previous: hosted } : pane);
-  const { result } = renderHook(() => useLiveTabs(OWNER));
+  const { result } = renderHook(() => useLiveTabs(OWNER, registry));
   act(() => { result.current.update(() => ({ ...current, board: { ...current.board, sheets: [{ ...sheet, panes }] } })); });
   const restored = reload().result.current.tabs?.board.sheets[0]?.panes[1];
   expect(restored).toMatchObject({ screen: side, previous: side });
   expect(restored?.screen).not.toHaveProperty('home');
   expect(restored?.previous).not.toHaveProperty('home');
+});
+
+it('moves retired screens in open tabs, closed tabs, and links on read with stable identity and without writing on read or no-op update', () => {
+  const retiredSide: PaneScreen = { menuId: 'old-c', params: {}, query: '?v=1' };
+  const retiredClosed: PaneScreen = { menuId: 'old-b', params: {}, query: '?v=1' };
+  const retiredPrev: PaneScreen = { menuId: 'old-item', params: { legacyId: 'EQ-9' }, query: '?v=1' };
+  const open = showTab(startTabs(null, { tab: 't1', screens: [screen('a'), retiredSide] }), { tab: 't2', screens: [retiredClosed] });
+  const closed = closeTab(open, 't2')!.tabs;
+  const withPrev = {
+    ...closed,
+    board: { ...closed.board, sheets: closed.board.sheets.map(s => ({ ...s, panes: s.panes.map((p, i) => (i === 1 ? { ...p, previous: retiredPrev } : p)) })) },
+    links: [{ tab: 't1', sheet: 's1', seen: { screens: [screen('a'), retiredSide], share: 50 } }],
+  };
+  const raw = JSON.stringify({ v: 1, ...withPrev });
+  sessionStorage.setItem(liveTabsKey(OWNER), raw);
+
+  const { result, rerender } = renderHook(() => useLiveTabs(OWNER, registry));
+  const first = result.current.tabs!;
+  expect(first.board.sheets[0]!.panes[1]!.screen).toEqual({ menuId: 'c', params: {}, query: '?v=1&part=preset' });
+  expect(first.board.sheets[0]!.panes[1]!.previous).toEqual({ menuId: 'item', params: { itemId: 'EQ-9' }, query: '?v=1&part=preset' });
+  expect(first.closed[0]!.sheet.panes[0]!.screen).toEqual({ menuId: 'b', params: {}, query: '?v=1' });
+  expect(first.links![0]!.seen.screens[1]).toEqual({ menuId: 'c', params: {}, query: '?v=1&part=preset' });
+  expect(sessionStorage.getItem(liveTabsKey(OWNER))).toBe(raw);
+
+  rerender();
+  expect(result.current.tabs).toBe(first);
+
+  act(() => { result.current.update(held => held); });
+  expect(sessionStorage.getItem(liveTabsKey(OWNER))).toBe(raw);
 });

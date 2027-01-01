@@ -7,6 +7,7 @@ import { resetBoardSessionsForTests } from '../../board/boardSession';
 import { dockSheetOf, projectionOf, sameProjection, screensOf, shareOf, sheetFromLayout, showTab, sideIdsOf, startTabs, withLink, withShare, withTree, type LiveTabs } from '../liveTabs';
 import { resetLiveTabsForTests } from '../liveTabsSession';
 import { changeLayouts, layoutOfTab } from '../savedLayouts';
+import { registry } from './test-support';
 
 /** The arrangement of a tab over its life (#4523): what the dock draws, what a side screen that goes and comes back finds, and what a save keeps. */
 const screen = (menuId: string): PaneScreen => ({ menuId, params: {}, query: '' });
@@ -27,7 +28,7 @@ const show = (tabs: LiveTabs, ...sides: [id: string, menu: string][]) => showTab
 const save = (tabs: LiveTabs) => {
   const tab = tabOf(tabs);
   const shown = { tab: 't', screens: screensOf(tab), sideIds: sideIdsOf(tab) };
-  const done = changeLayouts({ userId: 'u1', prefix: 'Sheet', hasMenu }, { tabs, shown, last: shown }, { do: 'save' });
+  const done = changeLayouts({ userId: 'u1', prefix: 'Sheet', hasMenu, registry }, { tabs, shown, last: shown }, { do: 'save' });
   return { answer: done.answer, tabs: done.list(tabs)!, stored: (JSON.parse(localStorage.getItem(KEY)!) as Board).sheets[0] };
 };
 const changed = (tabs: LiveTabs, saved: Sheet) => layoutOfTab(tabs, 't', boardOf(saved))?.changed;

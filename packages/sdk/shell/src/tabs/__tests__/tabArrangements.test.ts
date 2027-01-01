@@ -26,6 +26,7 @@ import {
 } from '../liveTabs';
 import { liveTabsKey, resetLiveTabsForTests, useLiveTabs } from '../liveTabsSession';
 import { changeLayouts, layoutOfTab } from '../savedLayouts';
+import { registry } from './test-support';
 import { readStoredPairArrangement } from '../storedArrangement';
 import { planMove, type MenuFacts } from '../tabMoves';
 
@@ -53,11 +54,11 @@ const entry = (sides: [id: string, menu: string][], first = 'a', tab = 't'): Sho
 const show = (tabs: LiveTabs, sides: [id: string, menu: string][], first = 'a', tab = 't') => showTab(tabs, entry(sides, first, tab));
 const start = (sides: [id: string, menu: string][] = [], first = 'a', tab = 't') => startTabs(null, entry(sides, first, tab));
 const roundTrip = (tabs: LiveTabs): LiveTabs => {
-  const { result, unmount } = renderHook(() => useLiveTabs(OWNER));
+  const { result, unmount } = renderHook(() => useLiveTabs(OWNER, registry));
   act(() => { result.current.update(() => tabs); });
   unmount();
   resetLiveTabsForTests();
-  const reloaded = renderHook(() => useLiveTabs(OWNER));
+  const reloaded = renderHook(() => useLiveTabs(OWNER, registry));
   const next = reloaded.result.current.tabs!;
   reloaded.unmount();
   return next;
@@ -65,7 +66,7 @@ const roundTrip = (tabs: LiveTabs): LiveTabs => {
 const storeRaw = (value: object): LiveTabs | null => {
   sessionStorage.setItem(liveTabsKey(OWNER), JSON.stringify({ v: 1, ...value }));
   resetLiveTabsForTests();
-  const { result, unmount } = renderHook(() => useLiveTabs(OWNER));
+  const { result, unmount } = renderHook(() => useLiveTabs(OWNER, registry));
   const loaded = result.current.tabs;
   unmount();
   return loaded;
@@ -353,7 +354,7 @@ describe('one arrangement per set of screens (#4523)', () => {
       doc = show(doc, [['c', 'mc']]);
       doc = withShare(doc, 't', 40);
       const shown = entry([['c', 'mc']]);
-      const saved = changeLayouts({ userId: 'u1', prefix: 'Sheet', hasMenu }, { tabs: doc, shown, last: shown }, { do: 'save-as', name: 'My Layout' });
+      const saved = changeLayouts({ userId: 'u1', prefix: 'Sheet', hasMenu, registry }, { tabs: doc, shown, last: shown }, { do: 'save-as', name: 'My Layout' });
       expect(saved.answer).toBe('saved');
       const board = JSON.parse(localStorage.getItem(BOARD_KEY)!) as Board;
       const storedSheet = board.sheets.at(-1)!;
@@ -723,7 +724,7 @@ describe('one arrangement per set of screens (#4523)', () => {
     const saveAndReloadRaw = (tabs: LiveTabs): void => {
       sessionStorage.clear();
       resetLiveTabsForTests();
-      const { result, unmount } = renderHook(() => useLiveTabs(OWNER));
+      const { result, unmount } = renderHook(() => useLiveTabs(OWNER, registry));
       act(() => { result.current.update(() => tabs); });
       unmount();
       resetLiveTabsForTests();

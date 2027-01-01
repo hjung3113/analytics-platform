@@ -25,11 +25,16 @@ const entry = (id: string, extra: object = {}) => ({
   permission: 'platform:view' as const, requiresScope: false, context: contextCapabilities({ time: 'apply' }), pageType: 'management' as const,
   features: { export: false, savedView: false, annotate: false, compare: false, board: true }, pageKeys: ['part', 'tag', 'returnTo'], repeatedPageKeys: ['tag'], ...extra,
 });
-const registry = createRegistry({
+export const registry = createRegistry({
   spaces: [testSpace({ homeMenuId: 'a' })],
   groups: [{ id: groupId('g'), label: { ko: '그룹', en: 'G' }, icon: House, space: spaceId('mars') }, { id: groupId('home'), label: { ko: '플랫폼', en: 'P' }, icon: House, space: null }],
   menus: [entry('a', { primary: true }), entry('b'), entry('c', { contextResetKeys: ['part'], drill: { levels: [{ key: 'part', label: { ko: '부분', en: 'Part' } }] } }), entry('b-detail', { navHidden: true, parent: 'b' }), entry('item', { path: '/mars/item/:itemId', navHidden: true, parent: 'b' }), entry('news', { path: '/news', group: groupId('home') }), entry('start', { path: '/home', group: groupId('home'), primary: true }),
     entry('main-only', { navHidden: true, parent: 'b', features: { export: false, savedView: false, annotate: false, compare: false, board: false } })],
+  retiredMenus: [
+    { id: 'old-b', successor: 'b' },
+    { id: 'old-c', successor: 'c', page: { part: 'preset' } },
+    { id: 'old-item', successor: 'item', paths: ['/legacy/item/:legacyId'], page: { part: 'preset' } },
+  ],
   platformHomeMenuId: 'start',
 });
 

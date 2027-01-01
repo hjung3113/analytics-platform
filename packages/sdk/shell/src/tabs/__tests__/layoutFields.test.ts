@@ -7,6 +7,7 @@ import { readBoardSession, reloadBoardSession, resetBoardSessionsForTests, updat
 import { projectionOf, sheetOf, startTabs, withLink } from '../liveTabs';
 import { changeLayouts, type LayoutAction, type LayoutAnswer, type LayoutUndo } from '../savedLayouts';
 import type { TabsState } from '../tabMoves';
+import { registry } from './test-support';
 
 /**
  * Which fields of the stored Board each action owns (#4523). Another window changes one field between this window's read and its write: a field the action
@@ -64,7 +65,7 @@ function stateOf(board: Board): TabsState {
   const shown = { tab: 't1', screens: [at('a', '2'), at('b')] };
   return { tabs: withLink(startTabs(null, shown), 't1', { sheet: 'x', seen: projectionOf(board.sheets[0]) }), shown, last: null };
 }
-const run = (state: TabsState, action: LayoutAction): LayoutAnswer => { let answer!: LayoutAnswer; act(() => { answer = changeLayouts({ userId: 'u1', prefix: 'Sheet', hasMenu: () => true }, state, action); }); return answer; };
+const run = (state: TabsState, action: LayoutAction): LayoutAnswer => { let answer!: LayoutAnswer; act(() => { answer = changeLayouts({ userId: 'u1', prefix: 'Sheet', hasMenu: () => true, registry }, state, action); }); return answer; };
 const refused = (attempt: () => unknown) => {
   const blocked = vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new Error('full'); });
   attempt();

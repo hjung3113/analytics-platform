@@ -494,13 +494,12 @@ export function isWindowMove({ paired, window, idx, seg }: MainAddressEntry, to:
   return paired === true && idx !== null && to.seg === seg && to.idx === idx + (window ? -1 : 1);
 }
 
-/** What brings the reached entry of a window move to the live screen; undefined where it says just that. */
-export function planWindowMove(live: MainAddressEntry, to: Shown, arrived: ReadArrival, state: unknown): HistoryWrite | undefined {
+/** What brings the reached entry of a window move to the live screen; undefined where it says just that. `held`: the stamp read from `state`, whoever its owner is. */
+export function planWindowMove(live: MainAddressEntry, to: Shown, arrived: ReadArrival, state: unknown, held: TabStamp | undefined): HistoryWrite | undefined {
   const { stamp, arrival: { url, hidden } } = live;
   const step = stepOf(live);
   let over: ScreenOver | undefined;
   if (step !== undefined && (to.window || !stamp)) over = { step };
-  const held = readTabStamp(state);
   const says = !arrived.rewrite && arrived.url === url && sameHidden(arrived.hidden, hidden) && to.over?.step === over?.step
     && (!stamp || (held?.owner === stamp.owner && held.tab === stamp.tab && held.step === stamp.step && sameTabPlaces(held, stamp)));
   return says ? undefined : { kind: 'replace', url, keepFragment: true, state: withTabStamp(withHiddenState(state, hidden), stamp), window: to.window, over, paired: true };

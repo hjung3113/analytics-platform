@@ -1,7 +1,10 @@
+import { useCallback, useMemo } from 'react';
 import { isRecord } from '@ap/contracts';
-import { cellOf, readFirst, readPaneScreen } from '@ap/kernel/host';
+import type { Registry } from '@ap/kernel';
+import { cellOf, readFirst, readPaneScreen, successorScreen } from '@ap/kernel/host';
 import { groupsOf } from '../board/boardDockTree';
-import { boardVersionFor, cleanTree, MAX_GROUPS, parseBoard, parseSheet, type LayoutNode, type Sheet } from '../board/boardModel';
+import { boardWithSuccessors } from '../board/boardMenus';
+import { boardVersionFor, cleanTree, MAX_GROUPS, parseBoard, parseSheet, type Board, type LayoutNode, type Sheet } from '../board/boardModel';
 import { createDocumentSessions, type DocumentUpdate } from '../board/boardSession';
 import type { KeyValueStore } from '../board/boardStore';
 import { parsePane } from '../board/boardTypes';
@@ -165,9 +168,38 @@ const sessions = createDocumentSessions<LiveTabs | null>({
   },
 });
 
+/** Open tabs, closed tabs, and layout links with every retired menu id moved to its successor; the same object when none is. */
+function liveTabsWithSuccessors(registry: Registry, tabs: LiveTabs | null): LiveTabs | null {
+  if (!tabs) return null;
+  const board = boardWithSuccessors(registry, tabs.board);
+  let closed = tabs.closed;
+  if (tabs.closed.length > 0) {
+    const closedBoard: Board = { v: 2, activeSheetId: '', sheets: tabs.closed.map(({ sheet }) => sheet) };
+    const movedClosed = boardWithSuccessors(registry, closedBoard);
+    if (movedClosed !== closedBoard) closed = tabs.closed.map((one, i) => ({ ...one, sheet: movedClosed.sheets[i] }));
+  }
+  let linksChanged = false;
+  const links = tabs.links?.map(link => {
+    const screens = link.seen.screens.map(screen => successorScreen(registry, screen));
+    if (screens.every((screen, i) => screen === link.seen.screens[i])) return link;
+    linksChanged = true;
+    return { ...link, seen: { ...link.seen, screens } };
+  });
+  if (board === tabs.board && closed === tabs.closed && !linksChanged) return tabs;
+  return { ...tabs, board, closed, ...(links !== undefined && { links }) };
+}
+
 /** The live tabs of `owner` in this window; null until they first have a second one, set the width of two screens, or save a layout. */
-export function useLiveTabs(owner: string): { tabs: LiveTabs | null; update: DocumentUpdate<LiveTabs | null> } {
-  const { board, update } = sessions.useSession(owner, '');
-  return { tabs: board, update };
+export function useLiveTabs(owner: string, registry: Registry): { tabs: LiveTabs | null; update: DocumentUpdate<LiveTabs | null> } {
+  const { board, update: write } = sessions.useSession(owner, '');
+  const tabs = useMemo(() => liveTabsWithSuccessors(registry, board), [registry, board]);
+  const update = useCallback<DocumentUpdate<LiveTabs | null>>((change, options) => {
+    write(held => {
+      const current = liveTabsWithSuccessors(registry, held);
+      const next = change(current);
+      return next === current ? held : next;
+    }, options);
+  }, [write, registry]);
+  return { tabs, update };
 }
 export const resetLiveTabsForTests = sessions.reset;

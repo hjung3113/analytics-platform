@@ -9,8 +9,9 @@ import { MAX_SCREENS, projectionOf, sameProjection, screensOf, sheetFromLayout, 
 import { resetLiveTabsForTests } from '../liveTabsSession';
 import { changeLayouts, layoutOfTab } from '../savedLayouts';
 import type { TabsState } from '../tabMoves';
+import { registry } from './test-support';
 
-const PERSON = { userId: 'u1', prefix: 'Sheet' };
+const PERSON = { userId: 'u1', prefix: 'Sheet', registry };
 const V2_KEY = 'platform:board:v2:u1';
 const V1_KEY = 'platform:board:u1';
 const screen = (menuId: string, query = ''): PaneScreen => ({ menuId, params: {}, query });

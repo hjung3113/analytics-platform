@@ -43,11 +43,11 @@ type Props = {
 export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFront, railHost, onArranged }: Props) {
   const main = useMainTab();
   const leave = useLeaveRequest();
-  const { tabs, update } = useLiveTabs(owner);
+  const { registry, canOpen, toast, pageNavigation } = useHostPlatformSelector(({ registry, canOpen, toast, pageNavigation }) => ({ registry, canOpen, toast, pageNavigation }), 'shallow');
+  const { tabs, update } = useLiveTabs(owner, registry);
   const shown = useShownTab();
   // Before `attach`, which can open a tab at once: the place of the shown one is written down by then.
   const { onReturn } = useTabScroll(shown, stacked, inFront);
-  const { registry, canOpen, toast, pageNavigation } = useHostPlatformSelector(({ registry, canOpen, toast, pageNavigation }) => ({ registry, canOpen, toast, pageNavigation }), 'shallow');
   const forPerson = useForPerson();
   const { lang, tx } = useI18n();
   const text = tabsText(lang);

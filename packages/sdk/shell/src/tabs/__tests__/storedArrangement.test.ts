@@ -7,6 +7,7 @@ import type { LayoutNode, Sheet } from '../../board/boardModel';
 import { closeTab, dockSheetOf, MAX_LIVE_TABS, shareOf, showTab, startTabs, withShare, withTree, type LiveTabs, type ShownTab } from '../liveTabs';
 import { liveTabsKey, resetLiveTabsForTests, useLiveTabs } from '../liveTabsSession';
 import { readStoredPairArrangement, type StoredPairArrangement } from '../storedArrangement';
+import { registry } from './test-support';
 
 const OWNER = 'https://site.example/ u1';
 const screen = (menuId: string): PaneScreen => ({ menuId, params: {}, query: '?v=1' });
@@ -33,11 +34,11 @@ function mulberry32(seed: number) {
 const treePaneIds = (tree: LayoutNode): string[] => groupsOf(tree).flatMap(g => g.panes);
 
 function writeAndReadFull(tabs: LiveTabs): LiveTabs {
-  const { result, unmount } = renderHook(() => useLiveTabs(OWNER));
+  const { result, unmount } = renderHook(() => useLiveTabs(OWNER, registry));
   act(() => { result.current.update(() => tabs); });
   unmount();
   resetLiveTabsForTests();
-  const reloaded = renderHook(() => useLiveTabs(OWNER));
+  const reloaded = renderHook(() => useLiveTabs(OWNER, registry));
   const loaded = reloaded.result.current.tabs!;
   reloaded.unmount();
   return loaded;
@@ -170,7 +171,7 @@ it('9. agrees with liveTabsSession + showTab on invalid and valid stored trees (
   const fullDrawn = (raw: string): StoredPairArrangement => {
     sessionStorage.setItem(liveTabsKey(OWNER), raw);
     resetLiveTabsForTests();
-    const { result, unmount } = renderHook(() => useLiveTabs(OWNER));
+    const { result, unmount } = renderHook(() => useLiveTabs(OWNER, registry));
     const loaded = result.current.tabs;
     unmount();
     const shown = loaded
@@ -274,7 +275,7 @@ describe('says «side by side» only where the list ends with exactly these two 
     sessionStorage.clear();
     if (raw !== null) sessionStorage.setItem(liveTabsKey(OWNER), raw);
     resetLiveTabsForTests();
-    const { result, unmount } = renderHook(() => useLiveTabs(OWNER));
+    const { result, unmount } = renderHook(() => useLiveTabs(OWNER, registry));
     const held = result.current.tabs;
     unmount();
     const now: ShownTab = { tab: 't1', screens: [screen('a'), screen('b')], sideIds: [side] };

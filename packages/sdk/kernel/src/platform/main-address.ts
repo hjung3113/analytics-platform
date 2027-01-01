@@ -16,6 +16,7 @@ import type { OriginRecord } from './return-origin';
 import { hasSeveralTabs, keepWindowTab, openingTab } from './tab-id';
 import type { PaneScreen } from './PaneProviders';
 import { besideOf, cellOf, firstMove, readTabStamp, reuseSides, sameTabPlaces, sidesChange, stepOf, withTabStamp, type Place, type SideScreen, type TabStamp } from './tab-stamp';
+import { tabStampWithSuccessors } from './retiredMenus';
 import { createSideFocus } from './side-focus';
 import type { HostPlatform } from './types';
 import { readOver, saysBack, splitWindow, windowHref, withOver, type ScreenOver } from './window-stamp';
@@ -91,9 +92,11 @@ type Operation = { kind: 'write'; request: WriteRequest } | { kind: 'pop' }
   | { kind: 'close-window'; authority: () => boolean }
   | RewriteOperation;
 
-function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOptions, 'addressState' | 'addressPolicy'>) {
+function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOptions, 'addressState' | 'addressPolicy' | 'registry'>) {
   let entry = initial;
   let { addressState: decorator, addressPolicy: adoptedPolicy } = policy;
+  const { registry: initialRegistry } = policy;
+  const readStamp = (state: unknown) => tabStampWithSuccessors(environment?.registry ?? initialRegistry, readTabStamp(state));
   const opening = initial.stamp;
   const memos = createEntryMemos();
   if (initial.idx !== null) memos.holdStamp(initial.seg, initial.idx, initial.stamp, initial.over);
@@ -236,7 +239,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
   };
 
   function holdStamp(state: unknown, window: boolean | undefined, paired = false) {
-    const stamp = readTabStamp(state);
+    const stamp = readStamp(state);
     const held = entry.stamp;
     // History gives a new copy at each write; reusing unchanged items keeps untouched side providers from redrawing.
     const nextSide = stamp ? (held ? reuseSides(stamp.side, held.side) : stamp.side.length === 0 ? NO_SIDES : stamp.side) : undefined;
@@ -438,11 +441,12 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         const { url, window } = readEntry(location);
         const raw = url ?? '';
         const arrived = readArrival(raw, state, env.hiddenKeysFor(raw));
-        const stamp = seenTab(readTabStamp(state));
+        const said = readStamp(state);
+        const stamp = seenTab(said);
         const from = seen();
         const reached = { idx, seg: idx === null ? null : readHistorySeg(state), stamp, window, over: readOver(state) };
         if (isWindowMove(from, reached)) {
-          const call = planWindowMove(from, reached, arrived, state);
+          const call = planWindowMove(from, reached, arrived, state, said);
           if (call) correct(location, call, 'SettingsWindowHistoryError'); else holdStamp(state, window, true);
           countMove('another');
           accept({ entry: { ...entry, idx, seg: reached.seg }, memos: [], move: { kind: 'stamp', by: 'history' } }, env);
@@ -528,7 +532,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         if (isWindowMove(from, position)) return { kind: 'arrive', idx };
         const { url: read, window } = readEntry(location);
         const url = read ?? '';
-        const stamp = seenTab(readTabStamp(state));
+        const stamp = seenTab(readStamp(state));
         const hiddenKeys = env.hiddenKeysFor(url);
         const arrived = readArrival(url, state, hiddenKeys);
         const browser = { ...position, url, state, hiddenKeys, stamp, window, over: readOver(state), loses: (place?: Place) => env.losesWork?.(arrived.url, stamp, arrived.hidden, place) === true, keepsTabWork: env.keepsTabWork?.(url, stamp) };
@@ -660,22 +664,23 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
 type AddressOptions = {
   location: PlatformLocation;
   initialUrl: string;
+  registry: AppValue['pub']['registry'];
   addressState: AppValue['internal']['addressState'];
   addressPolicy: AppValue['internal']['addressPolicy'];
   arrive: (raw: string) => ReadArrival;
 };
 
-export function useMainAddress({ location, initialUrl, addressState, addressPolicy, arrive }: AddressOptions) {
+export function useMainAddress({ location, initialUrl, registry, addressState, addressPolicy, arrive }: AddressOptions) {
   const [store] = useState(() => {
     const state = location.readState?.();
     const { url: raw, window } = splitWindow(addressState ? addressState.read(addressPolicy) ?? '' : initialUrl, addressState !== undefined);
     const idx = readHistoryIdx(state);
     const seg = idx === null ? null : readHistorySeg(state);
     const generation = Symbol();
-    return createMainAddress({ arrival: { ...arrive(raw), generation, visitKey: generation }, idx, seg, stamp: readTabStamp(state), window, over: readOver(state), paired: window === true && saysBack(state) }, { addressState, addressPolicy });
+    return createMainAddress({ arrival: { ...arrive(raw), generation, visitKey: generation }, idx, seg, stamp: tabStampWithSuccessors(registry, readTabStamp(state)), window, over: readOver(state), paired: window === true && saysBack(state) }, { addressState, addressPolicy, registry });
   });
-  const policyRead = useMemo(() => store.preparePolicyRead({ location, addressState, addressPolicy, arrive }),
-    [store, location, addressState, addressPolicy, arrive]);
+  const policyRead = useMemo(() => store.preparePolicyRead({ location, registry, addressState, addressPolicy, arrive }),
+    [store, location, registry, addressState, addressPolicy, arrive]);
   // Adopt the policy's read before descendants can write in layout.
   useInsertionEffect(() => { policyRead?.adopt(); }, [policyRead]);
   const input = useMemo(() => ({ get: policyRead?.getSnapshot ?? store.get, subscribe: store.subscribe }), [policyRead, store]);
