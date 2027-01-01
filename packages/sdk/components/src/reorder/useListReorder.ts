@@ -174,8 +174,6 @@ export function useListReorder({ ids, onMove, animate = false }: ListReorderOpti
   const activeDragRef = useRef<DragGesture | null>(null);
   const raisedIdRef = useRef<string | null>(null);
   const expectedMoveRef = useRef<{ id: string; before: readonly string[] } | null>(null);
-  /** Where the rows were seen just before a move was asked for: putting a row back into the DOM ends its running transition. */
-  const seenTopsRef = useRef<Map<string, number> | null>(null);
   const lastTopsRef = useRef(new Map<string, number>());
   const lastTargetsRef = useRef(new Map<string, number>());
   const timingRef = useRef<{ durationMs: number; easing: string } | null>(null);
@@ -204,7 +202,9 @@ export function useListReorder({ ids, onMove, animate = false }: ListReorderOpti
   }, []);
 
   /** Single placement rule: takes the gesture `{ id, slot, pose }` or none, and writes rows for it. */
-  const place = useCallback((gesture: DragGesture | null = activeDragRef.current, measured?: MeasuredRows) => {
+  const place = useCallback((
+    gesture: DragGesture | null = activeDragRef.current, measured?: MeasuredRows, seenTops?: ReadonlyMap<string, number> | null,
+  ) => {
     const raisedId = gesture?.started ? gesture.id : raisedIdRef.current;
     const { durationMs, easing } = getTiming();
     const transitionValue = durationMs > 0 ? `transform ${durationMs}ms ${easing}` : 'none';
@@ -230,12 +230,13 @@ export function useListReorder({ ids, onMove, animate = false }: ListReorderOpti
       const target = targets?.get(row.id) ?? 0;
       const prevTop = lastTopsRef.current.get(row.id);
       const prevTarget = lastTargetsRef.current.get(row.id) ?? 0;
-      if (prevTop === undefined || (Math.abs(prevTop - row.top) <= 0.5 && Math.abs(prevTarget - target) <= 0.5)) continue;
       const node = rowNodes.current.get(row.id);
-      seenOffsets.set(row.id, (seenTopsRef.current?.get(row.id) ?? prevTop + (node ? seenTransformY(node) : 0)) - row.top);
+      if (prevTop === undefined || !node) continue;
+      const unchanged = Math.abs(prevTop - row.top) <= 0.5 && Math.abs(prevTarget - target) <= 0.5;
+      const seenTop = seenTops?.get(row.id);
+      if (unchanged && (seenTop === undefined || Math.abs(seenTop - row.top - seenTransformY(node)) <= 0.5)) continue;
+      seenOffsets.set(row.id, (seenTop ?? prevTop + seenTransformY(node)) - row.top);
     }
-
-    seenTopsRef.current = null;
 
     // 4. Write only what changed; stage transitioning rows at their seen offset.
     const toTransition: { node: HTMLElement; target: number }[] = [];
@@ -266,9 +267,9 @@ export function useListReorder({ ids, onMove, animate = false }: ListReorderOpti
         }
         continue;
       }
-      if (prevTop !== undefined && Math.abs(prevTop - row.top) <= 0.5 && Math.abs(prevTarget - target) <= 0.5 && durationMs > 0) continue;
-
       const seen = seenOffsets.get(row.id);
+      if (seen === undefined && prevTop !== undefined && durationMs > 0) continue;
+
       if (seen !== undefined && Math.abs(seen - target) > 0.5) {
         node.style.transition = 'none';
         node.style.transform = formatTranslateY(seen);
@@ -319,6 +320,12 @@ export function useListReorder({ ids, onMove, animate = false }: ListReorderOpti
     };
   }, [animate, place]);
 
+  // A new order puts rows back into the DOM, which ends their running transitions, so this render notes where they are seen now.
+  // It only reads, and the note belongs to this render: a commit never starts from the note of another one.
+  const seenTops = animate && !sameIds(prevIdsRef.current, ids)
+    ? new Map([...rowNodes.current].map(([id, node]) => [id, node.offsetTop + seenTransformY(node)]))
+    : null;
+
   useLayoutEffect(() => {
     const idsChanged = !sameIds(prevIdsRef.current, ids);
     prevIdsRef.current = ids;
@@ -342,7 +349,7 @@ export function useListReorder({ ids, onMove, animate = false }: ListReorderOpti
       } else if (expected) {
         raisedIdRef.current = null;
       }
-      place();
+      place(undefined, undefined, seenTops);
     }
   });
 
@@ -351,10 +358,7 @@ export function useListReorder({ ids, onMove, animate = false }: ListReorderOpti
     const from = current.indexOf(id);
     const to = Math.max(0, Math.min(current.length - 1, toIndex));
     if (from >= 0 && to !== from) {
-      if (animate) {
-        expectedMoveRef.current = { id, before: current };
-        seenTopsRef.current = new Map([...rowNodes.current].map(([rowId, node]) => [rowId, node.offsetTop + seenTransformY(node)]));
-      }
+      if (animate) expectedMoveRef.current = { id, before: current };
       onMoveRef.current(id, to);
     }
   }, [animate]);

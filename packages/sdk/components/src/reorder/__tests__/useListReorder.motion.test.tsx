@@ -986,6 +986,54 @@ describe('useListReorder (animate: true) — single place() rule', () => {
     expect(others.map(node => fake.seenLocalTop(node))).toEqual([32, 64]);
   });
 
+  describe('O2: a new order starts from where the rows are seen when it is drawn', () => {
+    const start = (declineMove: boolean) => {
+      fake.heights = new Map([['a', 32], ['b', 32], ['c', 32]]);
+      const apiRef = { current: null as HarnessApi | null };
+      const onMove = vi.fn();
+      render(<MotionHarness fake={fake} initial={['a', 'b', 'c']} apiRef={apiRef} onMoveSpy={onMove} declineMove={declineMove} />);
+      act(() => apiRef.current!.setExternalIds(['b', 'a', 'c']));
+      fake.advance(0.25);
+      const a = screen.getByTestId('row-a');
+      expect(fake.seenLocalTop(a)).toBe(8);
+      return { api: apiRef.current!, a, onMove };
+    };
+
+    it('the owner answers a move later, with or without a commit in between', () => {
+      for (const between of [false, true]) {
+        const { api, a, onMove } = start(true);
+        act(() => api.move('a', 2));
+        expect(onMove).toHaveBeenCalledWith('a', 2);
+        if (between) act(() => api.forceRender());
+        fake.advance(0.75);
+        act(() => api.setExternalIds(['b', 'c', 'a']));
+        expect(fake.seenLocalTop(a)).toBe(24);
+        fake.advance(1);
+        expect(fake.seenLocalTop(a)).toBe(64);
+        cleanup();
+      }
+    });
+
+    it('a declined move leaves nothing behind for a later commit', () => {
+      const { api, a } = start(true);
+      act(() => api.move('a', 2));
+      fake.advance(1);
+      fake.heights.set('b', 64);
+      act(() => api.forceRender());
+      // Row b grew, so row a starts from the 32 px where it stood; the declined move saw it at 8.
+      expect(fake.seenLocalTop(a)).toBe(32);
+    });
+
+    it('a row that is put back with the same place keeps its slide', () => {
+      const { api, a } = start(false);
+      act(() => { api.move('c', 0); api.move('b', 2); });
+      expect(screen.getByTestId('list').textContent).toMatch(/c.*a.*b/);
+      expect(fake.seenLocalTop(a)).toBe(8);
+      fake.advance(1);
+      expect(fake.seenLocalTop(a)).toBe(32);
+    });
+  });
+
   it('C9: same-id commit with changed height after last frame keeps the shown non-original slot for drop', () => {
     fake.heights = new Map([['a', 32], ['b', 32], ['c', 32], ['d', 32]]);
     const apiRef = { current: null as HarnessApi | null };
@@ -1151,7 +1199,6 @@ describe('useListReorder (animate: true) — single place() rule', () => {
         for (const action of actions) {
           const ids = currentIds();
           const beforeSeen = snapshotSeen();
-          const sliding = new Set(fake.liveRows().map(r => r.id).filter(id => fake.stateOf(screen.getByTestId(`row-${id}`)).active));
 
           if (action.kind === 'advance') {
             fake.advance(action.progress);
@@ -1254,8 +1301,6 @@ describe('useListReorder (animate: true) — single place() rule', () => {
           if (action.kind !== 'resize' || drag) {
             for (const r of liveRows) {
               if (drag && r.id === drag.id) continue;
-              // An order changed from outside gives no moment before the DOM changes: a row still sliding ends its slide there.
-              if (action.kind === 'externalShuffle' && sliding.has(r.id)) continue;
               const prev = beforeSeen.get(r.id);
               if (prev === undefined) continue;
               const node = screen.getByTestId(`row-${r.id}`);
