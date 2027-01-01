@@ -171,10 +171,9 @@ type BarsProps = {
   depth: Step; queries: MatrixQueries; typeId: string | null; motionId: string | null; moduleId: string | null; filter: HwTimeFilter;
   values: PanelOptionValues;
   onOpenTrend: (target: string, row: string) => void;
-  onDrill: (id: string, row?: string) => void;
-  drillOptions: (id: string) => DrillNavigationOptions;
+  drillOptions: (id: string, row?: string) => DrillNavigationOptions;
   onCompareEquipment?: (mark: EquipmentComparisonTarget) => void;
-  onOpenPoint: (mark: EquipmentComparisonTarget, view: PointView) => void;
+  onOpenPoint: (mark: EquipmentComparisonTarget, view: PointView, sourceRow: string) => void;
   previous?: boolean; allMotions?: boolean;
   analysisSelectionOutput?: { panelId: string; key: string; instanceId?: string } | null;
   preservePublishedSelection?: boolean;
@@ -209,6 +208,7 @@ function Bars(props: BarsProps) {
 }
 
 type BarsChartProps = Omit<BarsProps, 'queries'> & {
+  enterDrill: ReturnType<typeof useDrill>['enter'];
   markSelection?: AnalysisChartFrameProps['markSelection'];
   matrices: Record<string, HwTimeMatrix | undefined>;
   /** The address's active row: the chart highlights and reveals it. */
@@ -226,22 +226,22 @@ function useMatrices(queries: MatrixQueries) {
 }
 
 /** Reads the address values the chart draws and hands the chart stable inputs, so a table sort or page change leaves it unrendered (#3641). */
-function BarsContent({ queries, depth, typeId, motionId, moduleId, filter, values, onOpenTrend, onDrill, drillOptions, onCompareEquipment, onOpenPoint, previous = false, allMotions = false, analysisSelectionOutput, preservePublishedSelection, highlightedValues, markTarget, retainMarkedPanel }: BarsProps) {
+function BarsContent({ queries, depth, typeId, motionId, moduleId, filter, values, onOpenTrend, drillOptions, onCompareEquipment, onOpenPoint, previous = false, allMotions = false, analysisSelectionOutput, preservePublishedSelection, highlightedValues, markTarget, retainMarkedPanel }: BarsProps) {
   const setPage = usePlatformSelector(platform => platform.setPage);
   const matrices = useMatrices(queries);
   const row = usePageParam('row');
   const verdict = verdictCodec.decode(usePageParam('verdict') ?? '');
   const revealTrend = useStableCallback(onOpenTrend);
-  const drillTo = useStableCallback(onDrill);
+  const enterDrill = useStableCallback(useDrill().enter);
   const compareEquipment = useStableCallback((mark: EquipmentComparisonTarget) => onCompareEquipment?.(mark));
   const openPoint = useStableCallback(onOpenPoint);
   const write = useStableCallback(setPage);
   const markSelection = useFrameMarks(markTarget ?? frameTarget(previous ? 'previous' : 'current'), retainMarkedPanel);
-  return <BarsChart depth={depth} typeId={typeId} motionId={motionId} moduleId={moduleId} filter={filter} values={values} onOpenTrend={revealTrend} onDrill={drillTo} drillOptions={drillOptions} onCompareEquipment={onCompareEquipment ? compareEquipment : undefined} onOpenPoint={openPoint} setPage={write}
+  return <BarsChart depth={depth} typeId={typeId} motionId={motionId} moduleId={moduleId} filter={filter} values={values} onOpenTrend={revealTrend} enterDrill={enterDrill} drillOptions={drillOptions} onCompareEquipment={onCompareEquipment ? compareEquipment : undefined} onOpenPoint={openPoint} setPage={write}
     previous={previous} allMotions={allMotions} analysisSelectionOutput={analysisSelectionOutput} preservePublishedSelection={preservePublishedSelection} highlightedValues={highlightedValues} matrices={matrices} row={row} verdict={verdict} markSelection={markSelection} />;
 }
 
-const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, moduleId, filter, values, onOpenTrend: revealTrend, onDrill, drillOptions, onCompareEquipment, onOpenPoint, previous = false, allMotions = false, analysisSelectionOutput, preservePublishedSelection, highlightedValues, row, verdict, setPage, markSelection }: BarsChartProps) {
+const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, moduleId, filter, values, onOpenTrend: revealTrend, enterDrill, drillOptions, onCompareEquipment, onOpenPoint, previous = false, allMotions = false, analysisSelectionOutput, preservePublishedSelection, highlightedValues, row, verdict, setPage, markSelection }: BarsChartProps) {
   const m = useMessages(S);
   const overview = useMessages(HW_TIME_OVERVIEW_MESSAGES);
   const compare = useMessages(HW_TIME_EQUIPMENT_COMPARISON_MESSAGES);
@@ -269,10 +269,16 @@ const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, m
   const drillLevel = previous ? undefined : HW_TIME_DRILL.levels[depth - 1]?.key;
   const drillValue = (point: ChartPoint) => depth === 3 ? point.x.split(' · ')[1] : point.seriesId;
   const drillId = (value: string) => [...([typeId, motionId].slice(0, depth - 1)), value].join('/');
+  const pointDrillOptions = (value: string, point: ChartPoint) => drillOptions(drillId(value), point.x);
+  // One entry path for every point-driven move to a deeper step or screen, so Back restores the point's row.
+  const enterFromPoint = (point: ChartPoint, enter: (sourceRow: string) => void) => {
+    if (row === point.x) enter(point.x);
+    else setPage({ row: point.x }, { replace: true, preserveSelectionUndo: true, onWritten: () => enter(point.x) });
+  };
   const drill = (point: ChartPoint) => {
     const value = drillValue(point);
     if (!drillLevel || value === undefined) return;
-    onDrill(drillId(value), point.x);
+    enterFromPoint(point, sourceRow => enterDrill(drillLevel, value, { ...drillOptions(drillId(value), sourceRow), basis: undefined }));
   };
   const openTrend = (point: ChartPoint) => {
     const module = depth === 4 ? moduleId : point.x.split(' · ')[1];
@@ -296,11 +302,16 @@ const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, m
     }
     return statuses.barStatusOf(depth === 4 ? { ...point, x: label } : point);
   };
-  const selected = row;
-  const hasObservation = selected !== null && (depth === 1 || data?.cells.some(cell => depth === 4
-    ? cell.moduleId === moduleId && cell.equipmentId === selected
-    : rowLabel(cell.equipmentId, cell.moduleId) === selected));
-  const activeCategory = hasObservation && shaped.series.some(series => series.points.some(([x]) => x === selected)) ? selected : null;
+  // At the Module step a row is only an equipment; the step itself says which Module is being read.
+  const [equipmentId, sourceModule = moduleId] = row?.split(' · ') ?? [];
+  const exposedRows = shaped.series.filter(series => shaped.visibleSeriesIds.includes(series.id));
+  const drawn = (category: string) => exposedRows.some(series => series.points.some(([x, value]) => x === category && value !== null));
+  const activeCategory = !equipmentId ? null : allMotions
+    ? row === equipmentId && drawn(equipmentId) ? equipmentId : null
+    : depth === 1 || depth === 4
+      ? drawn(equipmentId) ? equipmentId : null
+      : sourceModule && drawn(rowLabel(equipmentId, sourceModule)) ? rowLabel(equipmentId, sourceModule)
+        : exposedRows[0]?.points.find(([x]) => x.startsWith(`${equipmentId} · `) && drawn(x))?.[0] ?? null;
   const canCompareEquipment = onCompareEquipment !== undefined && depth > 1;
   /** The equipment, Module and Motion of a measured point. */
   const pointMark = ({ x, seriesId, value }: ChartPoint): EquipmentComparisonTarget | undefined => {
@@ -323,8 +334,10 @@ const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, m
     const source = pointMark(point);
     if (source) {
       const { moduleType, drillMotion, drillModule } = source.params;
-      if (moduleType !== typeId || drillMotion !== motionId || drillModule !== moduleId) actions.push({ id: 'module', label: m('openModule'), onSelect: () => onOpenPoint(source, 'module') });
-      actions.push({ id: 'runs', label: runSource('source'), onSelect: () => onOpenPoint(source, 'runs'), keepsFocus: true });
+      if (moduleType !== typeId || drillMotion !== motionId || drillModule !== moduleId) {
+        actions.push({ id: 'module', label: m('openModule'), onSelect: target => enterFromPoint(target, sourceRow => onOpenPoint(source, 'module', sourceRow)) });
+      }
+      actions.push({ id: 'runs', label: runSource('source'), onSelect: target => enterFromPoint(target, sourceRow => onOpenPoint(source, 'runs', sourceRow)), keepsFocus: true });
     }
     // At the Module choice «모듈 상세» is the step down.
     if (drillLevel && value !== undefined && !(source && depth === 3)) actions.push({ id: 'drill', label: m('drillTo', { value }), onSelect: drill });
@@ -336,7 +349,9 @@ const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, m
   if (allMotions) chartId = 'hw-module-motions';
   const scaleText = depth === 1 ? m('scaleTypes', { equipment: String(shaped.equipmentCount), types: String(filter.types.length) })
     : m('scale', { equipment: String(shaped.equipmentCount), modules: String(shaped.moduleCount) });
-  const nextAnalysisPointDrill = drillLevel ? { level: drillLevel, value: drillValue, options: (value: string) => drillOptions(drillId(value)) } : undefined;
+  const nextAnalysisPointDrill = drillLevel ? {
+    level: drillLevel, value: drillValue, onEnter: enterFromPoint, options: pointDrillOptions,
+  } : undefined;
   const sourceMotion = allMotions ? null : motionId;
   const sourceType = filter.types.find(type => type.id === typeId) ?? filter.moduleType;
   const sourceMotions = sourceType ? filter.selectionFor(sourceType.id).motions : filter.motions;
@@ -376,6 +391,7 @@ const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, m
         hideEmptyCategories: true,
         activeCategory,
         revealActive: true,
+        revealActiveRevision: allMotions ? undefined : depth,
         onActiveCategoryChange: (nextRow, via) => {
           if (nextRow !== row) setPage({ row: nextRow }, { replace: true, preserveSelectionUndo: !!analysisSelectionOutput && via === 'pointer' });
         },
@@ -472,6 +488,18 @@ function readChartMarks(read: MenuPlatform['pageParams']) {
 
 function workspaceTrendTarget(path: Parameters<typeof workspacePanelContext>[0]) {
   return panelRunTarget('trend', projectQueryInputs(panelDeclarations.trend, workspacePanelContext(path)));
+}
+
+/** Keep the active row when moving up to an ancestor, with the Module of the step being left when the row names none; at root keep only its equipment part. */
+function ancestorDrillRow(current: MotionDrillPath, next: MotionDrillPath, row: string | null): string | undefined {
+  if (!row) return undefined;
+  const isAncestor = stepOf(next.type, next.motion, next.module) < stepOf(current.type, current.motion, current.module)
+    && (next.type === null || next.type === current.type)
+    && (next.motion === null || next.motion === current.motion)
+    && (next.module === null || next.module === current.module);
+  if (!isAncestor) return undefined;
+  const [equipmentId, module = current.module] = row.split(' · ');
+  return next.type && module ? rowLabel(equipmentId, module) : equipmentId;
 }
 
 export function AnalysisWorkspace() {
@@ -580,10 +608,12 @@ export function AnalysisWorkspace() {
     const next = { type: trail[0]?.value ?? null, motion: trail[1]?.value ?? null, module: trail[2]?.value ?? null };
     if (mounted.current?.owner === workspaceOwner) return mounted.current.options(next);
     // Without a mounted workspace, only the address can supply a range.
+    const current = { type: typeId, motion: motionId, module: moduleId };
     const target = workspaceTrendTarget({ step, typeId, motionId, moduleId, trend });
-    const { page } = motionRangeDrillPatch(filter.types, next, { type: typeId, motion: motionId, module: moduleId,
-      target, brush: trendBrush ? pageParam(TREND_RANGE_OUTPUT.key) : null });
-    return { page };
+    const { page: patch } = motionRangeDrillPatch(filter.types, next, { ...current, target,
+      brush: trendBrush ? pageParam(TREND_RANGE_OUTPUT.key) : null });
+    const carriedRow = ancestorDrillRow(current, next, pageParam('row'));
+    return { page: patch && carriedRow ? { ...patch, row: carriedRow } : patch };
   };
   return <HwTimeFilterContext value={filter}><AnalysisSelectionInstances instances={panels.selection.instances} publishers={panels.selection.publishers}>
     {markNotice}
@@ -638,7 +668,7 @@ function tableSelection(read: ReturnType<ReturnType<typeof useAnalysisSelectionR
 const filteredEquipment = ({ filter, blocked }: ReturnType<typeof tableSelection>) =>
   !blocked && filter.kind === 'filtered' && filter.selection.shape === 'set' ? filter.selection.values : undefined;
 
-function WorkspaceTable({ selection, local, onDrill }: { selection: ReturnType<typeof tableSelection>; local: boolean; onDrill: BarsProps['onDrill'] }) {
+function WorkspaceTable({ selection, local, onDrill }: { selection: ReturnType<typeof tableSelection>; local: boolean; onDrill: (id: string) => void }) {
   const workspace = useMessages(HW_TIME_WORKSPACE_MESSAGES);
   const { problem, blocked, filter, highlightedRowIds } = selection;
   const detailOpened = use(DetailOpenContext);
@@ -655,7 +685,7 @@ function HeldWorkspaceTable({ inputs, unread, source, local, onDrill }: {
   unread: boolean;
   source: TableSelectionSource;
   local: boolean;
-  onDrill: BarsProps['onDrill'];
+  onDrill: (id: string) => void;
 }) {
   const read = useAnalysisSelectionReader(panelDeclarations.table.id)(inputs);
   return <WorkspaceTable selection={tableSelection(read, source, { unread, inputs })} local={local} onDrill={onDrill} />;
@@ -674,7 +704,7 @@ const NO_DONUT_MARK = '[]';
 
 const sourcePanelId = panelDeclarations.moduleMotions.id;
 
-function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 'onDrill' | 'drillOptions' | 'onOpenTrend' | 'onCompareEquipment' | 'onOpenPoint' | 'analysisSelectionOutput' | 'highlightedValues' | 'preservePublishedSelection'> & {
+function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 'drillOptions' | 'onOpenTrend' | 'onCompareEquipment' | 'onOpenPoint' | 'analysisSelectionOutput' | 'highlightedValues' | 'preservePublishedSelection'> & {
   /** Session, Scope and query conditions. */
   workspaceOwner: string;
   options: readonly PanelOption[]; onChange: (next: PanelOptionValues) => void;
@@ -812,13 +842,19 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
   const selectedEquipment = pageParams(MOTION_EQUIPMENT_KEY);
   const equipment = selectedEquipment.length ? [...new Set(selectedEquipment)].sort() : undefined;
   const brushValue = brushRange ? pageParam(TREND_RANGE_OUTPUT.key) : null;
+  const currentRow = pageParam('row');
   const rangeOptions = useCallback((next: MotionDrillPath): DrillNavigationOptions => {
-    const { page: patch, dropped } = motionRangeDrillPatch(filter.types, next, { type: typeId, motion: motionId, module: moduleId,
-      target, brush: brushValue });
+    const current = { type: typeId, motion: motionId, module: moduleId };
+    const { page: patch, dropped } = motionRangeDrillPatch(filter.types, next, { ...current, target, brush: brushValue });
+    const carriedRow = ancestorDrillRow(current, next, currentRow);
     // The runs belong to one Module and Motion: they follow a move to another Module and end with a step up.
-    const page = patch && runsInAddress && next.module ? { ...patch, [TABLE_VIEW_KEY]: TABLE_VIEW_RUNS } : patch;
+    const page = patch ? {
+      ...patch,
+      ...(runsInAddress && next.module ? { [TABLE_VIEW_KEY]: TABLE_VIEW_RUNS } : {}),
+      ...(carriedRow ? { row: carriedRow } : {}),
+    } : undefined;
     return { page, onWritten: dropped ? reportRangeDrop : undefined };
-  }, [filter.types, typeId, motionId, moduleId, target, brushValue, runsInAddress, reportRangeDrop]);
+  }, [filter.types, typeId, motionId, moduleId, target, brushValue, currentRow, runsInAddress, reportRangeDrop]);
   /** The table goes back to its own rows without a history step: the panel that showed the runs was deleted. */
   const endRuns = () => {
     setOwnRowsOpen(false);
@@ -832,9 +868,10 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
   });
   const { register } = props;
   useLayoutEffect(() => register(rangeOptions, closed), [register, rangeOptions, closed]);
-  const drillOptions = useCallback((id: string) => {
+  const drillOptions = useCallback((id: string, sourceRow?: string) => {
     const [type = null, motion = null, module = null] = id.split('/');
-    return rangeOptions({ type, motion, module });
+    const options = rangeOptions({ type, motion, module });
+    return sourceRow === undefined ? options : { ...options, page: { ...options.page, row: sourceRow } };
   }, [rangeOptions]);
   /** A range clear that reached the address: the control that had the focus as it was used, and the range and step it was used on. */
   const cleared = useRef<{ source: HTMLElement; range: string; place: string } | null>(null);
@@ -869,14 +906,14 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
   const selectedParams = { ...motionParams, ...(equipment && { [MOTION_EQUIPMENT_KEY]: equipment }) };
   const motionQuery = useMenuQuery(hwTimeOverview.motionDays, selectedParams, { enabled: hasTarget });
   const detachedQuery = useMenuQuery(hwTimeOverview.motionDays, motionParams, { enabled: hasTarget && !distributionLinked && !!equipment });
-  const onDrill = (id: string, row?: string) => {
+  const onDrill = (id: string) => {
     const [type, motion, module] = id.split('/');
     if (type === undefined) return;
     const sameMotion = !!motion && type === typeId && motion === motionId;
     const { page: patch, onWritten } = drillOptions(id);
-    if (!patch && pageParam('row') === (row ?? null) && pageParam('focus') === null) return;
+    if (!patch && pageParam('row') === null && pageParam('focus') === null) return;
     setPage({ moduleType: type, drillMotion: motion ?? null, drillModule: module ?? null,
-      [MOTION_BASIS_KEY]: sameMotion ? pageParam(MOTION_BASIS_KEY) : null, row: row ?? null, focus: null, ...patch }, { onWritten });
+      [MOTION_BASIS_KEY]: sameMotion ? pageParam(MOTION_BASIS_KEY) : null, row: null, focus: null, ...patch }, { onWritten });
   };
   const drillFromTable = useStableCallback(onDrill);
   const changeMotion = (motion: string) => {
@@ -994,6 +1031,7 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
     const input = endpointInput('equipmentDays');
     const display = equipmentDaysDisplay(input, filter);
     if (display.kind !== 'unavailable') return <EquipmentDaysPanel input={input} verdict={verdict} date={date} title={title} markSelection={markSelection}
+      revealRow={title ? pageParam('row')?.split(' · ')[0] : undefined}
       exclusions={display.kind === 'filtered' ? display.exclusions : undefined} />;
     return <p role="status" className="text-sm text-text-secondary">{filter.empty ? common('filterNoneSelected') : N.equipmentDaysUnavailable[lang]}</p>;
   };
@@ -1016,20 +1054,21 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
     setOwnRowsOpen(tables.length === 0);
     panels.show(primaryTable ?? firstTable?.slot ?? runTableSlot, { focus: true, restoreHidden: true, exitMaximize: true });
   } });
-  const openPoint: BarsProps['onOpenPoint'] = ({ equipmentId, params }, view) => {
+  const openPoint: BarsProps['onOpenPoint'] = ({ equipmentId, params }, view, sourceRow) => {
     const { moduleType, drillMotion, drillModule } = params;
+    const drillChanged = moduleType !== typeId || drillMotion !== motionId || drillModule !== moduleId;
     const sameTarget = resolved?.type.id === moduleType && resolved.motionId === drillMotion && resolved.moduleId === drillModule;
     const dropsRange = !!brushValue && !sameTarget;
     const basis = moduleType === typeId && drillMotion === motionId ? pageParam(MOTION_BASIS_KEY) : null;
     goTo({ ...params, [MOTION_BASIS_KEY]: basis,
-      row: equipmentId, focus: null, trend: null, [TREND_RANGE_OUTPUT.key]: sameTarget ? brushValue : null,
+      ...(drillChanged ? { row: sourceRow } : {}), focus: null, trend: null, [TREND_RANGE_OUTPUT.key]: sameTarget ? brushValue : null,
       [MOTION_EQUIPMENT_KEY]: [equipmentId], [TABLE_VIEW_KEY]: view === 'runs' ? TABLE_VIEW_RUNS : null,
     }, () => {
       if (dropsRange) reportRangeDrop();
       if (view === 'runs') askForRuns({ type: moduleType, motion: drillMotion, module: drillModule }, basis);
     });
   };
-  const barInputs = { queries, typeId, motionId, moduleId, filter, values: props.values, onOpenTrend, onDrill, drillOptions, onCompareEquipment: compareEquipment, onOpenPoint: openPoint };
+  const barInputs = { queries, typeId, motionId, moduleId, filter, values: props.values, onOpenTrend, drillOptions, onCompareEquipment: compareEquipment, onOpenPoint: openPoint };
   const runSource = () => motionLink && <RunSourceTable link={motionLink} query={motionQuery} params={selectedParams} onBack={openOwnRows} />;
   const showsRuns = ({ slot }: OpenPanel) => showingRuns && slot === primaryTable;
   const targetMatrix = resolved ? queries[resolved.type.id] : typeId ? queries[typeId] : undefined;

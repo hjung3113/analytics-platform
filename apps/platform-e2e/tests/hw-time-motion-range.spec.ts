@@ -125,7 +125,9 @@ test('opens a deep link, writes a direct selection at release, preserves it in s
   const rail = source.locator('[data-chart-direct-range]');
   const label = source.locator('[data-motion-range]');
   await expect(rail).toBeVisible();
-  await expect(selection(page)).toContainText(/회차 · 선택 없음/);
+  await expect(selection(page)).toContainText(`설비 10대 · 2026-12-03 → 2026-12-10 (8일) · ${runsOn(3, 10)}회차`);
+  await expect(label).toHaveText('전체 기간');
+  expect(query(page).get('trendRange')).toBeNull();
   await expect(pane(page, 'motion-equipment').getByRole('columnheader', { name: '건수', exact: true })).toBeVisible();
   const trendControls = source.locator('header').filter({ has: page.locator('[data-motion-range]') });
   await expectTrendOrder(source, trendControls.getByRole('button', { name: '확대', exact: true }));
@@ -478,7 +480,8 @@ test('an in-flight range edit continues in the current answers after a verdict l
   await expect(band).toHaveAttribute('tabindex', '-1');
   await expect(band).not.toHaveAttribute('data-active', '');
   await visibleAnswers(page);
-  await expect(selection(page)).toContainText(`${runsOn(3, 10)}회차 · 선택 없음`);
+  await expect(selection(page)).toContainText(`설비 10대 · 2026-12-03 → 2026-12-10 (8일) · ${runsOn(3, 10)}회차`);
+  expect(query(page).get('trendRange')).toBeNull();
 });
 
 test.describe('raw table placement and reveal', () => {

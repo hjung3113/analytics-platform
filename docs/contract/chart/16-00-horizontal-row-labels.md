@@ -26,6 +26,7 @@
 **`rowPitch`에서는 범주 `dataZoom`(Shift+휠, `확대` 버튼)이 꺼지고 Brush는 유지한다** — viewport 모델이 둘이면 선택 요약·Brush 범위·내보내기가 어느 창 기준인지 모호해진다. `rowPitch` 가로 막대는 병합 갱신 때 막대가 다시 자라 클릭·더블클릭이 빗나가지 않도록 첫 그리기와 갱신 모두 진입 애니메이션을 끈다(`animationDuration: 0`). `markContinuity`를 켠 호환 갱신은 같은 범주 키의 막대를 유지하고 새 위치와 크기를 즉시 표시한다.
 `revealActive`는 `activeCategory`가 밖에서 바뀔 때 그 행이 창 밖이면 `격자 위 여백 + 인덱스 × pitch`로 스크롤하며(순수 `revealScrollTop`) 포커스는 옮기지 않고, 프레임 자신의 클릭에서 온 변경은 스크롤하지 않는다.
 `rowPitch`가 없다가 `revealActive`·`activeCategory`가 있는 채로 생기면 그 행을 다시 드러낸다(새 스크롤 상자는 맨 위에서 시작한다).
+`revealActiveRevision`을 바꾸면 같은 행이어도 현재 표시 단계에서 다시 드러낸다. 패널이 숨었으면 열릴 때까지 기다리며 플롯을 다시 만들지 않는다.
 `activeCategory`가 밖에서 바뀌면(프레임 자신의 보고가 아닌 변경) 선택 지점, 곧 지점 선택기와 `지점 동작`의 대상도 그 행으로 옮긴다: 지금 선택한 시리즈의 그 행 지점이 `isPointSelectable`이면 그것, 아니면 그 행의 첫 선택 가능 지점이다.
 포커스는 옮기지 않고, `null`은 선택을 그대로 두며, 프레임 자신이 이미 그 행을 선택한 변경은 다시 옮기지 않는다.
 `rowPitch`가 **없는** 가로 범주축은 행이 낮으면 범주 라벨을 [글자 자리](16-15-text-fitting.md) 규칙으로 솎고, `rowGroups`도 없으면 이름의 폭은 캔버스의 3분의 1까지 쓴다.

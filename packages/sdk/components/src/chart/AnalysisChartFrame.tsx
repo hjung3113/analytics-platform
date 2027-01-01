@@ -209,6 +209,8 @@ export type AnalysisChartHorizontalOptions = {
   onActiveCategoryChange?: (category: string | null, how: 'pointer' | 'keyboard') => void;
   /** With `rowPitch`: when `activeCategory` changes from outside, scroll that row into view inside the frame. Never moves focus; a change that came from this frame's own click does not scroll. */
   revealActive?: boolean;
+  /** With `revealActive`: reveal the same category again when the consumer's display step changes. */
+  revealActiveRevision?: string | number;
   /** Px per row, minimum 24 (WCAG 2.2 2.5.8). The plot becomes `rows × pitch + axes` tall and scrolls inside the frame; category zoom is off, Brush stays. Menus cap the rows through the endpoint's `limits.maxRows` (06 §15). */
   rowPitch?: number;
   /**
@@ -316,7 +318,9 @@ export type AnalysisChartFrameProps<P = never, T = never> = ChartChromeOptions &
     level: string;
     value: (point: ChartPoint) => string;
     /** The basis chooser can call this to preview the page before activation. Compute options without side effects. */
-    options?: (value: string) => DrillNavigationOptions | undefined;
+    options?: (value: string, point: ChartPoint) => DrillNavigationOptions | undefined;
+    /** Run the drill after recording the point's place on the source step, if the consumer keeps one. */
+    onEnter?: (point: ChartPoint, enter: () => void) => void;
   };
   /** Optional panel footer for the row. Null waits for the footer to mount. */
   nextAnalysisTarget?: HTMLElement | null;
@@ -429,14 +433,18 @@ function PlatformFrame<P, T>({ platform, ...p }: AnalysisChartFrameProps<P, T> &
   const canChooseBasis = !previewMode && !p.zoomOnly && route && platform.canOpen(route.menu.id) && !drill.invalid && next &&
     (pointTarget?.level ?? outputLevel) === next.key;
   const basisDrill: ChartBasisDrill | undefined = canChooseBasis && route.menu.drill?.levels[drill.depth]?.bases?.length ? {
-    choices: value => {
+    choices: (value, point) => {
       const label = tx(next.label);
-      return drillBasisChoices(platform, next.key, value, label, lang, () => pointTarget?.options?.(value)?.page) ?? [{ id: '', label }];
+      return drillBasisChoices(platform, next.key, value, label, lang, () => pointTarget?.options?.(value, point)?.page) ?? [{ id: '', label }];
     },
     current: value => memory.current(next.key, value), value: pointTarget?.value ?? (point => point.x),
-    enter: (value, basis) => {
-      memory.remember(next.key, value, basis);
-      drill.enter(next.key, value, { ...pointTarget?.options?.(value), basis });
+    enter: (value, basis, point) => {
+      const enter = () => {
+        memory.remember(next.key, value, basis);
+        drill.enter(next.key, value, { ...pointTarget?.options?.(value, point), basis });
+      };
+      if (pointTarget?.onEnter) pointTarget.onEnter(point, enter);
+      else enter();
     },
   } : undefined;
   const canAnnotate = !previewMode && !p.zoomOnly && !!features?.annotate && analyticsAllowed;
@@ -601,7 +609,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     if (!rawTopN || invalidTopN || unsupportedTopN || blockedValueRanking) return undefined;
     return blockedOther ? { ...rawTopN, other: false } : rawTopN;
   }, [rawTopN, invalidTopN, unsupportedTopN, blockedValueRanking, blockedOther]);
-  const { rowPitch: rawRowPitch, activeCategory: rawActive, onActiveCategoryChange, revealActive } = horizontalOptions ?? {};
+  const { rowPitch: rawRowPitch, activeCategory: rawActive, onActiveCategoryChange, revealActive, revealActiveRevision } = horizontalOptions ?? {};
   const rawHideEmpty = horizontalOptions?.hideEmptyCategories === true;
   const rawEmptyLabel = horizontalOptions?.emptyCategoryLabel;
   const hideEmptyCategories = horizontal && rawHideEmpty;
@@ -744,27 +752,24 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   // One band: the direct layer draws the output's range with its handles wherever it can.
   const directDraws = directLayer && rangeOutput && !brushMode && !!selection && categories.includes(selection.from) && categories.includes(selection.to);
   const bandSelection = directDraws ? null : selection;
-  const revealedCategory = useRef<string | null | undefined>(undefined);
-  // revealActive: an outside change of the active row scrolls it into the plot window (grid top + index × pitch). Focus never moves.
-  // A row pitch that appears while a row is active (the rows stop fitting the panel) reveals that row again: the new scroll box starts at the top.
-  const hadRowPitch = useRef(rowPitch !== undefined);
-  useEffect(() => {
-    if (rowPitch !== undefined && !hadRowPitch.current) revealedCategory.current = undefined;
-    hadRowPitch.current = rowPitch !== undefined;
-  }, [rowPitch]);
+  const rowsVisible = useContext(WorkspacePanelVisibleContext);
+  const revealed = useRef<{ category: string; revision: typeof revealActiveRevision } | undefined>(undefined);
   useEffect(() => {
     // Consume the request in the same commit that can use it. An ignored click must not suppress a later external reveal.
     if (pointerRequest !== null) setPointerRequest(null);
-    if (rowPitch === undefined || !revealActive || activeCategory == null) { revealedCategory.current = activeCategory; return; }
-    if (revealedCategory.current === activeCategory) return;
-    revealedCategory.current = activeCategory;
-    const own = pointerRequest === activeCategory;
+    if (rowPitch === undefined || !revealActive || activeCategory == null) { revealed.current = undefined; return; }
+    if (revealed.current?.category === activeCategory && revealed.current.revision === revealActiveRevision) return;
+    if (pointerRequest === activeCategory) {
+      revealed.current = { category: activeCategory, revision: revealActiveRevision };
+      return;
+    }
     const node = pointChart.current;
     const index = realCategories.indexOf(activeCategory);
-    if (own || !node || index < 0) return;
+    if (!rowsVisible || !node || index < 0) return;
+    revealed.current = { category: activeCategory, revision: revealActiveRevision };
     const target = revealScrollTop(index, rowPitch, node.scrollTop, node.clientHeight);
     if (target !== null) node.scrollTop = target;
-  }, [rowPitch, revealActive, activeCategory, realCategories, pointChart, pointerRequest]);
+  }, [rowPitch, revealActive, revealActiveRevision, activeCategory, realCategories, pointChart, pointerRequest, rowsVisible]);
   // Computed from the displayed (visible) series, so a hidden series has none; the point selector's own rule decides which rows count.
   const showExtremes = !percent && horizontal && !!horizontalOptions?.minMax;
   const extremes = useMemo(() => showExtremes ? seriesExtremes(realSeries, isPointSelectable) : undefined, [showExtremes, realSeries, isPointSelectable]);
@@ -1563,7 +1568,6 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const rowsDeclaration = p.nextAnalysisRows;
   const rowsSelection = urlSet ?? (selection && { shape: 'range' as const, from: selection.from, to: selection.to });
   const rowsOrigin = usePlatformOptional();
-  const rowsVisible = useContext(WorkspacePanelVisibleContext);
   const rowsKey = rowsOrigin && rowsVisible && nextAnalysis && !outputSuspended && rowsDeclaration?.endpoint.requiresScope && rowsSelection
     ? JSON.stringify([p.chartId, rowsOrigin.pathname, host.contextKey, output, rowsDeclaration.endpoint.id]) : null;
   const [rowsOpen, setRowsOpen] = useState<{
@@ -1734,7 +1738,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
       {chrome === 'minimal' && frameLegend}
       <p className="border-t border-border-subtle pt-2 text-text-secondary">{localStateNote}</p>
     </>} secondaryOpen={panelToolsOpen} onSecondaryOpenChange={setPanelToolsOpen} />;
-  const basisChoices = basisActivation && basisDrill?.choices(basisActivation.value);
+  const basisChoices = basisActivation && basisDrill?.choices(basisActivation.value, basisActivation.point);
   const rememberedBasis = basisActivation && basisDrill?.current(basisActivation.value);
   return <section ref={frameRef} {...fillChosen(size === 'fill' && chrome === 'standard' && !nothingChosen)} role="region" aria-labelledby={titleId} data-fill-tip-id={gestureDescriptionId} data-analysis-chart={analysisSection ? '' : undefined} className={cn(compactChrome && 'group/chart', 'relative flex min-w-0 flex-col rounded-lg border border-border-subtle bg-surface-card elevation-panel', size === 'fill' && (chrome === 'standard' ? 'h-full min-h-min' : FILL_CARD_CLASS), (docked || (compactEmbedded && !zoomOnly)) && 'rounded-none border-0 shadow-none')}>
     <AnalysisChartPart enabled={analysisSection !== null}>
@@ -1794,7 +1798,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
         onClose={() => setBasisActivation(null)} onCancel={() => pointChart.current?.focus({ preventScroll: true })}
         onPick={basis => {
           const mark = resolveBasisMark();
-          if (basisActivation && mark && measureBasis(mark.seriesId, mark.index)) basisDrill.enter(basisActivation.value, basis);
+          if (basisActivation && mark && measureBasis(mark.seriesId, mark.index)) basisDrill.enter(basisActivation.value, basis, basisActivation.point);
           else setBasisActivation(null);
         }} />}
     </div>}
@@ -1838,7 +1842,10 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
       <NextAnalysisItems chartId={p.chartId} output={output} selection={selectionOutput.selection}
         pointDrill={!setOutput && !selection && chosenPoints.length > 0 && p.nextAnalysisPointDrill ? {
           level: p.nextAnalysisPointDrill.level,
-          options: p.nextAnalysisPointDrill.options,
+          options: singleChosenPoint && p.nextAnalysisPointDrill.options
+            ? value => p.nextAnalysisPointDrill?.options?.(value, singleChosenPoint) : undefined,
+          onEnter: singleChosenPoint && p.nextAnalysisPointDrill.onEnter
+            ? enter => p.nextAnalysisPointDrill?.onEnter?.(singleChosenPoint, enter) : undefined,
           value: singleChosenPoint ? p.nextAnalysisPointDrill.value(singleChosenPoint) : null,
         } : undefined}
         localActions={[rowsAction, ...plainSelectionActions, applyRangeAction, equipmentAction].filter(action => action !== null)}

@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useSyncExternalStore } from 'react';
 import type { TimelineChunk, TimelineView } from '@ap/components';
 import {
   highlightUsesWaferData, matchHighlightChunks, visitsOfTarget,
@@ -23,73 +23,61 @@ import {
   type HighlightList,
 } from './highlightList';
 
-export function useHighlightList(view: TimelineView) {
-  const [list, setList] = useState<HighlightList>(EMPTY_HIGHLIGHT_LIST);
-  const currentRef = useRef<HighlightList>(list);
-  const controllerRef = useRef<AbortController | null>(null);
-  if (controllerRef.current === null) controllerRef.current = new AbortController();
+export function createHighlightState(view: TimelineView) {
+  let state: { list: HighlightList; askedLineId?: string } = { list: EMPTY_HIGHLIGHT_LIST };
+  let controller = new AbortController();
+  const listeners = new Set<() => void>();
+  const publish = (next: typeof state) => {
+    state = next;
+    for (const listener of listeners) listener();
+  };
+  const commit = (list: HighlightList) => {
+    const before = state.list;
+    const { signal } = controller;
+    if (signal.aborted || list === before) return before;
+    publish({ ...state, list });
+    view.recordUndo?.(() => {
+      if (signal.aborted) return;
+      const askedLineId = state.askedLineId && before.lines.some(line => line.id === state.askedLineId)
+        ? state.askedLineId : undefined;
+      publish({ list: before, askedLineId });
+    }, signal);
+    return list;
+  };
+  return {
+    read: () => state,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    attachLocal: () => {
+      if (controller.signal.aborted) controller = new AbortController();
+      return () => { controller.abort(); };
+    },
+    actions: {
+      select: (askedLineId: string) => {
+        if (!controller.signal.aborted && state.askedLineId !== askedLineId) publish({ ...state, askedLineId });
+      },
+      addMany: (targets: readonly HighlightTarget[]): AddHighlightsResult => {
+        const result = addHighlights(state.list, targets);
+        commit(result.list);
+        return result;
+      },
+      move: (id: string, beforeId: string | null) => commit(moveHighlight(state.list, id, beforeId)),
+      recolor: (id: string, color: HighlightColor) => commit(recolorHighlight(state.list, id, color)),
+      setOff: (id: string, off: boolean) => commit(setHighlightOff(state.list, id, off)),
+      remove: (id: string) => commit(removeHighlight(state.list, id)),
+      removeMany: (ids: readonly string[]) => commit(removeHighlights(state.list, ids)),
+      setGrey: (grey: boolean) => commit(setHighlightGrey(state.list, grey)),
+    },
+  };
+}
 
-  useLayoutEffect(() => {
-    const controller = controllerRef.current && !controllerRef.current.signal.aborted
-      ? controllerRef.current
-      : new AbortController();
-    controllerRef.current = controller;
-    return () => { controller.abort(); };
-  }, [view]);
-
-  const commit = useCallback((before: HighlightList, next: HighlightList) => {
-    if (next === before) return before;
-    currentRef.current = next;
-    setList(next);
-    const signal = controllerRef.current?.signal;
-    if (signal && !signal.aborted) {
-      view.recordUndo?.(() => {
-        if (signal.aborted) return;
-        currentRef.current = before;
-        setList(before);
-      }, signal);
-    }
-    return next;
-  }, [view]);
-
-  const addMany = useCallback((targets: readonly HighlightTarget[]): AddHighlightsResult => {
-    const before = currentRef.current;
-    const result = addHighlights(before, targets);
-    commit(before, result.list);
-    return result;
-  }, [commit]);
-
-  const move = useCallback((id: string, beforeId: string | null) => {
-    const before = currentRef.current;
-    return commit(before, moveHighlight(before, id, beforeId));
-  }, [commit]);
-
-  const recolor = useCallback((id: string, color: HighlightColor) => {
-    const before = currentRef.current;
-    return commit(before, recolorHighlight(before, id, color));
-  }, [commit]);
-
-  const setOff = useCallback((id: string, off: boolean) => {
-    const before = currentRef.current;
-    return commit(before, setHighlightOff(before, id, off));
-  }, [commit]);
-
-  const remove = useCallback((id: string) => {
-    const before = currentRef.current;
-    return commit(before, removeHighlight(before, id));
-  }, [commit]);
-
-  const removeMany = useCallback((ids: readonly string[]) => {
-    const before = currentRef.current;
-    return commit(before, removeHighlights(before, ids));
-  }, [commit]);
-
-  const setGrey = useCallback((grey: boolean) => {
-    const before = currentRef.current;
-    return commit(before, setHighlightGrey(before, grey));
-  }, [commit]);
-
-  return { list, addMany, move, recolor, setOff, remove, removeMany, setGrey };
+export function useHighlightList(view: TimelineView, retained?: ReturnType<typeof createHighlightState>) {
+  const store = useMemo(() => retained ?? createHighlightState(view), [retained, view]);
+  useLayoutEffect(() => retained ? undefined : store.attachLocal(), [retained, store]);
+  const state = useSyncExternalStore(store.subscribe, store.read, store.read);
+  return { ...state, ...store.actions };
 }
 
 export function useHighlightMatcher(

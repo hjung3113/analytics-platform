@@ -80,7 +80,7 @@ const distribution = () => within(screen.getByRole('region', { name: 'panel moti
 const histogram = () => JSON.parse(distribution().getByTestId('hw-motion-distribution').textContent!).bins as { count: number }[];
 
 it.each([
-  ['', 82, '선택 없음'],
+  ['', 82, '설비 2대'],
   [`&motionEquipment=${first}`, 40, first],
   ['&trendRange=09-20/09-20', 61, end],
   [`&motionEquipment=${first}&trendRange=09-20/09-20`, 30, first],

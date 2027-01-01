@@ -1,0 +1,26 @@
+import { expect, test } from './origin-guard';
+import { evidence } from './support';
+
+const SCREEN = '/mars/mcc?v=1&scopeId=MEM&selectedEquipmentIds=PHOTO0108&from=2026-12-27T00:00:00&to=2026-12-28T00:00:00';
+
+test('MCC restores its highlight and undo after a live tab round trip', async ({ page }, testInfo) => {
+  await page.goto(SCREEN);
+  const highlight = page.getByRole('button', { name: /^강조(?:\s+\d+)?$/ });
+  await highlight.click();
+  const search = page.getByRole('combobox', { name: '강조할 이름' });
+  await search.fill('LL1');
+  await page.getByRole('option', { name: /^LL1(?:\s|$)/ }).click();
+  await expect(highlight).toHaveAccessibleName('강조 1');
+
+  // The sidebar lists only the menus of this section, so go through the section button of the rail.
+  await page.getByRole('navigation', { name: '시스템 레일', exact: true }).getByRole('button', { name: '동작시간분석', exact: true }).click();
+  const tabs = page.getByRole('tablist', { name: '열린 탭', exact: true });
+  await expect(tabs.getByRole('tab', { selected: true })).toHaveAccessibleName(/^HW Time/);
+  await tabs.getByRole('tab', { name: /^MCC/ }).click();
+
+  await expect(highlight).toHaveAccessibleName('강조 1');
+  await expect(page.getByRole('status').filter({ hasText: /Module LL1 강조/ })).toBeVisible();
+  await evidence(page, testInfo, 'mcc-highlight-after-tab-return');
+  await page.getByRole('button', { name: '보기 되돌리기', exact: true }).click();
+  await expect(highlight).toHaveAccessibleName('강조');
+});

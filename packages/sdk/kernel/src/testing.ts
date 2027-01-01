@@ -11,6 +11,8 @@ import { slotScreenKey } from './saved-view/table-slots';
 import { contextCapabilities, type ActionResponse, type ApiResponse, type Capability, type ContextKey, type JsonValue, type ModuleScopedId, type PreferencesSnapshot, type Permission, type PlatformAdapter, type ScopeOption, type Session, type SessionUser, type SpaceDef, groupId, spaceId } from '@ap/contracts';
 
 export { registerLentPanel } from './registry/LentPanel';
+/** Drive the host's tab lifetime from a consumer integration fixture. */
+export { useMainTabOptional as useTestMainTab } from './platform/useMainTab';
 
 /** Access the active screen's table slots to register a test fixture with a live getter. */
 export function useTestSavedViewTableSlots(menuId: string, scopeId: string | null) {

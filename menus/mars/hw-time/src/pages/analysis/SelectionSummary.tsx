@@ -60,10 +60,11 @@ export function SelectionSummary({ equipment, link, query, date, changedTarget, 
   const { range, dragUpdate, runs, equipment: count, loading, failure, result } = useMotionPopulation(query, link);
   const period = useRunPeriod(range, date);
   const selected = equipment.join(', ');
-  const equipmentText = selected || (count === undefined ? undefined : m('equipment', { count: formatNumber(count, lang) }));
+  const equipmentCount = count === undefined ? undefined : m('equipment', { count: formatNumber(count, lang) });
+  const equipmentText = selected && equipmentCount ? `${equipmentCount} (${selected})` : equipmentCount ?? selected;
   const countText = !link ? undefined : runs === undefined ? (loading ? t('loading') : m('unavailable'))
     : m('runCount', { count: formatNumber(runs, lang) });
-  const summary = [equipmentText, period, countText, !selected && !range && !requestedRange && m('none')].filter(Boolean).join(' · ');
+  const summary = [equipmentText, period, countText].filter(Boolean).join(' · ');
   const missing = missingEquipment || (count !== undefined && equipment.some(id => !result?.rows.some(row => row.equipmentId === id)));
   const dragging = !!dragUpdate;
   const showChangedTarget = useSettledLine(changedTarget && !range && !requestedRange, dragging);

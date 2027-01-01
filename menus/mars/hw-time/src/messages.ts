@@ -297,7 +297,6 @@ export const HW_TIME_RECENT_MESSAGES = {
 
 export const HW_TIME_RUN_SOURCE_MESSAGES = {
   selection: { ko: '분석 선택 요약', en: 'Analysis selection summary' },
-  none: { ko: '선택 없음', en: 'No selection' },
   equipment: { ko: '설비 {count}대', en: '{count} equipment' },
   runCount: { ko: '{count}회차', en: '{count} runs' },
   rows: { ko: '회차 목록', en: 'Run list' },

@@ -4,7 +4,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Highlighter, Inbox,
 import { formatDateTime, formatNumber, formatPeriodLength, isAnswered, wallClockEpochMs, type ApiResponse, type ColumnarRows } from '@ap/contracts';
 import {
   DataTrustIndicator, DeclaredWorkspace, LoadingBlock, OutcomeView, PageKeyWarning, PlatformPage, QueryView, StateMessage, Timeline,
-  declaredWorkspace, panelSlots, tabs, usePageKeyRules, useTimelineView, useWorkspacePanels, TIMELINE_NO_ROW,
+  declaredWorkspace, panelSlots, tabs, usePageKeyRules, useTimelineViewWithState, useWorkspacePanels, TIMELINE_NO_ROW,
   type AxisRange, type ChartMenuItem, type FloatingArea, type FloatingGeometry, type TimelineChunk, type TimelineProps, type TimelineView,
 } from '@ap/components';
 import { useI18n, useMenuQuery, useMessages, usePageParam, usePlatformSelector, useProtectedChunks, useQueryContext, type QueryState } from '@ap/kernel';
@@ -34,7 +34,7 @@ import {
   projectHighlightLineContent, projectHighlightLineWalk, WAFER_CAUSES, waferProblems,
   type BarLineProjectionData, type HighlightLineContent, type HighlightLineView, type WaferLineProjectionData,
 } from './highlightLineView';
-import { useHighlightList, useHighlightMatcher } from './useHighlightList';
+import { createHighlightState, useHighlightList, useHighlightMatcher } from './useHighlightList';
 import {
   buildHighlightCandidates, chooseHighlightWindowGeometry, HIGHLIGHT_WINDOW_DEFAULT, type HighlightBarRect,
 } from './highlightSearch';
@@ -93,18 +93,25 @@ function MccBody() {
   const { invalid, sentences, recover } = usePageKeyRules(pageKeyRules);
 
   if (invalid) return <PageKeyWarning sentences={sentences} onRecover={recover} />;
-  if (!equipment) return <StateMessage icon={<CircleHelp className="size-4" aria-hidden />} title={m('chooseEquipment')} />;
+  if (!equipment) return <><ClearMccView /><StateMessage icon={<CircleHelp className="size-4" aria-hidden />} title={m('chooseEquipment')} /></>;
   const owner = JSON.stringify([user, equipment, from, to, scopeId, revision]);
   return <MccRead key={owner} owner={owner} period={period} />;
+}
+
+const MCC_VIEW_TAB_KEY = 'mcc';
+
+function ClearMccView() {
+  useTimelineViewWithState({ tabKey: MCC_VIEW_TAB_KEY, tabRevision: null }, createHighlightState);
+  return null;
 }
 
 function MccRead({ owner, period }: { owner: string; period: QueryPeriod | null }) {
   const query = useMenuQuery(mcc.summary, {});
   const resultHome = useFocusHome<HTMLDivElement>();
   return <div className="flex min-h-0 flex-1 flex-col" {...resultHome}>
-    {period && query.response?.outcome !== 'forbidden'
+    {period
       ? <MccQuery owner={owner} period={period} query={query} />
-      : <QueryView query={query} fill>{() => null}</QueryView>}
+      : <><ClearMccView /><QueryView query={query} fill>{() => null}</QueryView></>}
   </div>;
 }
 
@@ -133,8 +140,9 @@ function MccQuery({ owner, period, query }: { owner: string; period: QueryPeriod
     setParsed({ rows, current: accepted !== null, accepted: accepted ?? parsed?.accepted ?? null });
   }
   const accepted = parsed?.accepted;
+  const summaryDenied = response?.outcome === 'forbidden';
   const chunks = useProtectedChunks(mcc.bars, {
-    chunks: accepted?.summary.chunks ?? [],
+    chunks: summaryDenied ? [] : accepted?.summary.chunks ?? [],
     first,
     decode: (data, params) => {
       if (!accepted || data === UNREAD_CHUNK) throw new Error('MCC chunk answer has no versioned columnar body');
@@ -150,18 +158,24 @@ function MccQuery({ owner, period, query }: { owner: string; period: QueryPeriod
     asked.current = next;
     setFirst(next);
   }, [domain]);
+  const denied = summaryDenied || chunks.status === 'denied';
+  const { view, state: highlightState } = useTimelineViewWithState({
+    initial: { time: initialTime }, tabKey: MCC_VIEW_TAB_KEY, tabRevision: denied ? null : owner,
+  }, createHighlightState);
+  if (summaryDenied) return <QueryView query={query} fill>{() => null}</QueryView>;
   if (chunks.status === 'denied') return <OutcomeView response={chunks.response} onRetry={chunks.retry}>{() => null}</OutcomeView>;
   // Every answered summary goes through the same content slot, including a body the parser cannot use.
   const result = response?.outcome === 'empty' ? { ...query, response: { ...response, outcome: 'ok' as const } } : query;
-  return <MccPlace owner={owner} period={period} domain={domain} initialTime={initialTime} onVisibleTime={setVisibleTime}
+  return <MccPlace owner={owner} period={period} domain={domain} view={view} highlightState={highlightState} onVisibleTime={setVisibleTime}
     query={result} accepted={rows !== null && parsed?.current ? accepted : undefined}
     first={first} parts={chunks.status === 'open' ? chunks.parts : undefined} retry={chunks.retry} />;
 }
 
 type TimelineViewState = ReturnType<TimelineView['get']>;
 
-function MccPlace({ initialTime, onVisibleTime, query, accepted, ...timeline }: {
-  initialTime: readonly [number, number];
+function MccPlace({ view, highlightState, onVisibleTime, query, accepted, ...timeline }: {
+  view: TimelineView;
+  highlightState: ReturnType<typeof createHighlightState>;
   onVisibleTime: (time: TimelineViewState['time']) => void;
   query: QueryState<readonly MccSummaryRow[]>;
   accepted: RecoveredSummary | null | undefined;
@@ -173,16 +187,18 @@ function MccPlace({ initialTime, onVisibleTime, query, accepted, ...timeline }: 
   retry: (key: string) => void;
 }) {
   // This view, selection and highlight list live with the authorized applied query, across every summary outcome.
-  const view = useTimelineView({ initial: { time: initialTime } });
   const [barChoice, setBarChoice] = useState<BarChoiceState>(EMPTY_BAR_CHOICE);
   const [compare, setCompare] = useState(initialCompare);
-  const highlights = useHighlightList(view);
+  const highlights = useHighlightList(view, highlightState);
   const [highlightOpen, setHighlightOpen] = useState(false);
   const [highlightGeometry, setHighlightGeometry] = useState<FloatingGeometry>({ x: 212, y: 76, ...HIGHLIGHT_WINDOW_DEFAULT });
   const [highlightPlaced, setHighlightPlaced] = useState(false);
   const [focusHighlightSearch, setFocusHighlightSearch] = useState(false);
   const [highlightDraft, setHighlightDraft] = useState<HighlightSearchDraft>(EMPTY_HIGHLIGHT_DRAFT);
-  useEffect(() => view.subscribe((_saved, range) => onVisibleTime(range), { when: 'settled' }), [view, onVisibleTime]);
+  useEffect(() => {
+    onVisibleTime(view.get().time);
+    return view.subscribe((_saved, range) => onVisibleTime(range), { when: 'settled' });
+  }, [view, onVisibleTime]);
   return <QueryView query={query} fill>{(_rows, response) => accepted
     ? <MccTimeline {...timeline} {...accepted} response={response} view={view}
         barChoice={barChoice} setBarChoice={setBarChoice}
@@ -329,7 +345,7 @@ function MccTimeline({
   const opening = anchor && !refused ? byBar.get(anchor.id) : undefined;
   const readKey = JSON.stringify([generation, summary.revision]);
   const waferIdentity = useWaferReadIdentity(readKey);
-  const [askedLineId, setAskedLineId] = useState<string>();
+  const { askedLineId, select: setAskedLineId } = highlights;
   const [waferNoticeChunk, setWaferNoticeChunk] = useState<string>();
   const [menuRead, setMenuRead] = useState<string>();
   const [menuOwner, setMenuOwner] = useState(waferIdentity);

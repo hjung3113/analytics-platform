@@ -39,7 +39,7 @@ import { bindScatterTimeView, type ScatterTimeViewBinding } from './scatterTimeV
 import { chartKeymap, readChartKeys } from './input/chartKeymap';
 import type { TimelineView } from './timeline/timelineView';
 import { drawsOlderOption, usePlotFit } from './usePlotFit';
-import { HeatmapColumnAxisContext, HeatmapGridContext, chartGridRect, heatmapHoverByDom, heatmapTooltipPosition, isHeatmapSizedByEngine, visibleHeatmapRows } from './heatmapGridContext';
+import { HeatmapColumnAxisContext, HeatmapGridContext, chartGridRect, heatmapHoverByDom, heatmapTooltipPosition, isHeatmapSizedByEngine, revealHeatmapRow, visibleHeatmapRows } from './heatmapGridContext';
 import { CHART_HEIGHTS, CHART_MARKS } from './chartMarks';
 import { addsUp, chartPrecision, roundingShows, shareNumber, sharePrecision, sharesRound, valueWriter } from './chartNumbers';
 import { categoryOtherBlocked, categoryOtherWarning, validCategoryTopN, type CategoryTopN } from './categoryTopN';
@@ -609,10 +609,19 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   const option = useHeldDrawing(builtOption, declaredPanel !== null, `${lang}:${fontGeneration}`, timeView);
   /** The engine width of the last Top N measurement. A report of that same width moved nothing: what a drawing changed comes with `finished`. */
   const measuredWidth = useRef<number>(undefined);
+  const revealRow = spec.kind === 'heatmap' && rowFloor !== undefined &&
+    spec.revealRow !== undefined && spec.yLabels.includes(spec.revealRow) ? spec.revealRow : undefined;
+  const revealRowCount = spec.kind === 'heatmap' ? spec.yLabels.length : 0;
+  const revealedRow = useRef<{ row: string; instance: ECharts } | null>(null);
+  useLayoutEffect(() => { revealedRow.current = null; }, [revealRow]);
   /** Reads the layout Top N and the heatmap fit to: the drawn grid rect. */
   const measureGrid = useCallback((instance: ECharts | null) => {
     // A hidden panel still has the grid from its last draw. Measure after the held option is drawn on reveal.
     if (!panelVisible || !instance || instance.isDisposed?.()) return;
+    if (revealRow !== undefined && (revealedRow.current?.row !== revealRow || revealedRow.current.instance !== instance)
+      && !drawsOlderOption(instance, option) && revealHeatmapRow(instance, revealRow, revealRowCount)) {
+      revealedRow.current = { row: revealRow, instance };
+    }
     if (topN) {
       const rect = drawsOlderOption(instance, option) ? undefined : chartGridRect(instance);
       if (!rect || instance.getWidth() <= 0) return;
@@ -630,7 +639,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
     const rect = spec.kind === 'heatmap' ? chartGridRect(instance) : undefined;
     if (!rect) return;
     setPlotSize(old => old.width === rect.width && old.height === rect.height ? old : { width: rect.width, height: rect.height });
-  }, [panelVisible, spec.kind, timed, timeView, takeTimePlot, topN, takeTopNSplit, option]);
+  }, [panelVisible, revealRow, revealRowCount, spec.kind, timed, timeView, takeTimePlot, topN, takeTopNSplit, option]);
   useEffect(() => {
     measureGrid(chart.current);
   }, [option, instanceReady, measureGrid]);

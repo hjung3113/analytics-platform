@@ -20,10 +20,10 @@ const EMPTY_MARK_IDENTITY = '[]';
 const markIdentity = (keys: readonly string[]) => keys.length ? JSON.stringify([...keys].sort()) : EMPTY_MARK_IDENTITY;
 
 export type ChartBasisDrill = {
-  choices: (value: string) => NonNullable<ReturnType<typeof drillBasisChoices>>;
+  choices: (value: string, point: ChartPoint) => NonNullable<ReturnType<typeof drillBasisChoices>>;
   current: (value: string) => string | undefined;
   value: (point: ChartPoint) => string;
-  enter: (value: string, basis: string | undefined) => void;
+  enter: (value: string, basis: string | undefined, point: ChartPoint) => void;
 };
 
 export function useFramePointEntries(

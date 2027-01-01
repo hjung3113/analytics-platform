@@ -119,7 +119,7 @@ describe('HW Time saved view panels', () => {
 
     act(() => window.history.back());
     await drawn(() => expect(page().get('drillMotion')).toBeNull());
-    expect(page().get('row')).toBe(firstRow);
+    expect(page().get('row')).toBe(secondRow);
     expect.soft(views.selected?.view.id).toBe('A');
     expect.soft(hierarchyEdge()).toBeTruthy();
 
@@ -1300,7 +1300,7 @@ describe('HW Time approved stepped workspace', () => {
     expect(page().get(key)).toBe(value);
     expect(chart('hw-previous').activeCategory).toBe(row);
   });
-  it('clears the picked row when a breadcrumb returns to the parent (#3372)', async () => {
+  it('keeps the picked row when a breadcrumb returns to the parent (#4694)', async () => {
     await renderOverview('&moduleType=PM');
     fireEvent.doubleClick(screen.getByRole('button', { name: 'activate hw-current PHOTO0103 · PM1' }));
     await settle();
@@ -1308,7 +1308,7 @@ describe('HW Time approved stepped workspace', () => {
     expect(page().get('row')).toBe('PHOTO0103 · PM1');
     fireEvent.click(screen.getByRole('button', { name: /Module 타입: PM/ }));
     await waitFor(() => expect(page().get('drillMotion')).toBeNull());
-    expect(page().get('row')).toBeNull();
+    expect(page().get('row')).toBe('PHOTO0103 · PM1');
   });
 
   it('clears the picked row when an unavailable basis is rejected (#3372)', async () => {

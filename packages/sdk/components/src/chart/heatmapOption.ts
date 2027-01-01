@@ -72,6 +72,8 @@ export type HeatmapSpec = ChartReferenceOptions & {
   categories?: readonly HeatmapCategory[];
   /** Positive row floor in px; fill plots scroll vertically, other sizes grow. Shows every y label. */
   minRowHeight?: number;
+  /** Reveal this y label inside a row-floor plot when it changes. Independent of cell selection. */
+  revealRow?: string;
   /** Keep status outlines and accessible text; omit repeated cell glyphs. Default: marker. */
   statusDisplay?: 'marker' | 'border';
   /** Thresholds are only for approved real judgements, not inferred status. */

@@ -14,7 +14,11 @@ import { usePublishNextAnalysis } from './NextAnalysisBridge';
 import { keepFocusAfterPanelAdd } from '../dock/focusTab';
 import { capturePageFocusReturn, keepMovedFocus } from '../state/pageFocus';
 
-export type NextAnalysisPointDrill = { level: string; value: string | null; options?: (value: string) => DrillNavigationOptions | undefined };
+export type NextAnalysisPointDrill = {
+  level: string; value: string | null;
+  options?: (value: string) => DrillNavigationOptions | undefined;
+  onEnter?: (enter: () => void) => void;
+};
 
 type Props = {
   output?: { panelId: string; key: string } | null;
@@ -125,14 +129,18 @@ export function useNextAnalysisItems({ output, selection, pointDrill, workspace 
     const label = m('chartNextDrill');
     const defaultLabel = tx(next.label);
     const bases = drillValue ? drillBasisChoices(platform, next.key, drillValue, defaultLabel, lang, () => pointDrill?.options?.(drillValue)?.page) : undefined;
+    const fromPoint = (enter: () => void) => {
+      if (pointDrill?.onEnter) pointDrill.onEnter(enter);
+      else enter();
+    };
     actions.push(drillValue ? {
       label, choices: bases?.map(basis => ({
-        ...basis, onSelect: () => {
+        ...basis, onSelect: () => fromPoint(() => {
           const picked = basis.id || undefined;
           basisMemory.remember(next.key, drillValue, picked);
           enter(next.key, drillValue, { ...pointDrill?.options?.(drillValue), basis: picked });
-        },
-      })) ?? [{ id: next.key, label: `${defaultLabel} · ${drillValue}`, onSelect: () => enter(next.key, drillValue, pointDrill?.options?.(drillValue)) }],
+        }),
+      })) ?? [{ id: next.key, label: `${defaultLabel} · ${drillValue}`, onSelect: () => fromPoint(() => enter(next.key, drillValue, pointDrill?.options?.(drillValue))) }],
     } : { label, reason: singleRequired });
   }
 
