@@ -80,10 +80,11 @@ function useSurveyGroup(): Group {
     id: 'surveys',
     rows,
     pending: query.isPending,
+    fetching: query.isFetching,
     failed: query.isError && !refused,
     refused,
     errorMessage: readErrorMessage(query.error, COPY.loadError, lang),
-    retry: () => void query.refetch(),
+    retry: () => void query.refetch({ cancelRefetch: false }),
   });
   return {
     id: 'surveys',
@@ -134,10 +135,11 @@ function useVocGroup(): Group {
     id: 'vocs',
     rows,
     pending: query.isPending,
+    fetching: query.isFetching,
     failed: query.isError && !refused,
     refused,
     errorMessage: readErrorMessage(query.error, COPY.loadError, lang),
-    retry: () => void query.refetch(),
+    retry: () => void query.refetch({ cancelRefetch: false }),
   });
   return {
     id: 'vocs',
@@ -185,10 +187,11 @@ function usePermissionGroup(): Group {
     id: 'permission-requests',
     rows,
     pending: query.isPending,
+    fetching: query.isFetching,
     failed: query.isError && !refused,
     refused,
     errorMessage: readErrorMessage(query.error, COPY.loadError, lang),
-    retry: () => void query.refetch(),
+    retry: () => void query.refetch({ cancelRefetch: false }),
   });
   return {
     id: 'permission-requests',
@@ -211,12 +214,38 @@ function TodoRow({ row }: { row: Row }) {
   </li>;
 }
 
-type TodoSection = {
+type TodoSourceState = 'loading' | 'rereading' | 'ready' | 'refused' | 'failed';
+type TodoSource = {
+  id: string;
   rows: readonly React.ReactNode[];
-  pending: boolean;
-  refused: boolean;
-  failure: { messages: readonly string[]; retry: () => void } | null;
+  state: TodoSourceState;
+  messages?: readonly string[];
+  retry?: () => void;
+  retrying?: boolean;
 };
+
+function toTodoSource(source: WorkSource<Row>, rows: readonly React.ReactNode[]): TodoSource {
+  if (source.outcome === 'refused') return { id: source.id, rows: [], state: 'refused' };
+  if (source.outcome === 'failed') {
+    const retrying = source.failedReads.some((read) => read.retrying === true);
+    return {
+      id: source.id,
+      rows,
+      state: 'failed',
+      messages: source.messages,
+      retrying,
+      retry: () => {
+        for (const read of source.failedReads) {
+          if (!read.retrying) read.retry();
+        }
+      },
+    };
+  }
+  if (source.outcome === 'pending') {
+    return { id: source.id, rows, state: source.rereading ? 'rereading' : 'loading' };
+  }
+  return { id: source.id, rows, state: 'ready' };
+}
 
 export function HomeTodoPanel({
   canAccessFeatures = false,
@@ -225,7 +254,7 @@ export function HomeTodoPanel({
 }: {
   canAccessFeatures?: boolean;
   canReviewPermissionRequests?: boolean;
-  render?: (sections: readonly TodoSection[]) => React.ReactNode;
+  render?: (sources: readonly TodoSource[]) => React.ReactNode;
 } = {}): React.ReactNode {
   const COPY = useHomeTodoCopy();
   const lang = useHostLang();
@@ -263,11 +292,12 @@ export function HomeTodoPanel({
   const adminPrereq: WorkPrerequisiteInput = {
     id: 'workspace-admin',
     pending: admin.pending,
+    fetching: admin.fetching,
     failed: admin.failed,
     refused: !admin.pending && !admin.failed && !admin.allowed,
     approved: adminWasApproved,
     errorMessage: readErrorMessage(admin.error, COPY.loadError, lang),
-    retry: () => void admin.refetch(),
+    retry: () => void admin.refetch({ cancelRefetch: false }),
   };
   const permissionReviewSource = describeWorkSource<Row>({
     id: 'permission-review',
@@ -280,11 +310,12 @@ export function HomeTodoPanel({
         }]
       : [],
     pending: admin.listEnabled && reviewRequestsQuery.isPending,
+    fetching: admin.listEnabled && reviewRequestsQuery.isFetching,
     // While the check does not let the list be read, only the check is asked again.
     failed: admin.listEnabled && reviewRequestsQuery.isError && !reviewRefused,
     refused: reviewRefused,
     errorMessage: readErrorMessage(reviewRequestsQuery.error, COPY.reviewPermissionRequestsLoadError, lang),
-    retry: () => void reviewRequestsQuery.refetch(),
+    retry: () => void reviewRequestsQuery.refetch({ cancelRefetch: false }),
     prerequisite: adminPrereq,
   });
 
@@ -303,42 +334,46 @@ export function HomeTodoPanel({
         }]
       : [],
     pending: navCountsQuery.isPending,
+    fetching: navCountsQuery.isFetching,
     failed: navCountsQuery.isError && !triageRefused,
     refused: triageRefused,
     errorMessage: isRateLimited(navCountsQuery.error)
       ? `${COPY.triageVocs} · ${readErrorMessage(navCountsQuery.error, '', lang)}`
       : readErrorMessage(navCountsQuery.error, COPY.loadError, lang),
-    retry: () => void navCountsQuery.refetch(),
+    retry: () => void navCountsQuery.refetch({ cancelRefetch: false }),
   });
 
   const queueSources = [
-    ...(canLinkPermissionReview && !adminPrereq.refused ? [permissionReviewSource] : []),
+    ...(canLinkPermissionReview ? [permissionReviewSource] : []),
     ...(canLinkTriage ? [triageSource] : []),
   ];
   const groups = [useSurveyGroup(), useVocGroup(), usePermissionGroup()];
   const sources = [...queueSources, ...groups.map((group) => group.source)];
   const panel = joinWorkSources(sources);
+  const groupRowNodes = (group: Group) => {
+    const groupRows = group.source.rows.map(row => <TodoRow key={`${group.id}-${row.key}`} row={row} />);
+    if (group.moreTo !== null && (groupRows.length > 0 || group.hasOverflow || group.source.outcome === 'failed')) {
+      groupRows.push(<TodoRow key={`${group.id}-more`} row={{ key: 'more', to: group.moreTo, title: COPY.viewAll, meta: group.title }} />);
+    }
+    return groupRows;
+  };
   const rows = [
     ...queueSources.flatMap(source => source.rows.map(row => <TodoRow key={row.key} row={row} />)),
-    ...groups.flatMap(group => {
-      const groupRows = group.source.rows.map(row => <TodoRow key={`${group.id}-${row.key}`} row={row} />);
-      if (group.moreTo !== null && (groupRows.length > 0 || group.hasOverflow || group.source.outcome === 'failed')) {
-        groupRows.push(<TodoRow key={`${group.id}-more`} row={{ key: 'more', to: group.moreTo, title: COPY.viewAll, meta: group.title }} />);
-      }
-      return groupRows;
-    }),
+    ...groups.flatMap(groupRowNodes),
   ];
-  if (render) return render([{
-    rows,
-    pending: panel.pending,
-    refused: sources.some(source => source.outcome === 'refused'),
-    failure: panel.failure,
-  }]);
+  if (render) {
+    const todoSources: TodoSource[] = [
+      ...queueSources.map(source => toTodoSource(source, source.rows.map(row => <TodoRow key={row.key} row={row} />))),
+      ...groups.map(group => toTodoSource(group.source, groupRowNodes(group))),
+    ];
+    return render(todoSources);
+  }
   if (rows.length === 0 && panel.failure === null) {
     return panel.loading ? <HomeTodoLoadingCard /> : null;
   }
+  const retrying = panel.failure?.retrying === true;
   return (
-    <section aria-labelledby={headingId} aria-busy={panel.pending || undefined} data-testid="home-todo">
+    <section aria-labelledby={headingId} aria-busy={panel.pending || retrying || undefined} data-testid="home-todo">
       <h2 id={headingId} className="text-sm font-semibold text-text-primary">{COPY.title}</h2>
       {rows.length > 0 && <ul className="divide-y divide-border-subtle">{rows}</ul>}
       {panel.failure !== null && (
@@ -346,7 +381,19 @@ export function HomeTodoPanel({
           <div className="space-y-1 text-sm text-text-secondary">
             {panel.failure.messages.map(message => <p key={message}>{message}</p>)}
           </div>
-          <Button type="button" size="sm" variant="secondary" onClick={panel.failure.retry}>{COPY.retry}</Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            aria-busy={retrying || undefined}
+            aria-disabled={retrying || undefined}
+            className="aria-disabled:opacity-50"
+            onClick={() => {
+              if (!retrying) panel.failure?.retry();
+            }}
+          >
+            {COPY.retry}
+          </Button>
         </div>
       )}
       {panel.loading && (

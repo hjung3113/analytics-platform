@@ -760,3 +760,27 @@ describe('refreshDashboard', () => {
     expect(spy).toHaveBeenCalledWith({ queryKey: ME_QUERY_KEY });
   });
 });
+
+describe('DashboardScreen queue row geometry and copy (#4694 C5, C7)', () => {
+  it('keeps the queue title font weight constant across zero and positive counts (#4694 C5)', async () => {
+    mount();
+    const zeroLink = within(await screen.findByTestId('home-queue-unassigned-voc')).getByRole('link');
+    const positiveLink = within(screen.getByTestId('home-queue-actionable-finding-no-execution')).getByRole('link');
+    expect(zeroLink.classList.contains('font-medium')).toBe(true);
+    expect(positiveLink.classList.contains('font-medium')).toBe(true);
+    expect(zeroLink.classList.contains('row-meta')).toBe(true);
+    expect(positiveLink.classList.contains('text-text-primary')).toBe(true);
+  });
+
+  it('keeps secondaryAction only for queues whose server response can emit one (#4694 C7)', () => {
+    expect(HOME_QUEUE_COPY['unassigned-voc'].secondaryAction).toBeTruthy();
+    for (const id of [
+      'high-severity-unlinked',
+      'actionable-finding-no-execution',
+      'released-task-unresolved-voc',
+      'bad-outcome-no-followup',
+    ] as const) {
+      expect(HOME_QUEUE_COPY[id].secondaryAction).toBeUndefined();
+    }
+  });
+});

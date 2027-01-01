@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { configureApiClient } from '../client';
 import { fetchNavCounts } from '../nav';
+import { ApiError } from '../types';
 import { UnauthenticatedError } from '../unauthenticated';
 
 const originalFetch = global.fetch;
@@ -52,6 +53,17 @@ describe('fetchNavCounts with a base path', () => {
     expect(error).not.toBeInstanceOf(UnauthenticatedError);
     expect(error).not.toBeInstanceOf(SyntaxError);
     expect((error as Error).message).toBe('/nav/counts failed: 500');
+  });
+
+  it('preserves the typed ApiError on 403 for permission checks and cache listeners (#4694 C8)', async () => {
+    stub(
+      new Response(JSON.stringify({ code: 'permission.denied', message: 'forbidden' }), {
+        status: 403,
+      }),
+    );
+    const error = await fetchNavCounts().catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).status).toBe(403);
   });
 
   it('rejects other failures with the legacy Error message', async () => {

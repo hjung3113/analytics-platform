@@ -1,1 +1,1 @@
-| 다음 릴리스 (#4694) | `@ap/kernel` | 홈 할 일 슬롯의 선택적 `render` 함수로 앱이 공급원별 행과 조회 상태를 한 목록으로 모을 수 있다. | 기존 `Todo` 컴포넌트는 그대로 쓸 수 있다. 공통 홈 목록에 행을 보태려면 `render`에 목록 항목과 조회 상태를 넘긴다. |
+| 다음 릴리스 (#4694) | `@ap/kernel` | 홈 할 일 슬롯(`HomeTodoSlot`)의 선택적 `render`가 공급원별 단일 값(`HomeTodoSource`: `id`, `rows`, `state: 'loading' \| 'rereading' \| 'ready' \| 'refused' \| 'failed'`, `messages?`, `retry?`, `retrying?`) 배열을 넘긴다. `HomeTodoSource`, `HomeTodoSourceState` 타입을 추가했다. | 기존 `Todo` 컴포넌트는 그대로 쓸 수 있다. 공통 홈 목록에 보태는 소비자는 `render`에 공급원마다 하나의 `HomeTodoSource`를 넘긴다. 해당하지 않는 공급원은 아무 값도 넘기지 않는다. |

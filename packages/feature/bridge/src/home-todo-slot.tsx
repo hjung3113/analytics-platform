@@ -12,10 +12,10 @@ const HomeTodo = lazy(() => import('./pages/HomeTodo'));
  */
 function Todo({ render }: ComponentProps<HomeTodoSlot['Todo']>) {
   const session = useFeatureSession();
-  const loading = [{ rows: [], pending: true, refused: false, failure: null }];
+  const loading = [{ id: 'feature-session', rows: [], state: 'loading' as const }];
   if (session.status === 'no-api') return render?.([]) ?? null;
   if (session.status === 'pending') return render?.(loading) ?? null;
-  if (session.status === 'retired') return render?.([{ rows: [], pending: false, refused: true, failure: null }]) ?? null;
+  if (session.status === 'retired') return render?.([{ id: 'feature-session', rows: [], state: 'refused' as const }]) ?? null;
   return <Suspense fallback={render ? render(loading) : <HomeTodoLoadingCard />}>
     <HomeTodo {...(render ? { render } : {})} />
   </Suspense>;

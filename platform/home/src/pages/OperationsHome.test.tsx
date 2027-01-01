@@ -3,9 +3,9 @@ import { Suspense, useState } from 'react';
 import { createHomeComponent } from '../launcher';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { I18nProvider, PlatformProvider, createRegistry, type PlatformSlots } from '@ap/kernel';
+import { I18nProvider, PlatformProvider, createRegistry, type HomeTodoSource, type HomeTodoSourceState, type PlatformSlots } from '@ap/kernel';
 import { memoryStorage, testAdapter, testScreen, testSession } from '@ap/kernel/testing';
-import OperationsHome from './OperationsHome';
+import OperationsHome, { summarizeHomeTodo } from './OperationsHome';
 import { groupId, menuPermission, spaceId, type Permission, type PlatformAdapter, type Session } from '@ap/contracts';
 
 const none = { time: 'unsupported', roomNames: 'unsupported', line: 'unsupported', prcGroup: 'unsupported', condition: 'unsupported', selection: 'unsupported', lot: 'unsupported', ppid: 'unsupported', recipe: 'unsupported', metric: 'unsupported' } as const;
@@ -146,9 +146,58 @@ describe('platform home recent links (#3507)', () => {
 });
 
 describe('platform home launcher', () => {
+  it('derives empty, loading, refusal, failure and retry eligibility over all combinations of two sources', () => {
+    const states: readonly HomeTodoSourceState[] = ['loading', 'rereading', 'ready', 'refused', 'failed'];
+    let checked = 0;
+    for (const stateA of states) {
+      for (const hasRowA of [false, true]) {
+        for (const retryingA of [false, true]) {
+          for (const stateB of states) {
+            for (const hasRowB of [false, true]) {
+              for (const retryingB of [false, true]) {
+                checked += 1;
+                const retryA = vi.fn();
+                const retryB = vi.fn();
+                const a: HomeTodoSource = {
+                  id: 'a',
+                  rows: hasRowA ? [<li key="a">a</li>] : [],
+                  state: stateA,
+                  ...(stateA === 'failed' ? { messages: ['a fail'], retry: retryA, retrying: retryingA } : {}),
+                };
+                const b: HomeTodoSource = {
+                  id: 'b',
+                  rows: hasRowB ? [<li key="b">b</li>] : [],
+                  state: stateB,
+                  ...(stateB === 'failed' ? { messages: ['b fail'], retry: retryB, retrying: retryingB } : {}),
+                };
+                const summary = summarizeHomeTodo([a, b]);
+                const rowCount = (hasRowA ? 1 : 0) + (hasRowB ? 1 : 0);
+                expect(summary.rows).toHaveLength(rowCount);
+                expect(summary.empty).toBe(rowCount === 0 && stateA === 'ready' && stateB === 'ready');
+                expect(summary.loading).toBe(
+                  stateA === 'loading' || stateA === 'rereading' || stateB === 'loading' || stateB === 'rereading',
+                );
+                expect(summary.refused).toBe(stateA === 'refused' || stateB === 'refused');
+                expect(summary.hasFailure).toBe(stateA === 'failed' || stateB === 'failed');
+                expect(summary.retrying).toBe(
+                  (stateA === 'failed' && retryingA) || (stateB === 'failed' && retryingB),
+                );
+                expect(summary.busy).toBe(summary.loading || summary.retrying);
+                summary.retry();
+                expect(retryA).toHaveBeenCalledTimes(stateA === 'failed' && !retryingA ? 1 : 0);
+                expect(retryB).toHaveBeenCalledTimes(stateB === 'failed' && !retryingB ? 1 : 0);
+              }
+            }
+          }
+        }
+      }
+    }
+    expect(checked).toBe(5 * 2 * 2 * 5 * 2 * 2);
+  });
+
   it('shows the single empty message after the task sources have answered', async () => {
     mount(BOTH, '/?v=1&scopeId=MEM', {
-      homeTodo: { Todo: ({ render }) => render?.([{ rows: [], pending: false, refused: false, failure: null }]) },
+      homeTodo: { Todo: ({ render }) => render?.([{ id: 'one', rows: [], state: 'ready' }]) },
     });
     const todo = await screen.findByRole('region', { name: '내 할 일' });
     expect(within(todo).getByText('할 일이 없습니다')).toBeTruthy();
@@ -159,29 +208,34 @@ describe('platform home launcher', () => {
     const retryFeatures = vi.fn();
     mount(BOTH, '/?v=1&scopeId=MEM', {
       homeTodo: { Todo: ({ render }) => render?.([
-        { rows: [<li key="assigned"><a href="/tasks">담당 작업 1건</a></li>], pending: true, refused: false, failure: { messages: ['담당 건수 조회 실패'], retry: retryAssignments } },
-        { rows: [], pending: false, refused: true, failure: { messages: ['설문 조회 실패'], retry: retryFeatures } },
+        { id: 'assignments', rows: [<li key="assigned"><a href="/tasks">담당 작업 1건</a></li>], state: 'failed', messages: ['담당 건수 조회 실패'], retry: retryAssignments },
+        { id: 'loading', rows: [], state: 'loading' },
+        { id: 'features', rows: [], state: 'refused' },
+        { id: 'survey', rows: [], state: 'failed', messages: ['설문 조회 실패'], retry: retryFeatures, retrying: true },
       ]) },
     });
 
     const todo = within(await screen.findByRole('region', { name: '내 할 일' }));
     expect(todo.getByRole('link', { name: '담당 작업 1건' }).getAttribute('href')).toBe('/tasks');
-    expect(todo.getByRole('status', { name: '내 할 일 불러오는 중' })).toBeTruthy();
+    expect(todo.getByRole('status').textContent).toContain('내 할 일 불러오는 중');
     expect(todo.getByText('일부 할 일 목록을 볼 권한이 없습니다.')).toBeTruthy();
     expect(todo.queryByText('할 일이 없습니다')).toBeNull();
     const alert = within(todo.getByRole('alert'));
     expect(alert.getByText('담당 건수 조회 실패')).toBeTruthy();
     expect(alert.getByText('설문 조회 실패')).toBeTruthy();
-    fireEvent.click(todo.getByRole('button', { name: '다시 시도' }));
-    expect(retryAssignments).toHaveBeenCalledOnce();
-    expect(retryFeatures).toHaveBeenCalledOnce();
+    const retryButton = todo.getByRole('button', { name: '다시 시도' });
+    expect(retryButton.getAttribute('aria-busy')).toBe('true');
+    fireEvent.click(retryButton);
+    expect(retryAssignments).not.toHaveBeenCalled();
+    expect(retryFeatures).not.toHaveBeenCalled();
   });
 
   it('returns focus to My tasks when its retry button disappears', async () => {
     const Todo: NonNullable<PlatformSlots['homeTodo']>['Todo'] = ({ render }) => {
       const [failed, setFailed] = useState(true);
-      const failure = failed ? { messages: ['할 일을 불러오지 못했습니다.'], retry: () => setFailed(false) } : null;
-      return render?.([{ rows: [], pending: false, refused: false, failure }]);
+      return render?.([failed
+        ? { id: 'one', rows: [], state: 'failed', messages: ['할 일을 불러오지 못했습니다.'], retry: () => setFailed(false) }
+        : { id: 'one', rows: [], state: 'ready' }]);
     };
     mount(BOTH, '/?v=1&scopeId=MEM', { homeTodo: { Todo } });
     const panel = await screen.findByRole('region', { name: '내 할 일' });
@@ -190,6 +244,56 @@ describe('platform home launcher', () => {
     fireEvent.click(retry);
     expect(within(panel).getByText('할 일이 없습니다')).toBeTruthy();
     await waitFor(() => expect(document.activeElement === panel).toBe(true));
+  });
+
+  it('hands focus to the next row, previous row, or panel when a focused task row leaves, and not when the user moved away (#4694 C4)', async () => {
+    let setRows!: (rows: string[]) => void;
+    const Todo: NonNullable<PlatformSlots['homeTodo']>['Todo'] = ({ render }) => {
+      const [rows, update] = useState(['a', 'b', 'c']);
+      setRows = update;
+      return render?.([{
+        id: 'assignments',
+        rows: rows.map(id => <li key={id} data-list-row><a href={`/${id}`}>할 일 {id}</a></li>),
+        state: 'ready',
+      }]);
+    };
+    mount(BOTH, '/?v=1&scopeId=MEM', { homeTodo: { Todo } });
+    const panel = await screen.findByRole('region', { name: '내 할 일' });
+    const linkB = within(panel).getByRole('link', { name: '할 일 b' });
+    linkB.focus();
+    act(() => { setRows(['a', 'c']); });
+    await waitFor(() => expect(document.activeElement === within(panel).getByRole('link', { name: '할 일 c' })).toBe(true));
+
+    act(() => { setRows(['a']); });
+    await waitFor(() => expect(document.activeElement === within(panel).getByRole('link', { name: '할 일 a' })).toBe(true));
+
+    act(() => { setRows([]); });
+    await waitFor(() => expect(document.activeElement === panel).toBe(true));
+
+    // When the user deliberately moved focus away, a departing row does not steal it back.
+    act(() => { setRows(['d']); });
+    const outside = screen.getByRole('region', { name: '업무 시스템' });
+    outside.focus();
+    act(() => { setRows([]); });
+    expect(document.activeElement === outside).toBe(true);
+  });
+
+  it('announces busy state and loading text in a persistent status region (#4694 C6)', async () => {
+    let setPending!: (pending: boolean) => void;
+    const Todo: NonNullable<PlatformSlots['homeTodo']>['Todo'] = ({ render }) => {
+      const [pending, update] = useState(false);
+      setPending = update;
+      return render?.([{ id: 'one', rows: [], state: pending ? 'rereading' : 'ready' }]);
+    };
+    mount(BOTH, '/?v=1&scopeId=MEM', { homeTodo: { Todo } });
+    const panel = await screen.findByRole('region', { name: '내 할 일' });
+    const status = within(panel).getByRole('status');
+    expect(panel.getAttribute('aria-busy')).toBeNull();
+    act(() => { setPending(true); });
+    expect(panel.getAttribute('aria-busy')).toBe('true');
+    expect(within(panel).getByRole('status') === status).toBe(true);
+    expect(status.textContent).toContain('내 할 일 불러오는 중');
+    expect(within(panel).queryByText('할 일이 없습니다')).toBeNull();
   });
 
   it('omits the favorites card when there are no accessible favorites', async () => {

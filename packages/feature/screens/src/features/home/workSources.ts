@@ -14,6 +14,7 @@ export type WorkSourceOutcome = 'pending' | 'failed' | 'refused' | 'answered';
 export type WorkFailedRead = {
   id: string;
   retry: () => void;
+  retrying?: boolean;
 };
 
 export type WorkSource<TRow = unknown> =
@@ -21,6 +22,7 @@ export type WorkSource<TRow = unknown> =
       id: string;
       rows: readonly TRow[];
       outcome: 'pending' | 'refused' | 'answered';
+      rereading?: boolean;
     }
   | {
       id: string;
@@ -33,6 +35,7 @@ export type WorkSource<TRow = unknown> =
 export type WorkPrerequisiteInput = {
   id: string;
   pending: boolean;
+  fetching?: boolean;
   failed: boolean;
   refused: boolean;
   /** True while the prerequisite holds an approved/valid cached answer (including during a transient refresh failure). */
@@ -45,6 +48,7 @@ export type WorkSourceInput<TRow> = {
   id: string;
   rows: readonly TRow[];
   pending: boolean;
+  fetching?: boolean;
   failed: boolean;
   refused: boolean;
   errorMessage?: string | undefined;
@@ -59,6 +63,7 @@ export type WorkScopeCheck =
 export type WorkPanelFailure = {
   messages: readonly string[];
   failedIds: readonly string[];
+  retrying: boolean;
   retry: () => void;
 };
 
@@ -90,14 +95,16 @@ export function describeWorkSource<TRow>(input: WorkSourceInput<TRow>): WorkSour
           rows: [],
           outcome: 'failed',
           messages: prerequisite.errorMessage ? [prerequisite.errorMessage] : [],
-          failedReads: [{ id: prerequisite.id, retry: prerequisite.retry }],
+          failedReads: [{ id: prerequisite.id, retry: prerequisite.retry, retrying: prerequisite.fetching === true }],
         };
       }
-      const failedReads: WorkFailedRead[] = [{ id: prerequisite.id, retry: prerequisite.retry }];
+      const failedReads: WorkFailedRead[] = [
+        { id: prerequisite.id, retry: prerequisite.retry, retrying: prerequisite.fetching === true },
+      ];
       const messages: string[] = [];
       if (prerequisite.errorMessage) messages.push(prerequisite.errorMessage);
       if (input.failed) {
-        failedReads.push({ id, retry: input.retry });
+        failedReads.push({ id, retry: input.retry, retrying: input.fetching === true });
         if (input.errorMessage && !messages.includes(input.errorMessage)) {
           messages.push(input.errorMessage);
         }
@@ -112,7 +119,7 @@ export function describeWorkSource<TRow>(input: WorkSourceInput<TRow>): WorkSour
     }
     if (prerequisite.pending) {
       const keptRows = prerequisite.approved ? input.rows : [];
-      return { id, rows: keptRows, outcome: 'pending' };
+      return { id, rows: keptRows, outcome: 'pending', rereading: prerequisite.approved };
     }
     if (!prerequisite.approved) {
       return { id, rows: [], outcome: 'refused' };
@@ -125,11 +132,14 @@ export function describeWorkSource<TRow>(input: WorkSourceInput<TRow>): WorkSour
       rows: input.rows,
       outcome: 'failed',
       messages: input.errorMessage ? [input.errorMessage] : [],
-      failedReads: [{ id, retry: input.retry }],
+      failedReads: [{ id, retry: input.retry, retrying: input.fetching === true }],
     };
   }
   if (input.pending) {
-    return { id, rows: input.rows, outcome: 'pending' };
+    return { id, rows: input.rows, outcome: 'pending', rereading: false };
+  }
+  if (input.fetching) {
+    return { id, rows: input.rows, outcome: 'pending', rereading: true };
   }
   return { id, rows: input.rows, outcome: 'answered' };
 }
@@ -139,7 +149,7 @@ export function joinWorkSources<TRow>(
   scopeCheck: WorkScopeCheck = { state: 'unchecked' },
 ): JoinedWorkPanel<TRow> {
   const rows: TRow[] = [];
-  const failedReads = new Map<string, () => void>();
+  const failedReads = new Map<string, WorkFailedRead>();
   const messages: string[] = [];
   let anyFailedSource = false;
   let anyPendingSource = false;
@@ -157,7 +167,7 @@ export function joinWorkSources<TRow>(
     } else if (source.outcome === 'failed') {
       anyFailedSource = true;
       for (const read of source.failedReads) {
-        if (!failedReads.has(read.id)) failedReads.set(read.id, read.retry);
+        if (!failedReads.has(read.id)) failedReads.set(read.id, read);
       }
       for (const message of source.messages) {
         if (message.length > 0 && !messages.includes(message)) {
@@ -177,7 +187,9 @@ export function joinWorkSources<TRow>(
     nonRefusedAnsweredCount === nonRefusedCount;
 
   if (otherwiseEmpty && scopeCheck.state === 'failed') {
-    if (!failedReads.has('scope-check')) failedReads.set('scope-check', scopeCheck.retry);
+    if (!failedReads.has('scope-check')) {
+      failedReads.set('scope-check', { id: 'scope-check', retry: scopeCheck.retry, retrying: false });
+    }
     if (scopeCheck.message.length > 0 && !messages.includes(scopeCheck.message)) {
       messages.push(scopeCheck.message);
     }
@@ -185,12 +197,16 @@ export function joinWorkSources<TRow>(
 
   let failure: WorkPanelFailure | null = null;
   if (failedReads.size > 0) {
-    const retryList = [...failedReads.values()];
+    const readList = [...failedReads.values()];
+    const retrying = readList.some((read) => read.retrying === true);
     failure = {
       messages,
       failedIds: [...failedReads.keys()],
+      retrying,
       retry: () => {
-        for (const fn of retryList) fn();
+        for (const read of readList) {
+          if (!read.retrying) read.retry();
+        }
       },
     };
   }

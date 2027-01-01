@@ -1132,4 +1132,101 @@ describe('HomeTodoPanel joined rendering and closed-gate retry (#4694 C8, C10)',
     requests.resolve(empty().requests);
     await settleQueries(client);
   });
+
+  it('reports refused when the workspace-admin check denies review access (#4694 C2)', async () => {
+    installQueueFetch({
+      permissionCheck: { state: 'request_access', decision: { allow: false } },
+      reviewRequests: { requests: [], count: 0 },
+    });
+    let seen: readonly unknown[] = [];
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    registerNotificationAdminRecheck(client);
+    const seam: HostSeam = {
+      canLink: () => true,
+      Link: ({ to, children }: HostLinkProps) => <a href={to}>{children}</a>,
+      useHere: () => '/home',
+      notifyError: vi.fn(),
+      notifySuccess: vi.fn(),
+    };
+    render(
+      <QueryClientProvider client={client}>
+        <HostSeamProvider value={seam}>
+          <HomeTodoPanel
+            canAccessFeatures={false}
+            canReviewPermissionRequests={true}
+            render={(sources) => {
+              seen = sources;
+              return <div data-testid="probe">{JSON.stringify(sources.map(s => ({ id: s.id, state: s.state })))}</div>;
+            }}
+          />
+        </HostSeamProvider>
+      </QueryClientProvider>,
+    );
+    await settleQueries(client);
+    expect(seen.some((s) => (s as { id?: string; state?: string }).id === 'permission-review' && (s as { state?: string }).state === 'refused')).toBe(true);
+  });
+
+  it('does not report empty while a cached empty notifications read is re-reading (#4694 C2)', async () => {
+    let seen: readonly unknown[] = [];
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const seam: HostSeam = {
+      canLink: () => true,
+      Link: ({ to, children }: HostLinkProps) => <a href={to}>{children}</a>,
+      useHere: () => '/home',
+      notifyError: vi.fn(),
+      notifySuccess: vi.fn(),
+    };
+    render(
+      <QueryClientProvider client={client}>
+        <HostSeamProvider value={seam}>
+          <HomeTodoPanel
+            render={(sources) => {
+              seen = sources;
+              return <div data-testid="probe" />;
+            }}
+          />
+        </HostSeamProvider>
+      </QueryClientProvider>,
+    );
+    await settleQueries(client);
+
+    const refresh = held();
+    answers.notifications = refresh.promise;
+    const refetch = client.refetchQueries({ queryKey: [...notificationsQueryKey, 'home-todo'] });
+    await waitFor(() => expect(client.isFetching({ queryKey: [...notificationsQueryKey, 'home-todo'] })).toBe(1));
+    expect(
+      seen.some((s) => (s as { id?: string; state?: string }).id === 'vocs' && (s as { state?: string }).state === 'rereading'),
+    ).toBe(true);
+    refresh.resolve(empty().notifications);
+    await refetch;
+    await settleQueries(client);
+  });
+
+  it('does not cancel and resend an in-flight retry on a second Retry press (#4694 C3)', async () => {
+    answers = {
+      surveys: surveysOf(1),
+      notifications: { items: [notification(1)], page: { has_more: false }, unread_count: 1 },
+      requests: empty().requests,
+    };
+    const { client } = mount();
+    await settleQueries(client);
+
+    answers.notifications = 'fail';
+    await act(() => client.refetchQueries({ queryKey: [...notificationsQueryKey, 'home-todo'] }));
+    await settleQueries(client);
+
+    const retryHold = held();
+    answers.notifications = retryHold.promise;
+    const countNotifs = () => urls.filter((entry) => new URL(entry.url, 'http://x').pathname === '/api/features/notifications').length;
+    const before = countNotifs();
+    const retryButton = within(screen.getByRole('region', { name: '내 할 일' })).getByRole('button', { name: '다시 시도' });
+    fireEvent.click(retryButton);
+    await waitFor(() => expect(countNotifs()).toBe(before + 1));
+    expect(retryButton).toHaveAttribute('aria-busy', 'true');
+    fireEvent.click(retryButton);
+    await act(async () => { await Promise.resolve(); });
+    expect(countNotifs()).toBe(before + 1);
+    retryHold.resolve({ items: [notification(1)], page: { has_more: false }, unread_count: 1 });
+    await settleQueries(client);
+  });
 });

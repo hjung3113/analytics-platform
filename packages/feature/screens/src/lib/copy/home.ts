@@ -58,25 +58,21 @@ export const HOME_QUEUE_COPY: Record<
     sidebarLabel: GLOSSARY.highNoLink,
     detail:
       '높음·심각 VOC 중 Finding, Task 요청, Task 연결이 없고, 소속 반복 VOC의 Finding 또는 Task 요청 연결도 없는 항목입니다.',
-    secondaryAction: '큐 열기',
   },
   'actionable-finding-no-execution': {
     title: '실행 계획 없는 Finding',
     sidebarLabel: '실행 계획 없는 Finding',
     detail: '진행 중 상태의 Finding 중 Task 요청 또는 Task 링크가 없는 항목입니다.',
-    secondaryAction: '큐 열기',
   },
   'released-task-unresolved-voc': {
     title: '배포된 Task · 미해결 VOC',
     sidebarLabel: '배포된 Task · 미해결 VOC',
     detail: 'Task는 배포됨 상태지만 연결된 공개 상태가 해결됨이 아닙니다.',
-    secondaryAction: '큐 열기',
   },
   'bad-outcome-no-followup': {
     title: '후속 조치 없는 부정 성과 설문',
     sidebarLabel: '후속 조치 없는 부정 성과 설문',
     detail: '부정 성과 설문 결과에 대한 후속 Finding/Task가 구성되어 있지 않습니다.',
-    secondaryAction: '설문 보기',
   },
   'permission-requests-pending': {
     title: '검토 중인 권한 요청',

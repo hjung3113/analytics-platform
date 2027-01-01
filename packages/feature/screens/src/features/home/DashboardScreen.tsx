@@ -604,7 +604,7 @@ function ActionQueueRow({
   const secondaryHref = queue.secondary_action && hrefWithManagedSystem(queue.secondary_action.route, managedSystemId);
   const secondary = secondaryHref && secondaryHref !== href && canLink(secondaryHref) ? secondaryHref : null;
   const zero = queue.count === 0;
-  const rowClass = cn('flex min-w-0 items-baseline gap-4 py-2', zero ? 'row-meta' : 'font-medium text-text-primary');
+  const rowClass = cn('flex min-w-0 items-baseline gap-4 py-2 font-medium', zero ? 'row-meta' : 'text-text-primary');
   const label = <>
     <span className={cn('w-12 shrink-0 text-right tabular-nums', !zero && 'font-semibold')} data-testid={`home-queue-count-${queue.id}`}>
       {queue.count}

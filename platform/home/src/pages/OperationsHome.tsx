@@ -1,12 +1,12 @@
-import { useMessages, type HomeTodoSlot, type MenuEntry, type PageProps, PlatformLink, useI18n, useMenuQuery, usePlatform, useRecentLinks } from '@ap/kernel';
+import { useMessages, type HomeTodoSource, type MenuEntry, type PageProps, PlatformLink, useI18n, useMenuQuery, usePlatform, useRecentLinks } from '@ap/kernel';
 import { HOME_MESSAGES } from '../messages';
-import { type ComponentProps, useId, useRef } from 'react';
+import { type ReactNode, useId, useLayoutEffect, useRef } from 'react';
 import { Clock3, Megaphone, Star, X } from 'lucide-react';
 import { groupHomeSpaces, type HomeLauncherGroup, type HomeLauncherSpaceNames } from '../launcher-groups';
 import { noticesEndpoint } from '../endpoints';
 import { dismissNotice, useDismissedNotices } from './dismissed-notices';
 import { Panel, PlatformPage, QueryView } from '@ap/components';
-import { Button, cn, InfoTip, SkeletonRows, useRowRemoval } from '@ap/ui';
+import { Button, canTakeFocus, cn, InfoTip, isFocusUnclaimed, SkeletonRows, useRowRemoval } from '@ap/ui';
 
 /** Platform home (ADR-0102, 15 §3.1): personal work, system rows and notices. */
 const NO_LAUNCHER_GROUPS: readonly HomeLauncherGroup[] = [];
@@ -78,7 +78,7 @@ export default function OperationsHome({ launcherGroups = NO_LAUNCHER_GROUPS, sp
     <div className="@container space-y-3">
       <div className="grid items-stretch gap-3 has-[>[data-home-work]:not(:empty)]:has-[>[data-home-personal]]:@xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         {homeTodo && <div data-home-work className="min-w-0 empty:hidden">
-          <homeTodo.Todo render={sections => <HomeWork sections={sections} />} />
+          <homeTodo.Todo render={sources => <HomeWork sources={sources} />} />
         </div>}
         {(recentRows.length > 0 || favoriteMenus.length > 0) && <div data-home-personal className="flex min-w-0 flex-col gap-3">
           {recentRows.length > 0 && <Panel
@@ -151,33 +151,117 @@ export default function OperationsHome({ launcherGroups = NO_LAUNCHER_GROUPS, sp
   </PlatformPage>;
 }
 
-type HomeWorkSections = Parameters<NonNullable<ComponentProps<HomeTodoSlot['Todo']>['render']>>[0];
+export type HomeTodoSummary = {
+  rows: readonly ReactNode[];
+  loading: boolean;
+  refused: boolean;
+  hasFailure: boolean;
+  retrying: boolean;
+  busy: boolean;
+  empty: boolean;
+  messages: readonly string[];
+  retry: () => void;
+};
 
-function HomeWork({ sections }: { sections: HomeWorkSections }) {
+/** One rule: Home alone derives every visible state from the list of source values. */
+export function summarizeHomeTodo(sources: readonly HomeTodoSource[]): HomeTodoSummary {
+  const rows = sources.flatMap(source => source.rows);
+  const loading = sources.some(source => source.state === 'loading' || source.state === 'rereading');
+  const refused = sources.some(source => source.state === 'refused');
+  const failed = sources.filter(source => source.state === 'failed');
+  const hasFailure = failed.length > 0;
+  const retrying = failed.some(source => source.retrying === true);
+  const busy = loading || retrying;
+  const messages = [...new Set(failed.flatMap(source => source.messages ?? []))];
+  const empty = sources.length > 0 && rows.length === 0 && sources.every(source => source.state === 'ready');
+  const retry = () => {
+    for (const source of failed) {
+      if (source.retrying !== true) source.retry?.();
+    }
+  };
+  return { rows, loading, refused, hasFailure, retrying, busy, empty, messages, retry };
+}
+
+const FOCUSABLE_ITEM = 'a[href], button:not(:disabled)';
+
+/** One focus owner for the composed task list: departing focused rows or retry hand focus to next, else previous, else panel. */
+function useHomeTodoFocus(panelRef: React.RefObject<HTMLElement | null>) {
+  const focusedRef = useRef<HTMLElement | null>(null);
+  const previousRef = useRef<HTMLElement[]>([]);
+
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    if (!panel) return;
+    const onFocusIn = (event: FocusEvent) => {
+      const target = event.target;
+      focusedRef.current = target instanceof HTMLElement && panel.contains(target) ? target : null;
+    };
+    const onFocusOut = (event: FocusEvent) => {
+      const target = event.target;
+      if (!(target instanceof HTMLElement)) return;
+      if (event.relatedTarget !== null || target.isConnected) {
+        if (focusedRef.current === target) focusedRef.current = null;
+      }
+    };
+    panel.addEventListener('focusin', onFocusIn);
+    panel.addEventListener('focusout', onFocusOut);
+    return () => {
+      panel.removeEventListener('focusin', onFocusIn);
+      panel.removeEventListener('focusout', onFocusOut);
+    };
+  }, [panelRef]);
+
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    if (!panel) {
+      previousRef.current = [];
+      focusedRef.current = null;
+      return;
+    }
+    const current = [...panel.querySelectorAll<HTMLElement>(FOCUSABLE_ITEM)];
+    const previous = previousRef.current;
+    const focused = focusedRef.current;
+    if (focused && !focused.isConnected) {
+      focusedRef.current = null;
+      if (isFocusUnclaimed(panel.ownerDocument)) {
+        const index = previous.indexOf(focused);
+        const above = index >= 0 ? previous.slice(0, index).reverse().find(el => el.isConnected) : undefined;
+        const at = above ? current.indexOf(above) + 1 : 0;
+        const neighbours = [...current.slice(at), ...current.slice(0, at).reverse()];
+        const next = neighbours.find(canTakeFocus) ?? (canTakeFocus(panel) ? panel : null);
+        next?.focus();
+      }
+    }
+    previousRef.current = current;
+  });
+}
+
+function HomeWork({ sources }: { sources: readonly HomeTodoSource[] }) {
   const m = useMessages(HOME_MESSAGES);
   const titleId = useId();
   const panelRef = useRef<HTMLElement>(null);
-  const removal = useRowRemoval(panelRef);
-  if (sections.length === 0) return null;
+  useHomeTodoFocus(panelRef);
+  if (sources.length === 0) return null;
 
-  const rows = sections.flatMap(section => section.rows);
-  const pending = sections.some(section => section.pending);
-  const refused = sections.some(section => section.refused);
-  const failures = sections.flatMap(section => section.failure === null ? [] : [section.failure]);
-  const messages = [...new Set(failures.flatMap(failure => failure.messages))];
+  const summary = summarizeHomeTodo(sources);
   return <Panel id={titleId} ref={panelRef} tabIndex={-1} title={m('operationsHomeTodo')}
+    aria-busy={summary.busy || undefined}
     className="h-full min-w-0 overflow-hidden" bodyClassName="p-0">
-    {rows.length > 0 && <ul className="divide-y divide-border-subtle">{rows}</ul>}
-    {pending && <div role="status" aria-label={m('operationsHomeTodoLoading')} className="space-y-2 px-4 py-3">
-      <SkeletonRows count={2} size="compact" />
+    {summary.rows.length > 0 && <ul className="divide-y divide-border-subtle">{summary.rows}</ul>}
+    <div role="status" className={summary.loading ? 'space-y-2 px-4 py-3' : 'sr-only'}>
+      {summary.busy && <p className="sr-only">{m('operationsHomeTodoLoading')}</p>}
+      {summary.loading && <SkeletonRows count={2} size="compact" />}
+    </div>
+    {summary.hasFailure && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+      <div className="space-y-1 text-sm text-text-secondary">{summary.messages.map(message => <p key={message}>{message}</p>)}</div>
+      <Button type="button" size="sm" variant="secondary"
+        aria-busy={summary.retrying || undefined}
+        aria-disabled={summary.retrying || undefined}
+        className="aria-disabled:opacity-50"
+        onClick={() => { if (!summary.retrying) summary.retry(); }}>{m('operationsHomeTodoRetry')}</Button>
     </div>}
-    {failures.length > 0 && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
-      <div className="space-y-1 text-sm text-text-secondary">{messages.map(message => <p key={message}>{message}</p>)}</div>
-      <Button type="button" size="sm" variant="secondary" ref={removal.control('retry')}
-        onClick={() => failures.forEach(failure => failure.retry())}>{m('operationsHomeTodoRetry')}</Button>
-    </div>}
-    {refused && <p className="px-4 py-3 text-sm text-text-secondary">{m('operationsHomeTodoRefused')}</p>}
-    {rows.length === 0 && !pending && !refused && failures.length === 0 &&
+    {summary.refused && <p className="px-4 py-3 text-sm text-text-secondary">{m('operationsHomeTodoRefused')}</p>}
+    {summary.empty &&
       <p className="px-4 py-3 text-sm text-text-secondary">{m('operationsHomeTodoEmpty')}</p>}
   </Panel>;
 }

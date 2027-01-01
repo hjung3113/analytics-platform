@@ -22,14 +22,18 @@ export default function HomeAssignments({ render }: ComponentProps<HomeTodoSlot[
   const queries = [assigned, done];
   const refused = queries.some(q => q.response?.outcome === 'forbidden');
   const failed = queries.filter(q => q.response && !['ok', 'empty', 'forbidden'].includes(q.response.outcome));
-  const loading = queries.some(q => !q.response || q.status === 'loading' || q.status === 'refreshing');
+  const loading = queries.some(q => !q.response || q.status === 'loading');
+  const rereading = queries.some(q => q.status === 'refreshing');
+  const retrying = failed.some(q => q.status === 'loading' || q.status === 'refreshing');
   const count = (query: typeof assigned) => {
     const response = query.response;
     return response?.outcome === 'ok' ? response.data?.total : response?.outcome === 'empty' ? response.data?.total ?? 0 : undefined;
   };
   const total = count(assigned);
   const waiting = count(done);
-  const failure = failed.length > 0 ? { messages: [c.homeFailed], retry: () => failed.forEach(q => q.refetch()) } : null;
+  const retry = () => {
+    failed.filter(q => q.status !== 'loading' && q.status !== 'refreshing').forEach(q => q.refetch());
+  };
   const rows = (total ?? 0) > 0 || (waiting ?? 0) > 0 ? [
     <li key="improvement-assignments" data-list-row>
       <PlatformLink href={myAssignmentsLink(linkTo)}
@@ -45,14 +49,26 @@ export default function HomeAssignments({ render }: ComponentProps<HomeTodoSlot[
     </li>,
   ] : [];
 
-  if (render) return render([{ rows, pending: loading, refused, failure }]);
+  const state = refused ? 'refused' : failed.length > 0 ? 'failed' : loading ? 'loading' : rereading ? 'rereading' : 'ready';
+  if (render) {
+    return render([{
+      id: 'improvement-assignments',
+      rows: refused ? [] : rows,
+      state,
+      ...(failed.length > 0 ? { messages: [c.homeFailed], retry, retrying } : {}),
+    }]);
+  }
   return <>
     {rows.length > 0 && <ul>{rows}</ul>}
-    {loading && <p role="status">{c.loading}</p>}
+    {(loading || rereading) && <p role="status">{c.loading}</p>}
     {refused && <p>{c.homeDenied}</p>}
-    {failure && <div role="alert">
+    {failed.length > 0 && <div role="alert">
       <p>{c.homeFailed}</p>
-      <Button type="button" variant="secondary" size="sm" onClick={failure.retry}>{c.retry}</Button>
+      <Button type="button" variant="secondary" size="sm"
+        aria-busy={retrying || undefined}
+        aria-disabled={retrying || undefined}
+        className="aria-disabled:opacity-50"
+        onClick={() => { if (!retrying) retry(); }}>{c.retry}</Button>
     </div>}
   </>;
 }

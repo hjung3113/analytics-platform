@@ -41,10 +41,13 @@ import { StartupFrame } from './startup-frame';
 // under PlatformProvider; a rejected start renders the fixed failure screen.
 // Consumer contributions share the existing Kernel slot; the home menu knows neither package.
 const homeTodo: HomeTodoSlot = {
-  Todo: ({ render }) => render
-    ? <improvementHomeTodoSlot.Todo render={assignments =>
-      <homeTodoSlot.Todo render={features => render([...assignments, ...features])} />} />
-    : <><improvementHomeTodoSlot.Todo /><homeTodoSlot.Todo /></>,
+  Todo: ({ render }) => (
+    <improvementHomeTodoSlot.Todo
+      render={assignments => (
+        <homeTodoSlot.Todo render={features => render?.([...assignments, ...features])} />
+      )}
+    />
+  ),
 };
 // One slot object for the page's lifetime: its `Compose` component must keep its identity so a held draft does not remount.
 const vocCompose = vocComposeSlot(managedSystemFor, useComposeDefaultStatus);
