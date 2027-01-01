@@ -980,3 +980,94 @@ for (const count of [2, 3]) {
     await expect(card(page, 'p1')).toHaveCount(0);
   });
 }
+
+test('옆 화면과 함께 연 사이클타임 상세의 첫 줄 높이가 보이는 영역 높이에 맞는다 (#4523)', async ({ page }, testInfo) => {
+  await open(page, 3, split('column', group('p0'), split('row', group('p1'), group('p2'))), ['cycle-time', 'productivity-overview', 'productivity-overview']);
+  const first = card(page, '');
+  const ws = first.locator('[data-panel-workspace]');
+  await expect(ws).toHaveAttribute('data-workspace-mode', 'stack');
+
+  const separators = ws.locator('[role="separator"][aria-orientation="horizontal"]');
+  await expect(separators).toHaveCount(3);
+
+  const measured = await first.evaluate(main => {
+    const header = main.querySelector<HTMLElement>('[data-page-sticky-header]');
+    const queryBar = main.querySelector<HTMLElement>('[data-query-bar][data-query-bar-collapsed]');
+    const chrome = (header?.getBoundingClientRect().height ?? 0) + (queryBar?.getBoundingClientRect().height ?? 0);
+    const visible = Math.floor(main.clientHeight - chrome);
+    const seps = [...main.querySelectorAll<HTMLElement>('[data-panel-workspace] [role="separator"][aria-orientation="horizontal"]')];
+    const rowValues = seps.map(el => ({
+      now: Number(el.getAttribute('aria-valuenow')),
+      max: Number(el.getAttribute('aria-valuemax')),
+      min: Number(el.getAttribute('aria-valuemin')),
+    }));
+    const drawnHeights = [...main.querySelectorAll<HTMLElement>('[data-panel-workspace] .dv-groupview')].map(el => Math.round(el.getBoundingClientRect().height));
+    return { visible, rowValues, drawnHeights };
+  });
+
+  expect(measured.visible, JSON.stringify(measured)).toBeGreaterThan(200);
+  expect(measured.visible, JSON.stringify(measured)).toBeLessThan(420);
+  expect(measured.drawnHeights.length, JSON.stringify(measured)).toBeGreaterThanOrEqual(3);
+  for (const drawn of measured.drawnHeights) {
+    // Every cycle-time stack row has preferredHeight >= 420, so every rendered group must clamp to the visible height (allowing pixel rounding).
+    expect(Math.abs(drawn - measured.visible), JSON.stringify(measured)).toBeLessThanOrEqual(2);
+  }
+  for (const row of measured.rowValues) {
+    expect(row.max, JSON.stringify(measured)).toBe(measured.visible);
+    expect(row.now, JSON.stringify(measured)).toBe(measured.visible);
+  }
+  await evidence(page, testInfo, 'cycle-time-tab-first-rows');
+});
+
+test('세 화면 탭의 첫 화면을 아래로 스크롤한 뒤 같은 문서에서 다른 탭을 다녀오면 스크롤 자리가 남고, 다른 탭에서 새로고침 뒤 돌아오면 맨 위에서 시작하며 첫 줄 높이가 맞는다 (#4523)', async ({ page }) => {
+  await open(page, 3, split('column', group('p0'), split('row', group('p1'), group('p2'))), ['cycle-time', 'productivity-overview', 'productivity-overview']);
+  const first = card(page, '');
+  const scrollFirstTo = async (target: number) => {
+    await expect.poll(() => first.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThanOrEqual(target);
+    await expect(async () => {
+      await first.evaluate((el, y) => { el.scrollTop = y; }, target);
+      await page.waitForTimeout(200);
+      expect(await first.evaluate(el => el.scrollTop)).toBe(target);
+    }).toPass();
+  };
+
+  await scrollFirstTo(240);
+  const tabStrip = page.locator('[data-tab-strip]').getByRole('tab');
+  await expect(tabStrip).toHaveCount(2);
+  await tabStrip.nth(0).click();
+  await expect(mainHeading(page)).toHaveText('생산성 개요');
+
+  await tabStrip.nth(1).click();
+  await loaded(first, 15_000);
+  await expect.poll(() => first.evaluate(el => el.scrollTop)).toBe(240);
+
+  // Cold TabDock import after reloading on another tab: useTabScroll is in-memory so reload starts at 0,
+  // but returning must still lay out the fill workspace at the settled visible height and restore scroll on subsequent switches.
+  await tabStrip.nth(0).click();
+  await expect(mainHeading(page)).toHaveText('생산성 개요');
+  await page.reload();
+  await expect(mainHeading(page)).toHaveText('생산성 개요');
+  await expect(tabStrip).toHaveCount(2);
+
+  await tabStrip.nth(1).click();
+  await loaded(first, 15_000);
+  await expect.poll(() => first.evaluate(el => el.scrollTop)).toBe(0);
+  await expect(first.locator('[data-panel-workspace] [role="separator"][aria-orientation="horizontal"]')).toHaveCount(3);
+  const cold = await first.evaluate(main => {
+    const header = main.querySelector<HTMLElement>('[data-page-sticky-header]');
+    const queryBar = main.querySelector<HTMLElement>('[data-query-bar][data-query-bar-collapsed]');
+    const chrome = (header?.getBoundingClientRect().height ?? 0) + (queryBar?.getBoundingClientRect().height ?? 0);
+    const visible = Math.floor(main.clientHeight - chrome);
+    const drawnHeights = [...main.querySelectorAll<HTMLElement>('[data-panel-workspace] .dv-groupview')].map(el => Math.round(el.getBoundingClientRect().height));
+    return { visible, drawnHeights };
+  });
+  for (const drawn of cold.drawnHeights) {
+    expect(Math.abs(drawn - cold.visible), JSON.stringify(cold)).toBeLessThanOrEqual(2);
+  }
+  await scrollFirstTo(240);
+  await tabStrip.nth(0).click();
+  await expect(mainHeading(page)).toHaveText('생산성 개요');
+  await tabStrip.nth(1).click();
+  await loaded(first, 15_000);
+  await expect.poll(() => first.evaluate(el => el.scrollTop)).toBe(240);
+});

@@ -377,7 +377,7 @@ export function ConceptReview({ modelId, current, mappings, suggestions, reload,
   const failed = response && !isAnswered(response.outcome);
   const emptyQueue = response && !failed && suggest && isAnswered(suggest.outcome) && cards.length === 0
     ? <EmptyQueue event={event} response={response.outcome === 'empty' ? response : suggest} onFilterClear={clearFilter}
-      onPropose={() => setPage({ tab: 'spec', event: null, drawer: null, change: null })} onRetry={response.outcome === 'empty' ? mappings.refetch : suggestions.refetch} />
+      onPropose={() => setPage({ tab: 'spec', event: null, drawer: null, change: null }, { focus: 'page' })} onRetry={response.outcome === 'empty' ? mappings.refetch : suggestions.refetch} />
     : null;
   return <section {...keepFocus} aria-label={tx(specMessages.conceptReview)} className="grid gap-3">
     {conceptIds.map(id => <MembershipLoader key={id} conceptId={id} onLoad={onMembers} />)}
