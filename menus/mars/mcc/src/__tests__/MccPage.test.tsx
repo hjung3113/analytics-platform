@@ -1724,7 +1724,7 @@ it('follows a single bounded history across generated view and highlight actions
         act(() => root.unmount());
         root = createRoot(host);
       }
-    }), { numRuns: 5 });
+    }), { numRuns: 5, examples: [[['pick', 'pick', 'pick', 'button', 'button', 'key', 'key']]] });
   // Up to 460 page steps: 3 s on a workstation, 8 to 16 s on CI runners.
 }, 40_000);
 

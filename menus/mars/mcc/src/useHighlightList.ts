@@ -38,9 +38,8 @@ export function createHighlightState(view: TimelineView) {
     publish({ ...state, list });
     view.recordUndo?.(() => {
       if (signal.aborted) return;
-      const askedLineId = state.askedLineId && before.lines.some(line => line.id === state.askedLineId)
-        ? state.askedLineId : undefined;
-      publish({ list: before, askedLineId });
+      // The asked line stays asked: a later undo can bring it back.
+      publish({ ...state, list: before });
     }, signal);
     return list;
   };
