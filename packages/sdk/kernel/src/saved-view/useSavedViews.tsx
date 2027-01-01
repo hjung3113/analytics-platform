@@ -12,7 +12,7 @@ import { useMainTabIdentity } from '../platform/useMainTab';
 import { pathFor } from '../registry/registry';
 import { type MyMenuPick } from './my-menus';
 import { captureApplied, pagePairs, viewState, type ViewState } from './capture';
-import { comparableApplied, excludedByScope, contextKeysOf, heldSetsDropped, overwritePatch, panelsInScope, restoreSavedView, savedInOtherScope, savedStateOf, siteBoundDropped, unsupportedOf, type RestoreFailure, type Unsupported } from './restore';
+import { comparableApplied, excludedByScope, contextKeysOf, heldSetsDropped, overwritePatch, panelsInScope, restoreSavedView, savedInOtherScope, savedStateOf, siteBoundDropped, siteBoundPageKeysDropped, unsupportedOf, type MenuPanels, type RestoreFailure, type Unsupported } from './restore';
 import { PANELS_SLOT, useMainScreenPanelSlots, type SavedViewPanelsOutcome, type UnsavedPanels } from './useSavedViewPanels';
 import { resolveSavedViewSupport } from './useSavedViewSupport';
 import { collectSaveBlocks, slotScreenKey } from './table-slots';
@@ -269,10 +269,10 @@ function readSelected(
   }
   try { return { id: window.sessionStorage.getItem(key) }; } catch { return { id: memory.get(key) ?? null }; }
 }
-function crossScopeOf(view: RestorableEntry['view'] | undefined, scopeId: string | null): SavedViews['crossScopeSave'] {
+function crossScopeOf(view: RestorableEntry['view'] | undefined, scopeId: string | null, menu?: MenuPanels | null): SavedViews['crossScopeSave'] {
   if (view?.savedScopeId === undefined || !savedInOtherScope(view, scopeId)) return null;
   const panelKeys = heldSetsDropped(view, scopeId);
-  const keys = [...new Set([...contextKeysOf(siteBoundDropped(view, scopeId)), ...panelKeys])];
+  const keys = [...new Set([...contextKeysOf(siteBoundDropped(view, scopeId)), ...siteBoundPageKeysDropped(view, scopeId, menu), ...panelKeys])];
   return keys.length === 0 ? null : { savedScopeId: view.savedScopeId, keys, ...(panelKeys.length ? { panelKeys } : {}) };
 }
 const entryOf = (item: SavedViewListItem | null | undefined): RestorableEntry | null => (item && !item.denied && item.view.kind !== 'custom-group' ? item as RestorableEntry : null);
@@ -540,7 +540,7 @@ function useSavedViewController(
       if (records.at(place) !== target || !support || !now || now.global.scopeId !== scopeId || view.version <= target.version) return;
       // Where kept panels come back, the record moves only if the newer copy's panels equal those of the copy the kept panels started from.
       if (how === 'kept' && !samePanels(target, view)) return;
-      if (sameTables(target, view) && !differs(view, now, support, anchor, scopeId)) {
+      if (sameTables(target, view) && !differs(view, now, support, anchor, scopeId, live.current.host.route?.menu)) {
         records.move(target, view);
         if (paneId === null && view.kind === 'menu-view') {
           const current = records.openings.forScreen(place, { scopeId, revision: sessionGen, viewId: view.id });
@@ -763,17 +763,17 @@ function useSavedViewController(
   const unsavedPanels = enabled && (absent || holderAsks || panelsDiffer || !comparesPanels) ? panelsNow().unsaved : null;
   useLeaveGuard(!absent && unsavedPanels === 'costly', { staysInTab: panelSlots?.staysInTab(PANELS_SLOT) });
   // Judged without the panels first; with a view selected, changed panels alone also modify it.
-  const conditionState = useMemo(() => support === undefined ? OFF_STATE : viewState({ applied: selected ? comparableApplied(selected.view, captureApplied(applied, support)) : captureApplied(applied, support), saved: selected ? savedStateOf(selected.view, support, anchor, host.global.scopeId) : null, draftDirty: host.queryDraft.dirty, slotModified: tablesDiffer }), [support, applied, selected, anchor, host.global.scopeId, host.queryDraft.dirty, tablesDiffer]);
+  const conditionState = useMemo(() => support === undefined ? OFF_STATE : viewState({ applied: selected ? comparableApplied(selected.view, captureApplied(applied, support)) : captureApplied(applied, support), saved: selected ? savedStateOf(selected.view, support, anchor, host.global.scopeId, menu) : null, draftDirty: host.queryDraft.dirty, slotModified: tablesDiffer }), [support, applied, selected, anchor, host.global.scopeId, host.queryDraft.dirty, tablesDiffer, menu]);
   const state = useMemo(() => panelsDiffer && !conditionState.modified && support !== undefined ? { ...conditionState, modified: true, unsaved: true } : conditionState, [conditionState, panelsDiffer, support]);
   // Derived from the saved copy, so a selection recovered after a reload lists the same Context as right after the pick.
   const unsupported = useMemo(() => selected && support ? unsupportedOf(selected.view, support, anchor) : NO_UNSUPPORTED, [selected, support, anchor]);
   const scopeExcluded = useMemo(() => {
     if (!selected || !support || selected.view.savedScopeId === undefined) return null;
-    const keys = excludedByScope(selected.view, support, currentScope);
+    const keys = excludedByScope(selected.view, support, currentScope, menu);
     const panelKeys = heldSetsDropped(selected.view, currentScope, support);
     return keys.length === 0 ? null : { savedScopeId: selected.view.savedScopeId, keys, ...(panelKeys.length ? { panelKeys } : {}) };
-  }, [selected, support, currentScope]);
-  const crossScopeSave = useMemo(() => crossScopeOf(selected?.view, currentScope), [selected, currentScope]);
+  }, [selected, support, currentScope, menu]);
+  const crossScopeSave = useMemo(() => crossScopeOf(selected?.view, currentScope, menu), [selected, currentScope, menu]);
 
   const replacesUnreadablePanels = useCallback(() => selectedMenuView?.panelsUnreadable === true
     && (panelSlots?.captureSlot<MenuViewPanels | null>(PANELS_SLOT, PANELS_SLOT).value ?? null) !== null, [selectedMenuView, panelSlots]);
@@ -1153,7 +1153,7 @@ function useSavedViewController(
     if (absent || olderListPending) return;
     const prevJudgement = judgementState.current;
     const judgement = judgeSelection({ id: selectedId, view: selected?.view ?? null, binding: selection }, applied, comparisonSupport, {
-      state: prevJudgement, entry: entryGen, arrival, scope: currentScope, traversal, resumed, list, sidebar, picked, drillPath, anchor,
+      state: prevJudgement, entry: entryGen, arrival, scope: currentScope, traversal, resumed, list, sidebar, picked, drillPath, anchor, menu,
     });
     judgementState.current = judgement.state;
     if (prevJudgement.entry !== judgement.state.entry || prevJudgement.arrival !== judgement.state.arrival) {
@@ -1197,7 +1197,7 @@ function useSavedViewController(
     if (judgement.kind !== 'wait' && judgement.delivery === 'consider-default' && defaultOnEntry !== null) {
       selectionRunner.send({ type: 'listed-default', id: defaultOnEntry }, { readView: (_key, id) => { void apply(id, 'default'); } });
     }
-  }, [comparisonSupport, list, entryGen, arrival, retry, selectionRunner, selection, selected, selectedId, applied, anchor, apply, clearSelection, deliverSelection, keepSelection, resume, records, place, paneId, tab.recordId, opening, reopens, currentScope, revision, sessionGen, sidebar, picked, drillPath, traversal, resumed, defaultOnEntry, key, absent, olderListPending]);
+  }, [comparisonSupport, list, entryGen, arrival, retry, selectionRunner, selection, selected, selectedId, applied, anchor, apply, clearSelection, deliverSelection, keepSelection, resume, records, place, paneId, tab.recordId, opening, reopens, currentScope, revision, sessionGen, sidebar, picked, drillPath, traversal, resumed, defaultOnEntry, key, absent, olderListPending, menu]);
 
   const select = useCallback<SavedViews['select']>((id, options) => {
     if (options?.via !== 'my-menus') return apply(id, 'selected');
@@ -1289,7 +1289,7 @@ function useSavedViewController(
     const notReopened = awaitsReopening();
     const unreadable = (view: RestorableEntry['view']) => view.kind === 'menu-view' && view.panelsUnreadable === true;
     const buildOverwrite = (view: RestorableEntry['view']): { patch: ReturnType<typeof overwritePatch>; outgoing: OutgoingPanels } => {
-      const patch = overwritePatch(view, captured, support, anchor, scopeId, tables);
+      const patch = overwritePatch(view, captured, support, anchor, scopeId, tables, live.current.host.route?.menu);
       if (view.kind !== 'menu-view') return { patch, outgoing: { source: 'none' } };
       if (panels !== undefined && panelCapture) {
         // Unreadable panels open as `null`: unchanged ones are left out, so the store keeps what it holds (#4493).
@@ -1360,7 +1360,7 @@ function useSavedViewController(
       const { patch, outgoing } = buildOverwrite(held.view);
       const asks = isNewer || (outgoing.source === 'screen' && (readDuring.pending || currentHandover()?.pending === true));
       const consent = Object.freeze({ viewId: held.view.id, version: held.version, handover: handover.current?.token ?? null });
-      const crossScope = crossScopeOf(held.view, scopeId);
+      const crossScope = crossScopeOf(held.view, scopeId, live.current.host.route?.menu);
       const unreadablePanels = unreadable(held.view) && (panels ?? null) !== null;
       const newerCopy = asks ? diffAgainst(held.view, patch, outgoing, isNewer) : null;
       const loss: OverwriteLoss | null = crossScope || unreadablePanels || newerCopy ? { crossScope, unreadablePanels, newerCopy } : null;

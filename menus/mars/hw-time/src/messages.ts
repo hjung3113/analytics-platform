@@ -312,6 +312,7 @@ export const HW_TIME_RUN_SOURCE_MESSAGES = {
   droppedRange: { ko: '현재 추세에 선택한 구간이 없어 구간을 적용하지 않았습니다.', en: 'The selected range is unavailable in this trend.' },
   changedTarget: { ko: '추세 대상이 바뀌어 기존 선택 구간을 지웠습니다.', en: 'The range was cleared because the trend target changed.' },
   droppedEquipment: { ko: '선택한 설비 중 현재 조건에 해당하지 않는 설비가 있습니다.', en: 'Some selected equipment is unavailable under the current conditions.' },
+  clearedEquipment: { ko: '설비 선택 해제 · 조회 조건에 맞는 설비 전체', en: 'Equipment selection cleared · all equipment matching the query conditions' },
   ignored: { ko: '선택 미적용 · {reason}', en: 'Selection not applied · {reason}' },
   hierarchy: { ko: '이동할 수 있는 Module 타입, Motion, Module을 보여 줍니다.', en: 'The hierarchy lists Module types, Motions, and Modules you can open.' },
   trend: { ko: '추세에서 다른 설비와 날짜를 고를 수 있도록 조회 기간 전체를 보여 줍니다.', en: 'The trend keeps the full query period so you can select other equipment and dates.' },

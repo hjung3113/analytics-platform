@@ -288,7 +288,7 @@ Motion 막대 하나를 고르면 «다음 분석»의 «다른 설비와 비교
   - 현재 계층에 없는 단계의 줄은 이유를 적고 열지 않는다. 계층을 다시 읽는 동안에는 «조회 결과 확인 중»으로 둔다.
   - 이유: 링크를 공유하면 같은 단계가 열린다. «최근 본 화면»을 목록 단추 하나로 두고 본 화면만 적는 것은 #4381 소유자 결정이다(«추천대로 둘 다», 2026-12-19).
   - 제안: 역채움, `contextResetKeys`, [layout §12.7](../../../../docs/contract/layout.md)
-- **S14** 저장된 뷰는 `SAVED_VIEW_SUPPORT`가 허용한 Context 키 여섯과 page 키를 싣는다. URL에 있는 `page`, `focus`, 분석 선택 출력 `motionEquipment`, `trendRange`, 회차 원본 보기 `tableView`와 차트 강조 키(`markFrame` 포함)는 저장 목록에서 빠진다. 저장된 뷰 적용과 미리보기를 포함해 Context나 드릴을 바꾸면 차트 강조를 지운다.
+- **S14** 저장된 뷰는 `SAVED_VIEW_SUPPORT`가 허용한 Context 키 여섯과 page 키(고른 설비 `motionEquipment` 포함)를 싣는다. 설비 값이 없는 옛 뷰를 사용자가 열면 설비 선택을 비우고, 앞서 고른 설비가 있었을 때 선택 요약에 «설비 선택 해제 · 조회 조건에 맞는 설비 전체»를 알린다(새로고침·실패·취소는 제외). 다른 Scope에서 저장한 뷰의 `motionEquipment`는 적용하지 않고 «다른 Scope라 제외»에 «설비»로 알린다. URL에 있는 `page`, `focus`, `trendRange`, 회차 원본 보기 `tableView`와 차트 강조 키(`markFrame` 포함)는 저장 목록에서 빠진다. 저장된 뷰 적용과 미리보기를 포함해 Context나 드릴을 바꾸면 차트 강조를 지운다.
   - 메뉴 뷰가 어떤 패널과 만든 차트를 담는지, 저장하지 않은 변경이 있을 때 언제 묻는지는 [패널 선언과 훅](../../../../docs/contract/layout/12-08-panel-slots.md#패널-선언과-훅)에 있다.
   - 이유: 저장된 뷰는 메뉴가 저장용으로 선언한 적용 상태만 다시 연다.
   - 제안: 역채움, `SAVED_VIEW_SUPPORT`, [Kernel §21](../../../../docs/contract/kernel/21-00-saved-view-contract.md#21-saved-view-contract)

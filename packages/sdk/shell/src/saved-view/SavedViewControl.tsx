@@ -357,10 +357,10 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
 
   const [overwriteAsk, setOverwriteAsk] = useState<{ open: boolean; attempt: SaveShareAttempt | null; loss: OverwriteLoss; resolve: (ok: boolean) => void } | null>(null);
   const isOverwriteLive = (owner: { attempt: SaveShareAttempt | null }) => (owner.attempt !== null ? isCurrentAttempt(owner.attempt) : alive.current);
-  // Context keys read as condition names; panel input keys (#2862) read as the menu's declared selection label, the key only
+  // Context keys read as condition names; panel input keys (#2862) and Site-bound analysis selection page keys (#4764) read as the menu's declared selection label, the key only
   // when none is declared (#3139, ADR-0034); any other key stays as declared.
   const panelText = (key: string) => { const label = selectionLabel(key); return label ? tx(label) : key; };
-  const keyText = (keys: readonly string[], panelKeys: readonly string[] = []) => keys.map(key => panelKeys.includes(key) ? panelText(key) : Object.hasOwn(CONTEXT_LABELS, key) ? tx(CONTEXT_LABELS[key as keyof typeof CONTEXT_LABELS]) : key).join(', ');
+  const keyText = (keys: readonly string[], panelKeys: readonly string[] = []) => keys.map(key => panelKeys.includes(key) ? panelText(key) : Object.hasOwn(CONTEXT_LABELS, key) ? tx(CONTEXT_LABELS[key as keyof typeof CONTEXT_LABELS]) : panelText(key)).join(', ');
   // The store can answer while another view is open: only the saved view is then named.
   const updatedMessage = (start: SaveStart) => start.view && !start.isSelected() ? m('savedViewSavedAs', { name: start.view.view.name }) : m('savedViewUpdated');
   /** «나만» over a view that others can see (#4799). `picker` is the open share step: it takes the focus back. */

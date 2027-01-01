@@ -1,7 +1,7 @@
 import type { SavedView, SavedViewSupport } from '@ap/contracts';
 import type { SavedViewTraversal } from '../platform/contexts';
 import { captureApplied, viewState, type Applied } from './capture';
-import { comparableApplied, savedStateOf } from './restore';
+import { comparableApplied, savedStateOf, type MenuPanels } from './restore';
 
 type Traversal =
   | { kind: 'none' }
@@ -25,6 +25,7 @@ export type SelectionArrival = {
   picked?: boolean;
   drillPath: ReadonlySet<string>;
   anchor: string | null;
+  menu?: MenuPanels | null;
 };
 type Selected = { id: string | null; view: SavedView | null; binding: object };
 type SelectionJudgement =
@@ -39,10 +40,10 @@ export function selectedViewGone(list: SelectionArrival['list'], selected: Pick<
 }
 
 /** Whether the applied conditions are other ones than the view holds. */
-export function differs(view: SavedView, applied: Applied, support: SavedViewSupport, anchor: string | null, scope: string | null): boolean {
+export function differs(view: SavedView, applied: Applied, support: SavedViewSupport, anchor: string | null, scope: string | null, menu?: MenuPanels | null): boolean {
   return viewState({
     applied: comparableApplied(view, captureApplied(applied, support)),
-    saved: savedStateOf(view, support, anchor, scope),
+    saved: savedStateOf(view, support, anchor, scope, menu),
     draftDirty: [],
   }).modified;
 }
@@ -71,7 +72,7 @@ export function judgeSelection(selected: Selected, applied: Applied, support: Sa
     const excludeDrill = traversal.kind === 'pending' && view.kind === 'menu-view'
       && traversal.arrival.departureMenuId === support.menuId && traversal.arrival.departureScopeId === arrival.scope;
     const comparison = excludeDrill ? { ...support, pageKeys: support.pageKeys.filter(key => !arrival.drillPath.has(key)) } : support;
-    mismatch = differs(view, applied, comparison, arrival.anchor, arrival.scope);
+    mismatch = differs(view, applied, comparison, arrival.anchor, arrival.scope, arrival.menu);
   }
   // A match before first entry keeps its traversal comparison until the ready list can finish entry.
   if (traversal.kind === 'pending' && (ready || !arriving || mismatch)) {

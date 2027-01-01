@@ -1,4 +1,4 @@
-import { buildQuery, emptyGlobal, followHeldSets, RETURN_TO_KEY, sameGlobal, type MenuViewPanels, type GlobalContext, type Pair, type SavedView, type SavedViewContext, type SavedViewPatch, type SavedViewSupport } from '@ap/contracts';
+import { buildQuery, emptyGlobal, EQUIPMENT_SELECTION_DIMENSION, followHeldSets, RETURN_TO_KEY, sameGlobal, type MenuViewPanels, type GlobalContext, type Pair, type SavedView, type SavedViewContext, type SavedViewPatch, type SavedViewSupport } from '@ap/contracts';
 import { drillLevelChanged, drillLevelKeys } from '../context/drillReset';
 import { dropResetKeys } from '../context/paneContext';
 import { SITE_BOUND_FIELDS } from '../context/siteBound';
@@ -8,9 +8,35 @@ import { pagePairs, resolveContext, supportedFields, type Applied, type SavedSta
 /** Saved field → the Context key the user reads in the 적용되지 않음 list. */
 const KEY_OF: Record<keyof SavedViewContext, string> = { from: 'time', to: 'time', relativePeriod: 'time', roomNames: 'roomNames', lineNames: 'line', prcGroups: 'prcGroup', condition: 'condition', membershipBasis: 'condition', selection: 'selection' };
 export type Unsupported = { kind: 'context' | 'page'; key: string };
-/** The saved fields that are Site-bound: the Kernel's Site-bound list (the one a Scope change clears) restricted to what a view can hold (#2175). */
+/** Saved fields that are Site-bound: the Kernel's Site-bound list (the one a Scope change clears) restricted to what a view can hold (#2175). */
 const SAVED_FIELDS: ReadonlySet<string> = new Set<keyof SavedViewContext>(['from', 'to', 'condition', 'selection', 'membershipBasis', 'lineNames', 'prcGroups', 'roomNames', 'relativePeriod']);
 const SITE_BOUND_SAVED = SITE_BOUND_FIELDS.filter(field => SAVED_FIELDS.has(field)) as (keyof SavedViewContext)[];
+/** Analysis selection dimensions whose values identify Site-bound objects (left out in another Scope like `selection`, #4764). */
+const SITE_BOUND_SELECTION_DIMENSIONS: ReadonlySet<string> = new Set([EQUIPMENT_SELECTION_DIMENSION]);
+export type MenuPanels = { readonly panels?: MenuEntry['panels'] };
+
+/** Page keys that publish a declared analysis selection of a Site-bound dimension (#4764). */
+export function siteBoundPageKeysOf(menu?: MenuPanels | null): ReadonlySet<string> {
+  const keys = new Set<string>();
+  for (const panel of menu?.panels ?? []) {
+    for (const output of panel.outputs) {
+      if (output.selection && SITE_BOUND_SELECTION_DIMENSIONS.has(output.selection.dimension)) keys.add(output.key);
+    }
+  }
+  return keys;
+}
+
+/** Site-bound analysis selection page keys this menu view stores that must not apply in `scopeId` (#4764). */
+export function siteBoundPageKeysDropped(view: SavedView, scopeId: string | null, menu?: MenuPanels | null, support?: Pick<SavedViewSupport, 'pageKeys'>): string[] {
+  if (view.kind !== 'menu-view' || !savedInOtherScope(view, scopeId)) return [];
+  const siteBound = siteBoundPageKeysOf(menu);
+  if (siteBound.size === 0) return [];
+  const keys: string[] = [];
+  for (const [key] of savedPage(view)) {
+    if (siteBound.has(key) && (!support || support.pageKeys.includes(key)) && !keys.includes(key)) keys.push(key);
+  }
+  return keys;
+}
 
 /** Whether the Scope a view's content was saved in differs from `scopeId` (a view with no recorded Scope never does; no current Scope against a recorded one does). */
 export const savedInOtherScope = (view: Pick<SavedView, 'savedScopeId'>, scopeId: string | null): boolean => view.savedScopeId !== undefined && view.savedScopeId !== scopeId;
@@ -38,27 +64,29 @@ export function hasExplicitContext(current: Applied, { includeReturnTo = false }
 }
 
 /** The saved copy restricted to what this menu supports, with a relative period resolved and the Site-bound values of another Scope left out: the shape `viewState` compares with the applied state. */
-export function savedStateOf(view: SavedView, support: SavedViewSupport, anchor: string | null, scopeId: string | null): SavedState {
+export function savedStateOf(view: SavedView, support: SavedViewSupport, anchor: string | null, scopeId: string | null, menu?: MenuPanels | null): SavedState {
   if (view.kind === 'custom-group') return { context: {}, page: [] };
   const fields = supportedFields(support);
   const dropped = new Set<string>(siteBoundDropped(view, scopeId));
+  const droppedPage = new Set<string>(siteBoundPageKeysDropped(view, scopeId, menu, support));
   const context: SavedViewContext = {};
   for (const [key, value] of Object.entries(resolveContext(view.context, anchor)) as [keyof SavedViewContext, never][]) if (fields.has(key) && !dropped.has(key)) context[key] = value;
   const page = view.kind === 'menu-view' ? savedPage(view) : [];
-  return { context, page: page.filter(([key]) => support.pageKeys.includes(key)) };
+  return { context, page: page.filter(([key]) => support.pageKeys.includes(key) && !droppedPage.has(key)) };
 }
 
 /** Saved fields as the Context keys the user reads in a notice or confirmation, each key once (`membershipBasis` reads as `condition`). */
 export const contextKeysOf = (fields: readonly (keyof SavedViewContext)[]): string[] => [...new Set(fields.map(field => KEY_OF[field]))];
 
 /**
- * What a view saved in another Scope does not apply in this menu, each key once: the Context keys (as the user reads them in the notice) and the input keys of held
- * panel sets the menu schema would open (#2862). Fields the menu does not support are listed by `unsupportedOf`, not here.
+ * What a view saved in another Scope does not apply in this menu, each key once: the Context keys (as the user reads them in the notice),
+ * Site-bound analysis selection page keys (#4764), and the input keys of held panel sets the menu schema would open (#2862).
+ * Fields the menu does not support are listed by `unsupportedOf`, not here.
  */
-export function excludedByScope(view: SavedView, support: SavedViewSupport, scopeId: string | null): string[] {
+export function excludedByScope(view: SavedView, support: SavedViewSupport, scopeId: string | null, menu?: MenuPanels | null): string[] {
   if (view.kind === 'custom-group') return [];
   const fields = supportedFields(support);
-  return [...new Set([...contextKeysOf(siteBoundDropped(view, scopeId).filter(field => fields.has(field))), ...heldSetsDropped(view, scopeId, support)])];
+  return [...new Set([...contextKeysOf(siteBoundDropped(view, scopeId).filter(field => fields.has(field))), ...siteBoundPageKeysDropped(view, scopeId, menu, support), ...heldSetsDropped(view, scopeId, support)])];
 }
 
 /** The saved panels as they apply in `scopeId`: in another Scope a held set follows instead (#2862), by the same Scope test as the Site-bound fields. */
@@ -97,7 +125,7 @@ export function comparableApplied(view: SavedView, applied: SavedState): SavedSt
  * menu's Context reset rule. A `default` source applies only to a bare route. Pure: the caller writes `href` with one `replace` (default)
  * or a push (picked).
  */
-export function restoreSavedView(input: { view: SavedView; support: SavedViewSupport; current: Applied; extras: Pair[]; pathname: string; anchor: string | null; source: RestoreSource; explicitEntry?: boolean; menu?: Pick<MenuEntry, 'contextResetKeys' | 'savedViewResetKeys' | 'drill'> }): RestoreResult {
+export function restoreSavedView(input: { view: SavedView; support: SavedViewSupport; current: Applied; extras: Pair[]; pathname: string; anchor: string | null; source: RestoreSource; explicitEntry?: boolean; menu?: Pick<MenuEntry, 'contextResetKeys' | 'savedViewResetKeys' | 'drill'> & MenuPanels }): RestoreResult {
   const { view, support, current, menu } = input;
   if (view.kind === 'custom-group') return { ok: false, reason: 'wrong-menu' };
   if (view.kind === 'menu-view' && view.menuId !== support.menuId) return { ok: false, reason: 'wrong-menu' };
@@ -112,7 +140,7 @@ export function restoreSavedView(input: { view: SavedView; support: SavedViewSup
   for (const [field, value] of Object.entries(resolved) as [keyof SavedViewContext, unknown][]) {
     if (fields.has(field) && !dropped.has(field)) (global as Record<string, unknown>)[FIELD_TO_GLOBAL[field as Exclude<keyof SavedViewContext, 'relativePeriod'>]] = value;
   }
-  const saved = savedStateOf(view, support, input.anchor, current.global.scopeId);
+  const saved = savedStateOf(view, support, input.anchor, current.global.scopeId, menu);
   let page = current.page;
   if (view.kind === 'menu-view') {
     page = [...current.page.filter(([key]) => !support.pageKeys.includes(key) && !menu?.drill?.viewKeys?.includes(key)), ...saved.page];
@@ -127,7 +155,7 @@ export function restoreSavedView(input: { view: SavedView; support: SavedViewSup
     }
   }
   const next: Applied = { global, page };
-  return { ok: true, applied: true, next, href: input.pathname + buildQuery(next.global, next.page, input.extras), unsupported: unsupportedOf(view, support, input.anchor), excludedByScope: excludedByScope(view, support, current.global.scopeId) };
+  return { ok: true, applied: true, next, href: input.pathname + buildQuery(next.global, next.page, input.extras), unsupported: unsupportedOf(view, support, input.anchor), excludedByScope: excludedByScope(view, support, current.global.scopeId, menu) };
 }
 
 /**
@@ -138,7 +166,7 @@ export function restoreSavedView(input: { view: SavedView; support: SavedViewSup
  * Saved from another Scope than the view's (#2175): the stored Site-bound fields are NOT kept, supported or not, because they describe the other Scope's Site and
  * would be relabelled as this one's; only what the applied state holds is written. The patch always records the current Scope (`null` clears it, when there is none).
  */
-export function overwritePatch(view: SavedView, applied: SavedState, support: SavedViewSupport, anchor: string | null, scopeId: string | null, tables?: Extract<SavedView, { kind: 'menu-view' }>['tables']): Pick<SavedViewPatch, 'context' | 'page' | 'savedScopeId' | 'tables'> {
+export function overwritePatch(view: SavedView, applied: SavedState, support: SavedViewSupport, anchor: string | null, scopeId: string | null, tables?: Extract<SavedView, { kind: 'menu-view' }>['tables'], menu?: MenuPanels | null): Pick<SavedViewPatch, 'context' | 'page' | 'savedScopeId' | 'tables'> {
   if (view.kind === 'custom-group') throw new Error('custom groups cannot be overwritten as views');
   const fields = supportedFields(support);
   const cross = savedInOtherScope(view, scopeId);
@@ -160,7 +188,8 @@ export function overwritePatch(view: SavedView, applied: SavedState, support: Sa
     }
   }
   if (view.kind !== 'menu-view') return { context, savedScopeId: scopeId };
-  return { context, savedScopeId: scopeId, page: pagePairs([...savedPage(view).filter(([key]) => !support.pageKeys.includes(key)), ...applied.page]), ...((view.tables || tables) && { tables: { ...view.tables, ...tables } }) };
+  const siteBoundPage = cross ? siteBoundPageKeysOf(menu) : null;
+  return { context, savedScopeId: scopeId, page: pagePairs([...savedPage(view).filter(([key]) => !support.pageKeys.includes(key) && !siteBoundPage?.has(key)), ...applied.page]), ...((view.tables || tables) && { tables: { ...view.tables, ...tables } }) };
 }
 
 const FIELD_TO_GLOBAL ={ from: 'from', to: 'to', roomNames: 'roomNames', lineNames: 'lineNames', prcGroups: 'prcGroups', condition: 'condition', membershipBasis: 'membershipBasis', selection: 'selection', relativePeriod: 'from' } as const;

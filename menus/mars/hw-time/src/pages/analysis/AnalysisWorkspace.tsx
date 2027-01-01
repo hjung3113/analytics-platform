@@ -507,6 +507,7 @@ export function AnalysisWorkspace() {
   const syntaxFilter = useHwTimeFilterKeys();
   const { t, lang } = useI18n();
   const m = useMessages(S);
+  const page = usePlatformSelector(platform => platform.page);
   const pageParam = usePlatformSelector(platform => platform.pageParam);
   const pageParams = usePlatformSelector(platform => platform.pageParams);
   const setPage = usePlatformSelector(platform => platform.setPage);
@@ -521,6 +522,21 @@ export function AnalysisWorkspace() {
   const dayPanel = step === 3 && pageParam(MOTION_BASIS_KEY) === DAY_BASIS_ID ? panelDeclarations.equipmentDays : null;
   const owner = JSON.stringify([session.user.id, revision, context.scopeId]);
   const workspaceOwner = JSON.stringify([owner, context]);
+  // Notice when a user-initiated saved view open clears a previously picked equipment selection (#4764).
+  // `useSavedViewOpened` fires before the address updates, so the notice lives on the exact arrival `(workspaceOwner, page)` and ends on any next change.
+  const screenAddress = JSON.stringify([workspaceOwner, page]);
+  const hasPickedEquipment = pageParams(MOTION_EQUIPMENT_KEY).length > 0;
+  const [equipmentClear, setEquipmentClear] = useState<{ departure: string; arrival?: string } | null>(null);
+  useSavedViewOpened(() => setEquipmentClear(hasPickedEquipment ? { departure: screenAddress } : null));
+  if (equipmentClear && screenAddress !== equipmentClear.departure && !equipmentClear.arrival) {
+    setEquipmentClear(hasPickedEquipment ? null : { ...equipmentClear, arrival: screenAddress });
+  } else if (equipmentClear?.arrival && (screenAddress !== equipmentClear.arrival || hasPickedEquipment)) {
+    setEquipmentClear(null);
+  }
+  useEffect(() => {
+    if (equipmentClear && !equipmentClear.arrival && screenAddress === equipmentClear.departure) setEquipmentClear(null);
+  }, [equipmentClear, screenAddress]);
+  const equipmentCleared = !!equipmentClear && screenAddress !== equipmentClear.departure && !hasPickedEquipment && (!equipmentClear.arrival || screenAddress === equipmentClear.arrival);
   const mounted = useRef<Mounted | null>(null);
   const register = useCallback((options: Mounted['options'], closed: Mounted['closed']) => {
     const registration = { owner: workspaceOwner, options, closed };
@@ -619,7 +635,7 @@ export function AnalysisWorkspace() {
     {markNotice}
     <DrillLayout fill stepOptions={stepOptions} recentScreens={screen => describeRecentScreen(screen, lang, types, hierarchy.status === 'done')}>
       {!invalidDrill && firstType !== undefined && <DetailOpenContext value={detailOpened}>
-        <MatrixSource type={firstType} types={typeIds} required={requiredMatrices}>{queries => <Workspace {...{ workspaceOwner, step, queries, filter, typeId, motionId, moduleId, options, trend, panels, catalog, dayPanel, marks, comparisonTargets, register }} values={state.values} onChange={state.setValues} />}</MatrixSource>
+        <MatrixSource type={firstType} types={typeIds} required={requiredMatrices}>{queries => <Workspace {...{ workspaceOwner, step, queries, filter, typeId, motionId, moduleId, options, trend, panels, catalog, dayPanel, marks, comparisonTargets, equipmentCleared, register }} values={state.values} onChange={state.setValues} />}</MatrixSource>
       </DetailOpenContext>}
     </DrillLayout>
   </AnalysisSelectionInstances>
@@ -712,6 +728,7 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
   catalog: readonly CatalogItem[]; dayPanel: DayPanel;
   marks: ReadonlyMap<string, readonly string[]>;
   comparisonTargets: readonly EquipmentComparisonTarget[];
+  equipmentCleared: boolean;
   register: (options: Mounted['options'], closed: Mounted['closed']) => () => void;
 }) {
   const { workspaceOwner, step, queries, filter, typeId, motionId, moduleId, trend, panels, catalog, dayPanel, marks } = props;
@@ -1342,7 +1359,7 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
     {filter.empty && <p role="status" className="text-sm text-text-secondary">{common('filterNoneSelected')}</p>}
     {panels.notice && <StateMessage compact tone="warning" icon={<TriangleAlert className="size-4" aria-hidden />} title={tx(panels.notice)} />}
     <SelectionSummary equipment={selectedEquipment} link={motionLink} query={motionQuery} date={date ?? undefined}
-      changedTarget={rangeDropped} missingEquipment={equipmentMissing} requestedRange={!!brushRange} targetExcluded={targetExcluded}
+      changedTarget={rangeDropped} missingEquipment={equipmentMissing} clearedEquipment={props.equipmentCleared} requestedRange={!!brushRange} targetExcluded={targetExcluded}
       onOpen={openRuns} />
     <div className={activeComparison ? 'min-h-0 flex-1 overflow-y-auto has-[[data-workspace-mode=stack]]:max-h-[50dvh]' : 'contents'}>
       <FilterNoticeScope filter={filter}><DeclaredWorkspace {...declaration} /></FilterNoticeScope>
