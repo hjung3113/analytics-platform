@@ -162,7 +162,7 @@ describe('UsageOverview next screens (#605)', () => {
     const trigger = await screen.findByRole('button', { name: '이후 메뉴 이동 없음' });
     trigger.focus();
     const tooltip = await screen.findByRole('tooltip');
-    expect(tooltip.textContent).toContain('새로고침하거나 새 탭을 열 때도 이동 기록이 끊깁니다.');
+    expect(tooltip.textContent).toContain('새로고침하거나 새 브라우저 탭을 열 때도 이동 기록이 끊깁니다.');
     expect(tooltip.textContent).toContain('3명 미만의 이동도 여기에 포함됩니다');
   });
   it('opens by RowAction and closes with Escape, restores row action focus and clears URL focus', async () => {

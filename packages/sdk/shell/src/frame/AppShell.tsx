@@ -404,7 +404,7 @@ const Toasts = memo(function Toasts() {
     setAssertive(list => [...list, ...fresh.filter(tst => tst.tone === 'danger').map(entry)].slice(-4));
   }, [toasts]);
   const said = (item: { id: number; said: string }) => <p key={item.id}>{item.said}</p>;
-  // Toasts sit above the command palette scrim (z-60) so their dismiss stays clickable (#310), and above the tab dock's sashes (z-99, #886).
+  // Toasts sit above the command palette scrim (z-60) so their dismiss stays clickable (#310), and above the tab dock.
   return <div data-toast-stack role="region" aria-label={m('toastRegion')} className="pointer-events-none absolute inset-x-4 bottom-4 z-[100] mx-auto max-w-[420px]">
     <div className="flex flex-col gap-2">
       {toasts.map(tst => <ToastItem key={tst.id} toast={tst} />)}

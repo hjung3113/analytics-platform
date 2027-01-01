@@ -234,7 +234,7 @@ export const ADMIN_MESSAGES = {
   usageNextScreensEntryMovementSummary: { ko: '진입 후 이동 요약', en: 'Entry movement summary' },
   usageNextScreensEntryMovementSummary2: { ko: '진입 후 이동 요약', en: 'Entry movement summary' },
   usageNextScreensEntriesIntoThisScreen: { ko: '본 화면 진입 {entriesLang}건', en: '{entriesLang} entries into this screen' },
-  usageNextScreensRefreshANewTabOrEnteringA: { ko: '새로고침하거나 새 탭을 열 때도 이동 기록이 끊깁니다. 3명 미만의 이동도 여기에 포함됩니다.', en: 'A refresh or a new tab also breaks the movement record. Movements by fewer than 3 users are also included here.' },
+  usageNextScreensRefreshANewTabOrEnteringA: { ko: '새로고침하거나 새 브라우저 탭을 열 때도 이동 기록이 끊깁니다. 3명 미만의 이동도 여기에 포함됩니다.', en: 'Refreshing or opening a new browser tab also breaks the movement record. Movements by fewer than 3 users are also included here.' },
   usageNextScreensMoves: { ko: '{count}건', en: '{count} moves' },
   usageNextScreensMovementMethods: { ko: '이동 방식', en: 'Movement methods' },
   usageNextScreensMovementMethods2: { ko: '이동 방식', en: 'Movement methods' },
