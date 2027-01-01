@@ -103,7 +103,9 @@ test('본문으로 건너뛰면 배치를 불러오는 중에는 안내로, 완�
     await page.reload({ waitUntil: 'domcontentloaded' });
     await expect.poll(() => dockRequested).toBe(true);
     await expect(cover).toBeVisible();
-    await expect(main).toBeVisible();
+    // The first screen is there under the notice. It has no height until its place is known, so that it does not measure itself in a place it will not have.
+    await expect(main).not.toHaveAttribute('hidden');
+    await expect(main).toHaveCSS('height', '0px');
     await page.keyboard.press('Tab');
     await expect(skip).toBeFocused();
     await page.keyboard.press('Enter');
