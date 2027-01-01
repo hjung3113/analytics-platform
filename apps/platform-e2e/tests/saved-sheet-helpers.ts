@@ -1,4 +1,5 @@
-import { expect, type Locator, type Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
+import { expect } from './origin-guard';
 import { signInAs, type Role } from './support';
 
 export type SheetScreen = { menuId: string; params: Record<string, string>; query: string };
@@ -64,11 +65,11 @@ export async function seedSavedSheets(
 
 /**
  * Opens a saved layout at its old address and waits for `content`, the first thing the test needs. Several screens load their code and draw their charts
- * at once here, which took a CI runner just over the usual 5 s (#4523), so the first content has a longer wait. What follows keeps the usual one.
+ * at once here, which took a CI runner just over its usual 5 s (#4523), so the first content has a longer wait there. What follows keeps the usual one.
  */
 export async function openSavedSheet(page: Page, sheetId: string, content: Locator) {
   await page.goto(`/board?sheet=${sheetId}`);
-  await expect(content).toBeVisible({ timeout: 20_000 });
+  await expect(content).toBeVisible(process.env.CI ? { timeout: 20_000 } : undefined);
 }
 
 /** A 2×2 tree of p0/p1 on the top row and p2/p3 on the bottom row. */

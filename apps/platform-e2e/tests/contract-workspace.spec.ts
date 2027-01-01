@@ -734,10 +734,9 @@ test.describe('작업 영역 아래로 쌓기 (#686, 06 §12.8)', () => {
     .filter(entry => /^analytics\.cycle\.(kpi|trend|dist|slow)$/.test(String((entry as PerformanceMark).detail?.endpoint))).length);
   const near = (actual: number, expected: number, tolerance = ROUNDING) => Math.abs(actual - expected) <= tolerance;
 
-  /** `inPane`: a board pane is too narrow for the KPI strip to show, so readiness rests on the workspace and the trend chart. */
-  async function ready(page: Page, { inPane = false } = {}) {
+  async function ready(page: Page) {
     await expect(workspace(page)).toBeVisible();
-    if (!inPane) await expect(page.getByTestId('cycle-kpi')).toBeVisible();
+    await expect(page.getByTestId('cycle-kpi')).toBeVisible();
     await expect(page.getByRole('img', { name: /^사이클타임 추세/ })).toBeVisible();
   }
   /** The `세로` preset first (one question per row), then the mode: multi-row assertions never depend on a default preset. */
@@ -1105,7 +1104,7 @@ test.describe('작업 영역 아래로 쌓기 (#686, 06 §12.8)', () => {
       tree: sheetSplit('row', [sheetSplit('column', [sheetGroup('p0'), sheetGroup('p1')]), sheetGroup('p2')], [65, 35]),
     })]);
     await openSavedSheet(page, 'ws', page.getByRole('img', { name: /^사이클타임 추세/ }));
-    await ready(page, { inPane: true });
+    await expect(workspace(page)).toBeVisible();
     const outerDock = page.locator('[data-pane-dock]');
     const boardKey = () => page.evaluate(storageKey => localStorage.getItem(storageKey), boardStorageKey);
     const outerTabIds = () => outerDock.locator('[role="tab"][data-tab-panel-id]').evaluateAll(tabs => tabs.map(tab => tab.getAttribute('data-tab-panel-id')));
