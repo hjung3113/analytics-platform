@@ -18,9 +18,9 @@
 //   a test file the main config collects but cannot be named (nested, `.test.*`), or a spec file name outside [A-Za-z0-9_.-]
 //     (it would become a regex filter)                    → all
 //   packages/sdk/components/src/{chart,dock,drawer}/ source → also contract-chart, log-lifecycle and menu-depths (#4044)
-//   packages/sdk/components/src/dock/, packages/sdk/shell/src/{board,tabs}/ and the frame files that draw screens side by side → also every spec that opens several screens in a tab (#4523)
+//   packages/sdk/components/src/{dock,workspace}/ and packages/sdk/shell/src/{board,tabs,frame,routing}/ source → also every spec that opens several screens in a tab (#4523)
 //   packages/sdk/components/src/{workspace,dock}/ and menus/mars/hw-time/src/ source → also hw-time-motion-range, hw-time-scroll-line and 4493-baseline-hwtime-geometry (#4493, #4753)
-//   packages/sdk/components/src/workspace/ source → also contract-workspace and 4493-baseline-hosts (#3660)
+//   packages/sdk/components/src/workspace/ source → also 4493-baseline-hosts (#3660)
 //   platform/improvement-items/src/ source → also contract-improvement-items and contract-improvement-analysis-entry (#4903)
 //   held-surface fixtures and their SDK source/export owners → also the corresponding geometry specs
 //   packages/sdk/components/src/drawer/ source and the held-surfaces fixture → also drawer-focus (#4819)
@@ -75,14 +75,13 @@ const heldGeometryOwners = '(?:components|ui|kernel|contracts)';
 const SEVERAL_SCREENS = ['contract-board-redirect.spec.ts', 'contract-live-tabs.spec.ts', 'contract-side-pane-surfaces.spec.ts', 'contract-wide-tabs.spec.ts', 'contract-workspace.spec.ts'];
 const WATCHED = [
   { path: sdkSource('components/src/(?:chart|dock|drawer)'), specs: ['contract-chart.spec.ts', 'log-lifecycle.spec.ts', 'menu-depths.spec.ts'] },
-  // #4523: screens side by side in a tab, drawn by the dock from saved layouts, and the old `/board` addresses that open them.
-  { path: sdkSource('components/src/dock|shell/src/(?:board|tabs)'), specs: SEVERAL_SCREENS },
-  { path: /^packages\/sdk\/shell\/src\/(?:frame\/(?:TabDock|SideScreen[A-Za-z]*)|routing\/BoardRedirect)\.tsx?$/, specs: SEVERAL_SCREENS },
+  // #4523: screens side by side in a tab. Whole folders, because the files that place, size and focus them change names and split.
+  { path: sdkSource('components/src/(?:dock|workspace)|shell/src/(?:board|tabs|frame|routing)'), specs: SEVERAL_SCREENS },
   { path: /^packages\/sdk\/components\/src\/visibleArea\.ts$/, specs: ['hw-time-scroll-line.spec.ts'] },
   // #4493, #4753: workspace, dock and HW Time menu code can each break the HW Time workspace screen alone, so each runs the specs that open it.
   { path: source('packages/sdk/components/src/(?:workspace|dock)|menus/mars/hw-time/src'), specs: ['hw-time-motion-range.spec.ts', 'hw-time-scroll-line.spec.ts', '4493-baseline-hwtime-geometry.spec.ts'] },
   // #3660: a workspace PR that ran only those left four tests failing on main, here and in contract-workspace. They check saved layouts and row heights on other menus.
-  { path: sdkSource('components/src/workspace'), specs: ['contract-workspace.spec.ts', '4493-baseline-hosts.spec.ts'] },
+  { path: sdkSource('components/src/workspace'), specs: ['4493-baseline-hosts.spec.ts'] },
   // #4903: the only platform/ screen here, because all of its screen code is in its own package. If a screen package change fails E2E on main, decide again whether to add that screen.
   { path: source('platform/improvement-items/src'), specs: ['contract-improvement-items.spec.ts', 'contract-improvement-analysis-entry.spec.ts'] },
   { path: new RegExp(`^${HELD_TABLE_FIXTURE}/`), specs: [HELD_TABLE_SPEC] },
@@ -359,7 +358,7 @@ function selfTest() {
     [existsSync(join(repo, 'packages/sdk/shell/src/tabs/TabStrip.tsx')), pr(['packages/sdk/shell/src/tabs/TabStrip.tsx'], all)],
     [true, sub(`${TAB_SPECS} screen-focus.spec.ts`, 'true')]);
   for (const f of [`${C}dock/DockEngine.tsx`, `${C}dock/dock.css`]) check(`watch: PR ${f}`, pr([f], all), sub(`${DOCK_SPECS} ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
-  for (const f of [`${B}boardDockTree.ts`, ...['tabs/savedLayouts.ts', 'tabs/tabConditions.ts', 'tabs/WindowTabs.tsx', 'frame/TabDock.tsx', 'frame/SideScreenCard.tsx', 'routing/BoardRedirect.tsx'].map(f => `packages/sdk/shell/src/${f}`)]) check(`watch: PR ${f} → tab specs and base-path`, pr([f], all), sub(TAB_SPECS, 'true'));
+  for (const f of [`${B}boardDockTree.ts`, ...['tabs/savedLayouts.ts', 'tabs/tabConditions.ts', 'tabs/WindowTabs.tsx', 'frame/TabDock.tsx', 'frame/tabDrawing.ts', 'frame/sideSplit.ts', 'routing/RouteOutlet.tsx'].map(f => `packages/sdk/shell/src/${f}`)]) check(`watch: PR ${f} → tab specs and base-path`, pr([f], all), sub(TAB_SPECS, 'true'));
   for (const f of [`${C}chart/__tests__/EChartImpl.redraw.test.tsx`, `${C}chart/__tests__/helpers.ts`, `${C}chart/__fixtures__/baselineInput.ts`,
     `${C}chart/__fixtures__/valueAxisTall.json`, `${C}dock/a.test.tsx`, `${C}chart/AGENTS.md`, `${B}__tests__/boardModel.test.ts`, `${B}__fixtures__/a.ts`,
     `${C}table/__tests__/TableBody.test.tsx`, 'packages/sdk/ui/src/chart/__tests__/a.ts']) {
@@ -372,7 +371,7 @@ function selfTest() {
     sub(`hw-time-scroll-line.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
   // #3660: workspace code also runs the workspace and baseline-host specs.
   for (const f of [`${W}PanelWorkspace.tsx`, `${W}state/placement.ts`]) check(`watch: PR ${f}`, pr([f], all),
-    sub(`4493-baseline-hosts.spec.ts 4493-baseline-hwtime-geometry.spec.ts contract-workspace.spec.ts hw-time-motion-range.spec.ts hw-time-scroll-line.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
+    sub(`4493-baseline-hosts.spec.ts 4493-baseline-hwtime-geometry.spec.ts ${TAB_SPECS} hw-time-motion-range.spec.ts hw-time-scroll-line.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
   for (const f of [`${W}__tests__/workspacePreferenceSeed.ts`, `${W}state/__tests__/main-drop.fixtures.json`, `${W}PanelWorkspace.test.tsx`, `${W}AGENTS.md`]) {
     check(`watch: none for PR ${f}`, pr([f], all), NONEV);
   }
@@ -406,7 +405,7 @@ function selfTest() {
   // #4443: code that decides what a cold open downloads runs the base-path run, and no main-config spec for that reason.
   const BASE_ONLY = out('base-path-only', 'true', '[1]', '1');
   for (const f of [
-    'packages/sdk/shell/src/routing/RouteOutlet.tsx', 'packages/sdk/shell/src/frame/AppFrame.tsx', 'packages/host/app-host/src/start.tsx',
+    'packages/sdk/shell/src/voc/VocDrawer.tsx', 'packages/sdk/shell/src/settings/SettingsDialog.tsx', 'packages/host/app-host/src/start.tsx',
     'apps/platform-web/src/a.tsx', 'apps/platform-web/vite.config.ts', 'apps/platform-web/index.html', 'apps/platform-web/src/a b.tsx',
   ]) check(`cold open: PR ${f} → base-path-only`, pr([f]), BASE_ONLY);
   for (const f of [
@@ -427,7 +426,7 @@ function selfTest() {
     'apps/platform-web/src/test-setup-panel.tsx', 'packages/sdk/shell/src/test-supportive.ts', 'packages/host/app-host/src/routing/test-setup.ts',
     'apps/platform-web/src/dev/button-loading-fixture.tsx', 'apps/platform-web/src/dev/fixtures.ts',
   ]) check(`cold open: production PR ${f} → base-path-only`, pr([f]), BASE_ONLY);
-  check('cold open: shell source + spec change → both', pr(['packages/sdk/shell/src/routing/RouteOutlet.tsx', `${T}hw-time.spec.ts`]), sub('hw-time.spec.ts', 'true'));
+  check('cold open: shell source + spec change → both', pr(['packages/sdk/shell/src/voc/VocDrawer.tsx', `${T}hw-time.spec.ts`]), sub('hw-time.spec.ts', 'true'));
 
   // Spec changes: only the changed specs, on as many shards as their estimated test time needs (one for a small selection).
   check('spec: one existing spec', pr([`${T}hw-time.spec.ts`]), sub('hw-time.spec.ts'));
@@ -752,8 +751,8 @@ function selfTest() {
       producerBase = producerCommit;
     }
     // #4443: last, so these commits are in no other case's range.
-    const route = commit('shell route', ['packages/sdk/shell/src/routing/RouteOutlet.tsx']);
-    check('git pr: shell routing range → base-path-only', r({ EVENT: 'pull_request', BASE: producerBase, HEAD: route }), out('base-path-only', 'true', '[1]', '1'));
+    const route = commit('shell route', ['packages/sdk/shell/src/voc/VocDrawer.tsx']);
+    check('git pr: shell source range → base-path-only', r({ EVENT: 'pull_request', BASE: producerBase, HEAD: route }), out('base-path-only', 'true', '[1]', '1'));
     const hostStart = commit('app host start', ['packages/host/app-host/src/start.tsx']);
     check('git pr: app-host start range → base-path-only', r({ EVENT: 'pull_request', BASE: route, HEAD: hostStart }), out('base-path-only', 'true', '[1]', '1'));
   } finally {
