@@ -1,0 +1,1 @@
+| 다음 릴리스 (#4922) | @ap/components | `useListReorder`에 `animate` 옵션과 `rowProps.style`을 더해, 끌기 중 잡은 행이 포인터를 따르고 나머지 행이 비켜서며 놓기·프로그램 이동 시 현재 보이는 위치에서 자리잡는 움직임을 제공한다. | 기본값은 `false`이므로 기존 소비자는 바뀌지 않는다. 움직임이 필요한 목록은 `animate: true`를 넘기고 `rowProps`를 행 요소에 붙이며, `dragging` 상태에서 불투명하고 떠 있는 배경을 준다. |
