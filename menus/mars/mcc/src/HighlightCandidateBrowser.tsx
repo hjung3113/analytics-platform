@@ -183,15 +183,17 @@ export function useCandidateBrowser({
   };
 
   const baseKind: HighlightKind = availableKinds.includes(selectedKind) ? selectedKind : 'Module';
+  /** The person's pick holds for its own text and only while that kind is there; the kind shown instead is nobody's choice. */
+  const pickHolds = pickedForQuery === searchTerm && availableKinds.includes(selectedKind);
   const effectiveKind: HighlightKind = useMemo(() => {
     if (isMultiPaste) return baseKind;
-    if (searchTerm && pickedForQuery !== searchTerm && byKind[baseKind].length === 0) {
+    if (searchTerm && !pickHolds && byKind[baseKind].length === 0) {
       return availableKinds.find(k => byKind[k].length > 0) ?? baseKind;
     }
     return baseKind;
-  }, [isMultiPaste, searchTerm, pickedForQuery, byKind, baseKind, availableKinds]);
+  }, [isMultiPaste, searchTerm, pickHolds, byKind, baseKind, availableKinds]);
 
-  const personPickedBarKind = !isMultiPaste && pickedForQuery === searchTerm && !highlightUsesWaferData(baseKind);
+  const personPickedBarKind = !isMultiPaste && pickHolds && !highlightUsesWaferData(selectedKind);
   const emptyReason: EmptyResultReason = (!waferDenied && waferVisitsStatus === 'ready') || personPickedBarKind
     ? 'missing'
     : !waferDenied && waferVisitsStatus === 'loading'
@@ -433,12 +435,12 @@ export function HighlightCandidateBrowser({
       <div
         // eslint-disable-next-line shadcn/no-inline-styles -- aligned directly below the chosen-bar block
         style={model.showChosenBarBlock ? { top: model.chosenHeight } : undefined}
-        className={cn('@container/kinds flex h-10 shrink-0 items-center border-b border-border-subtle bg-surface-card px-1 @[312px]/kinds:px-2', model.showChosenBarBlock && 'absolute inset-x-0 z-10')}
+        className={cn('@container/kinds flex h-10 shrink-0 items-center border-b border-border-subtle bg-surface-card px-1', model.showChosenBarBlock && 'absolute inset-x-0 z-10')}
       >
         <ToggleGroup
           type="single" size="sm" appearance="filter" aria-label={m('highlightKindGroup')}
           value={model.effectiveKind} onValueChange={next => { if (next) model.pickKind(next as HighlightKind); }}
-          className="flex w-full items-center"
+          className="flex min-w-0 flex-1 items-center @[312px]/kinds:mx-1"
         >
           {model.availableKinds.map(kind => (
             <ToggleGroupItem

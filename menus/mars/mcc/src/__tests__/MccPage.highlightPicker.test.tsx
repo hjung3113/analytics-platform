@@ -932,6 +932,63 @@ describe('MCC name picker (#4922)', () => {
     expect(document.activeElement).toBe(searchInput());
   });
 
+  it.each([
+    ['Lot', 'NO_MATCH', null], ['wafer', 'NO_MATCH', null],
+    ['Lot', 'Work', 'Motion'], ['wafer', 'Work', 'Motion'],
+  ] as const)('Q1: a late refusal ends a %s pick for «%s», so the kind shown after it is nobody\'s choice', async (picked, text, found) => {
+    const TWO_CHUNK_TO = '2026-09-25T09:40:00';
+    let resolveSecondLinks: ((reply: MenuQueryResponse<unknown>) => void) | undefined;
+    const params = new URLSearchParams({ v: '1', scopeId: SCOPE_A, from: FROM, to: TWO_CHUNK_TO });
+    params.append('selectedEquipmentIds', EQ);
+    window.history.replaceState(null, '', `/mars/mcc?${params}`);
+    const adapter = testAdapter({
+      session: () => session,
+      menuQuery: req => {
+        if (req.endpoint === 'mcc.waferVisits') return Promise.resolve(good(packVisits(defaultVisits)));
+        if (req.endpoint === 'mcc.waferLinks') {
+          const from = (req.params as MccBarsParams).from;
+          if (from === '2026-09-25T09:30:00') return new Promise(resolve => { resolveSecondLinks = resolve; });
+          return Promise.resolve(good(packLinks(from)));
+        }
+        return Promise.resolve(baseFixture(req));
+      },
+    });
+    act(() => root.render(
+      <I18nProvider>
+        <PlatformProvider registry={registry} adapter={adapter}>
+          <MccPage />
+        </PlatformProvider>
+      </I18nProvider>,
+    ));
+    await wait(() => expect(drawn()).toBe(true));
+
+    act(() => { highlightTrigger()?.click(); });
+    await wait(() => expect(kindRadios().find(r => r.textContent?.includes('wafer'))?.textContent).toContain('3'));
+    act(() => { kindRadios().find(r => r.textContent?.includes('wafer'))!.click(); });
+    await wait(() => expect(options().length).toBeGreaterThan(0));
+    act(() => { options()[0]!.click(); });
+    await wait(() => expect(resolveSecondLinks).toBeDefined());
+
+    setInputValue(searchInput()!, text);
+    // Pressing the kind already shown is no pick, so come from another one.
+    act(() => { kindRadios().find(r => r.textContent?.includes('Module'))!.click(); });
+    act(() => { kindRadios().find(r => r.textContent?.includes(picked))!.click(); });
+    expect(listbox()?.textContent).toContain('일치하는 이름이 없습니다.');
+
+    act(() => { resolveSecondLinks?.(answer('forbidden')); });
+    await wait(() => expect(kindRadios()).toHaveLength(2));
+    expect(listbox()?.textContent).not.toContain('일치하는 이름이 없습니다.');
+    if (found) {
+      expect(kindRadios().find(r => r.getAttribute('aria-checked') === 'true')?.textContent).toContain(found);
+      expect(options().some(el => el.textContent?.includes(text))).toBe(true);
+    } else {
+      expect(listbox()?.textContent).toContain(`확인하지 못함: ${text}`);
+      // A kind the person picks now can be read without the visit list.
+      act(() => { kindRadios().find(r => r.textContent?.includes('Motion'))!.click(); });
+      expect(listbox()?.textContent).toContain('일치하는 이름이 없습니다.');
+    }
+  });
+
   it('C14 negative: denial never steals focus if the user already moved focus away from the disappearing kind radio', async () => {
     const TWO_CHUNK_TO = '2026-09-25T09:40:00';
     let resolveSecondLinks: ((reply: MenuQueryResponse<unknown>) => void) | undefined;
