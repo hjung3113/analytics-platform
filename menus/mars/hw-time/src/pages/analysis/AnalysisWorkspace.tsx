@@ -31,6 +31,7 @@ import { DistributionPanel } from './DistributionPanel';
 import { EquipmentComparisonPanel, type EquipmentComparisonTab } from './EquipmentComparisonPanel';
 import { MOTION_ANSWER_PANELS, MotionAnswer, type MotionAnswerId, type MotionDaysQuery } from './MotionRangePanels';
 import { NoticedBody, SelectionNotice, SelectionSummary, type NoticeReason } from './SelectionSummary';
+import { equipmentClearHolds, isConclusivePopulation, type EquipmentClearCurrent, type EquipmentClearOpening } from './equipmentNotice';
 import { arriveAtRuns, NO_RUNS, runsScreenId, type RunsRequest } from './runsArrival';
 import { RunSourceTable } from './RunSourceTable';
 import { createMotionRangeSelection, motionRangeDrillPatch, NO_INPUTS, useMotionRangeSelection, useTrendBrush, useTrendRangeDates, type MotionDrillPath, type MotionRangeLink } from './motionRangeSelection';
@@ -503,6 +504,14 @@ function ancestorDrillRow(current: MotionDrillPath, next: MotionDrillPath, row: 
 }
 
 export function AnalysisWorkspace() {
+  const [equipmentStatus, setEquipmentStatus] = useState('');
+  return <>
+    <p role="status" className="sr-only">{equipmentStatus}</p>
+    <AnalysisWorkspaceBody onEquipmentStatus={setEquipmentStatus} />
+  </>;
+}
+
+function AnalysisWorkspaceBody({ onEquipmentStatus }: { onEquipmentStatus: (text: string) => void }) {
   const { invalid: invalidDrill } = useDrill();
   const syntaxFilter = useHwTimeFilterKeys();
   const { t, lang } = useI18n();
@@ -525,19 +534,24 @@ export function AnalysisWorkspace() {
   // One rule (#4764): the last accepted opening by the person on this screen took a nonempty equipment pick away,
   // and the owner, conditions, drill and empty equipment it produced are still the current ones.
   const selectedEquipment = pageParams(MOTION_EQUIPMENT_KEY);
-  const equipmentNoticeSubject = JSON.stringify([session.user.id, revision, global, typeId, motionId, moduleId, selectedEquipment]);
-  const [clearedAt, setClearedAt] = useState<string | null>(null);
+  const currentClearState: EquipmentClearCurrent = {
+    userId: session.user.id, revision, global, typeId, motionId, moduleId, selectedEquipment,
+  };
+  const [clearedOpening, setClearedOpening] = useState<EquipmentClearOpening | null>(null);
   useSavedViewOpened(({ before, after }) => {
     const hadEquipment = before.page.some(([key]) => key === MOTION_EQUIPMENT_KEY);
     const hasEquipment = after.page.some(([key]) => key === MOTION_EQUIPMENT_KEY);
-    if (!hadEquipment || hasEquipment) { setClearedAt(null); return; }
+    if (!hadEquipment || hasEquipment) { setClearedOpening(null); return; }
     const paramOf = (name: string) => after.page.find(([key]) => key === name)?.[1] ?? null;
-    setClearedAt(JSON.stringify([session.user.id, revision, after.global, paramOf('moduleType'), paramOf('drillMotion'), paramOf('drillModule'), []]));
+    setClearedOpening({
+      userId: session.user.id, revision, global: after.global,
+      typeId: paramOf('moduleType'), motionId: paramOf('drillMotion'), moduleId: paramOf('drillModule'),
+    });
   }, { when: 'accepted' });
+  const equipmentCleared = equipmentClearHolds(clearedOpening, currentClearState);
   useEffect(() => {
-    if (clearedAt !== null && clearedAt !== equipmentNoticeSubject) setClearedAt(null);
-  }, [clearedAt, equipmentNoticeSubject]);
-  const equipmentCleared = clearedAt !== null && clearedAt === equipmentNoticeSubject;
+    if (clearedOpening !== null && !equipmentCleared) setClearedOpening(null);
+  }, [clearedOpening, equipmentCleared]);
   const mounted = useRef<Mounted | null>(null);
   const register = useCallback((options: Mounted['options'], closed: Mounted['closed']) => {
     const registration = { owner: workspaceOwner, options, closed };
@@ -594,14 +608,16 @@ export function AnalysisWorkspace() {
       return data.find(type => type.id === typeId)?.modules.includes(module ?? '') === true;
     } },
   ] : []);
-  // Only a confirmed empty hierarchy may explain equipment non-match; pending, refused and failed reads keep their own status (COM-05, #4764).
+  // Only a conclusive empty hierarchy may explain equipment non-match; pending, refused, failed and caused-empty reads keep their own status (COM-05, #4764).
   const hierarchyEmpty = !hierarchy.showingPrevious && hierarchy.status !== 'loading' && hierarchy.status !== 'refreshing'
+    && isConclusivePopulation(reply)
     && (empty || (reply?.outcome === 'ok' && data !== undefined && data.length === 0));
   const fallbackSummary = (
     <SelectionSummary
       equipment={selectedEquipment}
       missingEquipment={hierarchyEmpty && selectedEquipment.length > 0}
       clearedEquipment={equipmentCleared}
+      onStatusChange={onEquipmentStatus}
     />
   );
   if (syntaxFilter.invalid) return <>{fallbackSummary}<PageKeyWarning sentences={syntaxFilter.invalid} onRecover={syntaxFilter.recover} /></>;
@@ -647,7 +663,7 @@ export function AnalysisWorkspace() {
     {(invalidDrill || firstType === undefined) && fallbackSummary}
     <DrillLayout fill stepOptions={stepOptions} recentScreens={screen => describeRecentScreen(screen, lang, types, hierarchy.status === 'done')}>
       {!invalidDrill && firstType !== undefined && <DetailOpenContext value={detailOpened}>
-        <MatrixSource type={firstType} types={typeIds} required={requiredMatrices}>{queries => <Workspace {...{ workspaceOwner, step, queries, filter, typeId, motionId, moduleId, options, trend, panels, catalog, dayPanel, marks, comparisonTargets, equipmentCleared, register }} values={state.values} onChange={state.setValues} />}</MatrixSource>
+        <MatrixSource type={firstType} types={typeIds} required={requiredMatrices}>{queries => <Workspace {...{ workspaceOwner, step, queries, filter, typeId, motionId, moduleId, options, trend, panels, catalog, dayPanel, marks, comparisonTargets, equipmentCleared, onEquipmentStatus, register }} values={state.values} onChange={state.setValues} />}</MatrixSource>
       </DetailOpenContext>}
     </DrillLayout>
   </AnalysisSelectionInstances>
@@ -741,6 +757,7 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
   marks: ReadonlyMap<string, readonly string[]>;
   comparisonTargets: readonly EquipmentComparisonTarget[];
   equipmentCleared: boolean;
+  onEquipmentStatus: (text: string) => void;
   register: (options: Mounted['options'], closed: Mounted['closed']) => () => void;
 }) {
   const { workspaceOwner, step, queries, filter, typeId, motionId, moduleId, trend, panels, catalog, dayPanel, marks } = props;
@@ -1103,7 +1120,7 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
   const targetMatrix = resolved ? queries[resolved.type.id] : typeId ? queries[typeId] : undefined;
   const populationMatrices = targetMatrix ? [targetMatrix] : Object.values(queries);
   const equipmentMissing = equipment !== undefined && populationMatrices.length > 0
-    && populationMatrices.every(query => query.status === 'done' && query.response && isAnswered(query.response.outcome))
+    && populationMatrices.every(query => !query.showingPrevious && query.status === 'done' && isConclusivePopulation(query.response))
     && equipment.some(id => !populationMatrices.some(query => {
       const matrix = query.response?.data;
       return resolved ? matrix?.cells.some(cell => cell.equipmentId === id && cell.moduleId === resolved.moduleId
@@ -1372,7 +1389,7 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
     {panels.notice && <StateMessage compact tone="warning" icon={<TriangleAlert className="size-4" aria-hidden />} title={tx(panels.notice)} />}
     <SelectionSummary equipment={selectedEquipment} link={motionLink} query={motionQuery} date={date ?? undefined}
       changedTarget={rangeDropped} missingEquipment={equipmentMissing} clearedEquipment={props.equipmentCleared} requestedRange={!!brushRange} targetExcluded={targetExcluded}
-      onOpen={openRuns} />
+      onOpen={openRuns} onStatusChange={props.onEquipmentStatus} />
     <div className={activeComparison ? 'min-h-0 flex-1 overflow-y-auto has-[[data-workspace-mode=stack]]:max-h-[50dvh]' : 'contents'}>
       <FilterNoticeScope filter={filter}><DeclaredWorkspace {...declaration} /></FilterNoticeScope>
     </div>

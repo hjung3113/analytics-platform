@@ -976,10 +976,16 @@ function useSavedViewController(
 
   useEffect(() => {
     // Guard replay can report its write before the matching address and leave state have reached this reader.
-    if (selectionPhase.kind !== 'held' || isCurrentArrival?.() === false) return;
+    if (selectionPhase.kind !== 'held') return;
+    const observed: SelectionKey = {
+      generation: gen, intent: intent.current, address: host.pathname + buildQuery(host.global, host.page, host.extras), revision: null,
+    };
+    // If this committed render already carries the exact arrival address, confirm it even when a child effect normalized the address in the same commit.
+    const arrived = selectionPhase.stage === 'arrival' && sameSelectionKey(selectionPhase.work.arrival, observed);
+    if (!arrived && isCurrentArrival?.() === false) return;
     selectionRunner.send({
       type: 'selection-observed', releasedRequest: released ? confirmationRequest : null,
-      arrival: { generation: gen, intent: intent.current, address: host.pathname + buildQuery(host.global, host.page, host.extras), revision: null },
+      arrival: observed,
     });
   }, [selectionRunner, selectionPhase, confirmationRequest, released, isCurrentArrival, gen, host.pathname, host.global, host.page, host.extras]);
 

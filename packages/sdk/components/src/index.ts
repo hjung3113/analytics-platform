@@ -90,6 +90,7 @@ export { useWriteAttempts, type WriteAttempt, type WriteAttemptSpec, type WriteA
 export * from './state/StatCard';
 // Explicit: OutcomeContent stays package-internal (QueryView and PlatformDataTable draw through it; no new public contract).
 export { OutcomeView, QueryView, useOutcomeLabel } from './StateView';
+export { emptyCauses } from './state/emptyCause';
 export { LoadingBlock, StateMessage } from './state/StateMessage';
 export type { QueryPanelOptions } from './state/QueryPanel';
 

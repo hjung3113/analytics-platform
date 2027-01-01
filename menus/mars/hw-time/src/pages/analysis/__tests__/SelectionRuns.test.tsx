@@ -104,7 +104,7 @@ it.each([
 it('keeps an empty selection answer distinct from failures and reports unavailable equipment', async () => {
   await renderOverview(step + '&motionEquipment=PHOTO0999', respond);
   expect(line().getByText(/0회차/)).toBeTruthy();
-  expect(screen.getByText('선택한 설비 중 현재 조건에 해당하지 않는 설비가 있습니다.')).toBeTruthy();
+  expect(line().getByText('선택한 설비 중 현재 조건에 해당하지 않는 설비가 있습니다.')).toBeTruthy();
   open();
   expect(await table().findByText('조건에 맞는 결과가 없습니다')).toBeTruthy();
 });

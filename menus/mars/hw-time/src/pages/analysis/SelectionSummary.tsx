@@ -1,8 +1,9 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import { formatNumber, formatPeriod } from '@ap/contracts';
 import { useI18n, useMessages, useQueryContext } from '@ap/kernel';
 import { Button } from '@ap/ui';
 import { HW_TIME_RANGE_MESSAGES, HW_TIME_RUN_SOURCE_MESSAGES as R } from '../../messages';
+import { isConclusivePopulation } from './equipmentNotice';
 import type { MotionDateRange } from './motionRangeData';
 import { useMotionPopulation, type MotionDaysQuery } from './MotionRangePanels';
 import { useMotionRangeSelection, type MotionRangeLink } from './motionRangeSelection';
@@ -42,7 +43,7 @@ export function NoticedBody({ notice, children }: { notice: ReactNode; children:
   return <div className="flex h-full min-h-0 flex-col">{notice}<div className="min-h-0 flex-1">{children}</div></div>;
 }
 
-export function SelectionSummary({ equipment, link, query, date, changedTarget = false, missingEquipment, clearedEquipment = false, requestedRange = false, targetExcluded = false, onOpen }: {
+export function SelectionSummary({ equipment, link, query, date, changedTarget = false, missingEquipment, clearedEquipment = false, requestedRange = false, targetExcluded = false, onOpen, onStatusChange }: {
   equipment: readonly string[];
   link?: MotionRangeLink;
   query?: MotionDaysQuery;
@@ -53,12 +54,13 @@ export function SelectionSummary({ equipment, link, query, date, changedTarget =
   requestedRange?: boolean;
   targetExcluded?: boolean;
   onOpen?: () => void;
+  onStatusChange?: (text: string) => void;
 }) {
   const m = useMessages(R);
   const { lang, t } = useI18n();
   const rangeMessages = useMessages(HW_TIME_RANGE_MESSAGES);
   const reasonId = useId();
-  const { range, dragUpdate, runs, equipment: count, loading, failure, result } = useMotionPopulation(query, link);
+  const { range, dragUpdate, runs, equipment: count, loading, failure, result, response } = useMotionPopulation(query, link);
   const period = useRunPeriod(range, date);
   const selected = equipment.join(', ');
   const equipmentCount = count === undefined ? undefined : m('equipment', { count: formatNumber(count, lang) });
@@ -66,12 +68,16 @@ export function SelectionSummary({ equipment, link, query, date, changedTarget =
   const countText = !link ? undefined : runs === undefined ? (loading ? t('loading') : m('unavailable'))
     : m('runCount', { count: formatNumber(runs, lang) });
   const summary = [equipmentText, period, countText].filter(Boolean).join(' · ');
-  const missing = missingEquipment || (count !== undefined && equipment.some(id => !result?.rows.some(row => row.equipmentId === id)));
+  const missing = missingEquipment || (count !== undefined && isConclusivePopulation(response) && equipment.some(id => !result?.rows.some(row => row.equipmentId === id)));
   const dragging = !!dragUpdate;
   const showChangedTarget = useSettledLine(changedTarget && !range && !requestedRange, dragging);
   const showDroppedRange = useSettledLine(requestedRange && !range && !loading && !failure, dragging);
   const showMissing = useSettledLine(missing, dragging);
   const showClearedEquipment = useSettledLine(clearedEquipment && equipment.length === 0, dragging);
+  const equipmentAnnouncement = showClearedEquipment ? m('clearedEquipment') : showMissing ? m('droppedEquipment') : '';
+  useEffect(() => {
+    onStatusChange?.(equipmentAnnouncement);
+  }, [onStatusChange, equipmentAnnouncement]);
   if (!query && !showMissing && !showClearedEquipment) return null;
   return <section aria-label={m('selection')} className="shrink-0 px-2">
     {query && <div className="flex flex-wrap items-center gap-2 py-1 t-caption text-text-secondary">
@@ -82,7 +88,7 @@ export function SelectionSummary({ equipment, link, query, date, changedTarget =
     </div>}
     {showChangedTarget && <p role="status" className="t-caption text-text-secondary">{m('changedTarget')}</p>}
     {showDroppedRange && <p role="status" className="t-caption text-text-secondary">{m('droppedRange')}</p>}
-    {showMissing && <p role="status" className="t-caption text-text-secondary">{m('droppedEquipment')}</p>}
-    {showClearedEquipment && <p role="status" className="t-caption text-text-secondary">{m('clearedEquipment')}</p>}
+    {showMissing && <p className="t-caption text-text-secondary">{m('droppedEquipment')}</p>}
+    {showClearedEquipment && <p className="t-caption text-text-secondary">{m('clearedEquipment')}</p>}
   </section>;
 }

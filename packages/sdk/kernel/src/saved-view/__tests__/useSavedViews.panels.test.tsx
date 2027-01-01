@@ -1,4 +1,4 @@
-import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { House } from 'lucide-react';
@@ -641,6 +641,58 @@ it('useSavedViewOpened({ when: "accepted" }) delivers accepted before/after page
   await waitFor(() => expect(accepted).toHaveLength(3));
   expect(accepted[2]!.before.page).toEqual([]);
   expect(accepted[2]!.after.page).toEqual([['filter', 'alpha']]);
+});
+
+it('guarded opening still confirms selection and accepted event when a child effect normalizes the arriving address (#4764)', async () => {
+  const accepted: SavedViewOpenDetail[] = [];
+  let leave: ReturnType<typeof useLeaveRequest> = null;
+  function Normalizer() {
+    const { pageParam, setPage } = useHostPlatform();
+    const pins = pageParam('pins');
+    useEffect(() => {
+      if (pins === 'retired') setPage({ pins: null }, { replace: true });
+    }, [pins, setPage]);
+    useUnsavedGuard(true, { leaves: 'address' });
+    leave = useLeaveRequest();
+    useSavedViewOpened(detail => accepted.push(detail), { when: 'accepted' });
+    return null;
+  }
+  const pagedSupport: SavedViewSupport = { ...support, pageKeys: ['filter', 'pins'] };
+  const pagedMenus = createRegistry({
+    spaces: [testSpace()],
+    groups: [{ id: groupId('g'), label: { ko: 'G', en: 'G' }, icon: House, space: spaceId('mars') }],
+    menus: [{
+      id: 'home', group: groupId('g'), primary: true, path: '/', icon: House,
+      label: { ko: 'H', en: 'H' }, description: { ko: '', en: '' }, permission: 'platform:view',
+      requiresScope: false, context: { ...noContext, time: 'apply' }, savedViews: 'screen',
+      query: { mode: 'apply' }, pageType: 'analysis', pageKeys: ['filter', 'pins'],
+      features: { export: false, savedView: true, annotate: false, compare: false, board: false },
+    }],
+  });
+  const retiredView = row({ id: 'retired-pin', page: [['filter', 'alpha'], ['pins', 'retired']] });
+  window.history.replaceState(null, '', '/?v=1&filter=init');
+  function Host({ children }: { children: ReactNode }) {
+    useSavedViewSupport(pagedSupport);
+    views = useSavedViews();
+    return <>{children}</>;
+  }
+  render(
+    <I18nProvider>
+      <PlatformProvider registry={pagedMenus} adapter={testAdapter()} savedViews={createFakeSavedViewStore([retiredView])}>
+        <Host><Normalizer /></Host>
+      </PlatformProvider>
+    </I18nProvider>,
+  );
+  await waitFor(() => expect(views.status).toBe('ready'));
+
+  await act(async () => { expect(await views.select('retired-pin')).toEqual({ ok: false, reason: 'held' }); });
+  act(() => leave?.confirm());
+  await waitFor(() => expect(new URLSearchParams(window.location.search).get('pins')).toBeNull());
+  expect(new URLSearchParams(window.location.search).get('filter')).toBe('alpha');
+  expect(views.selected?.view.id).toBe('retired-pin');
+  expect(accepted).toHaveLength(1);
+  expect(accepted[0]!.before.page).toEqual([['filter', 'init']]);
+  expect(accepted[0]!.after.page).toEqual([['filter', 'alpha'], ['pins', 'retired']]);
 });
 
 // #4592: a save stores what was on screen when the user started it. A question, a dialog or the write itself can take any time after that.

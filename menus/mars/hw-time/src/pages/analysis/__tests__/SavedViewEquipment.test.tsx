@@ -29,6 +29,7 @@ function Controls() {
     <button onClick={() => setPage({ [MOTION_EQUIPMENT_KEY]: ['PHOTO0103'] })}>Pick PHOTO0103</button>
     <button onClick={() => setPage({ [MOTION_EQUIPMENT_KEY]: ['FDRY0101'] })}>Pick FDRY0101</button>
     <button onClick={() => setGlobal({ from: '2026-09-20T09:00:00' })}>Change period</button>
+    <button onClick={() => setGlobal({ from: '2026-09-19T09:00:00' })}>Restore period</button>
     <button onClick={() => setGlobal({ scopeId: 'FDRY', roomNames: ['PHOTO'] })}>Switch to FDRY</button>
   </>;
 }
@@ -379,4 +380,137 @@ it('C3: invalid drill still shows the equipment clear notice', async () => {
   await openView('old-invalid-drill');
   await waitFor(() => expect(pickedEquipment()).toEqual([]));
   await waitFor(() => expect(summary().textContent).toContain(CLEARED_NOTICE));
+});
+
+it('C2: saved Condition with reversed axis order still shows the clear notice, and a change and change back does not resurrect it', async () => {
+  const reversedConditionView = makeView('old-reversed-condition', {
+    context: { ...baseContext, condition: { team: ['T1'], stgroup: ['SG1'] } },
+  });
+  const store = createFakeSavedViewStore([reversedConditionView]);
+  const axes = [
+    { id: 'stgroup', label: { ko: 'StGroup', en: 'StGroup' }, membershipHistory: false },
+    { id: 'team', label: { ko: 'Team', en: 'Team' }, membershipHistory: false },
+  ];
+  await renderOverview(`${step}&${MOTION_EQUIPMENT_KEY}=PHOTO0105`, answer, { savedViews: store, equipmentAxes: axes, children: <Controls /> });
+  await waitReady();
+  await openView('old-reversed-condition');
+  await waitFor(() => expect(pickedEquipment()).toEqual([]));
+  await waitFor(() => expect(summary().textContent).toContain(CLEARED_NOTICE));
+
+  // Real change retires the notice; changing back does not resurrect it.
+  fireEvent.click(screen.getByRole('button', { name: 'Change period' }));
+  await settle();
+  expect(summary().textContent).not.toContain(CLEARED_NOTICE);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Restore period' }));
+  await settle();
+  expect(summary().textContent).not.toContain(CLEARED_NOTICE);
+});
+
+it('C2: guarded opening of a view with a retired pin confirms selection and keeps the clear notice across pin normalization', async () => {
+  const retiredView = makeView('old-retired-pin', {
+    context: { roomNames: ['PHOTO'], from: '2026-09-20T09:00:00', to: '2026-09-26T09:00:00' },
+    page: [...basePage, ['pins', 'retired']],
+    panels: { version: 1, instances: [{ id: 'retired', source: { kind: 'declared', panel: 'retired' }, inputs: [], outputs: [] }] },
+  });
+  const store = createFakeSavedViewStore([retiredView]);
+  function GuardHost() {
+    useUnsavedGuard(true, { leaves: 'address' });
+    const pending = useLeaveRequest();
+    return <>
+      <Controls />
+      {pending && <button onClick={() => pending.confirm()}>Confirm leave</button>}
+    </>;
+  }
+  await renderOverview(`${step}&${MOTION_EQUIPMENT_KEY}=PHOTO0105`, answer, { savedViews: store, children: <GuardHost /> });
+  await waitReady();
+  const outcome = await act(() => views.select('old-retired-pin'));
+  expect(outcome).toEqual({ ok: false, reason: 'held' });
+  fireEvent.click(await screen.findByRole('button', { name: 'Confirm leave' }));
+  await waitFor(() => expect(new URLSearchParams(window.location.search).getAll('pins')).toEqual([]));
+  await settle();
+  expect(pickedEquipment()).toEqual([]);
+  expect(views.selected?.view.id).toBe('old-retired-pin');
+  expect(summary().textContent).toContain(CLEARED_NOTICE);
+});
+
+it('C3: one always-mounted visually hidden status region starts empty, receives the clear text, and stays the same node across the hierarchy gate', async () => {
+  const oldA = makeView('oldA', {
+    context: { roomNames: ['PHOTO'], from: '2026-09-20T09:00:00', to: '2026-09-26T09:00:00' },
+    page: [['moduleType', 'PM']],
+  });
+  const store = createFakeSavedViewStore([oldA]);
+  let holdNextHierarchy = false;
+  const heldHierarchy = deferred<ApiResponse<unknown>>();
+  const respond = (request: MenuQuery): ApiResponse<unknown> | Promise<ApiResponse<unknown>> => {
+    if (request.endpoint === 'hwTime.hierarchy' && holdNextHierarchy) {
+      holdNextHierarchy = false;
+      return heldHierarchy.promise;
+    }
+    return answer(request);
+  };
+  await renderOverview(`&moduleType=PM&${MOTION_EQUIPMENT_KEY}=PHOTO0105`, respond, { savedViews: store, children: <Controls /> });
+  await waitReady();
+
+  // Before opening: the visually hidden status region exists and is empty.
+  const emptyStatusNodes = screen.getAllByRole('status').filter(node => node.classList.contains('sr-only') && node.textContent === '');
+  expect(emptyStatusNodes).toHaveLength(1);
+  const liveNode = emptyStatusNodes[0]!;
+
+  // Open view while hierarchy is pending: same DOM node receives the clear text.
+  holdNextHierarchy = true;
+  await act(() => views.select('oldA'));
+  await waitFor(() => expect(liveNode.textContent).toBe(CLEARED_NOTICE));
+  expect(liveNode.isConnected).toBe(true);
+  // Visible line inside SelectionSummary has no role="status" so nothing is announced twice.
+  expect(summary().querySelector('[role="status"]')).toBeNull();
+  expect(summary().textContent).toContain(CLEARED_NOTICE);
+
+  // Release hierarchy so gate transitions from fallback to workspace: same node, unchanged text.
+  await act(async () => { heldHierarchy.resolve(answer({ endpoint: 'hwTime.hierarchy', params: {} } as MenuQuery)); });
+  await settle();
+  expect(liveNode.isConnected).toBe(true);
+  expect(liveNode.textContent).toBe(CLEARED_NOTICE);
+  expect(summary().querySelector('[role="status"]')).toBeNull();
+  expect(summary().textContent).toContain(CLEARED_NOTICE);
+});
+
+it('C7: empty hierarchy with a confirmed cause leaves the page explanation standing without a non-match line and keeps the pick', async () => {
+  const store = createFakeSavedViewStore([]);
+  const confirmedCollection = [
+    {
+      kind: 'collection', state: 'confirmed', explainsEmpty: true,
+      statusSource: 'collector', observedAt: '2026-09-26T09:00:00Z', detail: '수집 누락으로 데이터가 없습니다.',
+    },
+    { kind: 'processing_delay', state: 'clear' },
+    { kind: 'coverage', state: 'clear' },
+  ] as const;
+  const emptyWithCause = (request: MenuQuery): ApiResponse<unknown> => request.endpoint === 'hwTime.hierarchy'
+    ? { outcome: 'empty', data: null, assessments: [...confirmedCollection], trust: null, correlationId: 'empty-cause-h' }
+    : answer(request);
+  await renderOverview(`${step}&${MOTION_EQUIPMENT_KEY}=PHOTO0105`, emptyWithCause, { savedViews: store, waitForData: false, children: <Controls /> });
+  await waitReady();
+  expect(pickedEquipment()).toEqual(['PHOTO0105']);
+  expect(screen.getByText('수집 누락으로 데이터가 없습니다.')).toBeTruthy();
+  expect(screen.queryByText('선택한 설비 중 현재 조건에 해당하지 않는 설비가 있습니다.')).toBeNull();
+});
+
+it('C7: empty matrix and motionDays with a confirmed cause do not report equipment as non-matching', async () => {
+  const store = createFakeSavedViewStore([]);
+  const confirmedCollection = [
+    {
+      kind: 'collection', state: 'confirmed', explainsEmpty: true,
+      statusSource: 'collector', observedAt: '2026-09-26T09:00:00Z', detail: '수집 누락으로 데이터가 없습니다.',
+    },
+    { kind: 'processing_delay', state: 'clear' },
+    { kind: 'coverage', state: 'clear' },
+  ] as const;
+  const emptyMatrixAndMotion = (request: MenuQuery): ApiResponse<unknown> =>
+    request.endpoint === 'hwTime.matrix' || request.endpoint === 'hwTime.motionDays'
+      ? { outcome: 'empty', data: null, assessments: [...confirmedCollection], trust: null, correlationId: `empty-cause-${request.endpoint}` }
+      : answer(request);
+  await renderOverview(`${step}&${MOTION_EQUIPMENT_KEY}=PHOTO0105`, emptyMatrixAndMotion, { savedViews: store, waitForData: false, children: <Controls /> });
+  await waitReady();
+  expect(pickedEquipment()).toEqual(['PHOTO0105']);
+  expect(screen.queryByText('선택한 설비 중 현재 조건에 해당하지 않는 설비가 있습니다.')).toBeNull();
 });
