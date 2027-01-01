@@ -1042,7 +1042,7 @@ it('a later triage page that waits for the network counts as unanswered', async 
   try {
     act(() => {
       onlineManager.setOnline(false);
-      void client.refetchQueries({ queryKey: ['vocs', 'triage', 'more'] });
+      void client.refetchQueries({ queryKey: ['vocs', 'triage', 'pages'] });
     });
     await waitFor(() => expect(result.current.fetchStatus).toBe('paused'));
   } finally {

@@ -60,6 +60,13 @@ function deferred() {
   });
   return { promise, resolve };
 }
+/** The triage chain's key: one per scope and pin. */
+const triageKey = (managedSystemId: string | undefined, tab: string | undefined, pin?: string) => [
+  'vocs',
+  'triage',
+  'pages',
+  { managedSystemId, tab, filters: undefined, pinVocId: pin },
+] as const;
 const clients: QueryClient[] = [];
 afterEach(() => {
   for (const client of clients.splice(0)) client.clear();
@@ -585,19 +592,9 @@ it.each(['row click', 'action advance'])(
     const { router } = mount();
     await screen.findByRole('heading', { name: second.title });
     const client = clients[clients.length - 1] as QueryClient;
-    const initialKey = [
-      'vocs',
-      'triage',
-      undefined,
-      'untriaged',
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      second.id,
-    ];
+    const initialKey = triageKey(undefined, 'untriaged', second.id);
     await waitFor(() => expect(client.getQueryState(initialKey)?.fetchStatus).toBe('idle'));
-    const destinationKey = [...initialKey.slice(0, -1), third.id];
+    const destinationKey = triageKey(undefined, 'untriaged', third.id);
     expect(client.getQueryState(destinationKey)).toBeUndefined();
     const successfulFetch = fetch;
     vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
@@ -624,7 +621,7 @@ it.each(['row click', 'action advance'])(
     if (action === 'action advance')
       expect(screen.queryByRole('button', { name: /VOC-2/ })).toBeNull();
     fireEvent.mouseDown(screen.getByRole('tab', { name: /높음/ }));
-    const tabKey = [...initialKey.slice(0, 3), 'high', ...initialKey.slice(4, -1), undefined];
+    const tabKey = triageKey(undefined, 'high');
     await waitFor(
       () => {
         expect(client.getQueryState(tabKey)?.status).toBe('error');
@@ -646,7 +643,7 @@ it.each(['row click', 'action advance'])(
         }),
       });
     });
-    const scopeKey = [...initialKey.slice(0, 2), 'bbbbbbbb-0000-4000-8000-00000000000b', ...destinationKey.slice(3)];
+    const scopeKey = triageKey('bbbbbbbb-0000-4000-8000-00000000000b', 'untriaged', third.id);
     await waitFor(
       () => {
         expect(client.getQueryState(scopeKey)?.status).toBe('error');
@@ -675,17 +672,7 @@ it('clears populated retained rows on a failed 시스템 change in the same tab'
   });
   // First prove this mount has a retained page over a failed pin-only read.
   fireEvent.click(screen.getByRole('button', { name: /VOC-3/ }));
-  const pinKey = [
-    'vocs',
-    'triage',
-    undefined,
-    'untriaged',
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    third.id,
-  ];
+  const pinKey = triageKey(undefined, 'untriaged', third.id);
   await waitFor(
     () => {
       expect(client.getQueryState(pinKey)?.status).toBe('error');
@@ -701,7 +688,7 @@ it('clears populated retained rows on a failed 시스템 change in the same tab'
       search: (prev: Record<string, unknown>) => ({ ...prev, managedSystem: 'bbbbbbbb-0000-4000-8000-00000000000b' }),
     });
   });
-  const scopeKey = [...pinKey.slice(0, 2), 'bbbbbbbb-0000-4000-8000-00000000000b', ...pinKey.slice(3)];
+  const scopeKey = triageKey('bbbbbbbb-0000-4000-8000-00000000000b', 'untriaged', third.id);
   await waitFor(
     () => {
       expect(client.getQueryState(scopeKey)?.status).toBe('error');

@@ -44,8 +44,8 @@ export interface VocListPage {
 }
 
 /**
- * Legacy unparsed GET /vocs transport shared by `useVocList` (Triage) and
- * `useVocListPages` (Inbox/My). Keeps the file's single `apiClient` call.
+ * Legacy unparsed GET /vocs transport shared by `useVocList`,
+ * `useVocListPages` (Inbox/My) and `useTriagePages` (Triage). Keeps the file's single `apiClient` call.
  */
 export async function fetchVocListPage(
   params: Pick<UseVocListParams, 'view'> & {

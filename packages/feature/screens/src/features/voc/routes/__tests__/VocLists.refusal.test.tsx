@@ -569,6 +569,7 @@ describe('later-page non-403 failures keep loaded rows and paging retry', () => 
     expect(screen.getAllByText('분류 둘째 쪽').length).toBeGreaterThan(0);
 
     const vocCalls = requestedUrls.filter((u) => u.pathname === '/vocs');
-    expect(vocCalls.map((u) => u.searchParams.get('cursor'))).toEqual([null, 'c2', 'c3']);
+    // One chain keeps the first page's rule: a passing failure (503) is asked once more; 422 and 401 are final.
+    expect(vocCalls.map((u) => u.searchParams.get('cursor'))).toEqual(status === 503 ? [null, 'c2', 'c3', 'c3'] : [null, 'c2', 'c3']);
   });
 });

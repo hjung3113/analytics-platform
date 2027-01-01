@@ -5,7 +5,7 @@ import { permissionCardExitAction } from '../../../../components/permission-card
 // TriageScreen — the triage workbench (queue, tabs with counts, selection, advance, inline panel, undo) over the host seam.
 //
 // Reads URL state (tab, managedSystem, selected) from the route search.
-// Owns data fetching via useTriagePages over useVocList({ view: 'triage', tab }).
+// Owns data fetching via useTriagePages: one cursor chain per scope and pin.
 //
 // Architecture (from PLAN-21 §Architecture sketch):
 //   No new route file-route. /vocs?view=triage mounts TriageRoute from vocs.tsx
@@ -14,7 +14,7 @@ import { permissionCardExitAction } from '../../../../components/permission-card
 //   notices go through the seam, never TanStack Router or sonner.
 //
 // Decision D-1.2: Triage view does NOT read sort= from URL (server-pinned per #15).
-// Decision D-1.3: useVocList reused (not forked) — backend differentiates shape.
+// Decision D-1.3: useVocList's transport reused (not forked) — backend differentiates shape.
 //
 // The point check gates a selected Managed System. At the default scope,
 // capability scope can admit scoped actors; the queue enforces read ∩ triage.
@@ -150,7 +150,7 @@ export function TriageScreen(): React.ReactElement {
   // target as `selected`. Already-triaged VOCs are excluded by the queue
   // predicate, so the target must be pinned explicitly or the queue cannot show
   // it. Out-of-scope / unknown ids are dropped server-side.
-  const { data, isSuccess, isFetching, fetchStatus, isPlaceholderData, isError, error, refetch, markedStale, hasMore, morePending, moreError, loadMore } =
+  const { data, isSuccess, isFetching, fetchStatus, isPlaceholderData, isError, error, refetch, markedStale, hasMore, isFetchingNextPage, isFetchNextPageError, loadMore } =
     useTriagePages({
       view: 'triage',
       ...(search.managedSystem !== undefined ? { managedSystemId: search.managedSystem } : {}),
@@ -378,19 +378,19 @@ export function TriageScreen(): React.ReactElement {
       queueFooter={hasMore && !queuePending ? (
         <div className="p-3 text-xs text-text-muted">
           <p>{VOC_TRIAGE_PAGING_COPY.partial(items.length)}</p>
-          {moreError && <p role="alert">{VOC_TRIAGE_PAGING_COPY.error}</p>}
+          {isFetchNextPageError && <p role="alert">{VOC_TRIAGE_PAGING_COPY.error}</p>}
           <Button
             ref={moreButtonRef}
             variant="secondary"
             size="sm"
-            aria-disabled={morePending || isFetching}
+            aria-disabled={isFetchingNextPage || isFetching}
             // eslint-disable-next-line shadcn/no-restyle -- keeps the variant's own resting fill while busy: the button must stay a pointer target so a second press keeps focus (#4819)
             className="aria-disabled:opacity-50 aria-disabled:hover:bg-surface-raised aria-disabled:on-canvas-band:hover:bg-transparent"
             onClick={() => {
-              if (!(morePending || isFetching)) loadMore();
+              if (!(isFetchingNextPage || isFetching)) loadMore();
             }}
           >
-            {morePending ? VOC_TRIAGE_PAGING_COPY.loading : moreError ? VOC_TRIAGE_PAGING_COPY.retry : VOC_TRIAGE_PAGING_COPY.more}
+            {isFetchingNextPage ? VOC_TRIAGE_PAGING_COPY.loading : isFetchNextPageError ? VOC_TRIAGE_PAGING_COPY.retry : VOC_TRIAGE_PAGING_COPY.more}
           </Button>
         </div>
       ) : null}

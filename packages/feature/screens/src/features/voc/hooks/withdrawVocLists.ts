@@ -75,22 +75,26 @@ export function useVocListRefusalEpoch(client: QueryClient, family: VocListFamil
  * Clears the other lists of an operator family after a 403, without passing the error on: each list has an answer of its own.
  * A 403 is about the reader, so it covers every tab, filter, pin and page. It can also be about one Managed System only; then the lists of
  * the others are read again, which is on the safe side.
- * A visible, enabled list with rows or a running read is asked once more. A hidden or disabled list is only cleared, and so are the later
- * triage pages. A list already in error without rows is left alone, so that two visible lists cannot keep asking each other.
+ * A visible, enabled list with rows or a running read is asked once more. A hidden or disabled list is only cleared. A list already in error
+ * without rows is left alone, so that two visible lists cannot keep asking each other. The triage chain itself, refused while it was
+ * extending, still held its first page: like any visible list with rows it is cleared and asked once more, from page one.
  */
 function withdrawVocLists(
   client: QueryClient,
   family: VocListFamily,
   refusedQuery?: Query,
+  refusedWhileExtending = false,
 ): void {
   const queries = client.getQueryCache().findAll({ queryKey: family });
   const toClearOnly: Query[] = [];
   const toClearAndAsk: Query[] = [];
 
   for (const query of queries) {
-    if (query === refusedQuery) continue;
-    const isTriageMore = family[1] === 'triage' && query.queryKey[2] === 'more';
-    if (isTriageMore || query.getObserversCount() === 0 || query.isDisabled()) {
+    if (query === refusedQuery) {
+      if (family[1] === 'triage' && refusedWhileExtending) toClearAndAsk.push(query);
+      continue;
+    }
+    if (query.getObserversCount() === 0 || query.isDisabled()) {
       toClearOnly.push(query);
       continue;
     }
@@ -137,8 +141,10 @@ export async function readVocList<T>(
   } catch (error) {
     if (signal.aborted || !isListForbidden(error)) throw error;
     const refused = issuing();
+    // Read before settling, which ends the read and with it this mark.
+    const refusedWhileExtending = refused?.state.fetchMeta?.fetchMore !== undefined;
     if (refused) settleRefused(refused, error);
-    if (family !== null) withdrawVocLists(client, ['vocs', family], refused);
+    if (family !== null) withdrawVocLists(client, ['vocs', family], refused, refusedWhileExtending);
     throw error;
   }
 }

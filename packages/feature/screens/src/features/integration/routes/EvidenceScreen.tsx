@@ -158,9 +158,20 @@ function EvidenceSession({
     });
   }
   const { fetchNextPage } = list;
+  const lastPageParam = list.data?.pageParams.at(-1);
   useEffect(() => {
-    if (advancing) void fetchNextPage({ cancelRefetch: false });
-  }, [advancing, fetchNextPage, search.cursor]);
+    if (advancing) {
+      // The address asks for the page after the last one: it is read now, and again once a re-read that interrupted it has answered.
+      // A failed one waits for its own retry.
+      if (!list.isFetchNextPageError) void fetchNextPage({ cancelRefetch: false });
+      return;
+    }
+    // A re-read may name its pages by new cursors. Once it has answered, the address takes the last page drawn, in place, so a reload
+    // with it asks that page and no history step is added.
+    if (list.isSuccess && !list.isFetching && pageIndex < 0) {
+      write((previous) => ({ ...previous, cursor: typeof lastPageParam === 'string' ? lastPageParam : undefined }), { replace: true });
+    }
+  }, [advancing, list.isFetchNextPageError, list.isSuccess, list.isFetching, pageIndex, lastPageParam, fetchNextPage, write]);
   const detail = useQuery({
     queryKey: [
       ...evidenceInventoryQueryKey(),

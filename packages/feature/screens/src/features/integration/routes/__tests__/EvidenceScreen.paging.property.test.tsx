@@ -1,0 +1,311 @@
+// Evidence paging as one property (design #5016, row «Scope, pin, depth N, anchor»: cursor rotation, shorter list, failed extension,
+// Back): the address and the drawn page over generated events, with the real screen and production query client and only HTTP held.
+// At rest the address names a page of the chain on screen, and the rows are that chain's pages from its root up to the page the
+// address names; the screen writes an address only in place, once per event at most.
+import type { ClosableDetailParts } from '../../../../lib/host/detail-parts';
+import { type HostSeam, HostSeamProvider } from '../../../../lib/host/host-seam';
+import { createFeatureQueryClient } from '../../../../lib/query/query-client';
+import { getEvidenceInventoryResponseSchema, listEvidenceInventoryResponseSchema } from '@ap/feature-shared';
+import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import fc from 'fast-check';
+import { type ReactNode, useSyncExternalStore } from 'react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { EvidenceScreen } from '../EvidenceScreen';
+
+vi.mock('@ap/ui', async (original) => ({
+  ...(await original<typeof import('@ap/ui')>()),
+  ListShell: ({ list }: { list: ReactNode; detailPanel?: ReactNode }) => <div>{list}</div>,
+}));
+
+const PARENT = '22222222-2222-4222-8222-222222222222';
+const MS = '33333333-3333-4333-8333-333333333333';
+const PAGE = 3;
+const id = (n: number) => `11111111-1111-4111-8111-1111111111${String(n).padStart(2, '0')}`;
+/** Row `n` of ten; its text names it on screen. */
+const itemOf = (n: number) =>
+  getEvidenceInventoryResponseSchema.parse({
+    id: id(n),
+    finding_id: PARENT,
+    primary_managed_system_id: MS,
+    analytics_area_id: null,
+    sentiment: 'negative',
+    importance: 'high',
+    created_at: '2026-07-01T00:00:00.000Z',
+    finding: { id: PARENT, display_id: 'FIN-42', title: '다운로드 실패' },
+    source_type: 'note',
+    content_state: 'available',
+    quote_or_summary: `행 ${n}`,
+  });
+const items = Array.from({ length: 10 }, (_, n) => itemOf(n + 1));
+/** The row number a row on screen names; its title comes first. */
+const numberText = (value: string | null) => Number(value?.match(/행 (\d+)/)?.[1]);
+
+const commands = [
+  'answer', 'rotate', 'short', 'fail', 'more', 'retry', 'startOver', 'refresh', 'back', 'select', 'close', 'focus',
+] as const;
+type Command = (typeof commands)[number];
+
+type Read = { cursor: string | null; settle: (response: Response) => void; settled: boolean };
+type Address = Record<string, string>;
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+
+/** The server: the rows it lists, the cursor generation (a cursor is `generation:page`, and stays valid), and the list reads still open. `short` leaves it the first page only. */
+const server = { generation: 1, rows: items.map((_, n) => n + 1) };
+let reads: Read[];
+let client: QueryClient;
+let history: Address[];
+let index: number;
+let writes: { address: Address; replace: boolean }[];
+const listeners = new Set<() => void>();
+const current = () => history[index] as Address;
+const apply = (address: Address, replace: boolean) => {
+  if (replace) history[index] = address;
+  else {
+    history = [...history.slice(0, index + 1), address];
+    index = history.length - 1;
+  }
+  for (const listener of listeners) listener();
+};
+const seam: HostSeam = {
+  canLink: () => true,
+  Link: ({ to, children, className }) => <a href={to} className={className}>{children}</a>,
+  notifyError: () => {},
+  notifySuccess: () => {},
+  useTitle: () => {},
+  notify: () => 'notice',
+  dismiss: () => {},
+  useNavigate: () => (href: string, options?: { replace?: boolean }) => {
+    const address = Object.fromEntries(new URL(href, 'http://platform.local').searchParams);
+    const replace = options?.replace === true;
+    writes.push({ address, replace });
+    apply(address, replace);
+  },
+  useSearch: () => useSyncExternalStore((listener) => { listeners.add(listener); return () => void listeners.delete(listener); }, current, current),
+};
+
+const flush = () => act(async () => { await new Promise((done) => setTimeout(done, 10)); });
+const pending = () => reads.filter((read) => !read.settled);
+/** The row numbers drawn, in order. */
+const drawn = () => screen.queryAllByRole('button', { name: /행 \d+/ }).map((button) => numberText(button.textContent));
+const detailCalls: ClosableDetailParts[] = [];
+const screenEl = () => (
+  <QueryClientProvider client={client}>
+    <HostSeamProvider value={seam}>
+      <EvidenceScreen renderDetail={(parts) => { detailCalls.push(parts); return <div data-testid="drawer"><h2>{parts.title}</h2><button type="button" onClick={parts.requestClose}>drawer close</button></div>; }} />
+    </HostSeamProvider>
+  </QueryClientProvider>
+);
+/** Presses the control when it is on screen; says whether it was. */
+const click = async (name: string | RegExp) => {
+  const control = screen.queryByRole('button', { name });
+  if (!control) return false;
+  fireEvent.click(control);
+  await flush();
+  return true;
+};
+
+function answer(read: Read, response: Response) {
+  read.settled = true;
+  read.settle(response);
+}
+/** The page `read` asks for, from the rows the server holds now, and the cursor of the page after it, in the generation of the answer. */
+function pageOf(read: Read) {
+  const pageIndex = read.cursor === null ? 0 : Number(read.cursor.split(':')[1]);
+  const pageItems = server.rows.slice(pageIndex * PAGE, (pageIndex + 1) * PAGE).map((n) => items[n - 1]);
+  const more = (pageIndex + 1) * PAGE < server.rows.length;
+  const cursor = more ? `${server.generation}:${pageIndex + 1}` : null;
+  return {
+    body: listEvidenceInventoryResponseSchema.parse({ items: pageItems, page: more ? { has_more: true, cursor } : { has_more: false } }),
+    after: cursor,
+  };
+}
+
+async function checkTimeline(timeline: Command[]) {
+  server.generation = 1;
+  server.rows = items.map((_, n) => n + 1);
+  reads = [];
+  writes = [];
+  history = [{ source: 'note' }];
+  index = 0;
+  detailCalls.length = 0;
+  client = createFeatureQueryClient();
+  client.setDefaultOptions({ queries: { retryDelay: 1 } });
+  const view = render(screenEl());
+  // The model: the chain as the screen's requests tell it (each page's read, and the rows it drew when it answered), the cursor after
+  // the last page, and the row the person is on.
+  let chain: { cursor: string | null; read: Read; rows: number[] }[] = [];
+  /** The chain as it was before a re-read from its root began: what stays on screen when that re-read fails. */
+  let beforeReread: { cursor: string | null; read: Read; rows: number[] }[] | null = null;
+  let after: string | null = null;
+  let seen = 0;
+  let anchor: { n: number; node: HTMLElement } | null = null;
+  const rowButton = (n: number) => screen.queryByRole('button', { name: new RegExp(`행 ${n}\\b`) });
+  /** Follows the reads the screen opened since the last look: a chain starts at its root or is read again from its root, grows by the cursor after its last page, or asks its last page once more (that page keeps its rows until the new read answers). */
+  const follow = () => {
+    for (const read of reads.slice(seen)) {
+      const last = chain.at(-1);
+      if (read.cursor === null || (read.cursor !== after && read.cursor !== last?.cursor)) {
+        beforeReread = chain.length > 0 && read.cursor === chain[0]?.cursor ? chain : null;
+        chain = [{ cursor: read.cursor, read, rows: [] }];
+      } else if (read.cursor === last?.cursor) chain = [...chain.slice(0, -1), { cursor: read.cursor, read, rows: last.rows }];
+      else chain = [...chain, { cursor: read.cursor, read, rows: [] }];
+    }
+    seen = reads.length;
+  };
+  /** Answers `read` with the page the server holds now, and notes what it drew and the cursor of the page after it. */
+  const serve = (read: Read) => {
+    const { body, after: next } = pageOf(read);
+    const link = chain.find((page) => page.read === read);
+    if (link) link.rows = body.items.map((item) => numberText(item.quote_or_summary ?? null));
+    after = next;
+    answer(read, json(body));
+  };
+  /** Answers the open reads with the pages the server holds, until the screen is at rest. */
+  const settle = async () => {
+    for (let count = 0; count < 6; count += 1) {
+      follow();
+      const open = pending();
+      if (open.length === 0) return;
+      for (const read of open) serve(read);
+      await flush();
+    }
+    throw new Error('the screen does not come to rest');
+  };
+  try {
+    await waitFor(() => expect(reads).toHaveLength(1));
+    follow();
+    await settle();
+    await waitFor(() => expect(drawn()).toEqual([1, 2, 3]));
+    for (const command of timeline) {
+      const read = pending()[0];
+      const before = writes.length;
+      // A control's own write: what kind, when the control was on screen and pressed.
+      const writesByCommand: Partial<Record<Command, 'push' | 'replace'>> = { more: 'push', startOver: 'push', select: 'push', close: 'replace' };
+      let pressed = false;
+      switch (command) {
+        case 'answer':
+        case 'rotate':
+        case 'short': {
+          follow();
+          if (!read) break;
+          if (command === 'short') server.rows = server.rows.slice(0, PAGE);
+          if (command === 'rotate') server.generation += 1;
+          serve(read);
+          break;
+        }
+        case 'fail':
+          follow();
+          if (!read) break;
+          answer(read, json({ code: 'internal.unexpected', message: 'down' }, 503));
+          await flush();
+          for (const retry of pending()) answer(retry, json({ code: 'internal.unexpected', message: 'down' }, 503));
+          // A failed re-read keeps every page that was on screen.
+          if (beforeReread !== null) { chain = beforeReread; beforeReread = null; }
+          break;
+        case 'more': pressed = await click(/^더 보기$/); break;
+        case 'retry': pressed = await click(/^다시 시도$/); break;
+        case 'startOver': pressed = await click(/^처음부터 보기$/); break;
+        case 'refresh': pressed = await click(/^새로고침$/); break;
+        case 'back':
+          if (index === 0) break;
+          index -= 1;
+          for (const listener of listeners) listener();
+          break;
+        case 'select': {
+          const first = drawn()[0];
+          if (first !== undefined && current().selected === undefined) pressed = await click(new RegExp(`행 ${first}\\b`));
+          break;
+        }
+        case 'close': pressed = await click(/^drawer close$/); break;
+        case 'focus': {
+          const last = drawn().at(-1);
+          if (last === undefined) break;
+          const node = rowButton(last);
+          if (!node) break;
+          node.focus();
+          anchor = { n: last, node };
+          break;
+        }
+      }
+      await flush();
+      follow();
+      // The screen writes its own address only by replace, at most once per event; a person's own write is the one the control makes.
+      const own = writes.slice(before);
+      const mine = pressed ? writesByCommand[command] : undefined;
+      expect(own.slice(mine === undefined ? 0 : 1).every((write) => write.replace)).toBe(true);
+      expect(own.length).toBeLessThanOrEqual(mine === undefined ? 1 : 2);
+      // The screen reads page by page: never a burst.
+      expect(pending().length).toBeLessThanOrEqual(1);
+      if (pending().length === 0) beforeReread = null;
+      // A surviving row keeps its element and the focus; a press moves the focus to the control, as in a browser.
+      if (anchor !== null && pressed) anchor = null;
+      if (anchor !== null && drawn().includes(anchor.n)) expect(document.activeElement === anchor.node).toBe(true);
+      // At rest the address and the drawn page are one: the address names a page of the chain, and the rows are that chain's pages
+      // from its root up to the page the address names.
+      if (pending().length === 0) {
+        const address = current().cursor ?? null;
+        const named = chain.findIndex((page) => page.cursor === address);
+        expect(named).toBeGreaterThanOrEqual(0);
+        expect(drawn()).toEqual(chain.slice(0, named + 1).flatMap((page) => page.rows));
+      }
+    }
+  } finally {
+    view.unmount();
+    client.clear();
+  }
+}
+
+beforeEach(() => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname === '/me') {
+        return Promise.resolve(json({ actor: { id: 'actor', external_id: 'external', email: 'actor@example.test', display_name: 'Actor', role_level: 'admin' }, workspace_id: 'workspace' }));
+      }
+      if (url.pathname === '/evidence-highlights') {
+        // The repo TS lib predates Promise.withResolvers.
+        return new Promise<Response>((resolve, reject) => {
+          const read: Read = { cursor: url.searchParams.get('cursor'), settle: resolve, settled: false };
+          init?.signal?.addEventListener('abort', () => { read.settled = true; reject(new DOMException('aborted', 'AbortError')); });
+          reads.push(read);
+        });
+      }
+      if (url.pathname.startsWith('/evidence-highlights/')) {
+        return Promise.resolve(json(items.find((item) => item.id === url.pathname.split('/').at(-1)) ?? items[0]));
+      }
+      throw new Error(`Unexpected request ${url}`);
+    }),
+  );
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+it('keeps the address and the drawn page one over any sequence of cursor rotation, shorter lists, failed extensions and Back', async () => {
+  await fc.assert(
+    fc.asyncProperty(fc.array(fc.constantFrom(...commands), { maxLength: 10 }), checkTimeline),
+    { numRuns: 60, examples: [[['more', 'answer', 'refresh', 'rotate', 'answer']]] },
+  );
+});
+
+// One readable timeline per fault the property found in the retired code.
+
+it('after a re-read names its pages by new cursors, the address takes the last page the chain asked for, in place', () =>
+  checkTimeline(['more', 'answer', 'refresh', 'rotate', 'answer']));
+
+it('a refresh that interrupts the next page reads that page again once it has answered', () =>
+  checkTimeline(['more', 'refresh', 'answer', 'answer']));
+
+it('after a re-read finds a shorter list, the address returns to the first page, in place', () =>
+  checkTimeline(['more', 'answer', 'refresh', 'short', 'answer']));
+
+it('a failed next page keeps the drawn pages and its own retry, and the address waits for that page', () =>
+  checkTimeline(['more', 'fail', 'retry', 'answer']));
+
+it('Back to the first page draws it from the start, and 더 보기 asks the page after it again', () =>
+  checkTimeline(['more', 'answer', 'back', 'more', 'answer']));

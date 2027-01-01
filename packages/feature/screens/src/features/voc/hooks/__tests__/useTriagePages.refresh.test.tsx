@@ -24,7 +24,7 @@ it('refreshes appended pages after a triage mutation invalidates VOC reads', asy
   await waitFor(() => expect(result.current.data?.items.map((item) => item.id)).toEqual(['first']));
 });
 
-it('starts a fresh tail when returning to an invalidated context', async () => {
+it('shows the loaded depth again when returning to an invalidated context, then re-reads it to the end of the list', async () => {
   let processed = false;
   apiClient.mockImplementation(async (_method: string, url: string) => {
     const query = new URL(url, 'https://example.test').searchParams;
@@ -44,10 +44,13 @@ it('starts a fresh tail when returning to an invalidated context', async () => {
   processed = true;
   await act(async () => { await client.invalidateQueries({ queryKey: ['vocs'] }); });
   act(() => rerender({ tab: 'unassigned' }));
-  expect(result.current.data?.items.map((item) => item.id)).toEqual(['first']);
+  // Both loaded pages are still the chain's own answer.
+  expect(result.current.data?.items.map((item) => item.id)).toEqual(['first', 'later']);
+  // The invalidation re-reads both pages; the second is now empty, which ends the list.
   await waitFor(() => expect(result.current.isFetching).toBe(false));
-  expect(result.current.hasMore).toBe(true);
+  expect(result.current.hasMore).toBe(false);
+  expect(result.current.data?.items.map((item) => item.id)).toEqual(['first']);
   act(() => result.current.loadMore());
-  await waitFor(() => expect(result.current.hasMore).toBe(false));
+  expect(apiClient.mock.calls.filter((call) => String(call[1]).includes('cursor='))).toHaveLength(2);
   expect(result.current.data?.items.map((item) => item.id)).toEqual(['first']);
 });

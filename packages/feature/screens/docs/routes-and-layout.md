@@ -230,9 +230,12 @@ as the other surfaces.
   grouping).
   VOC Inbox and 내 VOC append pages under the rows with the same control and never put the
   cursor in the URL. VOC Triage also appends cursor pages of 50 through its queue's
-  load-more control; a partial-list notice states the loaded count. Later-page failures retain
-  the loaded rows and offer retry. Tab, Managed System or Analytics Area changes start a new
-  page chain. Pin-only reads retain the first-page behavior; overlapping pins are deduplicated.
+  load-more control; a partial-list notice states the loaded count. Its queue is one page
+  chain per Managed System, tab, Analytics Area and pin: a re-read replays every loaded page
+  in one read, or stops where the list ends, and keeps focus and scroll on a surviving row; a
+  pin-only change keeps the loaded depth; Tab, Managed System or Analytics Area changes start
+  a new chain. Later-page failures retain the loaded rows and offer retry; overlapping pins
+  are deduplicated.
 - A selected ID absent from loaded pages resolves through its detail endpoint;
   page membership does not prove deletion. Detail 404 or the screen's active
   scope/filter rule reconciles selection. VOC Cluster selections (`/voc-clusters?selected=` and
@@ -684,7 +687,10 @@ ListShell detail-panel slot. Strict URL keys: `managedSystem` (UUID or `all`), `
 highlight UUID), `cursor` (opaque). Omit unfiltered defaults; drop invalid keys
 independently. Clients map scope/source to `managed_system_id`/`source_type`.
 
-Refresh/Back/Forward restores filters, page and selected safe detail. A later-page URL
+Refresh/Back/Forward restores filters, page and selected safe detail. After a re-read, a
+`cursor` that no longer names a page of the chain on screen is replaced in place by the last
+page's, so the address and the drawn page stay one without a history step; a next page a
+re-read interrupted is read again once the re-read has answered. A later-page URL
 opened without a cached first-page chain offers compact `처음부터 보기` above the rows;
 it pushes the same filters and selection without `cursor`. Scope/source/
 search changes clear cursor and reconcile selection against safe detail/current
