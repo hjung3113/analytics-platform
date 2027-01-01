@@ -173,6 +173,14 @@ function checkBalancedSdkChecks(yaml) {
   const ranAfter = (failed) => walkJob(report, { eventName: 'push' }, { failed }).some(step => step.name === sdkReleaseStep);
   assert.equal(ranAfter(step => step.run?.includes('static-report.mjs')), true, 'a failed report does not suppress the push SDK check');
   assert.equal(ranAfter(step => step.id === 'install'), false, 'a failed install does');
+  for (const { id } of instances(sdkReleaseStep)) {
+    assert.match(jobs[id].steps.find(step => step.id === 'install')?.run ?? '', /^pnpm install --frozen-lockfile/, `${id}: the SDK check reads a real install step`);
+  }
+  for (const eventName of ['pull_request', 'workflow_dispatch']) {
+    const ran = walkJob(jobs['platform-static'], { eventName, changesOutputs: { code: 'true', sdk: 'true', full: 'true' } },
+      { failed: step => step.name === 'Lint and server boundary fixtures' });
+    assert.ok(!ran.some(step => step.name === sdkReleaseStep), `no SDK check after another step failed on ${eventName}`);
+  }
   assert.ok(jobs['platform-workspace'].needs.includes('platform-static'), 'required workspace consumes the PR/dispatch SDK result');
   assert.ok(jobs['platform-contracts-e2e'].needs.includes('sdk-upgrade-gate'), 'required E2E consumes the browser and upgrade result');
   const workspaceVerdict = jobs['platform-workspace'].steps.find(step => step.name === 'All workspace gates succeeded');
@@ -1647,18 +1655,21 @@ function evalStepIf(expr, ctx) {
 }
 
 /** The steps of a job that run, in order: each step sees what the steps before it really did, never an outcome a test hands in. */
-function walkJob(job, options, { failed = () => false } = {}) {
+function walkJob(job, options, { failed } = {}) {
   const ctx = { ...makeStepCtx(job, options), failure: false, steps: {} };
   Object.assign(ctx.needs, options.needs);
   ctx.env.SDK_RELEASE_CHECKS = String(Boolean(evalGhExpr(job.env?.SDK_RELEASE_CHECKS, ctx)));
   const ran = [];
+  let met = false;
   for (const step of job.steps) {
     const runs = evalStepIf(step.if, ctx);
-    const fails = runs && failed(step);
+    const fails = runs && Boolean(failed?.(step));
+    met ||= fails;
     if (runs) ran.push(step);
     if (step.id) ctx.steps[step.id] = { outcome: runs ? (fails ? 'failure' : 'success') : 'skipped', outputs: {} };
     if (fails && !step['continue-on-error']) ctx.failure = true;
   }
+  assert.ok(!failed || met, 'the step that should fail was met');
   return ran;
 }
 
