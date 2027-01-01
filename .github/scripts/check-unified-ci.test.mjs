@@ -132,8 +132,9 @@ function checkBalancedSdkChecks(yaml) {
   const jobs = parse(yaml).jobs;
   const instances = (name) => Object.entries(jobs).flatMap(([id, job]) =>
     job.steps.filter(step => step.name === name).map(step => ({ id, step })));
-  assert.deepEqual(instances(sdkReleaseStep).map(({ id }) => id), ['platform-static', 'platform-test'],
+  assert.deepEqual(instances(sdkReleaseStep).map(({ id }) => id), ['platform-static', 'static-report'],
     'outside-consumer check has exactly the PR/dispatch and push placements');
+  for (const { id } of instances(sdkReleaseStep)) assert.equal(jobs[id]['runs-on'], 'ubuntu-latest', `${id}: the offline install needs x64`);
   for (const name of kitStepNames) {
     assert.deepEqual(instances(name).map(({ id }) => id), ['sdk-upgrade-gate'], `${name} must run once in the upgrade job`);
   }
@@ -160,7 +161,8 @@ function checkBalancedSdkChecks(yaml) {
   assert.equal(upload.with['retention-days'], 14);
   assert.deepEqual(jobs['sdk-upgrade-gate'].needs, ['changes', 'platform-typecheck'], 'reuse the typecheck runner slot on PRs');
   assert.equal(jobs['sdk-upgrade-gate-selftest'].needs, 'changes', 'the self-test has no input from Platform static');
-  assert.ok(jobs['platform-workspace'].needs.includes('platform-test'), 'required workspace consumes the push SDK result');
+  assert.deepEqual(Object.keys(jobs).filter(id => [jobs[id].needs].flat().includes('static-report')), ['main-failure-summary'],
+    'the push SDK check holds no other job up; its failure fails the main run and its summary');
   assert.ok(jobs['platform-workspace'].needs.includes('platform-static'), 'required workspace consumes the PR/dispatch SDK result');
   assert.ok(jobs['platform-contracts-e2e'].needs.includes('sdk-upgrade-gate'), 'required E2E consumes the browser and upgrade result');
   const workspaceVerdict = jobs['platform-workspace'].steps.find(step => step.name === 'All workspace gates succeeded');
@@ -175,7 +177,7 @@ function checkBalancedSdkChecks(yaml) {
     ctx.steps.scope = { outputs: { run: scopeRun } };
     assert.equal(evalStepIf(selftestStep.if, ctx), scopeRun === 'true', `self-test command on ${eventName} with Scope run=${scopeRun}`);
   }
-  for (const owner of [jobs['platform-static'], jobs['platform-test'], jobs['sdk-upgrade-gate'], selftest, selftestStep, pack, kit, upgrade, ...instances(sdkReleaseStep).map(({ step }) => step)]) {
+  for (const owner of [jobs['platform-static'], jobs['static-report'], jobs['sdk-upgrade-gate'], selftest, selftestStep, pack, kit, upgrade, ...instances(sdkReleaseStep).map(({ step }) => step)]) {
     assert.equal(owner['continue-on-error'], undefined, `${owner.name} must fail its job`);
   }
 
@@ -185,11 +187,11 @@ function checkBalancedSdkChecks(yaml) {
     ['pull_request', { code: 'true', sdk: 'false', e2e: 'all' }, 'success', [], false, false],
     ['pull_request', { code: 'true', sdk: 'true', e2e: 'none' }, 'success', ['platform-static'], true, false],
     ['pull_request', { code: 'true', sdk: 'false', e2e: 'none' }, 'success', [], false, false],
-    ['push', { code: 'true', e2e: 'all', e2e_kit: 'true' }, 'success', ['platform-test:2'], true, true],
+    ['push', { code: 'true', e2e: 'all', e2e_kit: 'true' }, 'success', ['static-report'], true, true],
     ['workflow_dispatch', { code: 'true', full: 'true', e2e: 'all', e2e_kit: 'true' }, 'success', ['platform-static'], true, true],
     ...['pull_request', 'push', 'workflow_dispatch'].map(event => [
       event, { code: 'false', sdk: 'false', e2e: 'none', e2e_kit: 'false' }, 'failure',
-      [event === 'push' ? 'platform-test:2' : 'platform-static'], true, event !== 'pull_request',
+      [event === 'push' ? 'static-report' : 'platform-static'], true, event !== 'pull_request',
     ]),
   ]) {
     const options = { eventName, changesOutputs, changesResult };
@@ -386,7 +388,7 @@ test('a PR that can change the app bundle builds the real bundle; main keeps the
 // The runtime cycle gate of the static report also runs on a PR that changes SDK code; both callers fail on a cycle and only warn when the tool cannot run.
 test('SDK runtime cycles fail a PR that changes the SDK, and main; a tool failure fails neither', () => {
   const { jobs } = parse(workflow);
-  assert.equal(jobs['static-report'].if, "${{ github.event_name != 'pull_request' }}");
+  assert.equal(jobs['static-report'].if, "${{ !cancelled() && github.event_name != 'pull_request' }}");
   const dir = mkdtempSync(join(tmpdir(), 'sdk-cycles-'));
   const script = 'tooling/scripts/static-report.mjs';
   const callers = { 'platform-static': [script, '--runtime-cycles'], 'static-report': [script, '--out', `${dir}/static-report`] };
