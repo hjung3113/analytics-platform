@@ -140,7 +140,7 @@ export type ChartKeysReader = () => { scopeId: string | null; keys: readonly str
 export type SideWrite = Extract<SideEdit, { do: 'edit' | 'close' }> | Omit<Extract<SideEdit, { do: 'open' }>, 'id'>;
 /** What a pane says of each of its writes: one that only fills in defaults is no move (#4523). */
 export type PaneWriteKind = NonNullable<CommitOptions['kind']>;
-export type TabWriteOptions = Pick<CommitOptions, 'onWritten' | 'onRefused' | 'onCancelled'> & { replace?: boolean; first?: string | undefined };
+export type TabWriteOptions = Pick<CommitOptions, 'onWritten' | 'onRefused' | 'onCancelled' | 'run'> & { replace?: boolean; first?: string | undefined };
 export type TabOpenOptions = Pick<CommitOptions, 'onWritten'> & Pick<ScreenNavigationOptions, 'focus' | 'via'> & { side?: readonly SideScreenInput[] };
 export type SideWriteOptions = Pick<CommitOptions, 'onWritten'> & { replace?: boolean };
 export const MainTabContext = createContext<MainTabs | null>(null);

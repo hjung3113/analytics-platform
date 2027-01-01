@@ -141,7 +141,7 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
   const moveFor = (action: TabAction) => planMove({ tabs, shown, last: last.current, firstBehind: inFront.length > 0 && !inFront.includes(MAIN_PANE) }, action, facts);
 
   /** Carries out what `planMove` answers. `picked` is the menu for a write that leads to one; `onDone` runs once the write is accepted. */
-  const act = (action: TabAction, { picked, callerGone = false, onDone, onRefused, onCancelled }: { picked?: MenuPick; callerGone?: boolean; onDone?: () => void; onRefused?: () => void; onCancelled?: () => void } = {}): PickOutcome => {
+  const act = (action: TabAction, { picked, callerGone = false, onDone, run, onRefused, onCancelled }: { picked?: MenuPick; callerGone?: boolean; onDone?: () => void; run?: () => boolean; onRefused?: () => void; onCancelled?: () => void } = {}): PickOutcome => {
     const { write, ...move } = moveFor(action);
     if (move.putBlocked) return 'refused';
     if (move.full) toast(text.full(MAX_LIVE_TABS), { tone: 'warning' });
@@ -176,7 +176,7 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
       case 'show': {
         const { sheet, replace } = write;
         const sides = sheet.panes.slice(1).flatMap(({ id, screen }) => (screen ? [{ id, screen }] : []));
-        main.activate(sheet.id, hrefOf(sheet), sides, { replace, first: sheet.first, onWritten: () => { onReturn(sheet.id); land(sheet.id); }, onRefused, onCancelled });
+        main.activate(sheet.id, hrefOf(sheet), sides, { replace, first: sheet.first, run, onWritten: () => { onReturn(sheet.id); land(sheet.id); }, onRefused, onCancelled });
         break;
       }
       case 'put': {
@@ -202,7 +202,7 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
     if (board) act({ do: 'layout', board, id, newId: newSheet('', new Set()).id });
   };
   const openBoard = (request: BoardRedirectRequest) => {
-    if (!request.isAlive()) return;
+    if (!request.isCurrent()) return;
     const { board, notice } = layouts.readBoard();
     const canOpenSheet = (sheet: Sheet) => projectionOf(sheet).screens.some(canOpenFirst);
     const candidates = [
@@ -221,8 +221,8 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
       request.goHome();
       return;
     }
-    const stayed = () => { if (request.isAlive()) request.onStayed(); };
-    act(action, { onRefused: stayed, onCancelled: stayed });
+    const stayed = () => { if (request.isCurrent()) request.onStayed(); };
+    act(action, { run: request.isCurrent, onRefused: stayed, onCancelled: stayed });
   };
   /** Its popover belongs to what it was opened over: another tab or a review closes it. */
   const place = hidden ? null : `${shown.tab} ${onScreen}`;

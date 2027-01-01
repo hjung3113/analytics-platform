@@ -23,10 +23,10 @@ type OnPicked = (outcome: PickOutcome) => void;
 export type TabConditionsCode = typeof import('./tabConditions');
 /** A pane as the menu of its page was drawn: of whom (`useTabsOwner`), and in which tab. */
 export type PaneAsked = { owner: string; tab: string; pane: string };
-/** Ownership handle for one mounted `/board` redirect arrival (#4523). */
+/** Ownership handle for one accepted `/board` redirect arrival (#4523). */
 export type BoardRedirectRequest = {
   sheetId: string | null;
-  isAlive: () => boolean;
+  isCurrent: () => boolean;
   goHome: () => void;
   onStayed: () => void;
 };
@@ -61,8 +61,8 @@ export type MenuTabs = {
   setNextInNewTab: (next: boolean) => void;
   /** Where the rail draws «탭 배치» and «최근 닫은 탭» while there is no tab strip; null until it is drawn. */
   setRailHost: (host: HTMLElement | null) => void;
-  /** Redirects a legacy `/board` arrival to a saved layout tab, home, or stayed page. Returns `'queued'` while waiting for the tabs chunk. */
-  openBoard: (request: BoardRedirectRequest) => 'started' | 'queued';
+  /** Redirects a legacy `/board` arrival to a saved layout tab, home, or stayed page. */
+  openBoard: (request: BoardRedirectRequest) => void;
   /**
    * Applies the conditions of the pane, as they are now, to every other pane of its tab. False when nothing was written, also once another person or tab is
    * there. `code` is the loaded `tabConditions`.

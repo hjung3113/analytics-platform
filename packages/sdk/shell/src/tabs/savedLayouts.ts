@@ -15,7 +15,7 @@ import { hasRemoved, listNow, openTabOf, removedBeyond, type HasMenu, type TabsS
 type Link = Omit<LayoutLink, 'tab'>;
 /** What puts a change back, as long as the sheet is as that change left it. `link`: the one the tab had before. */
 export type LayoutUndo =
-  | { of: 'save'; tab: string; link: Link; before: Sheet; after: Sheet }
+  | { of: 'save'; tab: string; link: Link | null; before: Sheet; after: Sheet }
   | { of: 'save-as'; tab: string; link: Link | null; after: Sheet }
   /** `alike`: the sheets that shared its name already then. `active`: the active sheet that the delete left. */
   | { of: 'delete'; removed: RemovedSheet; alike: readonly string[]; active: string };
@@ -120,18 +120,15 @@ function planSave(board: Board, state: TabsState, name: string | null, hasMenu: 
   }
   if (name.trim() === '') return 'blank';
   if (named(board.sheets, name).length > 0) return 'duplicate';
-  let baseSheets = board.sheets;
-  let replacedEmptyId: string | null = null;
-  if (baseSheets.length >= MAX_SHEETS) {
-    const emptyIndex = baseSheets.findIndex(sheet => sheet.panes.every(({ screen }) => screen === null));
-    if (emptyIndex === -1) return 'full';
-    replacedEmptyId = baseSheets[emptyIndex].id;
-    baseSheets = [...baseSheets.slice(0, emptyIndex), ...baseSheets.slice(emptyIndex + 1)];
+  if (board.sheets.length >= MAX_SHEETS) {
+    const empty = board.sheets.find(sheet => sheet.panes.every(({ screen }) => screen === null));
+    if (!empty) return 'full';
+    const after = sheetFromTab(shown, empty.id, name.trim());
+    return { board: replaced(board, after), list: linked(after.id), undo: { of: 'save', tab, link: link ?? null, before: empty, after } };
   }
   const after = sheetFromTab(shown, newSheet('', new Set(board.sheets.map(({ id }) => id))).id, name.trim());
-  const sheets = [...baseSheets, after];
-  const activeSheetId = replacedEmptyId !== null && board.activeSheetId === replacedEmptyId ? after.id : board.activeSheetId;
-  return { board: { ...board, activeSheetId, v: boardVersionFor(sheets), sheets }, list: linked(after.id), undo: { of: 'save-as', tab, link: link ?? null, after } };
+  const sheets = [...board.sheets, after];
+  return { board: { ...board, v: boardVersionFor(sheets), sheets }, list: linked(after.id), undo: { of: 'save-as', tab, link: link ?? null, after } };
 }
 
 function planUndo(board: Board, step: LayoutUndo, prefix: string): Change | Refusal {
@@ -196,8 +193,13 @@ function planLayout(board: Board, state: TabsState, action: LayoutAction, { pref
 export function changeLayouts({ userId, registry, ...place }: Place & { userId: string }, state: TabsState, action: LayoutAction): LayoutAnswer {
   const made: { plan: Change | Refusal } = { plan: 'unchanged' };
   const outcome = commitBoardSession(userId, place.prefix, board => {
-    made.plan = planLayout(boardWithSuccessors(registry, board), state, action, { ...place, registry });
-    return typeof made.plan === 'string' ? board : made.plan.board;
+    const projected = boardWithSuccessors(registry, board);
+    made.plan = planLayout(projected, state, action, { ...place, registry });
+    if (typeof made.plan === 'string') return board;
+    const rawById = new Map(board.sheets.map(sheet => [sheet.id, sheet]));
+    const projectedById = new Map(projected.sheets.map(sheet => [sheet.id, sheet]));
+    const sheets = made.plan.board.sheets.map(sheet => (projectedById.get(sheet.id) === sheet ? (rawById.get(sheet.id) ?? sheet) : sheet));
+    return { ...made.plan.board, v: boardVersionFor(sheets), sheets };
   });
   const { plan } = made;
   const refused = (answer: LayoutAnswer['answer']): LayoutAnswer => ({ answer, list: held => held, undo: null });

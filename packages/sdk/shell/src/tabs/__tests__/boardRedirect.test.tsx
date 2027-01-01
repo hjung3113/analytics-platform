@@ -224,6 +224,30 @@ describe('old /board address redirect', () => {
     expect(main.unsavedWork.read('main', 'made')).toBe(false);
   });
 
+  it('C3: drops a held redirect without showing the stayed page when the person navigates away while the dialog is open', async () => {
+    resetBoardSessionsForTests();
+    function CostlyWork() {
+      const work = useTabWork<string>();
+      const [held, setHeld] = useState(work?.left ?? '');
+      useLayoutEffect(() => { work?.keep(held, held !== ''); });
+      return <button type="button" onClick={() => { setHeld('important'); }}>make-work</button>;
+    }
+    inPage.draw = name => (name === 'a' ? <CostlyWork /> : null);
+    await start('/mars/a?v=1');
+    fireEvent.click(screen.getByRole('button', { name: 'make-work' }));
+    await settle();
+
+    await act(async () => { host.navigate('/board'); });
+    await screen.findByRole('alertdialog');
+    // Leaving back to /mars/a while the dialog is open retires the /board arrival
+    await go(() => { window.history.back(); });
+    await waitFor(() => {
+      expect(window.location.pathname).toBe('/mars/a');
+      expect(title()).toBe('메뉴 a');
+    });
+    expect(screen.queryByRole('button', { name: '홈으로' })).toBeNull();
+  });
+
   it('shows the tab-limit message and goes home when every tab place is taken', async () => {
     writeBoard([sheet('s1', '저장됨', at('b'))], 's1');
     await start('/mars/a?v=1');

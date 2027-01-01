@@ -118,14 +118,13 @@ export function useMenuTabs({ hidden, copySources }: { hidden: boolean; copySour
     setRailHost,
     openBoard: request => {
       const run = () => {
-        if (!request.isAlive()) return;
+        if (!request.isCurrent()) return;
         if (handle.current) handle.current.openBoard(request);
         else request.goHome();
       };
-      if (handle.current || liveTabsModule.status().status === 'failed') { run(); return 'started'; }
+      if (handle.current || liveTabsModule.status().status === 'failed') { run(); return; }
       waiting.current.board = forPerson(run);
       setAsked(true);
-      return 'queued';
     },
     applyConditions,
     conditionsOff,

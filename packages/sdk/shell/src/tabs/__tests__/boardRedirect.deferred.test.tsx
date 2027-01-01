@@ -1,4 +1,4 @@
-import { act, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PaneScreen } from '@ap/kernel/host';
 import type { Board, LayoutNode, Sheet } from '../../board/boardModel';
@@ -11,7 +11,7 @@ function sheet(id: string, name: string, ...screens: PaneScreen[]): Sheet {
 }
 
 describe('deferred /board redirect ownership (C3)', () => {
-  let gate: { open: () => Promise<void>; fail: () => Promise<void> };
+  let gate: { open: () => Promise<void>; fail: () => Promise<void>; resolveNow: () => void; rejectNow: () => void };
   let shell: typeof import('./test-support');
   let tidy: () => void;
 
@@ -28,6 +28,8 @@ describe('deferred /board redirect ownership (C3)', () => {
     shell = await import('./test-support');
     tidy = shell.setUpTabsApp();
     gate = {
+      resolveNow: () => { resolveGate(); },
+      rejectNow: () => { rejectGate(new TypeError('Failed to fetch dynamically imported module: WindowTabs')); },
       open: async () => {
         await act(async () => { resolveGate(); await vi.importActual('../WindowTabs'); });
         await shell.settle();
@@ -46,8 +48,8 @@ describe('deferred /board redirect ownership (C3)', () => {
     vi.doUnmock('../WindowTabs');
   });
 
-  const writeBoard = (sheets: Sheet[], activeSheetId = sheets[0].id) => {
-    const key = `platform:board:v2:${shell.session.user.id}`;
+  const writeBoard = (sheets: Sheet[], activeSheetId = sheets[0].id, userId = shell.session.user.id) => {
+    const key = `platform:board:v2:${userId}`;
     localStorage.setItem(key, JSON.stringify({ v: 2, activeSheetId, sheets } satisfies Board));
   };
 
@@ -98,6 +100,87 @@ describe('deferred /board redirect ownership (C3)', () => {
     await waitFor(() => {
       expect(window.location.pathname).toBe('/mars/b');
       expect(shell.title()).toBe('메뉴 b');
+    });
+  });
+
+  it.each(['open', 'fail'] as const)('does not override a palette pick in the same turn when the tabs chunk %s', async outcome => {
+    await setUpHeldList();
+    writeBoard([sheet('s1', '저장됨', at('b'))], 's1');
+    window.history.replaceState(null, '', '/board?sheet=s1');
+    shell.mount();
+    await shell.settle();
+
+    await act(async () => { shell.host.setPaletteOpen(true); });
+    fireEvent.click(await screen.findByRole('option', { name: /메뉴 a(?!-)/ }));
+    await gate[outcome]();
+    await waitFor(() => {
+      expect(window.location.pathname).toBe('/mars/a');
+      expect(shell.title()).toBe('메뉴 a');
+    });
+  });
+
+  it.each(['open', 'fail'] as const)('does not override a link navigation accepted in the same turn as chunk %s', async outcome => {
+    await setUpHeldList();
+    writeBoard([sheet('s1', '저장됨', at('b'))], 's1');
+    window.history.replaceState(null, '', '/board?sheet=s1');
+    shell.mount();
+    await shell.settle();
+
+    if (outcome === 'fail') vi.spyOn(console, 'error').mockImplementation(() => {});
+    await act(async () => {
+      shell.host.navigate('/mars/a?v=1');
+      if (outcome === 'open') {
+        gate.resolveNow();
+        await vi.importActual('../WindowTabs');
+      } else {
+        gate.rejectNow();
+      }
+    });
+    await shell.settle();
+    expect(window.location.pathname).toBe('/mars/a');
+    expect(shell.title()).toBe('메뉴 a');
+  });
+
+  it.each(['open', 'fail'] as const)('does not override Back accepted in the same turn as chunk %s', async outcome => {
+    await setUpHeldList();
+    writeBoard([sheet('s1', '저장됨', at('b'))], 's1');
+    window.history.replaceState(null, '', '/mars/a?v=1');
+    shell.mount();
+    await waitFor(() => { expect(shell.title()).toBe('메뉴 a'); });
+    await act(async () => { shell.host.navigate('/board?sheet=s1'); });
+    await shell.settle();
+
+    if (outcome === 'fail') vi.spyOn(console, 'error').mockImplementation(() => {});
+    await act(async () => {
+      const popped = new Promise(resolve => { window.addEventListener('popstate', resolve, { once: true }); });
+      window.history.back();
+      await popped;
+      if (outcome === 'open') {
+        gate.resolveNow();
+        await vi.importActual('../WindowTabs');
+      } else {
+        gate.rejectNow();
+      }
+    });
+    await shell.settle();
+    expect(window.location.pathname).toBe('/mars/a');
+    expect(shell.title()).toBe('메뉴 a');
+  });
+
+  it('retires the first person arrival on person change and redirects for the new person', async () => {
+    await setUpHeldList();
+    writeBoard([sheet('s1', '저장됨', at('b'))], 's1', shell.session.user.id);
+    writeBoard([sheet('s1', '다른사람', at('c'))], 's1', shell.otherPerson.user.id);
+    window.history.replaceState(null, '', '/board?sheet=s1');
+    const view = shell.mount();
+    await shell.settle();
+
+    view.rerender(shell.app(shell.otherPerson));
+    await shell.settle();
+    await gate.open();
+    await waitFor(() => {
+      expect(window.location.pathname).toBe('/mars/c');
+      expect(shell.title()).toBe('메뉴 c');
     });
   });
 });
