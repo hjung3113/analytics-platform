@@ -1,9 +1,9 @@
 import { projectDock, removePanel } from '@ap/components/dock';
 import type { RefObject } from 'react';
 import { cellOf, drawnPane, recordPlace, sideIdsOver, sidePlace, type Place } from '@ap/kernel/host';
-import { activateInTree, defaultTree, effectiveTree, fromDockTree, groupHolding, groupsOf, toDockTree } from '../board/boardDockTree';
-import { GRID_GAP, PANE_BODY_MIN_HEIGHT, PANE_HEADER_HEIGHT, PANE_MIN_WIDTH } from '../board/layout';
-import type { LayoutNode, Sheet } from '../board/boardTypes';
+import { activateInTree, defaultTree, effectiveTree, fromDockTree, groupHolding, groupsOf, toDockTree } from '../tabs/layout/dockTree';
+import { GRID_GAP, PANE_BODY_MIN_HEIGHT, PANE_HEADER_HEIGHT, PANE_MIN_WIDTH } from '../tabs/layout/geometry';
+import type { LayoutNode, Sheet } from '../tabs/layout/types';
 import type { LiveTabsHandle, PanePlaces } from '../tabs/menuPick';
 import { GAP, MAIN_PANE } from './sideSplit';
 import type { Box as FrameBox, Drawn, Picture } from './usePanes';

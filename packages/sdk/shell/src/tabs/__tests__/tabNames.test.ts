@@ -3,7 +3,7 @@ import { House } from 'lucide-react';
 import { contextCapabilities, formatPeriod, groupId, spaceId } from '@ap/contracts';
 import { createRegistry } from '@ap/kernel';
 import { testSpace } from '@ap/kernel/testing';
-import { newSheet, type Sheet } from '../../board/boardModel';
+import { newSheet, type Sheet } from '../layout/model';
 import { shortPlace, tabNames } from '../tabNames';
 
 // What a tab is called (#4748, 07-application-shell §탭 줄): the menu, then its place, its period and a number, as far as they tell it from another.

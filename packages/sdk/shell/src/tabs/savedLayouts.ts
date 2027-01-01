@@ -1,10 +1,10 @@
 import type { Registry } from '@ap/kernel';
 import type { PaneScreen } from '@ap/kernel/host';
-import { groupsOf, reconcileSelection } from '../board/boardDockTree';
-import { boardWithSuccessors } from '../board/boardMenus';
-import { boardVersionFor, MAX_SHEETS, newSheet, removeSheet, renameSheet, restoreSheet, samePane, sameSheet, selectedAs, type Board, type PaneSlot, type RemovedSheet, type Sheet } from '../board/boardModel';
-import { commitBoardSession, readBoardSession } from '../board/boardSession';
-import type { StorageNotice } from '../board/boardStore';
+import { groupsOf, reconcileSelection } from './layout/dockTree';
+import { layoutWithSuccessors } from './layout/menus';
+import { layoutVersionFor, MAX_SHEETS, newSheet, removeSheet, renameSheet, restoreSheet, samePane, sameSheet, selectedAs, type PaneSlot, type RemovedSheet, type Sheet, type TabLayoutDoc } from './layout/model';
+import { commitTabLayoutSession, readTabLayoutSession } from './layout/session';
+import type { StorageNotice } from './layout/store';
 import { dockSheetOf, linkOf, projectionOf, sameProjection, sameTree, sheetFromTab, tabProjection, withLink, type LayoutLink, type LiveTabs, type Projection } from './liveTabs';
 import { hasRemoved, listNow, openTabOf, removedBeyond, type HasMenu, type TabsState } from './tabMoves';
 
@@ -30,25 +30,25 @@ export type LayoutAction =
  * sheet is no longer there. `nothing`: no menu is shown.
  */
 type Refusal = 'unchanged' | 'nothing' | 'needs-name' | 'blank' | 'duplicate' | 'full' | 'conflict' | 'removed' | 'gone' | 'changed';
-type Change = { board: Board; list?: LayoutAnswer['list']; undo?: LayoutUndo };
+type Change = { board: TabLayoutDoc; list?: LayoutAnswer['list']; undo?: LayoutUndo };
 /** `newer`: the Board was saved by a newer build, so this one never writes it. `failed`: the browser refused. `list`: the live tabs then, from the ones there are. */
 export type LayoutAnswer = { answer: 'saved' | Refusal | 'newer' | 'failed'; list: (held: LiveTabs | null) => LiveTabs | null; undo: LayoutUndo | null };
 
-const sheetIn = (board: Board, id: string | undefined) => board.sheets.find(sheet => sheet.id === id);
+const sheetIn = (board: TabLayoutDoc, id: string | undefined) => board.sheets.find(sheet => sheet.id === id);
 const named = (sheets: readonly Sheet[], name: string) => sheets.filter(sheet => sheet.name.trim() === name.trim());
 /** The sheet is what a change left, with the previous screen of each pane, which an undo would drop. A click on a pane or a tab of the board says nothing. */
-const isStill = (board: Board, after: Sheet) => {
+const isStill = (board: TabLayoutDoc, after: Sheet) => {
   const now = sheetIn(board, after.id);
   return now !== undefined && sameSheet(selectedAs(now, after), after) && now.panes.every((pane, i) => samePane(pane.previous, after.panes[i].previous));
 };
 /** `next` in the place of sheet `id`, selected if that one was. */
-const replaced = (board: Board, next: Sheet, id = next.id): Board => {
+const replaced = (board: TabLayoutDoc, next: Sheet, id = next.id): TabLayoutDoc => {
   const sheets = board.sheets.map(sheet => (sheet.id === id ? next : sheet));
-  return { ...board, v: boardVersionFor(sheets), activeSheetId: board.activeSheetId === id ? next.id : board.activeSheetId, sheets };
+  return { ...board, v: layoutVersionFor(sheets), activeSheetId: board.activeSheetId === id ? next.id : board.activeSheetId, sheets };
 };
 
 /** The layout of an open tab; null without a link and when the sheet is gone. `elsewhere`: it is neither what the tab saw nor what the tab shows. */
-export function layoutOfTab(tabs: LiveTabs, id: string, board: Board): { sheet: Sheet; changed: boolean; elsewhere: boolean } | null {
+export function layoutOfTab(tabs: LiveTabs, id: string, board: TabLayoutDoc): { sheet: Sheet; changed: boolean; elsewhere: boolean } | null {
   const link = linkOf(tabs, id);
   const [tab, sheet] = [sheetIn(tabs.board, id), sheetIn(board, link?.sheet)];
   if (!link || !tab || !sheet) return null;
@@ -101,7 +101,7 @@ function overwritten(before: Sheet, shown: Sheet, seen: Projection): Sheet {
   });
 }
 
-function planSave(board: Board, state: TabsState, name: string | null, hasMenu: HasMenu): Change | Refusal {
+function planSave(board: TabLayoutDoc, state: TabsState, name: string | null, hasMenu: HasMenu): Change | Refusal {
   const { tab, screens } = state.shown;
   const now = listNow(state);
   const shown = sheetIn(now.board, tab);
@@ -129,10 +129,10 @@ function planSave(board: Board, state: TabsState, name: string | null, hasMenu: 
     return { board: replaced(board, after, empty.id), list: linked(after.id), undo: { of: 'save', tab, link: link ?? null, before: empty, after } };
   }
   const sheets = [...board.sheets, after];
-  return { board: { ...board, v: boardVersionFor(sheets), sheets }, list: linked(after.id), undo: { of: 'save-as', tab, link: link ?? null, after } };
+  return { board: { ...board, v: layoutVersionFor(sheets), sheets }, list: linked(after.id), undo: { of: 'save-as', tab, link: link ?? null, after } };
 }
 
-function planUndo(board: Board, step: LayoutUndo, prefix: string): Change | Refusal {
+function planUndo(board: TabLayoutDoc, step: LayoutUndo, prefix: string): Change | Refusal {
   if (step.of === 'delete') {
     const { removed: { sheet }, alike, active } = step;
     const back = restoreSheet(board, step.removed);
@@ -149,27 +149,27 @@ function planUndo(board: Board, step: LayoutUndo, prefix: string): Change | Refu
     return { board: replaced(board, now ? selectedAs(step.before, now) : step.before, after.id), list };
   }
   const without = removeSheet(board, after.id, prefix);
-  return without ? { board: without.board, list } : 'changed';
+  return without ? { board: without.doc, list } : 'changed';
 }
 
 /** `prefix` names an empty sheet. */
 type Place = { prefix: string; hasMenu: HasMenu; registry: Registry };
 
 /** Typed saved-board read shared by the layouts list and the legacy `/board` redirect. */
-export type SavedBoardRead = { board: Board; storageNotice: StorageNotice | null; unreadable: boolean };
+export type SavedBoardRead = { board: TabLayoutDoc; storageNotice: StorageNotice | null; unreadable: boolean };
 
 /** Reads the saved Board and its storage outcome, with retired menu ids moved to their successors. */
 export const readSavedBoardOutcome = (userId: string, prefix: string, registry: Registry): SavedBoardRead => {
-  const session = readBoardSession(userId, prefix);
-  return { board: boardWithSuccessors(registry, session.board), storageNotice: session.notice, unreadable: session.unreadable };
+  const session = readTabLayoutSession(userId, prefix);
+  return { board: layoutWithSuccessors(registry, session.doc), storageNotice: session.notice, unreadable: session.unreadable };
 };
 
 /** Reads the saved Board for tabs with retired menu ids moved to their successors. */
-export const readSavedBoard = (userId: string, prefix: string, registry: Registry): Board =>
+export const readSavedBoard = (userId: string, prefix: string, registry: Registry): TabLayoutDoc =>
   readSavedBoardOutcome(userId, prefix, registry).board;
 
 /** What `action` makes of the Board as it is stored now, or why it makes nothing. */
-function planLayout(board: Board, state: TabsState, action: LayoutAction, { prefix, hasMenu }: Place): Change | Refusal {
+function planLayout(board: TabLayoutDoc, state: TabsState, action: LayoutAction, { prefix, hasMenu }: Place): Change | Refusal {
   switch (action.do) {
     case 'save': return planSave(board, state, null, hasMenu);
     case 'save-as': return planSave(board, state, action.name, hasMenu);
@@ -184,7 +184,7 @@ function planLayout(board: Board, state: TabsState, action: LayoutAction, { pref
       const result = removeSheet(board, action.id, prefix);
       if (!result) return 'gone';
       const { sheet } = result.removed;
-      return { board: result.board, undo: { of: 'delete', active: result.board.activeSheetId, removed: result.removed, alike: named(board.sheets, sheet.name).flatMap(({ id }) => (id === sheet.id ? [] : id)) } };
+      return { board: result.doc, undo: { of: 'delete', active: result.doc.activeSheetId, removed: result.removed, alike: named(board.sheets, sheet.name).flatMap(({ id }) => (id === sheet.id ? [] : id)) } };
     }
     case 'undo': return planUndo(board, action.step, prefix);
   }
@@ -193,14 +193,14 @@ function planLayout(board: Board, state: TabsState, action: LayoutAction, { pref
 /** Carries `action` out on the person's saved Board: written, or nothing is changed and the answer says why. */
 export function changeLayouts({ userId, registry, ...place }: Place & { userId: string }, state: TabsState, action: LayoutAction): LayoutAnswer {
   const made: { plan: Change | Refusal } = { plan: 'unchanged' };
-  const outcome = commitBoardSession(userId, place.prefix, board => {
-    const projected = boardWithSuccessors(registry, board);
+  const outcome = commitTabLayoutSession(userId, place.prefix, board => {
+    const projected = layoutWithSuccessors(registry, board);
     made.plan = planLayout(projected, state, action, { ...place, registry });
     if (typeof made.plan === 'string') return board;
     const rawById = new Map(board.sheets.map(sheet => [sheet.id, sheet]));
     const projectedById = new Map(projected.sheets.map(sheet => [sheet.id, sheet]));
     const sheets = made.plan.board.sheets.map(sheet => (projectedById.get(sheet.id) === sheet ? (rawById.get(sheet.id) ?? sheet) : sheet));
-    return { ...made.plan.board, v: boardVersionFor(sheets), sheets };
+    return { ...made.plan.board, v: layoutVersionFor(sheets), sheets };
   });
   const { plan } = made;
   const refused = (answer: LayoutAnswer['answer']): LayoutAnswer => ({ answer, list: held => held, undo: null });
@@ -211,7 +211,7 @@ export function changeLayouts({ userId, registry, ...place }: Place & { userId: 
 /** `tab`: the open tab linked to it, and whether that one is `changed`. `removed`: one of its screens is of a menu that is gone; `opens`: another one is not, so it can be opened. */
 export type LayoutItem = { id: string; name: string; screens: readonly PaneScreen[]; tab: string | null; changed: boolean; opens: boolean; removed: boolean };
 /** The layouts of the Board in its order. A sheet without a screen is none. */
-export const layoutList = (board: Board, tabs: LiveTabs | null, hasMenu: HasMenu, canFirst: HasMenu = hasMenu): LayoutItem[] => board.sheets.flatMap(sheet => {
+export const layoutList = (board: TabLayoutDoc, tabs: LiveTabs | null, hasMenu: HasMenu, canFirst: HasMenu = hasMenu): LayoutItem[] => board.sheets.flatMap(sheet => {
   const { screens } = projectionOf(sheet);
   if (screens.length === 0) return [];
   const tab = tabs && openTabOf(tabs, sheet.id, screens, hasMenu, canFirst);

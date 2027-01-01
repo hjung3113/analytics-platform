@@ -1,35 +1,35 @@
 import {
-  BOARD_LAYOUTS, columnPanes, defaultArrangement, isDefaultArrangement, layoutShape, paneCount, parseArrangementEntry,
-  type Arrangement, type BoardLayout, type GridMemory, type LayoutNode, type Sheet,
-} from './boardTypes';
+  GRID_LAYOUTS, columnPanes, defaultArrangement, isDefaultArrangement, layoutShape, paneCount, parseArrangementEntry,
+  type Arrangement, type GridLayout, type GridMemory, type LayoutNode, type Sheet,
+} from './types';
 
 /**
  * The grid renderer's view of a sheet: a pure projection of the layout tree onto `{ layout, arrangement }` (docs/16 §7). The tree is the
  * source of pane grouping, order and column sizes; only a collapsed column's row ratios live in `gridMemory` alone.
  */
-type GridView = { layout: BoardLayout; arrangement: Arrangement; order: number[] };
+type GridView = { layout: GridLayout; arrangement: Arrangement; order: number[] };
 
 /** The grid a pane count gets when the tree is not grid-shaped. Three panes are not a V1 shape and display as 2×2 with the fourth cell empty. */
-export const defaultLayoutFor = (count: number): BoardLayout => (count <= 1 ? '1x1' : count === 2 ? '1x2' : '2x2');
+export const defaultLayoutFor = (count: number): GridLayout => (count <= 1 ? '1x1' : count === 2 ? '1x2' : '2x2');
 
 const group = (panes: string[], active: string): LayoutNode => ({ type: 'group', panes, active });
 
 /** `gridMemory` with `layout`'s entry set (or removed when it is the default); the field itself goes when nothing is left. */
-export function withGridMemory(sheet: Sheet, layout: BoardLayout, arrangement: Arrangement): Sheet {
+export function withGridMemory(sheet: Sheet, layout: GridLayout, arrangement: Arrangement): Sheet {
   const { gridMemory, ...rest } = sheet;
   const entries: GridMemory = { ...gridMemory };
   if (isDefaultArrangement(arrangement, layout)) delete entries[layout]; else entries[layout] = { columns: [...arrangement.columns], rows: arrangement.rows.map(r => [...r]), collapsed: [...arrangement.collapsed].sort((a, b) => a - b) };
   // Canonical key order, so two sheets with the same memory serialize the same.
   const memory: GridMemory = {};
-  for (const l of BOARD_LAYOUTS) if (entries[l]) memory[l] = entries[l];
+  for (const l of GRID_LAYOUTS) if (entries[l]) memory[l] = entries[l];
   return Object.keys(memory).length ? { ...rest, gridMemory: memory } : rest;
 }
 
 /** The saved arrangement of `layout`, or the default. Invalid stored entries read as the default. */
-export const memoryOf = (sheet: Sheet, layout: BoardLayout): Arrangement => parseArrangementEntry(sheet.gridMemory?.[layout], layout) ?? defaultArrangement(layout);
+export const memoryOf = (sheet: Sheet, layout: GridLayout): Arrangement => parseArrangementEntry(sheet.gridMemory?.[layout], layout) ?? defaultArrangement(layout);
 
 /** The tree of `layout` over the sheet's panes in pane-number order. A column with a collapsed pane is one group whose active tab is the expanded pane. */
-function treeOf(ids: readonly string[], layout: BoardLayout, arrangement: Arrangement): LayoutNode {
+function treeOf(ids: readonly string[], layout: GridLayout, arrangement: Arrangement): LayoutNode {
   const { rows, columns } = layoutShape(layout);
   const column = (c: number): LayoutNode => {
     const indices = columnPanes(layout, c);
@@ -43,7 +43,7 @@ function treeOf(ids: readonly string[], layout: BoardLayout, arrangement: Arrang
 }
 
 /** Sets the sheet's grid: the tree for `layout` and the arrangement in `gridMemory`. Unchanged when the pane count does not fit the layout. */
-export function withGrid(sheet: Sheet, layout: BoardLayout, arrangement: Arrangement): Sheet {
+export function withGrid(sheet: Sheet, layout: GridLayout, arrangement: Arrangement): Sheet {
   if (sheet.panes.length !== paneCount(layout)) return sheet;
   return withGridMemory({ ...sheet, tree: treeOf(sheet.panes.map(p => p.id), layout, arrangement) }, layout, arrangement);
 }
@@ -62,10 +62,10 @@ function columnOf(node: LayoutNode, top: string, bottom: string | null, rowsFall
   return { rows: [...node.sizes], collapsed: null };
 }
 
-function project(sheet: Sheet): { layout: BoardLayout; arrangement: Arrangement } | null {
+function project(sheet: Sheet): { layout: GridLayout; arrangement: Arrangement } | null {
   const ids = sheet.panes.map(p => p.id);
   const tree = sheet.tree;
-  const memoryRows = (layout: BoardLayout, c: number) => memoryOf(sheet, layout).rows[c];
+  const memoryRows = (layout: GridLayout, c: number) => memoryOf(sheet, layout).rows[c];
   if (ids.length === 1) return singlePane(tree, ids[0]) ? { layout: '1x1', arrangement: defaultArrangement('1x1') } : null;
   if (ids.length === 2) {
     if (tree.type === 'branch' && tree.dir === 'row') {

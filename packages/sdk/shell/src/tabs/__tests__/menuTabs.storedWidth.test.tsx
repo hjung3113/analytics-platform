@@ -1,6 +1,6 @@
 import { act, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { LayoutNode, Sheet } from '../../board/boardModel';
+import type { LayoutNode, Sheet } from '../layout/model';
 
 /** Reloading a tab with two screens while the code of the tab list is still on its way (#4978). */
 type Gate = { open: () => Promise<void>; fail: () => Promise<void> };

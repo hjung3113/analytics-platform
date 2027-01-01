@@ -1,7 +1,7 @@
 import type { PaneScreen } from '@ap/kernel/host';
 import { describe, expect, it } from 'vitest';
-import { groupsOf } from '../../board/boardDockTree';
-import { MAX_GROUPS, MAX_TABS, type LayoutNode } from '../../board/boardModel';
+import { groupsOf } from '../layout/dockTree';
+import { MAX_GROUPS, MAX_TABS, type LayoutNode } from '../layout/model';
 import { screensOf, showTab, startTabs, type LiveTabs } from '../liveTabs';
 
 const screen = (menuId: string, query = ''): PaneScreen => ({ menuId, params: {}, query });

@@ -2,8 +2,8 @@ import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { useMainTabOptional } from '@ap/kernel/host';
-import { groupsOf } from '../../board/boardDockTree';
-import type { LayoutNode, Sheet } from '../../board/boardModel';
+import { groupsOf } from '../../tabs/layout/dockTree';
+import type { LayoutNode, Sheet } from '../../tabs/layout/model';
 import { setKeyOf, type Arranged, type PanePlaces } from '../../tabs/menuPick';
 import { MAIN_PANE } from '../sideSplit';
 

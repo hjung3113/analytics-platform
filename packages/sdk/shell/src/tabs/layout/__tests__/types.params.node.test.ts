@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parsePane } from '../boardTypes';
+import { parsePane } from '../types';
 
 // #3510: a stored route param named after an Object.prototype member is kept as an own key.
 describe('parsePane (#3510)', () => {

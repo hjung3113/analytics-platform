@@ -1,15 +1,15 @@
 import { addPanel, isValidDockTree, removePanel } from '@ap/components/dock';
 import { isRecord } from '@ap/contracts';
 import type { PaneScreen } from '@ap/kernel/host';
-import { activateInTree, defaultTree, effectiveTree, fromDockTree, groupHolding, groupsOf, largestGroup, reconcileSelection, toDockTree } from './boardDockTree';
-import { defaultLayoutFor, gridOf, memoryOf, withGrid } from './boardGrid';
+import { activateInTree, defaultTree, effectiveTree, fromDockTree, groupHolding, groupsOf, largestGroup, reconcileSelection, toDockTree } from './dockTree';
+import { defaultLayoutFor, gridOf, memoryOf, withGrid } from './grid';
 import {
   MAX_GROUPS, MAX_PANES, MAX_SHEETS, MAX_TABS, isRatioVector, makeId, parseGridMemory, parsePane,
-  type Board, type BoardLayout, type LayoutNode, type PaneSlot, type Sheet,
-} from './boardTypes';
+  type GridLayout, type LayoutNode, type PaneSlot, type Sheet, type TabLayoutDoc,
+} from './types';
 
-export { MAX_GROUPS, MAX_PANES, MAX_SHEETS, MAX_TABS, boardVersionFor } from './boardTypes';
-export type { Arrangement, Board, BoardLayout, GridMemory, LayoutNode, PaneSlot, Sheet } from './boardTypes';
+export { MAX_GROUPS, MAX_PANES, MAX_SHEETS, MAX_TABS, layoutVersionFor } from './types';
+export type { Arrangement, GridLayout, GridMemory, LayoutNode, PaneSlot, Sheet, TabLayoutDoc } from './types';
 
 const newSlot = (taken: ReadonlySet<string>): PaneSlot => ({ id: makeId('p', taken), screen: null, previous: null });
 
@@ -18,15 +18,15 @@ export function newSheet(name: string, taken: ReadonlySet<string>): Sheet {
   return { id: makeId('s', taken), name, panes: [slot], selectedPaneId: slot.id, tree: { type: 'group', panes: [slot.id], active: slot.id } };
 }
 
-export function freshBoard(prefix: string): Board {
+export function freshTabLayoutDoc(prefix: string): TabLayoutDoc {
   const sheet = newSheet(`${prefix} 1`, new Set());
   return { v: 2, activeSheetId: sheet.id, sheets: [sheet] };
 }
 
 const indexOfPane = (sheet: Sheet, id: string): number => sheet.panes.findIndex(p => p.id === id);
-const layoutOf = (sheet: Sheet): BoardLayout => gridOf(sheet).layout;
+const layoutOf = (sheet: Sheet): GridLayout => gridOf(sheet).layout;
 
-/** Every pane id appears in exactly one group exactly once; `active` is in its group; sizes are finite positives summing to 100, one per child. Returns a clean copy. `ids` are the panes there are; null takes any, and `seen` then tells them. `maxDepth` bounds recursion for remembered trees without changing sheet/board reads. */
+/** Every pane id appears in exactly one group exactly once; `active` is in its group; sizes are finite positives summing to 100, one per child. Returns a clean copy. `ids` are the panes there are; null takes any, and `seen` then tells them. `maxDepth` bounds recursion for remembered trees without changing sheet/document reads. */
 export function cleanTree(node: unknown, ids: ReadonlySet<string> | null, seen: Set<string>, maxDepth = Infinity): LayoutNode | null {
   if (maxDepth < 0 || !isRecord(node)) return null;
   if (node.type === 'group') {
@@ -78,11 +78,11 @@ export function parseSheet(item: unknown, cap: number, readPane = parsePane): Sh
 
 /**
  * Validates a stored V2 or V3 value (`v:2`: at most `MAX_PANES` panes per sheet, `v:3`: at most `MAX_TABS`; both: every pane in exactly one group
- * once, at most `MAX_GROUPS` groups). Anything off — shape, version, pane ids, tree, duplicate sheet ids — is null, never a partial board: a
+ * once, at most `MAX_GROUPS` groups). Anything off — shape, version, pane ids, tree, duplicate sheet ids — is null, never a partial document: a
  * `v:2` value holding a fifth pane is corrupt, not trimmed. Only `gridMemory` (the grid renderer's remembered sizes) drops an unreadable entry.
  * The options are for the live tabs, which hold every tab shown, two screens in each, and the period a side screen carries.
  */
-export function parseBoard(raw: unknown, { maxSheets = MAX_SHEETS, maxPanes = MAX_TABS, readPane = parsePane } = {}): Board | null {
+export function parseTabLayoutDoc(raw: unknown, { maxSheets = MAX_SHEETS, maxPanes = MAX_TABS, readPane = parsePane } = {}): TabLayoutDoc | null {
   if (!isRecord(raw) || (raw.v !== 2 && raw.v !== 3) || typeof raw.activeSheetId !== 'string' || !Array.isArray(raw.sheets)) return null;
   if (raw.sheets.length < 1 || raw.sheets.length > maxSheets) return null;
   const ids = new Set<string>();
@@ -97,50 +97,50 @@ export function parseBoard(raw: unknown, { maxSheets = MAX_SHEETS, maxPanes = MA
   return { v: raw.v, activeSheetId: raw.activeSheetId, sheets };
 }
 
-const mapSheet = (board: Board, id: string, change: (sheet: Sheet) => Sheet): Board => {
-  const index = board.sheets.findIndex(s => s.id === id);
-  if (index === -1) return board;
-  const next = change(board.sheets[index]);
-  return next === board.sheets[index] ? board : { ...board, sheets: board.sheets.map((s, i) => (i === index ? next : s)) };
+const mapSheet = (doc: TabLayoutDoc, id: string, change: (sheet: Sheet) => Sheet): TabLayoutDoc => {
+  const index = doc.sheets.findIndex(s => s.id === id);
+  if (index === -1) return doc;
+  const next = change(doc.sheets[index]);
+  return next === doc.sheets[index] ? doc : { ...doc, sheets: doc.sheets.map((s, i) => (i === index ? next : s)) };
 };
 
-export function setActiveSheet(board: Board, id: string): Board {
-  return board.activeSheetId === id || !board.sheets.some(s => s.id === id) ? board : { ...board, activeSheetId: id };
+export function setActiveSheet(doc: TabLayoutDoc, id: string): TabLayoutDoc {
+  return doc.activeSheetId === id || !doc.sheets.some(s => s.id === id) ? doc : { ...doc, activeSheetId: id };
 }
 
-export function renameSheet(board: Board, id: string, name: string): Board {
+export function renameSheet(doc: TabLayoutDoc, id: string, name: string): TabLayoutDoc {
   const next = name.trim();
-  return next === '' ? board : mapSheet(board, id, s => (s.name === next ? s : { ...s, name: next }));
+  return next === '' ? doc : mapSheet(doc, id, s => (s.name === next ? s : { ...s, name: next }));
 }
 
 /** Moves a sheet to `toIndex` (clamped). */
-export function moveSheet(board: Board, id: string, toIndex: number): Board {
-  const from = board.sheets.findIndex(s => s.id === id);
-  if (from === -1) return board;
-  const to = Math.max(0, Math.min(board.sheets.length - 1, toIndex));
-  if (to === from) return board;
-  const sheets = board.sheets.slice();
+export function moveSheet(doc: TabLayoutDoc, id: string, toIndex: number): TabLayoutDoc {
+  const from = doc.sheets.findIndex(s => s.id === id);
+  if (from === -1) return doc;
+  const to = Math.max(0, Math.min(doc.sheets.length - 1, toIndex));
+  if (to === from) return doc;
+  const sheets = doc.sheets.slice();
   const [moved] = sheets.splice(from, 1);
   sheets.splice(to, 0, moved);
-  return { ...board, sheets };
+  return { ...doc, sheets };
 }
 
 /** `replacement` is the empty sheet that took the place of a deleted last sheet, as created (the undo compares against it). */
 export type RemovedSheet = { sheet: Sheet; index: number; wasActive: boolean; replacement: Sheet | null };
 
-/** Removes a sheet. The last sheet is replaced by an empty one (`replacement`) so a board always has a sheet. */
-export function removeSheet(board: Board, id: string, prefix: string): { board: Board; removed: RemovedSheet } | null {
-  const index = board.sheets.findIndex(s => s.id === id);
+/** Removes a sheet. The last sheet is replaced by an empty one (`replacement`) so a document always has a sheet. */
+export function removeSheet(doc: TabLayoutDoc, id: string, prefix: string): { doc: TabLayoutDoc; removed: RemovedSheet } | null {
+  const index = doc.sheets.findIndex(s => s.id === id);
   if (index === -1) return null;
-  const sheet = board.sheets[index];
-  const wasActive = board.activeSheetId === id;
-  if (board.sheets.length === 1) {
+  const sheet = doc.sheets[index];
+  const wasActive = doc.activeSheetId === id;
+  if (doc.sheets.length === 1) {
     const blank = newSheet(`${prefix} 1`, new Set([id]));
-    return { board: { ...board, activeSheetId: blank.id, sheets: [blank] }, removed: { sheet, index, wasActive, replacement: blank } };
+    return { doc: { ...doc, activeSheetId: blank.id, sheets: [blank] }, removed: { sheet, index, wasActive, replacement: blank } };
   }
-  const sheets = board.sheets.filter(s => s.id !== id);
-  const activeSheetId = wasActive ? sheets[Math.min(index, sheets.length - 1)].id : board.activeSheetId;
-  return { board: { ...board, activeSheetId, sheets }, removed: { sheet, index, wasActive, replacement: null } };
+  const sheets = doc.sheets.filter(s => s.id !== id);
+  const activeSheetId = wasActive ? sheets[Math.min(index, sheets.length - 1)].id : doc.activeSheetId;
+  return { doc: { ...doc, activeSheetId, sheets }, removed: { sheet, index, wasActive, replacement: null } };
 }
 
 export const samePane = (a: PaneScreen | null, b: PaneScreen | null) => a === b
@@ -182,31 +182,31 @@ function normalizeSheet(sheet: Sheet): Sheet {
 }
 
 /**
- * The one place the board's invariants are enforced after an undo: 1–20 sheets, every sheet's panes, tree and selection consistent
+ * The one place the document's invariants are enforced after an undo: 1–20 sheets, every sheet's panes, tree and selection consistent
  * (1–8 panes with unique ids, at most 4 groups, every pane in exactly one group, the selected pane one of them), canonical `gridMemory`, and an active sheet
- * that exists. Returns the same object when nothing needed repair, and null for a board with no sheets (nothing to repair it from).
+ * that exists. Returns the same object when nothing needed repair, and null for a document with no sheets (nothing to repair it from).
  */
-function normalizeBoard(board: Board): Board | null {
-  if (board.sheets.length === 0) return null;
+function normalizeTabLayoutDoc(doc: TabLayoutDoc): TabLayoutDoc | null {
+  if (doc.sheets.length === 0) return null;
   let changed = false;
-  const sheets = board.sheets.slice(0, MAX_SHEETS).map(sheet => {
+  const sheets = doc.sheets.slice(0, MAX_SHEETS).map(sheet => {
     const next = normalizeSheet(sheet);
     if (next !== sheet) changed = true;
     return next;
   });
-  if (sheets.length !== board.sheets.length) changed = true;
-  const active = sheets.some(s => s.id === board.activeSheetId);
+  if (sheets.length !== doc.sheets.length) changed = true;
+  const active = sheets.some(s => s.id === doc.activeSheetId);
   if (!active) changed = true;
-  return changed ? { ...board, activeSheetId: active ? board.activeSheetId : sheets[0].id, sheets } : board;
+  return changed ? { ...doc, activeSheetId: active ? doc.activeSheetId : sheets[0].id, sheets } : doc;
 }
 
 /**
  * Undo of `removeSheet`: puts the sheet back where it was. Null — nothing restored — when something changed since: the replacement
- * sheet was edited or removed, the sheet's id is back already, or the board is at 20 sheets again.
+ * sheet was edited or removed, the sheet's id is back already, or the document is at 20 sheets again.
  */
-export function restoreSheet(board: Board, removed: RemovedSheet): Board | null {
-  if (board.sheets.some(s => s.id === removed.sheet.id)) return null;
-  let sheets = board.sheets;
+export function restoreSheet(doc: TabLayoutDoc, removed: RemovedSheet): TabLayoutDoc | null {
+  if (doc.sheets.some(s => s.id === removed.sheet.id)) return null;
+  let sheets = doc.sheets;
   const { replacement } = removed;
   if (replacement !== null) {
     const blank = sheets.find(s => s.id === replacement.id);
@@ -216,24 +216,24 @@ export function restoreSheet(board: Board, removed: RemovedSheet): Board | null 
   if (sheets.length >= MAX_SHEETS) return null;
   const at = Math.min(removed.index, sheets.length);
   const next = [...sheets.slice(0, at), removed.sheet, ...sheets.slice(at)];
-  return normalizeBoard({ ...board, sheets: next, activeSheetId: removed.wasActive ? removed.sheet.id : (next.some(s => s.id === board.activeSheetId) ? board.activeSheetId : removed.sheet.id) });
+  return normalizeTabLayoutDoc({ ...doc, sheets: next, activeSheetId: removed.wasActive ? removed.sheet.id : (next.some(s => s.id === doc.activeSheetId) ? doc.activeSheetId : removed.sheet.id) });
 }
 
 /**
- * A stored board as it is opened: the stored selection and each group's active tab are kept.
+ * A stored layout document as it is opened: the stored selection and each group's active tab are kept.
  * A selection that is no pane of its sheet becomes the first pane (put in front of its group), and one that disagrees with its group's active tab gives way to that tab (`reconcileSelection`); the same object when nothing does.
  */
-export const asStored = (board: Board): Board => {
-  const sheets = board.sheets.map(s => reconcileSelection(indexOfPane(s, s.selectedPaneId) < 0 ? { ...s, selectedPaneId: s.panes[0].id, tree: activateInTree(s.tree, s.panes[0].id) } : s));
-  return sheets.every((s, i) => s === board.sheets[i]) ? board : { ...board, sheets };
+export const asStored = (doc: TabLayoutDoc): TabLayoutDoc => {
+  const sheets = doc.sheets.map(s => reconcileSelection(indexOfPane(s, s.selectedPaneId) < 0 ? { ...s, selectedPaneId: s.panes[0].id, tree: activateInTree(s.tree, s.panes[0].id) } : s));
+  return sheets.every((s, i) => s === doc.sheets[i]) ? doc : { ...doc, sheets };
 };
 
 /**
  * Stores a layout tree. A tree that is not exactly the sheet's panes (each in one group
  * once, sizes that sum to 100) is ignored, and so is one the sheet already has or one with more than `MAX_GROUPS` groups. The selection then follows the tree (`reconcileSelection`).
  */
-export function setTree(board: Board, sheetId: string, tree: LayoutNode): Board {
-  return mapSheet(board, sheetId, s => {
+export function setTree(doc: TabLayoutDoc, sheetId: string, tree: LayoutNode): TabLayoutDoc {
+  return mapSheet(doc, sheetId, s => {
     if (!isValidDockTree(toDockTree(tree), s.panes.map(p => p.id)) || JSON.stringify(tree) === JSON.stringify(s.tree) || groupsOf(tree).length > MAX_GROUPS) return s;
     return reconcileSelection({ ...s, tree });
   });
@@ -245,8 +245,8 @@ export function setTree(board: Board, sheetId: string, tree: LayoutNode): Board 
  * splits the largest group along its longer side. At `MAX_GROUPS` groups it is a tab of an existing group instead, so no
  * fifth group appears. Selected unless `select` is false. Unchanged at `MAX_TABS` panes.
  */
-export function addPane(board: Board, sheetId: string, select = true, options?: { id?: string; screen?: PaneScreen | null; inLargest?: boolean }): Board {
-  return mapSheet(board, sheetId, s => {
+export function addPane(doc: TabLayoutDoc, sheetId: string, select = true, options?: { id?: string; screen?: PaneScreen | null; inLargest?: boolean }): TabLayoutDoc {
+  return mapSheet(doc, sheetId, s => {
     if (s.panes.length >= MAX_TABS) return s;
     const ids = s.panes.map(p => p.id);
     if (options?.id && ids.includes(options.id)) return s;
@@ -282,8 +282,8 @@ function withNewPaneInGroup(s: Sheet, anchorPaneId: string, screen: PaneScreen |
  * screen and for a sheet's only pane. A closed selected pane hands the selection to the tab that comes to the front of its group when the group keeps
  * other tabs; a group that disappears hands it to the pane that takes its index.
  */
-export function closePane(board: Board, sheetId: string, index: number): Board | null {
-  const sheet = board.sheets.find(s => s.id === sheetId);
+export function closePane(doc: TabLayoutDoc, sheetId: string, index: number): TabLayoutDoc | null {
+  const sheet = doc.sheets.find(s => s.id === sheetId);
   const slot = sheet?.panes[index];
   if (!sheet || !slot || slot.screen !== null || sheet.panes.length <= 1) return null;
   const panes = sheet.panes.filter((_, i) => i !== index);
@@ -293,5 +293,5 @@ export function closePane(board: Board, sheetId: string, index: number): Board |
   const selectedPaneId = sheet.selectedPaneId !== slot.id ? sheet.selectedPaneId : successor ?? panes[Math.min(index, panes.length - 1)].id;
   const tree = activateInTree(removed, selectedPaneId);
   const after = reconcileSelection({ ...sheet, panes, selectedPaneId, tree });
-  return mapSheet(board, sheetId, () => after);
+  return mapSheet(doc, sheetId, () => after);
 }

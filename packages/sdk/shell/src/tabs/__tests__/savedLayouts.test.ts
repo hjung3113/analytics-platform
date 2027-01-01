@@ -2,8 +2,8 @@ import { act, renderHook } from '@testing-library/react';
 import { memoryStorage } from '@ap/kernel/testing';
 import type { PaneScreen } from '@ap/kernel/host';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { freshBoard, moveSheet, renameSheet, setTree, type Board, type LayoutNode, type Sheet } from '../../board/boardModel';
-import { readBoardSession, resetBoardSessionsForTests, useBoardSession } from '../../board/boardSession';
+import { freshTabLayoutDoc, moveSheet, renameSheet, setTree, type LayoutNode, type Sheet, type TabLayoutDoc } from '../layout/model';
+import { readTabLayoutSession, resetTabLayoutSessionsForTests, useTabLayoutSession } from '../layout/session';
 import { closeTab, linkOf, MAX_CLOSED, onTabs, projectionOf, screensOf, shareOf, sheetFromLayout, showTab, startTabs, withLink, withShare, type LiveTabs, type ShownTab } from '../liveTabs';
 import { liveTabsKey, resetLiveTabsForTests, useLiveTabs } from '../liveTabsSession';
 import { changeLayouts, layoutList, layoutOfTab, unusedName, type LayoutAction, type LayoutAnswer } from '../savedLayouts';
@@ -31,7 +31,7 @@ function sheetFrom(text: string): Sheet {
     : groups.length === 2 ? row(groups, [Number(share), 100 - Number(share)]) : row(groups);
   return { id, name: name.replace('-', ' '), panes, selectedPaneId: 'p0', tree };
 }
-const boardFrom = (text: string): Board => { const sheets = text.split(' | ').map(sheetFrom); return { v: 2, activeSheetId: sheets[0].id, sheets }; };
+const boardFrom = (text: string): TabLayoutDoc => { const sheets = text.split(' | ').map(sheetFrom); return { v: 2, activeSheetId: sheets[0].id, sheets }; };
 const shapeOf = (screens: readonly PaneScreen[], share: number) => (screens.map(textOf).join('+') || '_') + (share === 50 ? '' : `@${share}`);
 
 /** The state a row writes. A tab's id is `t` and its place; its link has seen what the Board held then. */
@@ -54,13 +54,13 @@ function stateOf({ saved, tabs: text, noList }: Given): TabsState {
   return { tabs: noList ? null : showTab(list, last), shown, last };
 }
 
-const stored = (): Board => JSON.parse(localStorage.getItem(KEY)!) as Board;
+const stored = (): TabLayoutDoc => JSON.parse(localStorage.getItem(KEY)!) as TabLayoutDoc;
 /** Sheets in the notation of the table; one that is not in `known` was just made. */
-const savedText = (board: Board, known: readonly string[]) => board.sheets.map(sheet => {
+const savedText = (board: TabLayoutDoc, known: readonly string[]) => board.sheets.map(sheet => {
   const { screens, share } = projectionOf(sheet);
   return `${known.includes(sheet.id) ? sheet.id : 'new'} ${sheet.name.replace(' ', '-')} ${shapeOf(screens, share)}`;
 }).join(' | ');
-function tabsText({ tabs, shown, last }: TabsState, board: Board, known: readonly string[]) {
+function tabsText({ tabs, shown, last }: TabsState, board: TabLayoutDoc, known: readonly string[]) {
   const sheets = (tabs ?? startTabs(null, last!)).board.sheets;
   return sheets.map(sheet => {
     const mark = sheet.id !== shown.tab ? '' : shown.screens.length > 0 ? '*' : '~';
@@ -72,12 +72,12 @@ function tabsText({ tabs, shown, last }: TabsState, board: Board, known: readonl
 /** A window that already holds the Board of the row in memory; a write of another window goes past it, as when its `storage` event is still to come. */
 function open(given: Given) {
   localStorage.setItem(KEY, JSON.stringify(boardFrom(given.saved)));
-  const session = renderHook(() => useBoardSession(PERSON.userId, PERSON.prefix));
+  const session = renderHook(() => useTabLayoutSession(PERSON.userId, PERSON.prefix));
   if (given.elsewhere) localStorage.setItem(KEY, JSON.stringify(boardFrom(given.elsewhere)));
   return session;
 }
 /** The stored Board edited to `text` as the board does it: a sheet that stays keeps its panes. */
-function editedTo(text: string): Board {
+function editedTo(text: string): TabLayoutDoc {
   const held = stored().sheets;
   const board = boardFrom(text);
   return { ...board, sheets: board.sheets.map(sheet => {
@@ -85,7 +85,7 @@ function editedTo(text: string): Board {
     return was?.panes.length === sheet.panes.length ? { ...was, name: sheet.name, panes: was.panes.map((pane, i) => ({ ...pane, screen: sheet.panes[i].screen })) } : sheet;
   }) };
 }
-const inMemory = () => readBoardSession(PERSON.userId, PERSON.prefix).board;
+const inMemory = () => readTabLayoutSession(PERSON.userId, PERSON.prefix).doc;
 const NEWER = JSON.stringify({ v: 9, sheets: [] });
 const block = (storage: Given['storage']) => {
   if (storage === 'newer') localStorage.setItem(KEY, NEWER);
@@ -96,7 +96,7 @@ const landed = (state: TabsState, answer: LayoutAnswer): TabsState => ({ ...stat
 const idsIn = (...texts: (string | undefined)[]) => texts.flatMap(text => text?.split(' | ').map(sheetId) ?? []).filter(id => id !== 'new');
 
 beforeEach(() => { vi.stubGlobal('localStorage', memoryStorage()); vi.stubGlobal('sessionStorage', memoryStorage()); });
-afterEach(() => { vi.restoreAllMocks(); resetBoardSessionsForTests(); resetLiveTabsForTests(); vi.unstubAllGlobals(); });
+afterEach(() => { vi.restoreAllMocks(); resetTabLayoutSessionsForTests(); resetLiveTabsForTests(); vi.unstubAllGlobals(); });
 
 describe('saving, renaming and deleting a layout (#4523)', () => {
   it.each([...SAVING, ...RENAMING].map(row => ({ name: `${row[0]} → ${row[3]}`, row })))('$name', ({ row: [, given, action, expected, saved, tabs] }) => {
@@ -130,7 +130,7 @@ describe('saving, renaming and deleting a layout (#4523)', () => {
 
   /** The Board of the tab `*shown`, linked to `sheet`, after a save over it. */
   const savedOver = (sheet: Sheet, shown: string) => {
-    const board: Board = { v: 2, activeSheetId: sheet.id, sheets: [sheet] };
+    const board: TabLayoutDoc = { v: 2, activeSheetId: sheet.id, sheets: [sheet] };
     localStorage.setItem(KEY, JSON.stringify(board));
     const state = stateOf({ saved: 'x Daily a', tabs: `*${shown}` });
     const tabs = withLink(state.tabs!, 't1', { sheet: sheet.id, seen: projectionOf(sheet) });
@@ -141,7 +141,7 @@ describe('saving, renaming and deleting a layout (#4523)', () => {
 
   it('saving over a layout keeps what only the board has of it: the previous screens, the arrangement and the selected pane', () => {
     const stacked = { ...withPrevious(sheetFrom('x Daily a/b'), 'c', null), selectedPaneId: 'p1' };
-    localStorage.setItem(KEY, JSON.stringify({ v: 2, activeSheetId: 'x', sheets: [stacked] } satisfies Board));
+    localStorage.setItem(KEY, JSON.stringify({ v: 2, activeSheetId: 'x', sheets: [stacked] } satisfies TabLayoutDoc));
     const tab = sheetFromLayout(stacked, 't1', hasMenu)!;
     const shown = { tab: 't1', screens: [screenOf('a.1'), screenOf('b')], sideIds: ['p1'] };
     const tabs = withLink({ board: { v: 2, activeSheetId: 't1', sheets: [tab] }, closed: [] }, 't1', { sheet: 'x', seen: projectionOf(stacked) });
@@ -185,7 +185,7 @@ describe('saving, renaming and deleting a layout (#4523)', () => {
   });
 
   it('replaces an empty sheet when saving a new layout at the limit, keeping all other sheets byte for byte', () => {
-    const fullWithEmpty: Board = {
+    const fullWithEmpty: TabLayoutDoc = {
       v: 2,
       activeSheetId: 's0',
       sheets: [
@@ -215,7 +215,7 @@ describe('saving, renaming and deleting a layout (#4523)', () => {
 
   it('C11: at the sheet limit, save-as replaces the empty sheet in place and Undo restores it and its selection', () => {
     const emptySheet = sheetFrom('s0 Empty _');
-    const fullWithEmpty: Board = {
+    const fullWithEmpty: TabLayoutDoc = {
       v: 2,
       activeSheetId: 's0',
       sheets: [
@@ -285,7 +285,7 @@ describe('saving, renaming and deleting a layout (#4523)', () => {
           ...Array.from({ length: 18 }, (_, i) => sheetFrom(`s${i + 2} Name-${i + 2} a`)),
         ]
       : [sheetFrom('s0 Daily a'), legacySheet];
-    const initial: Board = { v: 2, activeSheetId: 's0', sheets };
+    const initial: TabLayoutDoc = { v: 2, activeSheetId: 's0', sheets };
     localStorage.setItem(KEY, JSON.stringify(initial));
 
     const state = stateOf({ saved: 's0 Daily a', tabs: '*b' });
@@ -320,7 +320,7 @@ describe('saving, renaming and deleting a layout (#4523)', () => {
 
   it('a window that opened on the Board of a newer build changes it neither in storage nor in memory', () => {
     localStorage.setItem(KEY, NEWER);
-    renderHook(() => useBoardSession(PERSON.userId, PERSON.prefix));
+    renderHook(() => useTabLayoutSession(PERSON.userId, PERSON.prefix));
     const memory = inMemory();
     const id = memory.sheets[0].id;
     const state = stateOf({ saved: 'x Daily a', tabs: '*b' });
@@ -346,7 +346,7 @@ describe('saving, renaming and deleting a layout (#4523)', () => {
     act(() => { session.result.current.update(board => renameSheet(board, 'x', 'Month'), { save: false }); });
     localStorage.setItem(KEY, JSON.stringify(boardFrom('z Other d')));
     expect(ask(stateOf({ saved: 'x Daily a', tabs: '*b' }), { do: 'save-as', name: 'Two' }).answer).toBe('failed');
-    expect([savedText(stored(), ['z']), session.result.current.board.sheets[0].name]).toEqual(['z Other d', 'Month']);
+    expect([savedText(stored(), ['z']), session.result.current.doc.sheets[0].name]).toEqual(['z Other d', 'Month']);
   });
 });
 
@@ -419,7 +419,7 @@ describe('undo', () => {
 });
 
 describe('opening a layout', () => {
-  const plan = (state: TabsState, board: Board, id: string) => planMove(state, { do: 'layout', board, id, newId: 'made' }, facts);
+  const plan = (state: TabsState, board: TabLayoutDoc, id: string) => planMove(state, { do: 'layout', board, id, newId: 'made' }, facts);
   function carry(state: TabsState, action: TabAction) {
     const move = planMove(state, action, facts);
     const { write } = move;
@@ -507,7 +507,7 @@ describe('the link over the life of a tab', () => {
     const shown = { tab: 'one', screens: [screenOf('a'), carried] };
     const state: TabsState = { tabs: null, shown, last: shown };
     const end = landed(state, ask(state, { do: 'save-as', name: 'Mine' }));
-    const loaded = (() => { resetBoardSessionsForTests(); return readBoardSession(PERSON.userId, PERSON.prefix).board; })();
+    const loaded = (() => { resetTabLayoutSessionsForTests(); return readTabLayoutSession(PERSON.userId, PERSON.prefix).doc; })();
     expect([tabsText(end, loaded, ['y']), JSON.stringify(loaded).includes('carried'), screensOf(end.tabs!.board.sheets[0])[1]]).toEqual(['*a+b.1=new', false, carried]);
   });
 });
@@ -585,6 +585,6 @@ describe('the list of layouts', () => {
     expect(layoutList(board, tabs, hasMenu).map(({ id, tab, opens }) => [id, tab, opens])).toEqual([['x', 't1', true], ['y', null, false], ['z', null, true]]);
   });
   it.each([['Mine', 'Mine'], [' Daily ', 'Daily (3)'], ['Daily (2)', 'Daily (2) (2)']])('makes the name %s unused: %s', (name, unused) => {
-    expect(unusedName(boardFrom('x Daily a | y Trend c').sheets.concat({ ...freshBoard('n').sheets[0], id: 'n', name: 'Daily (2) ' }), name)).toBe(unused);
+    expect(unusedName(boardFrom('x Daily a | y Trend c').sheets.concat({ ...freshTabLayoutDoc('n').sheets[0], id: 'n', name: 'Daily (2) ' }), name)).toBe(unused);
   });
 });

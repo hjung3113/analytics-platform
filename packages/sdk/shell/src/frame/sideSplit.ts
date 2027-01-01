@@ -1,6 +1,6 @@
 import { createContext } from 'react';
 import type { Place } from '@ap/kernel/host';
-import { drawnColumns, GRID_GAP, PANE_MIN_WIDTH } from '../board/layout';
+import { drawnColumns, GRID_GAP, PANE_MIN_WIDTH } from '../tabs/layout/geometry';
 
 /** The first screen among the panes of a tab. Every other pane goes by its side id, which is never empty. */
 export const MAIN_PANE = '';

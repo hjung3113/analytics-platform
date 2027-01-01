@@ -2,12 +2,12 @@ import { useCallback, useMemo } from 'react';
 import { isRecord } from '@ap/contracts';
 import type { Registry } from '@ap/kernel';
 import { cellOf, readFirst, readPaneScreen, successorScreen } from '@ap/kernel/host';
-import { groupsOf } from '../board/boardDockTree';
-import { boardWithSuccessors } from '../board/boardMenus';
-import { boardVersionFor, cleanTree, MAX_GROUPS, parseBoard, parseSheet, type Board, type LayoutNode, type Sheet } from '../board/boardModel';
-import { createDocumentSessions, type DocumentUpdate } from '../board/boardSession';
-import type { KeyValueStore } from '../board/boardStore';
-import { parsePane } from '../board/boardTypes';
+import { groupsOf } from './layout/dockTree';
+import { layoutWithSuccessors } from './layout/menus';
+import { cleanTree, layoutVersionFor, MAX_GROUPS, parseSheet, parseTabLayoutDoc, type LayoutNode, type Sheet, type TabLayoutDoc } from './layout/model';
+import { createDocumentSessions, type DocumentUpdate } from './layout/session';
+import type { KeyValueStore } from './layout/store';
+import { parsePane } from './layout/types';
 import { isPlainPair, linkOf, MAX_ARRANGEMENTS, MAX_CLOSED, MAX_SCREENS, pruneEmpty, setKeyOf, withLastPairShare, withLink, type ClosedTab, type LayoutLink, type LiveTabs, type ProjectionTree } from './liveTabs';
 import { liveTabsKey } from './liveTabsKey';
 
@@ -139,7 +139,7 @@ function parseLiveTabs(raw: string | null): LiveTabs | null {
   let value: unknown;
   try { value = JSON.parse(raw); } catch { return null; }
   if (!isRecord(value) || value.v !== VERSION) return null;
-  const board = parseBoard(value.board, { maxSheets: Infinity, maxPanes: MAX_SCREENS, readPane });
+  const board = parseTabLayoutDoc(value.board, { maxSheets: Infinity, maxPanes: MAX_SCREENS, readPane });
   if (!board) return null;
   const rawSheets = isRecord(value.board) && Array.isArray(value.board.sheets) ? value.board.sheets : [];
   const sheets: Sheet[] = [];
@@ -148,18 +148,18 @@ function parseLiveTabs(raw: string | null): LiveTabs | null {
     if (!sheet) return null;
     sheets.push(sheet);
   }
-  return withLinks({ board: { ...board, v: boardVersionFor(sheets), sheets }, closed: parseClosed(value.closed, sheets) }, value.links);
+  return withLinks({ board: { ...board, v: layoutVersionFor(sheets), sheets }, closed: parseClosed(value.closed, sheets) }, value.links);
 }
 
 const sessions = createDocumentSessions<LiveTabs | null>({
   storage: windowStorage,
   key: liveTabsKey,
   load(storage, owner) {
-    try { return { board: parseLiveTabs(storage.getItem(liveTabsKey(owner))), notice: null, readOnly: false }; } catch { return { board: null, notice: null, readOnly: false, unavailable: true }; }
+    try { return { doc: parseLiveTabs(storage.getItem(liveTabsKey(owner))), notice: null, readOnly: false }; } catch { return { doc: null, notice: null, readOnly: false, unavailable: true }; }
   },
   save(storage, owner, tabs) {
     if (!tabs) return 'saved';
-    const board = { ...tabs.board, v: boardVersionFor(tabs.board.sheets) };
+    const board = { ...tabs.board, v: layoutVersionFor(tabs.board.sheets) };
     try { storage.setItem(liveTabsKey(owner), JSON.stringify({ v: VERSION, ...tabs, board })); return 'saved'; } catch {
       // An older list would bring back tabs that were closed since. Without one the next document goes on with the shown tab.
       try { sessionStorage.removeItem(liveTabsKey(owner)); } catch { /* storage is blocked: nothing is read from it either */ }
@@ -171,11 +171,11 @@ const sessions = createDocumentSessions<LiveTabs | null>({
 /** Open tabs, closed tabs, and layout links with every retired menu id moved to its successor; the same object when none is. */
 function liveTabsWithSuccessors(registry: Registry, tabs: LiveTabs | null): LiveTabs | null {
   if (!tabs) return null;
-  const board = boardWithSuccessors(registry, tabs.board);
+  const board = layoutWithSuccessors(registry, tabs.board);
   let closed = tabs.closed;
   if (tabs.closed.length > 0) {
-    const closedBoard: Board = { v: 2, activeSheetId: '', sheets: tabs.closed.map(({ sheet }) => sheet) };
-    const movedClosed = boardWithSuccessors(registry, closedBoard);
+    const closedBoard: TabLayoutDoc = { v: 2, activeSheetId: '', sheets: tabs.closed.map(({ sheet }) => sheet) };
+    const movedClosed = layoutWithSuccessors(registry, closedBoard);
     if (movedClosed !== closedBoard) closed = tabs.closed.map((one, i) => ({ ...one, sheet: movedClosed.sheets[i] }));
   }
   let linksChanged = false;
@@ -191,7 +191,7 @@ function liveTabsWithSuccessors(registry: Registry, tabs: LiveTabs | null): Live
 
 /** The live tabs of `owner` in this window; null until they first have a second one, set the width of two screens, or save a layout. */
 export function useLiveTabs(owner: string, registry: Registry): { tabs: LiveTabs | null; update: DocumentUpdate<LiveTabs | null> } {
-  const { board, update: write } = sessions.useSession(owner, '');
+  const { doc: board, update: write } = sessions.useSession(owner, '');
   const tabs = useMemo(() => liveTabsWithSuccessors(registry, board), [registry, board]);
   const update = useCallback<DocumentUpdate<LiveTabs | null>>((change, options) => {
     write(held => {

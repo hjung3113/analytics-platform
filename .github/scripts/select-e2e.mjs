@@ -18,7 +18,7 @@
 //   a test file the main config collects but cannot be named (nested, `.test.*`), or a spec file name outside [A-Za-z0-9_.-]
 //     (it would become a regex filter)                    → all
 //   packages/sdk/components/src/{chart,dock,drawer}/ source → also contract-chart, log-lifecycle and menu-depths (#4044)
-//   packages/sdk/components/src/{dock,workspace}/ and packages/sdk/shell/src/{board,tabs,frame,routing}/ source → also every spec that opens several screens in a tab (#4523)
+//   packages/sdk/components/src/{dock,workspace}/ and packages/sdk/shell/src/{tabs,frame,routing}/ source → also every spec that opens several screens in a tab (#4523)
 //   packages/sdk/components/src/{workspace,dock}/ and menus/mars/hw-time/src/ source → also hw-time-motion-range, hw-time-scroll-line and 4493-baseline-hwtime-geometry (#4493, #4753)
 //   packages/sdk/components/src/workspace/ source → also 4493-baseline-hosts (#3660)
 //   platform/improvement-items/src/ source → also contract-improvement-items and contract-improvement-analysis-entry (#4903)
@@ -76,7 +76,7 @@ const SEVERAL_SCREENS = ['contract-board-redirect.spec.ts', 'contract-live-tabs.
 const WATCHED = [
   { path: sdkSource('components/src/(?:chart|dock|drawer)'), specs: ['contract-chart.spec.ts', 'log-lifecycle.spec.ts', 'menu-depths.spec.ts'] },
   // #4523: screens side by side in a tab. Whole folders, because the files that place, size and focus them change names and split.
-  { path: sdkSource('components/src/(?:dock|workspace)|shell/src/(?:board|tabs|frame|routing)'), specs: SEVERAL_SCREENS },
+  { path: sdkSource('components/src/(?:dock|workspace)|shell/src/(?:tabs|frame|routing)'), specs: SEVERAL_SCREENS },
   { path: /^packages\/sdk\/components\/src\/visibleArea\.ts$/, specs: ['hw-time-scroll-line.spec.ts'] },
   // #4493, #4753: workspace, dock and HW Time menu code can each break the HW Time workspace screen alone, so each runs the specs that open it.
   { path: source('packages/sdk/components/src/(?:workspace|dock)|menus/mars/hw-time/src'), specs: ['hw-time-motion-range.spec.ts', 'hw-time-scroll-line.spec.ts', '4493-baseline-hwtime-geometry.spec.ts'] },
@@ -294,12 +294,12 @@ function selfTest() {
     'apps/platform-e2e/tests-real/console.admin.real.spec.ts', 'apps/platform-e2e/tests-kit/kit.spec.ts', 'README.md', '.agents/conductor/PROFILE.md',
   ]) check(`none: PR ${f}`, pr([f]), NONEV);
   check('none: PR code + helper + docs', pr(['packages/sdk/ui/src/a.tsx', `${T}support.ts`, 'a.md']), NONEV);
-  // SDK chart, dock, drawer and board code (#4044): the specs that broke main after such merges also run on the PR.
+  // SDK chart, dock, drawer and tab layout code (#4044): the specs that broke main after such merges also run on the PR.
   const BASE_SPECS = 'contract-chart.spec.ts log-lifecycle.spec.ts menu-depths.spec.ts';
   const TAB_SPECS = 'contract-board-redirect.spec.ts contract-live-tabs.spec.ts contract-side-pane-surfaces.spec.ts contract-wide-tabs.spec.ts contract-workspace.spec.ts';
   const DOCK_SPECS = '4493-baseline-hwtime-geometry.spec.ts contract-board-redirect.spec.ts contract-chart.spec.ts contract-live-tabs.spec.ts contract-side-pane-surfaces.spec.ts contract-wide-tabs.spec.ts contract-workspace.spec.ts hw-time-motion-range.spec.ts hw-time-scroll-line.spec.ts log-lifecycle.spec.ts menu-depths.spec.ts';
   const C = 'packages/sdk/components/src/';
-  const B = 'packages/sdk/shell/src/board/';
+  const L = 'packages/sdk/shell/src/tabs/layout/';
   const all = { exists: () => true };
   const repo = fileURLToPath(new URL('../..', import.meta.url));
   const closure = fixtureImportClosure(repo, `${HELD_TABLE_FIXTURE}/index.html`);
@@ -358,9 +358,9 @@ function selfTest() {
     [existsSync(join(repo, 'packages/sdk/shell/src/tabs/TabStrip.tsx')), pr(['packages/sdk/shell/src/tabs/TabStrip.tsx'], all)],
     [true, sub(`${TAB_SPECS} screen-focus.spec.ts`, 'true')]);
   for (const f of [`${C}dock/DockEngine.tsx`, `${C}dock/dock.css`]) check(`watch: PR ${f}`, pr([f], all), sub(`${DOCK_SPECS} ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
-  for (const f of [`${B}boardDockTree.ts`, ...['tabs/savedLayouts.ts', 'tabs/tabConditions.ts', 'tabs/WindowTabs.tsx', 'frame/TabDock.tsx', 'frame/tabDrawing.ts', 'frame/sideSplit.ts', 'routing/RouteOutlet.tsx'].map(f => `packages/sdk/shell/src/${f}`)]) check(`watch: PR ${f} → tab specs and base-path`, pr([f], all), sub(TAB_SPECS, 'true'));
+  for (const f of [`${L}dockTree.ts`, ...['tabs/savedLayouts.ts', 'tabs/tabConditions.ts', 'tabs/WindowTabs.tsx', 'frame/TabDock.tsx', 'frame/tabDrawing.ts', 'frame/sideSplit.ts', 'routing/RouteOutlet.tsx'].map(f => `packages/sdk/shell/src/${f}`)]) check(`watch: PR ${f} → tab specs and base-path`, pr([f], all), sub(TAB_SPECS, 'true'));
   for (const f of [`${C}chart/__tests__/EChartImpl.redraw.test.tsx`, `${C}chart/__tests__/helpers.ts`, `${C}chart/__fixtures__/baselineInput.ts`,
-    `${C}chart/__fixtures__/valueAxisTall.json`, `${C}dock/a.test.tsx`, `${C}chart/AGENTS.md`, `${B}__tests__/boardModel.test.ts`, `${B}__fixtures__/a.ts`,
+    `${C}chart/__fixtures__/valueAxisTall.json`, `${C}dock/a.test.tsx`, `${C}chart/AGENTS.md`, `${L}__tests__/model.test.ts`, `${L}__fixtures__/a.ts`,
     `${C}table/__tests__/TableBody.test.tsx`, 'packages/sdk/ui/src/chart/__tests__/a.ts']) {
     check(`watch: none for PR ${f}`, pr([f], all), NONEV);
   }

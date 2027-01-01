@@ -1,10 +1,10 @@
 import type { PaneScreen } from '@ap/kernel/host';
 import { memoryStorage } from '@ap/kernel/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { defaultTree, groupsOf } from '../../board/boardDockTree';
-import { MAX_TABS, setTree, type Board, type LayoutNode, type Sheet } from '../../board/boardModel';
-import { resetBoardSessionsForTests } from '../../board/boardSession';
-import { browserStorage, loadBoard } from '../../board/boardStore';
+import { defaultTree, groupsOf } from '../layout/dockTree';
+import { MAX_TABS, setTree, type LayoutNode, type Sheet, type TabLayoutDoc } from '../layout/model';
+import { resetTabLayoutSessionsForTests } from '../layout/session';
+import { browserStorage, loadTabLayoutDoc } from '../layout/store';
 import { MAX_SCREENS, projectionOf, sameProjection, screensOf, sheetFromLayout, showTab, startTabs, withLink, type LiveTabs } from '../liveTabs';
 import { resetLiveTabsForTests } from '../liveTabsSession';
 import { changeLayouts, layoutOfTab } from '../savedLayouts';
@@ -26,7 +26,7 @@ function makeSheet(id: string, name: string, entries: readonly [string, PaneScre
 }
 
 beforeEach(() => { vi.stubGlobal('localStorage', memoryStorage()); vi.stubGlobal('sessionStorage', memoryStorage()); });
-afterEach(() => { vi.restoreAllMocks(); resetBoardSessionsForTests(); resetLiveTabsForTests(); vi.unstubAllGlobals(); });
+afterEach(() => { vi.restoreAllMocks(); resetTabLayoutSessionsForTests(); resetLiveTabsForTests(); vi.unstubAllGlobals(); });
 
 describe('opening stored sheets of three to eight screens (#4523)', () => {
   it('lets a tab show as many screens as a layout holds', () => {
@@ -59,7 +59,7 @@ describe('opening stored sheets of three to eight screens (#4523)', () => {
       name: 'v1 stored sheet with an empty pane',
       setup: () => {
         localStorage.setItem(V1_KEY, v1Raw);
-        return loadBoard(browserStorage, PERSON.userId, PERSON.prefix).board.sheets[0];
+        return loadTabLayoutDoc(browserStorage, PERSON.userId, PERSON.prefix).doc.sheets[0];
       },
       expectedFirst: 'a',
       expectedSides: [['pv1_2', 'b'], ['pv1_3', 'c']],
@@ -70,7 +70,7 @@ describe('opening stored sheets of three to eight screens (#4523)', () => {
         const tree = branch('row', [30, 70], [group(['p0']), branch('column', [40, 60], [group(['p1']), branch('row', [50, 50], [group(['p2']), group(['p3'])])])]);
         const s = makeSheet('s2', 'ThreeOfFour', [['p0', screen('a')], ['p1', null], ['p2', screen('b')], ['p3', screen('c')]], tree);
         localStorage.setItem(V2_KEY, JSON.stringify({ v: 2, activeSheetId: s.id, sheets: [s] }));
-        return loadBoard(browserStorage, PERSON.userId, PERSON.prefix).board.sheets[0];
+        return loadTabLayoutDoc(browserStorage, PERSON.userId, PERSON.prefix).doc.sheets[0];
       },
       expectedFirst: 'a',
       expectedSides: [['p2', 'b'], ['p3', 'c']],
@@ -115,7 +115,7 @@ describe('opening stored sheets of three to eight screens (#4523)', () => {
       name: 'v3 sheet with eight panes in four groups',
       setup: () => {
         localStorage.setItem(V2_KEY, JSON.stringify({ v: 3, activeSheetId: eightSheet.id, sheets: [eightSheet] }));
-        return loadBoard(browserStorage, PERSON.userId, PERSON.prefix).board.sheets[0];
+        return loadTabLayoutDoc(browserStorage, PERSON.userId, PERSON.prefix).doc.sheets[0];
       },
       expectedFirst: 'a',
       expectedSides: [['p1', 'b'], ['p2', 'c'], ['p3', 'd'], ['p4', 'e'], ['p5', 'f'], ['p6', 'g'], ['p7', 'h']],
@@ -177,7 +177,7 @@ describe('comparison and saving for three to eight screens (#4523)', () => {
   });
 
   function stateForTab(sheet: Sheet, linkSheet?: Sheet): TabsState {
-    const board: Board = { v: sheet.panes.length > 4 ? 3 : 2, activeSheetId: sheet.id, sheets: [sheet] };
+    const board: TabLayoutDoc = { v: sheet.panes.length > 4 ? 3 : 2, activeSheetId: sheet.id, sheets: [sheet] };
     let tabs: LiveTabs = { board, closed: [] };
     if (linkSheet) tabs = withLink(tabs, sheet.id, { sheet: linkSheet.id, seen: projectionOf(linkSheet) });
     const shown = { tab: sheet.id, screens: screensOf(sheet), sideIds: sheet.panes.slice(1).flatMap(p => (p.screen ? [p.id] : [])) };
@@ -199,7 +199,7 @@ describe('comparison and saving for three to eight screens (#4523)', () => {
     const editedTab: Sheet = { ...opened, panes: opened.panes.map((p, i) => (i === 0 ? { ...p, screen: screen('a', '?v=2') } : p)) };
     const first = changeLayouts({ ...PERSON, hasMenu }, stateForTab(editedTab, saved), { do: 'save' });
     expect(first.answer).toBe('saved');
-    const afterSameArr = (JSON.parse(localStorage.getItem(V2_KEY)!) as Board).sheets[0];
+    const afterSameArr = (JSON.parse(localStorage.getItem(V2_KEY)!) as TabLayoutDoc).sheets[0];
     // Stored empty pane p1 stays and previous is kept by id!
     expect(afterSameArr.panes.map(p => [p.id, p.screen?.menuId ?? null, p.previous?.menuId ?? null])).toEqual([
       ['p0', 'a', 'prev0'], ['p1', null, null], ['p2', 'b', 'prev2'], ['p3', 'c', 'prev3'],
@@ -208,14 +208,14 @@ describe('comparison and saving for three to eight screens (#4523)', () => {
     // Undo restores saved
     const undone = changeLayouts({ ...PERSON, hasMenu }, stateForTab(editedTab, afterSameArr), { do: 'undo', step: first.undo! });
     expect(undone.answer).toBe('saved');
-    expect((JSON.parse(localStorage.getItem(V2_KEY)!) as Board).sheets[0]).toEqual(saved);
+    expect((JSON.parse(localStorage.getItem(V2_KEY)!) as TabLayoutDoc).sheets[0]).toEqual(saved);
 
     // Now change arrangement (resize) and save over x -> stored empty pane p1 is dropped, previous kept by id!
     const resizedBoard = setTree({ v: 2, activeSheetId: 't1', sheets: [opened] }, 't1', { ...(opened.tree as Extract<LayoutNode, { type: 'branch' }>), sizes: [60, 20, 20] });
     const resizedTab = resizedBoard.sheets[0];
     const second = changeLayouts({ ...PERSON, hasMenu }, stateForTab(resizedTab, saved), { do: 'save' });
     expect(second.answer).toBe('saved');
-    const afterDiffArr = (JSON.parse(localStorage.getItem(V2_KEY)!) as Board).sheets[0];
+    const afterDiffArr = (JSON.parse(localStorage.getItem(V2_KEY)!) as TabLayoutDoc).sheets[0];
     expect(afterDiffArr.panes.map(p => [p.id, p.screen?.menuId ?? null, p.previous?.menuId ?? null])).toEqual([
       ['p0', 'a', 'prev0'], ['p2', 'b', 'prev2'], ['p3', 'c', 'prev3'],
     ]);
@@ -235,7 +235,7 @@ describe('comparison and saving for three to eight screens (#4523)', () => {
       tree: branch('row', [40, 30, 30], order.map(id => group([id]))),
     };
     expect(changeLayouts({ ...PERSON, hasMenu }, stateForTab(moved, saved), { do: 'save' }).answer).toBe('saved');
-    const after = (JSON.parse(localStorage.getItem(V2_KEY)!) as Board).sheets[0];
+    const after = (JSON.parse(localStorage.getItem(V2_KEY)!) as TabLayoutDoc).sheets[0];
     expect(sameProjection(projectionOf(after), projectionOf(moved))).toBe(true);
     expect(after.panes.find(({ id }) => id === movedId)).toEqual({ id: movedId, screen: screen('b'), previous: previous && screen(previous) });
   });
@@ -250,7 +250,7 @@ describe('comparison and saving for three to eight screens (#4523)', () => {
     ]);
     const savedAs = changeLayouts({ ...PERSON, hasMenu }, stateForTab(five), { do: 'save-as', name: 'Five' });
     expect(savedAs.answer).toBe('saved');
-    const storedBoard = JSON.parse(localStorage.getItem(V2_KEY)!) as Board;
+    const storedBoard = JSON.parse(localStorage.getItem(V2_KEY)!) as TabLayoutDoc;
     expect(storedBoard.v).toBe(3);
     expect(storedBoard.sheets.at(-1)!.panes).toHaveLength(5);
 

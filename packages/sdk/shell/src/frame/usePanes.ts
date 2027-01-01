@@ -1,7 +1,7 @@
 import { cloneElement, createElement, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type FocusEvent, type ReactElement, type ReactNode, type RefObject } from 'react';
 import { createScreenModule, drawnPane, recordPlace, sidePlace, useScreenModule, type Place, type useMainTabOptional } from '@ap/kernel/host';
 import { canTakeFocus, listenForFocusClaim, notifyFocusLayoutSettled, setLastFocusHolder, TransientOverlayScope } from '@ap/ui';
-import { observeBox } from '../board/layout';
+import { observeBox } from '../tabs/layout/geometry';
 import { useLatestRef } from '../latestRef';
 import { setKeyOf, type Arranged, type LiveTabsHandle, type PanePlaces } from '../tabs/menuPick';
 import { ALONE, heirOf, LAYER, OPEN_POPOVER, OPEN_WINDOW, pairPlaces } from './settled';

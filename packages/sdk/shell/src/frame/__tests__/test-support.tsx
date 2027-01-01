@@ -2,7 +2,7 @@ import { Profiler, useContext, type ContextType } from 'react';
 import { testSavedView } from '@ap/kernel/testing';
 import { act, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, vi } from 'vitest';
-import type { LayoutNode, Sheet } from '../../board/boardModel';
+import type { LayoutNode, Sheet } from '../../tabs/layout/model';
 import { OpenApprovalReview } from '../../saved-view/approvalReview';
 import { REVIEW_PARTS } from '../../saved-view/reviewParts';
 import * as shell from '../../tabs/__tests__/test-support';

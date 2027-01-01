@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Popover, PopoverContent, PopoverTrigger } from '@ap/ui';
-import type { LayoutNode, Sheet } from '../../board/boardModel';
+import type { LayoutNode, Sheet } from '../../tabs/layout/model';
 import * as shell from '../../tabs/__tests__/test-support';
 
 /** C3 (#4978): narrow grouped dock adding a 4th screen in a warm window never hides #platform-main or closes an open overlay in it. */

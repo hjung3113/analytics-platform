@@ -14,7 +14,7 @@ import { MAIN_PANE, SPLIT_AREA, SPLIT_CARD, SPLIT_GRIP, STACKED_CARD } from './s
 import { usePanes } from './usePanes';
 import { CopySourceReporter, createCopySources } from '../tabs/copySource';
 import { useSideFocus } from './useSideFocus';
-import { STACKED_PANE_MIN_HEIGHT } from '../board/layout';
+import { STACKED_PANE_MIN_HEIGHT } from '../tabs/layout/geometry';
 import { AppRail } from './AppRail';
 import { SettingsWindowHost } from '../settings/SettingsWindowHost';
 import { MotionPreferenceHost } from './MotionPreference';

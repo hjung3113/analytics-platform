@@ -4,8 +4,8 @@ import { DockLayout, preloadDockEngine, type DockOutside, type DockPanel } from 
 import { useI18n } from '@ap/kernel';
 import { cellOf, drawnPane, recordPlace, sidePlace, useHostPlatformSelector, type Place } from '@ap/kernel/host';
 import { Button, cn, isFocusUnclaimed } from '@ap/ui';
-import { activateInTree, effectiveTree, fromDockTree, groupsOf, splitExceedsCap, toDockTree } from '../board/boardDockTree';
-import type { LayoutNode, Sheet } from '../board/boardModel';
+import { activateInTree, effectiveTree, fromDockTree, groupsOf, splitExceedsCap, toDockTree } from '../tabs/layout/dockTree';
+import type { LayoutNode, Sheet } from '../tabs/layout/model';
 import { SHELL_MESSAGES } from '../messages';
 import { PartName } from '../tabs/PartName';
 import { tabNames } from '../tabs/tabNames';

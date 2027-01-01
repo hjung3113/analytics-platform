@@ -1,25 +1,25 @@
 import { describe, expect, it } from 'vitest';
 import { isValidDockTree } from '@ap/components/dock';
-import { activateInTree, defaultTree, effectiveTree, fromDockTree, groupHolding, groupsOf, reconcileSelection, splitExceedsCap, toDockTree } from '../boardDockTree';
-import { withGrid } from '../boardGrid';
-import { addPane, closePane, freshBoard, setTree, type Board, type LayoutNode, type Sheet } from '../boardModel';
-import { defaultArrangement } from '../boardTypes';
+import { activateInTree, defaultTree, effectiveTree, fromDockTree, groupHolding, groupsOf, reconcileSelection, splitExceedsCap, toDockTree } from '../dockTree';
+import { withGrid } from '../grid';
+import { addPane, closePane, freshTabLayoutDoc, setTree, type LayoutNode, type Sheet, type TabLayoutDoc } from '../model';
+import { defaultArrangement } from '../types';
 
 const screen = (menuId: string) => ({ menuId, params: {}, query: '' });
 const g = (panes: string[], active = panes[0]!): LayoutNode => ({ type: 'group', panes, active });
 const row = (sizes: number[], ...children: LayoutNode[]): LayoutNode => ({ type: 'branch', dir: 'row', sizes, children });
 const col = (sizes: number[], ...children: LayoutNode[]): LayoutNode => ({ type: 'branch', dir: 'column', sizes, children });
 
-/** A board of one sheet `s` with `count` panes, grown the way a user grows it (`칸 추가`). */
-function boardOf(count: number): { board: Board; ids: string[] } {
-  let board = freshBoard('시트');
+/** A layout document of one sheet `s` with `count` panes, grown the way a user grows it (`칸 추가`). */
+function boardOf(count: number): { board: TabLayoutDoc; ids: string[] } {
+  let board = freshTabLayoutDoc('시트');
   const sheetId = board.sheets[0].id;
   for (let n = 1; n < count; n++) board = addPane(board, sheetId);
   return { board, ids: board.sheets[0].panes.map(p => p.id) };
 }
-const sheetOf = (board: Board): Sheet => board.sheets[0];
-const sid = (board: Board) => sheetOf(board).id;
-const idsOf = (board: Board) => sheetOf(board).panes.map(p => p.id);
+const sheetOf = (board: TabLayoutDoc): Sheet => board.sheets[0];
+const sid = (board: TabLayoutDoc) => sheetOf(board).id;
+const idsOf = (board: TabLayoutDoc) => sheetOf(board).panes.map(p => p.id);
 
 describe('toDockTree / fromDockTree', () => {
   const trees: [string, LayoutNode][] = [
@@ -90,7 +90,7 @@ describe('defaultTree', () => {
 describe('setTree', () => {
   it('stores a valid tree and lets the selection follow the active tab', () => {
     const { board, ids } = boardOf(2);
-    const selectedFirst: Board = { ...board, sheets: [{ ...sheetOf(board), selectedPaneId: ids[0]! }] };
+    const selectedFirst: TabLayoutDoc = { ...board, sheets: [{ ...sheetOf(board), selectedPaneId: ids[0]! }] };
     const next = setTree(selectedFirst, sid(board), g(ids, ids[1]));
     expect(sheetOf(next).tree).toEqual(g(ids, ids[1]));
     expect(sheetOf(next).selectedPaneId).toBe(ids[1]);
@@ -122,7 +122,7 @@ describe('addPane', () => {
     expect(sheet.tree).toEqual(row([50, 50], g([ids[0]]), g([sheet.panes[1].id])));
   });
   it('on the default arrangement the result is the default arrangement of one pane more: 1 → 2 → 3 → 2×2', () => {
-    let board = freshBoard('시트');
+    let board = freshTabLayoutDoc('시트');
     const shapes: LayoutNode[] = [];
     for (let n = 1; n < 4; n++) {
       board = addPane(board, sid(board));
@@ -185,10 +185,10 @@ describe('addPane', () => {
 describe('closePane', () => {
   const withScreens = (count: number) => {
     const { board, ids } = boardOf(count);
-    const filled: Board = { ...board, sheets: [{ ...sheetOf(board), panes: sheetOf(board).panes.map((p, i) => ({ ...p, screen: screen(`m${i + 1}`) })) }] };
+    const filled: TabLayoutDoc = { ...board, sheets: [{ ...sheetOf(board), panes: sheetOf(board).panes.map((p, i) => ({ ...p, screen: screen(`m${i + 1}`) })) }] };
     return { board: filled, ids };
   };
-  const emptyAt = (board: Board, index: number, selectIndex?: number): Board => {
+  const emptyAt = (board: TabLayoutDoc, index: number, selectIndex?: number): TabLayoutDoc => {
     const s = sheetOf(board);
     const selectedPaneId = selectIndex === undefined ? s.selectedPaneId : s.panes[selectIndex]!.id;
     return { ...board, sheets: [{ ...s, selectedPaneId, tree: activateInTree(s.tree, selectedPaneId), panes: s.panes.map((p, i) => (i === index ? { ...p, screen: null } : p)) }] };

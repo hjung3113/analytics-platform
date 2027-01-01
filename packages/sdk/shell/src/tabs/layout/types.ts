@@ -2,10 +2,10 @@ import { isRecord } from '@ap/contracts';
 import { readPaneScreen, type PaneScreen } from '@ap/kernel/host';
 
 /** `rows x columns`; panes are numbered row by row, so `1x2` is two side by side and `2x1` two stacked. */
-export type BoardLayout = '1x1' | '1x2' | '2x1' | '2x2';
-export const BOARD_LAYOUTS: readonly BoardLayout[] = ['1x1', '1x2', '2x1', '2x2'];
+export type GridLayout = '1x1' | '1x2' | '2x1' | '2x2';
+export const GRID_LAYOUTS: readonly GridLayout[] = ['1x1', '1x2', '2x1', '2x2'];
 export const MAX_SHEETS = 20;
-/** Panes per sheet a `v:2` board may hold: the cap every build before 893e wrote. Larger sheets are stored as `v:3` (ADR-0089). */
+/** Panes per sheet a `v:2` layout document may hold: the cap every build before 893e wrote. Larger sheets are stored as `v:3` (ADR-0089). */
 export const MAX_PANES = 4;
 /** Panes (tabs) per sheet in total, the first value of the cap split (ADR-0089); the display cap is `MAX_GROUPS`. */
 export const MAX_TABS = 8;
@@ -27,17 +27,17 @@ export type LayoutNode =
   | { type: 'branch'; dir: 'row' | 'column'; sizes: number[]; children: LayoutNode[] };
 
 /** `gridMemory` keeps the grid renderer's `Arrangement` of every layout (non-default entries only), including the current one. */
-export type GridMemory = Partial<Record<BoardLayout, Arrangement>>;
-/** `arrangements` (live tabs only): remembered layout trees of other screen sets, latest left last; omitted when empty and never stored on saved board sheets. */
+export type GridMemory = Partial<Record<GridLayout, Arrangement>>;
+/** `arrangements` (live tabs only): remembered layout trees of other screen sets, latest left last; omitted when empty and never stored on saved layout sheets. */
 export type Sheet = { id: string; name: string; panes: PaneSlot[]; selectedPaneId: string; tree: LayoutNode; gridMemory?: GridMemory; arrangements?: LayoutNode[]; first?: string; originalPane?: string };
-/** `v` is 3 only while some sheet holds more than `MAX_PANES` panes (`boardVersionFor`); a board a build can read is stamped with the version it was stored under. */
-export type Board = { v: 2 | 3; activeSheetId: string; sheets: Sheet[] };
+/** `v` is 3 only while some sheet holds more than `MAX_PANES` panes (`layoutVersionFor`); a document a build can read is stamped with the version it was stored under. */
+export type TabLayoutDoc = { v: 2 | 3; activeSheetId: string; sheets: Sheet[] };
 
-/** The version a board is stored as: 3 once any sheet is over the V2 cap, else 2 (readable by older builds, the rollback path). */
-export const boardVersionFor = (sheets: readonly Pick<Sheet, 'panes'>[]): 2 | 3 => (sheets.some(s => s.panes.length > MAX_PANES) ? 3 : 2);
+/** The version a layout document is stored as: 3 once any sheet is over the V2 cap, else 2 (readable by older builds, the rollback path). */
+export const layoutVersionFor = (sheets: readonly Pick<Sheet, 'panes'>[]): 2 | 3 => (sheets.some(s => s.panes.length > MAX_PANES) ? 3 : 2);
 
-export const paneCount = (layout: BoardLayout) => ({ '1x1': 1, '1x2': 2, '2x1': 2, '2x2': 4 })[layout];
-export const layoutShape = (layout: BoardLayout) => ({ rows: Number(layout[0]), columns: Number(layout[2]) });
+export const paneCount = (layout: GridLayout) => ({ '1x1': 1, '1x2': 2, '2x1': 2, '2x2': 4 })[layout];
+export const layoutShape = (layout: GridLayout) => ({ rows: Number(layout[0]), columns: Number(layout[2]) });
 
 export function makeId(prefix: string, taken: ReadonlySet<string>): string {
   for (;;) {
@@ -48,12 +48,12 @@ export function makeId(prefix: string, taken: ReadonlySet<string>): string {
 }
 
 /** Row-major indices belonging to a logical column, independent of responsive stacking. */
-export function columnPanes(layout: BoardLayout, column: number): number[] {
+export function columnPanes(layout: GridLayout, column: number): number[] {
   const { rows, columns } = layoutShape(layout);
   return Array.from({ length: rows }, (_, row) => row * columns + column);
 }
 
-export function defaultArrangement(layout: BoardLayout): Arrangement {
+export function defaultArrangement(layout: GridLayout): Arrangement {
   const { rows, columns } = layoutShape(layout);
   return { columns: Array(columns).fill(100 / columns), rows: Array.from({ length: columns }, () => Array(rows).fill(100 / rows)), collapsed: [] };
 }
@@ -64,7 +64,7 @@ export const isRatioVector = (v: unknown, count: number): v is number[] => Array
   && Math.abs(v.reduce((a: number, b: number) => a + b, 0) - 100) <= 0.01
   && (count !== 1 || v[0] === 100);
 
-export function parseArrangementEntry(value: unknown, layout: BoardLayout): Arrangement | null {
+export function parseArrangementEntry(value: unknown, layout: GridLayout): Arrangement | null {
   if (!isRecord(value)) return null;
   const { rows, columns } = layoutShape(layout);
   if (!isRatioVector(value.columns, columns) || !Array.isArray(value.rows) || value.rows.length !== columns
@@ -75,13 +75,13 @@ export function parseArrangementEntry(value: unknown, layout: BoardLayout): Arra
   return { columns: [...value.columns], rows: value.rows.map(v => [...v]), collapsed: [...collapsed].sort((a, b) => a - b) };
 }
 
-export const isDefaultArrangement = (entry: Arrangement, layout: BoardLayout) => JSON.stringify(entry) === JSON.stringify(defaultArrangement(layout));
+export const isDefaultArrangement = (entry: Arrangement, layout: GridLayout) => JSON.stringify(entry) === JSON.stringify(defaultArrangement(layout));
 
 /** Valid, non-default entries only; an object that is not a record, a bad entry or an unknown key is dropped. */
 export function parseGridMemory(value: unknown): GridMemory | undefined {
   if (!isRecord(value)) return undefined;
   const entries: GridMemory = {};
-  for (const layout of BOARD_LAYOUTS) {
+  for (const layout of GRID_LAYOUTS) {
     const entry = parseArrangementEntry(value[layout], layout);
     if (entry && !isDefaultArrangement(entry, layout)) entries[layout] = entry;
   }

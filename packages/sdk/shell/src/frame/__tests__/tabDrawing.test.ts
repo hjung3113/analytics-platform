@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import type { LayoutNode, Sheet } from '../../board/boardTypes';
+import type { LayoutNode, Sheet } from '../../tabs/layout/types';
 import { MAIN_PANE } from '../sideSplit';
 import { draw } from '../tabDrawing';
 

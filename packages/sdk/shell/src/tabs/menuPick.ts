@@ -2,8 +2,8 @@ import { createContext, useCallback, useContext, type MouseEvent } from 'react';
 import type { MainUsageVia } from '@ap/contracts';
 import { useReadHostPlatform } from '@ap/kernel/host';
 import type { CopySources } from './copySource';
-import type { LayoutNode, Sheet } from '../board/boardModel';
-import type { PaneSplitter } from '../board/PaneSplitter';
+import type { LayoutNode, Sheet } from './layout/model';
+import type { PaneSplitter } from './layout/PaneSplitter';
 
 // Apart from `menuTabs`, which loads the tab list: that code picks menus too, and would import its own loader.
 

@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { LayoutNode, Sheet } from '../../board/boardModel';
+import type { LayoutNode, Sheet } from '../layout/model';
 
 /** Back to a saved arrangement in the same tab across list/dock loading states (#4978 C1). */
 const TAB_ID = 't-back';

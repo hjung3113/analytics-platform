@@ -2,9 +2,9 @@ import { ArrowLeft, ArrowRight, CopyPlus, PanelRightOpen, Plus, X } from 'lucide
 import { useId, useImperativeHandle, useLayoutEffect, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type Ref } from 'react';
 import { useHostPlatformSelector } from '@ap/kernel/host';
 import { Button, cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, FocusTooltip, isFocusUnclaimed } from '@ap/ui';
-import type { Sheet } from '../board/boardModel';
-import { useElementWidth } from '../board/layout';
-import { useTabRow } from '../board/useTabRow';
+import type { Sheet } from './layout/model';
+import { useElementWidth } from './layout/geometry';
+import { useTabRow } from './layout/useTabRow';
 import { LayoutGlyph, markedName } from './LayoutMenu';
 import { useMenuPick } from './menuPick';
 import { PartName } from './PartName';

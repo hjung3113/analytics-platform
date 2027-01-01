@@ -27,9 +27,9 @@ App Shell (06 §8–9, screen design [07](../../../docs/design/app-shell.md)). R
 - Use Kernel selection/draft ports and components' overflow metadata in both query editors. Keep one DOM host and preserve open dialogs and typed text across toolbar registration, until the editor closes. See [Context bar layout](../../../docs/contract/layout.md).
 - When changing Scope chip focus or dismiss behavior, check the shell's Scope gate and the workspace editor together (CPSHL-06).
 
-## Stored layouts (`board/`)
+## Stored layouts (`tabs/layout/`)
 
-- Read [Tab Layouts](../../../docs/contract/layout/07-tab-layouts.md) for stored layout documents (`boardStore`, `boardModel`, `boardSession`), tree, and caps. Always admit a stored screen before mounting it through Kernel `PaneScreenProvider`, and apply pane Context via `withPaneContext`.
+- Read [Tab Layouts](../../../docs/contract/layout/07-tab-layouts.md) for stored layout documents (`tabs/layout/store.ts`, `tabs/layout/model.ts`, `tabs/layout/session.ts`), tree, and caps. Always admit a stored screen before mounting it through Kernel `PaneScreenProvider`, and apply pane Context via `withPaneContext`.
 
 ## Detail expansion (ADR-0126)
 

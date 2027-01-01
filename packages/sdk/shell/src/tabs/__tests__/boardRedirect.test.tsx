@@ -6,8 +6,8 @@ import type { PaneScreen } from '@ap/kernel/host';
 import { testAdapter, testSpace } from '@ap/kernel/testing';
 import { groupId, spaceId } from '@ap/contracts';
 import { House } from 'lucide-react';
-import type { Board, LayoutNode, Sheet } from '../../board/boardModel';
-import { resetBoardSessionsForTests } from '../../board/boardSession';
+import type { LayoutNode, Sheet, TabLayoutDoc } from '../layout/model';
+import { resetTabLayoutSessionsForTests } from '../layout/session';
 import { MAX_LIVE_TABS } from '../liveTabs';
 import { AppShell } from '../../frame/AppShell';
 import { RouteOutlet } from '../../routing/RouteOutlet';
@@ -26,7 +26,7 @@ function sheet(id: string, name: string, ...screens: PaneScreen[]): Sheet {
   return { id, name, panes, selectedPaneId: 'p0', tree: groups.length === 1 ? groups[0] : { type: 'branch', dir: 'row', sizes: groups.map(() => 100 / groups.length), children: groups } };
 }
 const writeBoard = (sheets: Sheet[], activeSheetId = sheets[0].id) => {
-  localStorage.setItem(KEY, JSON.stringify({ v: 2, activeSheetId, sheets } satisfies Board));
+  localStorage.setItem(KEY, JSON.stringify({ v: 2, activeSheetId, sheets } satisfies TabLayoutDoc));
 };
 const toasts = () => [...document.querySelectorAll('[data-toast-item]')].map(one => one.textContent).join('\n');
 
@@ -115,7 +115,7 @@ describe('old /board address redirect', () => {
     ['newer storage version', () => { const raw = JSON.stringify({ v: 99, activeSheetId: 's1', sheets: [] }); localStorage.setItem(KEY, raw); return raw; }, '더 새 버전'],
     ['corrupt storage', () => { const raw = '{broken-json'; localStorage.setItem(KEY, raw); return raw; }, '읽을 수 없어'],
   ])('shows the storage notice and goes home without touching stored bytes when %s (C6)', async (_label, setup, expectedNotice) => {
-    resetBoardSessionsForTests();
+    resetTabLayoutSessionsForTests();
     const raw = setup();
     window.history.replaceState(null, '', '/board?sheet=s1');
     mount();
@@ -128,7 +128,7 @@ describe('old /board address redirect', () => {
   });
 
   it('shows the unreadable storage notice and goes home when storage throws (C6)', async () => {
-    resetBoardSessionsForTests();
+    resetTabLayoutSessionsForTests();
     vi.spyOn(localStorage, 'getItem').mockImplementation(() => { throw new Error('blocked'); });
     window.history.replaceState(null, '', '/board');
     mount();
@@ -143,7 +143,7 @@ describe('old /board address redirect', () => {
     ['v1', {}],
     ['state', stateHost],
   ])('C1 (%s mode): picks the first permitted screen when the first saved screen is denied, and falls back home for denied-only', async (_mode, providerProps) => {
-    resetBoardSessionsForTests();
+    resetTabLayoutSessionsForTests();
     const reg = createRegistry({
       spaces: [testSpace({ homeMenuId: 'a' })],
       groups: [{ id: groupId('g'), label: { ko: '그룹', en: 'G' }, icon: House, space: spaceId('mars') }, { id: groupId('home'), label: { ko: '플랫폼', en: 'P' }, icon: House, space: null }],
@@ -172,7 +172,7 @@ describe('old /board address redirect', () => {
     view.unmount();
 
     // Denied-only layout falls back to home without stranding at /board
-    resetBoardSessionsForTests();
+    resetTabLayoutSessionsForTests();
     writeBoard([sheet('s2', '권한없음', at('secret'))], 's2');
     const rawDenied = localStorage.getItem(KEY);
     window.history.replaceState(null, '', '/board?sheet=s2');
@@ -189,7 +189,7 @@ describe('old /board address redirect', () => {
   });
 
   it('C2: guards home fallback when the active tab holds retained costly work, shows stayed page on Stay, and replaces once on Leave', async () => {
-    resetBoardSessionsForTests();
+    resetTabLayoutSessionsForTests();
     function CostlyWork() {
       const work = useTabWork<string>();
       const [held, setHeld] = useState(work?.left ?? '');
@@ -225,7 +225,7 @@ describe('old /board address redirect', () => {
   });
 
   it('C3: drops a held redirect without showing the stayed page when the person navigates away while the dialog is open', async () => {
-    resetBoardSessionsForTests();
+    resetTabLayoutSessionsForTests();
     function CostlyWork() {
       const work = useTabWork<string>();
       const [held, setHeld] = useState(work?.left ?? '');

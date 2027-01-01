@@ -1,25 +1,25 @@
 import { describe, expect, it } from 'vitest';
-import { parseBoard, type Arrangement, type BoardLayout, type LayoutNode, type Sheet } from '../boardModel';
-import { BOARD_LAYOUTS, defaultArrangement, layoutShape, paneCount } from '../boardTypes';
-import { defaultLayoutFor, gridOf, withGrid } from '../boardGrid';
+import { parseTabLayoutDoc, type Arrangement, type GridLayout, type LayoutNode, type Sheet } from '../model';
+import { GRID_LAYOUTS, defaultArrangement, layoutShape, paneCount } from '../types';
+import { defaultLayoutFor, gridOf, withGrid } from '../grid';
 import { v2Sheet } from '../__fixtures__/legacyBoard';
 
-const blank = (layout: BoardLayout): Sheet => v2Sheet('a', { layout, panes: Array(paneCount(layout)).fill(null) });
+const blank = (layout: GridLayout): Sheet => v2Sheet('a', { layout, panes: Array(paneCount(layout)).fill(null) });
 
-function collapseSets(layout: BoardLayout): number[][] {
+function collapseSets(layout: GridLayout): number[][] {
   const { rows, columns } = layoutShape(layout);
   if (rows === 1) return [[]];
   const perColumn = Array.from({ length: columns }, (_, c) => [null, c, c + columns]);
   return perColumn.reduce<number[][]>((sets, options) => sets.flatMap(set => options.map(o => (o === null ? set : [...set, o]))), [[]]);
 }
-const arrangements = (layout: BoardLayout, collapsed: number[]): Arrangement[] => {
+const arrangements = (layout: GridLayout, collapsed: number[]): Arrangement[] => {
   const { rows, columns } = layoutShape(layout);
   return [
     { ...defaultArrangement(layout), collapsed },
     { columns: columns === 2 ? [30, 70] : [100], rows: Array.from({ length: columns }, (_, c) => (rows === 2 ? (c === 0 ? [25, 75] : [60, 40]) : [100])), collapsed },
   ];
 };
-const cases = BOARD_LAYOUTS.flatMap(layout => collapseSets(layout).flatMap(collapsed => arrangements(layout, collapsed).map(arrangement => ({ layout, collapsed, arrangement }))));
+const cases = GRID_LAYOUTS.flatMap(layout => collapseSets(layout).flatMap(collapsed => arrangements(layout, collapsed).map(arrangement => ({ layout, collapsed, arrangement }))));
 
 describe('gridOf / withGrid', () => {
   it.each(cases)('round-trips a $layout grid with collapsed $collapsed', ({ layout, arrangement }) => {
@@ -30,7 +30,7 @@ describe('gridOf / withGrid', () => {
     expect(grid.order).toEqual(sheet.panes.map((_, i) => i));
     // Identity: writing back what was read changes nothing, and the sheet survives storage.
     expect(withGrid(sheet, grid.layout, grid.arrangement)).toEqual(sheet);
-    expect(parseBoard({ v: 2, activeSheetId: 'a', sheets: [JSON.parse(JSON.stringify(sheet))] })?.sheets[0]).toEqual(sheet);
+    expect(parseTabLayoutDoc({ v: 2, activeSheetId: 'a', sheets: [JSON.parse(JSON.stringify(sheet))] })?.sheets[0]).toEqual(sheet);
   });
 
   it('writes the arrangement to gridMemory, but not a default one', () => {
@@ -88,7 +88,7 @@ describe('gridOf / withGrid', () => {
     ] as const)('%s', (_name, layout, tree) => {
       const base = blank(layout);
       const sheet: Sheet = { ...base, tree: tree(base) };
-      expect(parseBoard({ v: 2, activeSheetId: 'a', sheets: [sheet] })).not.toBeNull();
+      expect(parseTabLayoutDoc({ v: 2, activeSheetId: 'a', sheets: [sheet] })).not.toBeNull();
       const grid = gridOf(sheet);
       expect(grid).toEqual({ layout, arrangement: defaultArrangement(layout), order: base.panes.map((_, i) => i) });
       expect(sheet.tree).toBe(sheet.tree);

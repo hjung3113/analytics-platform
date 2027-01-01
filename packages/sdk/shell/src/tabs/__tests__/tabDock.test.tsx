@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useUnsavedGuard } from '@ap/kernel';
 import { useHostPlatform, useMainTab, type PaneScreen } from '@ap/kernel/host';
 import { testSavedView } from '@ap/kernel/testing';
-import type { Board, LayoutNode, Sheet } from '../../board/boardModel';
+import type { LayoutNode, Sheet, TabLayoutDoc } from '../layout/model';
 import { OpenApprovalReview } from '../../saved-view/approvalReview';
 import { REVIEW_PARTS } from '../../saved-view/reviewParts';
 import { app, beside, besideTwice, cards, click, eachTabsApp, go, host, inPage, main, mount, search, session, settle, start, title } from './test-support';
@@ -53,7 +53,7 @@ const tabOf = (id: string) => document.querySelector<HTMLElement>(`[data-pane-do
 const ready = (count: number) => waitFor(() => { expect(document.querySelectorAll('[data-pane-dock] [data-tab-panel-id]')).toHaveLength(count); });
 /** Opens the stored layout from «탭 배치», beside the tab of `a`. */
 async function openLayout(saved: Sheet) {
-  localStorage.setItem(KEY, JSON.stringify({ v: saved.panes.length > 4 ? 3 : 2, activeSheetId: saved.id, sheets: [saved] } satisfies Board));
+  localStorage.setItem(KEY, JSON.stringify({ v: saved.panes.length > 4 ? 3 : 2, activeSheetId: saved.id, sheets: [saved] } satisfies TabLayoutDoc));
   await start('/mars/a?v=1');
   await click(screen.getByRole('button', { name: LAYOUT_NAME }));
   await waitFor(() => { expect(document.querySelector('[data-layout="s1"]')).toBeTruthy(); });
@@ -99,7 +99,7 @@ describe('opening', () => {
     await openLayout(THREE);
     expect([title(), seen(), mark()]).toEqual(['메뉴 a', ['', 'p1', 'p2'], 'saved']);
     expect(['p1', 'p2'].map(id => pane(id).querySelector('[data-platform-page-title]')?.textContent)).toEqual(['메뉴 b', '메뉴 c']);
-    expect((JSON.parse(localStorage.getItem(KEY)!) as Board).sheets).toEqual([THREE]);
+    expect((JSON.parse(localStorage.getItem(KEY)!) as TabLayoutDoc).sheets).toEqual([THREE]);
   });
 
   it.each<[string, Sheet, string[][]]>([
@@ -132,7 +132,7 @@ describe('opening', () => {
   });
 
   it('leaves two side by side to the plain split', async () => {
-    localStorage.setItem(KEY, JSON.stringify({ v: 2, activeSheetId: 's1', sheets: [layout(['a', 'b'], row([30, 70], group('p0'), group('p1')))] } satisfies Board));
+    localStorage.setItem(KEY, JSON.stringify({ v: 2, activeSheetId: 's1', sheets: [layout(['a', 'b'], row([30, 70], group('p0'), group('p1')))] } satisfies TabLayoutDoc));
     await start('/mars/a?v=1');
     await click(screen.getByRole('button', { name: LAYOUT_NAME }));
     await waitFor(() => { expect(document.querySelector('[data-layout="s1"]')).toBeTruthy(); });
@@ -150,7 +150,7 @@ describe('opening', () => {
     expect(mark()).toBe('changed');
     await click(screen.getByRole('button', { name: LAYOUT_NAME }));
     await click(await screen.findByRole('button', { name: '배치 저장' }));
-    const [stored] = (JSON.parse(localStorage.getItem(KEY)!) as Board).sheets;
+    const [stored] = (JSON.parse(localStorage.getItem(KEY)!) as TabLayoutDoc).sheets;
     expect([mark(), stored.panes.length, stored.tree.type === 'branch' && stored.tree.sizes[0] > 40]).toEqual(['saved', 3, true]);
   });
 });

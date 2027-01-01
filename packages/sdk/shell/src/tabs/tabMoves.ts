@@ -1,6 +1,6 @@
 import { recordPlace, sidePlace, type PaneScreen, type Place } from '@ap/kernel/host';
 import { MAIN_PANE } from '../frame/sideSplit';
-import { boardVersionFor, samePane, type Board, type Sheet } from '../board/boardModel';
+import { layoutVersionFor, samePane, type Sheet, type TabLayoutDoc } from './layout/model';
 import { closeTab, dockSheetOf, MAX_LIVE_TABS, MAX_SCREENS, openLinkTo, placesOf, projectionOf, returnTab, screensOf, sheetFromLayout, sideIdsOf, showTab, startTabs, withLink, type LiveTabs, type ShownTab } from './liveTabs';
 
 /**
@@ -23,7 +23,7 @@ export type TabAction =
   /** `show` false puts the tab back in its place only. */
   | { do: 'reopen'; id: string; show: boolean }
   /** The saved layout `id` of the person's `board`, in the tab `newId` when no open one is linked to it. */
-  | { do: 'layout'; board: Board; id: string; newId: string; replace?: boolean };
+  | { do: 'layout'; board: TabLayoutDoc; id: string; newId: string; replace?: boolean };
 /**
  * What the plan asks about menus: the one a window starts on, the one whose row stands for a detail screen, and the address of a screen without the state
  * that nobody sees, null where the app no longer has its menu. `canMount` admits a concrete screen for a side pane.
@@ -167,7 +167,7 @@ export function planMove(state: TabsState, action: TabAction, facts: MenuFacts):
       return showing(copy, { list: held => {
         if (!held) return held;
         const sheets = [...held.board.sheets, copy];
-        return { ...held, board: { ...held.board, v: boardVersionFor(sheets), sheets } };
+        return { ...held, board: { ...held.board, v: layoutVersionFor(sheets), sheets } };
       } });
     }
     case 'put': {
@@ -203,7 +203,7 @@ export function planMove(state: TabsState, action: TabAction, facts: MenuFacts):
         const links = rest.links?.filter(link => link.sheet !== action.id);
         const blank = action.replace && board.sheets.length === 1 && screensOf(board.sheets[0]).length === 0;
         const sheets = blank ? [sheet] : [...board.sheets, sheet];
-        return withLink({ ...rest, links, board: { ...board, v: boardVersionFor(sheets), sheets } }, sheet.id, { sheet: action.id, seen });
+        return withLink({ ...rest, links, board: { ...board, v: layoutVersionFor(sheets), sheets } }, sheet.id, { sheet: action.id, seen });
       } });
     }
     case 'close': {

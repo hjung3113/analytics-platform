@@ -2,8 +2,8 @@ import { act, renderHook } from '@testing-library/react';
 import { memoryStorage } from '@ap/kernel/testing';
 import type { PaneScreen } from '@ap/kernel/host';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { freshBoard } from '../../board/boardModel';
-import { commitBoardSession, readBoardSession, resetBoardSessionsForTests } from '../../board/boardSession';
+import { freshTabLayoutDoc } from '../layout/model';
+import { commitTabLayoutSession, readTabLayoutSession, resetTabLayoutSessionsForTests } from '../layout/session';
 import { closeTab, MAX_CLOSED, showTab, startTabs } from '../liveTabs';
 import { liveTabsKey, resetLiveTabsForTests, useLiveTabs } from '../liveTabsSession';
 import { registry } from './test-support';
@@ -17,7 +17,7 @@ const list = two();
 const reload = () => { resetLiveTabsForTests(); return renderHook(() => useLiveTabs(OWNER, registry)); };
 
 beforeEach(() => { vi.stubGlobal('sessionStorage', memoryStorage()); vi.stubGlobal('localStorage', memoryStorage()); });
-afterEach(() => { resetLiveTabsForTests(); resetBoardSessionsForTests(); vi.unstubAllGlobals(); });
+afterEach(() => { resetLiveTabsForTests(); resetTabLayoutSessionsForTests(); vi.unstubAllGlobals(); });
 
 describe('the live tabs of a window (#4523)', () => {
   it('is null until there are any, and writes nothing by being read', () => {
@@ -61,16 +61,16 @@ describe('the live tabs of a window (#4523)', () => {
   });
 
   it('keeps its own list in each window, and out of the saved board', () => {
-    const initial = freshBoard('시트');
-    commitBoardSession('u1', '시트', () => ({ ...initial }));
-    const board = readBoardSession('u1', '시트').board;
+    const initial = freshTabLayoutDoc('시트');
+    commitTabLayoutSession('u1', '시트', () => ({ ...initial }));
+    const board = readTabLayoutSession('u1', '시트').doc;
     const saved = localStorage.getItem('platform:board:v2:u1');
     const { result } = renderHook(() => useLiveTabs(OWNER, registry));
     act(() => { result.current.update(() => list); });
     expect([localStorage.getItem('platform:board:v2:u1'), localStorage.length]).toEqual([saved, 1]);
     vi.stubGlobal('sessionStorage', memoryStorage());
     expect(reload().result.current.tabs).toBeNull();
-    expect(readBoardSession('u1', '시트').board).toEqual(board);
+    expect(readTabLayoutSession('u1', '시트').doc).toEqual(board);
   });
 
   it('holds one list for each owner', () => {
@@ -81,7 +81,7 @@ describe('the live tabs of a window (#4523)', () => {
   });
 
   it.each([
-    ['cannot be parsed', '{'], ['is of another version', JSON.stringify({ v: 2, board: freshBoard('x'), closed: [] })], ['holds no board', JSON.stringify({ v: 1, closed: [] })],
+    ['cannot be parsed', '{'], ['is of another version', JSON.stringify({ v: 2, board: freshTabLayoutDoc('x'), closed: [] })], ['holds no board', JSON.stringify({ v: 1, closed: [] })],
   ])('starts without a list when the stored one %s, and can write again', (_name, raw) => {
     sessionStorage.setItem(liveTabsKey(OWNER), raw);
     const { result } = reload();

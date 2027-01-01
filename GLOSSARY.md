@@ -905,7 +905,7 @@ _Avoid_: 칸 — 저장되는 탭 배치 시트의 자리다. 분할 화면 — 
 «옆에 열기»로 받은 옆 화면의 기간. 어느 메뉴에서 골랐는지와 지울 때 돌아갈 기간을 함께 가지며, 기간을 바꾸면 보통 기간이 된다.
 
 **시트** (저장 형식 `Sheet`):
-탭 배치가 브라우저 `localStorage`(`platform:board:v2:${userId}`)에 저장하는 문서(`Board`)의 배치 한 장. 화면(칸)을 8개까지, 표시 영역을 4개까지 가진다([§7 탭 배치](docs/contract/layout/07-tab-layouts.md), [ADR-0089](docs/adr/0089-board-tab-cap-split.md)).
+탭 배치가 브라우저 `localStorage`(`platform:board:v2:${userId}`)에 저장하는 문서(`TabLayoutDoc`)의 배치 한 장. 화면(칸)을 8개까지, 표시 영역을 4개까지 가진다([§7 탭 배치](docs/contract/layout/07-tab-layouts.md), [ADR-0089](docs/adr/0089-board-tab-cap-split.md)).
 _Avoid_: 탭 — 브라우저 탭·작업 영역 탭과 섞인다.
 
 **칸** (저장 형식 `pane`, 계측 `source: 'board'`):

@@ -1,6 +1,6 @@
 import { act, cleanup, waitFor } from '@testing-library/react';
 import { expect, it } from 'vitest';
-import { newSheet, type Board } from '../../board/boardModel';
+import { newSheet, type TabLayoutDoc } from '../layout/model';
 import { MAX_CLOSED } from '../liveTabs';
 import { liveTabsKey, resetLiveTabsForTests } from '../liveTabsSession';
 import { cards, click, eachTabsApp, go, host, main, mount, open, session, settle, start } from './test-support';
@@ -14,7 +14,7 @@ const reloadWith = async (ids: readonly string[]) => {
   cleanup();
   resetLiveTabsForTests();
   const key = liveTabsKey(`${window.location.origin}/ ${session.user.id}`);
-  const list = JSON.parse(sessionStorage.getItem(key)!) as { board: Board };
+  const list = JSON.parse(sessionStorage.getItem(key)!) as { board: TabLayoutDoc };
   const sheets = ids.map(id => { const sheet = newSheet('', new Set()); return { ...sheet, id, panes: [{ ...sheet.panes[0]!, screen: { menuId: 'c', params: {}, query: '?v=1' } }] }; });
   sessionStorage.setItem(key, JSON.stringify({ ...list, board: { ...list.board, sheets: [...list.board.sheets, ...sheets] } }));
   mount();

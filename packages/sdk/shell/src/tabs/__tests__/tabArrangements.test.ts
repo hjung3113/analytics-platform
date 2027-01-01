@@ -2,9 +2,9 @@ import { act, renderHook } from '@testing-library/react';
 import { cellOf, type PaneScreen } from '@ap/kernel/host';
 import { memoryStorage } from '@ap/kernel/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { groupsOf } from '../../board/boardDockTree';
-import { MAX_GROUPS, type Board, type LayoutNode, type Sheet } from '../../board/boardModel';
-import { resetBoardSessionsForTests } from '../../board/boardSession';
+import { groupsOf } from '../layout/dockTree';
+import { MAX_GROUPS, type LayoutNode, type Sheet, type TabLayoutDoc } from '../layout/model';
+import { resetTabLayoutSessionsForTests } from '../layout/session';
 import {
   closeTab,
   dockSheetOf,
@@ -74,7 +74,7 @@ const storeRaw = (value: object): LiveTabs | null => {
 const treeIds = (tree: LayoutNode) => groupsOf(tree).flatMap(g => g.panes);
 
 beforeEach(() => { vi.stubGlobal('sessionStorage', memoryStorage()); vi.stubGlobal('localStorage', memoryStorage()); });
-afterEach(() => { resetLiveTabsForTests(); resetBoardSessionsForTests(); vi.unstubAllGlobals(); });
+afterEach(() => { resetLiveTabsForTests(); resetTabLayoutSessionsForTests(); vi.unstubAllGlobals(); });
 
 describe('one arrangement per set of screens (#4523)', () => {
   it('A/B at 70, B closed, C opened and set to 30, Back twice to A/B: 70; Forward again to A/C: 30', () => {
@@ -356,7 +356,7 @@ describe('one arrangement per set of screens (#4523)', () => {
       const shown = entry([['c', 'mc']]);
       const saved = changeLayouts({ userId: 'u1', prefix: 'Sheet', hasMenu, registry }, { tabs: doc, shown, last: shown }, { do: 'save-as', name: 'My Layout' });
       expect(saved.answer).toBe('saved');
-      const board = JSON.parse(localStorage.getItem(BOARD_KEY)!) as Board;
+      const board = JSON.parse(localStorage.getItem(BOARD_KEY)!) as TabLayoutDoc;
       const storedSheet = board.sheets.at(-1)!;
       expect(storedSheet.arrangements).toBeUndefined();
 

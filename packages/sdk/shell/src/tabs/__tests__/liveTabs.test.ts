@@ -1,8 +1,8 @@
 import { cellOf, type PaneScreen } from '@ap/kernel/host';
 import { describe, expect, it } from 'vitest';
-import { groupsOf } from '../../board/boardDockTree';
-import { gridOf } from '../../board/boardGrid';
-import { renameSheet, setTree } from '../../board/boardModel';
+import { groupsOf } from '../layout/dockTree';
+import { gridOf } from '../layout/grid';
+import { renameSheet, setTree } from '../layout/model';
 import { closeTab, MAX_CLOSED, MAX_LIVE_TABS, onTabs, screensOf, sheetFromTab, showTab, startTabs, type LiveTabs } from '../liveTabs';
 
 const screen = (menuId: string, query = ''): PaneScreen => ({ menuId, params: {}, query });

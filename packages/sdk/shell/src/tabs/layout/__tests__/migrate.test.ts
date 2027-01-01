@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { PaneScreen } from '@ap/kernel/host';
-import { MAX_SHEETS, parseBoard, type Arrangement, type BoardLayout } from '../boardModel';
-import { gridOf } from '../boardGrid';
-import { layoutShape, paneCount } from '../boardTypes';
-import { migrateV1, parseBoardV1 } from '../boardMigrate';
+import { MAX_SHEETS, parseTabLayoutDoc, type Arrangement, type GridLayout } from '../model';
+import { gridOf } from '../grid';
+import { layoutShape, paneCount } from '../types';
+import { migrateV1, parseBoardV1 } from '../migrate';
 import { legacyBoard, legacySheet, toLegacy } from '../__fixtures__/legacyBoard';
 
-const LAYOUTS: BoardLayout[] = ['1x1', '1x2', '2x1', '2x2'];
+const LAYOUTS: GridLayout[] = ['1x1', '1x2', '2x1', '2x2'];
 const shot = (menuId: string, query = ''): PaneScreen => ({ menuId, params: { k: menuId }, query });
 
 describe('parseBoardV1 (the stored shape before the Dockview board)', () => {
@@ -50,7 +50,7 @@ describe('parseBoardV1 (the stored shape before the Dockview board)', () => {
 });
 
 /** A V1 arrangement for `layout` with distinguishable ratios, and `collapsed` panes. */
-function custom(layout: BoardLayout, collapsed: number[]): Arrangement {
+function custom(layout: GridLayout, collapsed: number[]): Arrangement {
   const { rows, columns } = layoutShape(layout);
   return {
     columns: columns === 2 ? [30, 70] : [100],
@@ -60,7 +60,7 @@ function custom(layout: BoardLayout, collapsed: number[]): Arrangement {
 }
 
 /** Every legal collapse set: collapse exists only inside a column and at least one pane of each column stays open. */
-function collapseSets(layout: BoardLayout): number[][] {
+function collapseSets(layout: GridLayout): number[][] {
   const { rows, columns } = layoutShape(layout);
   if (rows === 1) return [[]];
   const perColumn = Array.from({ length: columns }, (_, c) => [null, c, c + columns]);
@@ -83,8 +83,8 @@ describe('migrateV1', () => {
       const board = legacyBoard(Array.from({ length: sheets }, (_, i) => ({ ...sheet, id: `s${i}`, name: `시트 ${i + 1}` })), `s${sheets - 1}`);
       const v1 = parseBoardV1(board)!;
       const migrated = migrateV1(board)!;
-      // A valid V2 board that survives storage.
-      expect(parseBoard(JSON.parse(JSON.stringify(migrated)))).toEqual(migrated);
+      // A valid V2 layout document that survives storage.
+      expect(parseTabLayoutDoc(JSON.parse(JSON.stringify(migrated)))).toEqual(migrated);
       expect(migrated.v).toBe(2);
       expect(migrated.activeSheetId).toBe(`s${sheets - 1}`);
       const first = migrated.sheets[0];
