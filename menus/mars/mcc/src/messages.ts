@@ -100,6 +100,7 @@ export const MCC_MESSAGES = {
   highlightMoveTop: { ko: '맨 위로', en: 'Move to top' },
   highlightMoveBottom: { ko: '맨 아래로', en: 'Move to bottom' },
   highlightDelete: { ko: '지우기', en: 'Remove' },
+  highlightDeleteLine: { ko: '{label} 지우기', en: 'Remove {label}' },
   highlightMoved: { ko: '{label} {position}번째로 이동', en: 'Moved {label} to position {position}' },
   highlightStepPrev: { ko: '{label} 이전 막대', en: 'Previous bar for {label}' },
   highlightStepNext: { ko: '{label} 다음 막대', en: 'Next bar for {label}' },

@@ -915,3 +915,72 @@ it('a surface pause ends ownership even when it resumes before the answer', asyn
   await ticks();
   expect(document.body).toHaveFocus();
 });
+
+it('target(id) hands focus to a neighbour row separate from its delete control, blocks repeat Enter/Space, and does not claim removal on click', () => {
+  function TargetList() {
+    const [rows, setRows] = useState(all);
+    const searchRef = useRef<HTMLInputElement>(null);
+    const registered = useRowRemoval(searchRef);
+    return <>
+      <input ref={searchRef} aria-label="search" />
+      <ul>
+        {rows.map(row => (
+          <li key={row.name} tabIndex={0} aria-label={`row-${row.name}`} ref={registered.target(row.name)}>
+            <button type="button" aria-label={`del-${row.name}`} ref={registered.control(row.name)}
+              onClick={() => setRows(prev => prev.filter(r => r !== row))} />
+            <button type="button" aria-label={`step-${row.name}`} />
+          </li>
+        ))}
+      </ul>
+      <button type="button" aria-label="drop-b" onClick={() => setRows(prev => prev.filter(r => r !== b))} />
+    </>;
+  }
+  render(<TargetList />);
+
+  // Clicking the row target itself does NOT claim ownership for a later external removal
+  click('row-b');
+  at('drop-b').focus();
+  click('drop-b');
+  expect(focus()).toBe('drop-b');
+
+  // Removing row 'a' via its control focuses the next row's target ('row-c'), not 'del-c'
+  at('del-a').focus();
+  click('del-a');
+  expect(focus()).toBe('row-c');
+  expect(key('Enter', true)).toBe(false);
+  expect(key(' ', true)).toBe(false);
+
+  // The other controls of the row keep their own repeat
+  at('step-c').focus();
+  expect(key('Enter', true)).toBe(true);
+
+  // Removing the last row focuses fallback ('search'), blocks repeat Enter, keeps typing Space native
+  at('del-c').focus();
+  click('del-c');
+  expect(focus()).toBe('search');
+  expect(key('Enter', true)).toBe(false);
+  expect(key(' ', true)).toBe(true);
+});
+
+it('26 target(id) on another surviving row does not count as removal focus when a pending row leaves', () => {
+  function DelayedTargetList({ rows }: { rows: typeof all }) {
+    const searchRef = useRef<HTMLInputElement>(null);
+    const registered = useRowRemoval(searchRef);
+    return <>
+      <input ref={searchRef} aria-label="search" />
+      <ul>
+        {rows.map(row => (
+          <li key={row.name} tabIndex={0} aria-label={`row-${row.name}`} ref={registered.target(row.name)}>
+            <button type="button" aria-label={`del-${row.name}`} ref={registered.control(row.name)} />
+          </li>
+        ))}
+      </ul>
+    </>;
+  }
+  const view = render(<DelayedTargetList rows={all} />);
+  click('del-b');
+  // Focus moves programmatically to another row's plain target (not its removal control)
+  at('row-a').focus();
+  view.rerender(<DelayedTargetList rows={[a, c]} />);
+  expect(focus()).toBe('row-a');
+});
