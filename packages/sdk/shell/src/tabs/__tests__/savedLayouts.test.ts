@@ -3,7 +3,7 @@ import { memoryStorage } from '@ap/kernel/testing';
 import type { PaneScreen } from '@ap/kernel/host';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { freshBoard, moveSheet, renameSheet, setTree, type Board, type LayoutNode, type Sheet } from '../../board/boardModel';
-import { readBoardSession, resetBoardSessionsForTests, updateBoardSession, useBoardSession } from '../../board/boardSession';
+import { readBoardSession, resetBoardSessionsForTests, useBoardSession } from '../../board/boardSession';
 import { closeTab, linkOf, MAX_CLOSED, onTabs, projectionOf, screensOf, shareOf, sheetFromLayout, showTab, startTabs, withLink, withShare, type LiveTabs, type ShownTab } from '../liveTabs';
 import { liveTabsKey, resetLiveTabsForTests, useLiveTabs } from '../liveTabsSession';
 import { changeLayouts, layoutList, layoutOfTab, unusedName, type LayoutAction, type LayoutAnswer } from '../savedLayouts';
@@ -373,7 +373,7 @@ describe('the link over the life of a tab', () => {
     const shown = { tab: 'one', screens: [screenOf('a'), carried] };
     const state: TabsState = { tabs: null, shown, last: shown };
     const end = landed(state, ask(state, { do: 'save-as', name: 'Mine' }));
-    const loaded = (() => { resetBoardSessionsForTests(); return updateBoardSession(PERSON.userId, PERSON.prefix, doc => doc).board; })();
+    const loaded = (() => { resetBoardSessionsForTests(); return readBoardSession(PERSON.userId, PERSON.prefix).board; })();
     expect([tabsText(end, loaded, ['y']), JSON.stringify(loaded).includes('carried'), screensOf(end.tabs!.board.sheets[0])[1]]).toEqual(['*a+b.1=new', false, carried]);
   });
 });

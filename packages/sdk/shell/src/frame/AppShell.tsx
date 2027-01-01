@@ -12,7 +12,7 @@ import { ScreenLoading } from './ScreenLoading';
 import { PaneCloseButton, SideScreenCard } from './SideScreenCard';
 import { MAIN_PANE, SPLIT_AREA, SPLIT_CARD, SPLIT_GRIP, STACKED_CARD } from './sideSplit';
 import { usePanes } from './usePanes';
-import { CopySourceReporter, createCopySources } from '../board/boardCopySource';
+import { CopySourceReporter, createCopySources } from '../tabs/copySource';
 import { useSideFocus } from './useSideFocus';
 import { STACKED_PANE_MIN_HEIGHT } from '../board/layout';
 import { AppRail } from './AppRail';
@@ -23,15 +23,12 @@ import { UndeclaredProvider } from './undeclared';
 import { MenuTabsProvider } from '../tabs/menuPick';
 import { useMenuTabs } from '../tabs/menuTabs';
 import { useVocDrawer, VocDrawer, VocDrawerContext } from '../voc/VocDrawer';
-import { BoardRestoreChip } from '../board/BoardRestoreChip';
-import { useBoardPresentation } from '../board/boardPresentation';
 import { useDocumentTitle } from './useDocumentTitle';
 import { expandedDetailClass } from './expandedDetailClass';
 import { useSessionKey } from './sessionKey';
 import { SHELL_MESSAGES } from '../messages';
 import { ScreenOutlet } from '../routing/RouteOutlet';
 import { OpenApprovalReview, originLive, originShown, reviewShowable, type ApprovalReview, type ReviewHandle } from '../saved-view/approvalReview';
-import type { ToastBottom } from '../board/windowLayout';
 
 const TOAST_TONE_TEXT: Record<Toast['tone'], Text> = {
   info: SHELL_MESSAGES.toastToneInfo,
@@ -55,9 +52,8 @@ function bindMainScrollReset(main: HTMLElement | null) {
 
 /** Application Shell (§7): 52px rail, a 240px sidebar the rail opens and closes, page-owned 50px header; pages render into content and the registered detail slot. */
 export function AppShell({ children, productName }: { children: ReactNode; /** Product name the host appends to the tab title (`<menu> — <system> · <product>`); none by default. */ productName?: string }) {
-  const { detailExpanded, setDetailExpanded, platformScreen } = useHostPlatformSelector(({ detailExpanded, setDetailExpanded, platformScreen }) => ({ detailExpanded, setDetailExpanded, platformScreen }), 'shallow');
-  const inBoard = platformScreen === 'board';
-  return <DetailPanelSlotProvider expanded={inBoard ? undefined : detailExpanded} onExpandedChange={inBoard ? undefined : setDetailExpanded}><KernelFormSurfaceHost><MotionPreferenceHost /><ThemePreferenceHost /><DocumentTitle productName={productName} /><SettingsWindowHost><ShellLayout>{children}</ShellLayout></SettingsWindowHost></KernelFormSurfaceHost></DetailPanelSlotProvider>;
+  const { detailExpanded, setDetailExpanded } = useHostPlatformSelector(({ detailExpanded, setDetailExpanded }) => ({ detailExpanded, setDetailExpanded }), 'shallow');
+  return <DetailPanelSlotProvider expanded={detailExpanded} onExpandedChange={setDetailExpanded}><KernelFormSurfaceHost><MotionPreferenceHost /><ThemePreferenceHost /><DocumentTitle productName={productName} /><SettingsWindowHost><ShellLayout>{children}</ShellLayout></SettingsWindowHost></KernelFormSurfaceHost></DetailPanelSlotProvider>;
 }
 
 function DocumentTitle({ productName }: { productName: string | undefined }) {
@@ -229,7 +225,6 @@ function ShellLayout({ children }: { children: ReactNode }) {
   } : undefined;
   const mainBox = dock?.cardBox[MAIN_PANE];
   const inFront = shown ? [MAIN_PANE, ...sides.map(({ id }) => id)].filter(id => shown.places[id]?.visible) : [];
-  const board = useBoardPresentation();
   // Collapsing unmounts the sidebar: when focus was in it (its «사이드바 접기», a menu row), it moves to the rail button that reopens it (#2727).
   const refocusRail = useRef(false);
   const toggle = useCallback(() => {
@@ -311,9 +306,8 @@ function ShellLayout({ children }: { children: ReactNode }) {
         {panes.loading && <div ref={loadingCover} data-pane-loading tabIndex={-1} role="group" aria-label={t('loading')}
           className="absolute inset-0 z-30 bg-surface-canvas focus-visible:-outline-offset-2"><ScreenLoading /></div>}
       </div>
-      <BoardRestoreChip />
       {/* The toast anchor: a zero-height positioned strip at the column's bottom edge, so the stack centres on the content column and never reaches the detail aside or the VOC drawer (06 Toast). */}
-      <div data-toast-anchor className="relative h-0"><Toasts bottom={platformScreen === 'board' ? 'bottom-14' : board.minimized ? 'bottom-16' : 'bottom-4'} /></div>
+      <div data-toast-anchor className="relative h-0"><Toasts /></div>
     </div>
     <aside ref={detail.ref} hidden={!detailShown} aria-label={m('detailPanel')} data-open={detailShown} data-expanded={detailShown && expanded} style={expanded && detailShown ? { '--detail-left': expandedStyle['--detail-left'], '--detail-top': expandedStyle['--detail-top'], '--detail-width': expandedStyle['--detail-width'], '--detail-height': expandedStyle['--detail-height'] } as CSSProperties : undefined}
       className={expanded && detailShown ? expandedDetailClass : cn('h-full max-w-[520px] shrink-0 overflow-hidden border-border-subtle bg-surface-detail',
@@ -356,7 +350,7 @@ function useExpandedDetailArea(areaRef: { current: HTMLDivElement | null }, expa
     let header: HTMLElement | null = null;
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => measure());
     const measure = () => {
-      const nextHeader = areaNode.querySelector<HTMLElement>('[data-page-sticky-header] header') ?? areaNode.querySelector('[data-board-heading]')?.closest('header') ?? null;
+      const nextHeader = areaNode.querySelector<HTMLElement>('[data-page-sticky-header] header') ?? null;
       if (nextHeader !== header) { if (header) observer?.unobserve(header); header = nextHeader; if (header) observer?.observe(header); }
       const rect = areaNode.getBoundingClientRect();
       const top = Math.min(rect.bottom, Math.max(rect.top, header?.getBoundingClientRect().bottom ?? rect.top));
@@ -377,8 +371,7 @@ function useExpandedDetailArea(areaRef: { current: HTMLDivElement | null }, expa
  * lives in two persistent visually-hidden regions (polite for info/warning, assertive for danger) that receive a toast's text once, when it
  * is raised — a layout change or a dismissal announces nothing.
  */
-/** `bottom` clears the strip under main: the board's sheet strip (56px) or the minimized board's chip row (64px, so its focus ring is not clipped). */
-const Toasts = memo(function Toasts({ bottom }: { bottom: ToastBottom }) {
+const Toasts = memo(function Toasts() {
   const toasts = useToastList();
   const heard = useRef<Set<number> | null>(null);
   // Announcements are frozen strings: a later language switch must not rewrite (and so re-announce) what was already said.
@@ -412,7 +405,7 @@ const Toasts = memo(function Toasts({ bottom }: { bottom: ToastBottom }) {
   const said = (item: { id: number; said: string }) => <p key={item.id}>{item.said}</p>;
   // Toasts sit above the command palette scrim (z-60) so their dismiss stays clickable (#310), and above the board's dock sashes (z-99, #886).
   // The board keeps its 41px sheet strip at the column bottom: the stack sits above it (06 Toast, bottom bars).
-  return <div data-toast-stack role="region" aria-label={m('toastRegion')} className={cn('pointer-events-none absolute inset-x-4 z-[100] mx-auto max-w-[420px]', bottom)}>
+  return <div data-toast-stack role="region" aria-label={m('toastRegion')} className="pointer-events-none absolute inset-x-4 bottom-4 z-[100] mx-auto max-w-[420px]">
     <div className="flex flex-col gap-2">
       {toasts.map(tst => <ToastItem key={tst.id} toast={tst} />)}
     </div>

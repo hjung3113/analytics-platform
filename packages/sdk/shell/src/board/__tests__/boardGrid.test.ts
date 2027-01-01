@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { BOARD_LAYOUTS, defaultArrangement, layoutShape, paneCount, parseBoardV2, type Arrangement, type BoardLayout, type LayoutNode, type Sheet } from '../boardModel';
-import { defaultLayoutFor } from '../boardGrid';
-import { gridOf, withGrid } from '../boardModel';
+import { parseBoard, type Arrangement, type BoardLayout, type LayoutNode, type Sheet } from '../boardModel';
+import { BOARD_LAYOUTS, defaultArrangement, layoutShape, paneCount } from '../boardTypes';
+import { defaultLayoutFor, gridOf, withGrid } from '../boardGrid';
 import { v2Sheet } from '../__fixtures__/legacyBoard';
 
 const blank = (layout: BoardLayout): Sheet => v2Sheet('a', { layout, panes: Array(paneCount(layout)).fill(null) });
@@ -30,7 +30,7 @@ describe('gridOf / withGrid', () => {
     expect(grid.order).toEqual(sheet.panes.map((_, i) => i));
     // Identity: writing back what was read changes nothing, and the sheet survives storage.
     expect(withGrid(sheet, grid.layout, grid.arrangement)).toEqual(sheet);
-    expect(parseBoardV2({ v: 2, activeSheetId: 'a', sheets: [JSON.parse(JSON.stringify(sheet))] })?.sheets[0]).toEqual(sheet);
+    expect(parseBoard({ v: 2, activeSheetId: 'a', sheets: [JSON.parse(JSON.stringify(sheet))] })?.sheets[0]).toEqual(sheet);
   });
 
   it('writes the arrangement to gridMemory, but not a default one', () => {
@@ -88,7 +88,7 @@ describe('gridOf / withGrid', () => {
     ] as const)('%s', (_name, layout, tree) => {
       const base = blank(layout);
       const sheet: Sheet = { ...base, tree: tree(base) };
-      expect(parseBoardV2({ v: 2, activeSheetId: 'a', sheets: [sheet] })).not.toBeNull();
+      expect(parseBoard({ v: 2, activeSheetId: 'a', sheets: [sheet] })).not.toBeNull();
       const grid = gridOf(sheet);
       expect(grid).toEqual({ layout, arrangement: defaultArrangement(layout), order: base.panes.map((_, i) => i) });
       expect(sheet.tree).toBe(sheet.tree);

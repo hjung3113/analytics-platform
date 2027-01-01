@@ -51,7 +51,7 @@ const sideIdOf = (screen: `side:${string}`): string => screen.slice('side:'.leng
 /** `tabChanged`: the move shows another live tab, whose screen is another instance even at an equal address, so every registrant is left, but for work that stays in its tab. */
 /** `loses`: whether the entry it shows of that tab lacks a screen whose unsaved work the tab keeps, so that work ends with the move. Asked again while the question is open (`recheck`). */
 /** `sides`: the side screens that change by id. Without an entry for its id, that side screen stays, whatever else moves. `opens`: a screen is opened there, so the one there is left also for the same menu at another address. */
-/** `keepsTabWork`: the destination keeps tab work (`'all'` for the board, `'main'` for an unread short address of the same menu). */
+/** `keepsTabWork`: the destination keeps tab work (`'all'` for a route without a menu, `'main'` for an unread short address of the same menu). */
 export type AddressChange = {
   from: string; to: string; hiddenKeys?: readonly string[]; tabChanged?: boolean; loses?: (place?: Place) => boolean; keepsTabWork?: 'all' | 'main'; sides?: readonly SideChange[];
   firstMove?: ReadonlyMap<Place, Place | null>;

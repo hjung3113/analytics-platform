@@ -142,10 +142,10 @@ describe('saving the shown tab', () => {
     expect([rail.contains(trigger()), trigger().textContent, mark('메뉴 a')]).toEqual([false, '탭 배치', 'changed']);
   });
 
-  it('offers only the list on the board, where there is no tab to save', async () => {
+  it('offers only the list on a menu-less address, where there is no tab to save', async () => {
     await two();
     await saveFirst();
-    await act(async () => { host.navigate('/board'); });
+    await act(async () => { host.navigate('/nowhere'); });
     await settle();
     await openPanel();
     expect([inPanel().queryByRole('button', { name: /배치 저장/ }), rows()]).toEqual([null, [expect.stringMatching(/^메뉴 b, .*열린 탭으로 이동$/)]]);

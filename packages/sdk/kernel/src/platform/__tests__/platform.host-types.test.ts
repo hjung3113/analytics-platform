@@ -28,7 +28,7 @@ describe('MenuPlatform and HostPlatform (ADR-0076)', () => {
   });
 
   it('publishes the shell-only symbols on the host entry only', () => {
-    for (const name of ['useHostPlatform', 'PaneScreenProvider', 'PaneQueryDraftProvider', 'useModuleHost', 'withPaneContext', 'paneHref', 'useQueryHistory', 'useAdapterRequest', 'BOARD_PATH', 'hasDotSegment', 'useToastList', 'useOverlayState']) {
+    for (const name of ['useHostPlatform', 'PaneScreenProvider', 'PaneQueryDraftProvider', 'useModuleHost', 'withPaneContext', 'paneHref', 'useQueryHistory', 'useAdapterRequest', 'hasDotSegment', 'useToastList', 'useOverlayState']) {
       expect(host, name).toHaveProperty(name);
       expect(root, name).not.toHaveProperty(name);
     }

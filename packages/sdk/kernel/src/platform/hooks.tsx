@@ -3,10 +3,10 @@ import type { PortCache } from '../scope/selection-port-cache';
 import type { QueryEngine } from '../query/query-engine';
 import type { MenuEntry } from '../registry/registry';
 import type { EquipmentAxisDescriptor, MainUsageVia } from '@ap/contracts';
-import type { FailurePlace, HostPlatform, MenuPlatform, Recent, Toast } from './types';
+import type { HostPlatform, MenuPlatform, Recent, Toast } from './types';
 import type { GuardOptions, LeaveRequest, UnsavedGuardOptions } from './navigationGuard';
 import { sidePlace, type Place } from './tab-stamp';
-import { AppContext, BoardFailureContext, IsolatedReadContext, LentPanelPlatformContext, OverlayContext, RecentContext, SideScreenContext, ToastsContext, type OverlayState } from './contexts';
+import { AppContext, IsolatedReadContext, LentPanelPlatformContext, OverlayContext, RecentContext, SideScreenContext, ToastsContext, type OverlayState } from './contexts';
 import { equipmentSelectionChange, equipmentSelectionNoticeKey, EquipmentSelectionNotice } from './equipment-selection-notice';
 import { LINK_PRELOAD_DELAY_MS, linkPreloadTarget, startMenuDownload, type DownloadAhead, type Timeout } from './link-preload';
 import { useI18n } from '../i18n';
@@ -22,16 +22,6 @@ export function useWriteAttemptContext() {
   const lent = useContext(LentPanelPlatformContext) !== null;
   if (!app) throw new Error('Write attempts outside PlatformProvider');
   return { store: app.pub.writeAttempts, gen: app.internal.queryEngine.gen, isCurrent: app.pub.isCurrentGeneration, lent };
-}
-
-/**
- * Says whose failure a boundary below contains (#4641): the board marks what it draws (`value`), and the one outlet that mounts menu screens
- * clears the mark (`value={false}`). Nothing else decides it, so neither the address nor a pane's provider can be mistaken for the owner.
- */
-export const BoardFailureScope = BoardFailureContext.Provider;
-/** Where a boundary's failure belongs: `board` in what the board draws, undefined in a menu screen (a pane's too) and in the shell's own regions. */
-export function useFailurePlace(): FailurePlace | undefined {
-  return useContext(BoardFailureContext) ? 'board' : undefined;
 }
 
 /** Provider generation for host state that can retain screen data. */

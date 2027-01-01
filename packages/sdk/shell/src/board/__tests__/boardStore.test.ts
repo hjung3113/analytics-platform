@@ -1,51 +1,67 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { memoryStorage } from '@ap/kernel/testing';
-import { addPaneInGroup, addSheet, freshBoard, parseBoardV2, renameSheet, screens, selectedIndex, selectPaneActive, setLayout, setPane, type Board } from '../boardModel';
+import { addPane, freshBoard, newSheet, parseBoard, renameSheet, setTree, type Board, type LayoutNode } from '../boardModel';
 import { groupHolding } from '../boardDockTree';
 import { useBoardSession as useBoardStore } from '../boardSession';
-import { loadBoard, readStoredBoard, saveBoard, writeStoredBoard } from '../boardStore';
+import { loadBoard, saveBoardOutcome } from '../boardStore';
 import { legacyBoard, legacySheet, toLegacy, V1_KEY, V2_KEY } from '../__fixtures__/legacyBoard';
 
 const V1_BACKUP = 'platform:board:v1-backup:u1';
 const CORRUPT_V1 = 'platform:board:corrupt-backup:v1:u1';
 const CORRUPT_V2 = 'platform:board:corrupt-backup:v2:u1';
 const shot = (menuId: string) => ({ menuId, params: {}, query: '' });
+const appendSheet = (board: Board, prefix = '시트'): Board => {
+  const sheet = newSheet(`${prefix} ${board.sheets.length + 1}`, new Set(board.sheets.map(s => s.id)));
+  return { ...board, activeSheetId: sheet.id, sheets: [...board.sheets, sheet] };
+};
+const selectedIdx = (sheet: Board['sheets'][number]) => Math.max(0, sheet.panes.findIndex(p => p.id === sheet.selectedPaneId));
+const withPaneScreen = (board: Board, sheetId: string, index: number, screen: ReturnType<typeof shot>): Board => ({
+  ...board,
+  sheets: board.sheets.map(s => (s.id === sheetId ? { ...s, panes: s.panes.map((p, i) => (i === index ? { ...p, screen } : p)) } : s)),
+});
 
 const v1 = () => legacyBoard([legacySheet('mine', { name: '내 시트', layout: '1x2', panes: [shot('a'), null], selected: 1, arrangement: { '1x2': { columns: [65, 35], rows: [[100], [100]], collapsed: [] } } })]);
-const v2 = (): Board => { const board = addSheet(freshBoard('시트'), '시트'); return renameSheet(board, board.sheets[0].id, 'x'); };
+const v2 = (): Board => { const board = appendSheet(freshBoard('시트')); return renameSheet(board, board.sheets[0].id, 'x'); };
 const keys = (storage: Storage) => Array.from({ length: storage.length }, (_, i) => storage.key(i)!).sort();
 
 describe('loadBoard', () => {
   // Two groups: A holds panes 1 and 3 (tabs), B holds pane 2.
   const twoGroups = () => {
-    const seed = freshBoard('시트');
-    const id = seed.sheets[0].id;
-    const two = setLayout(seed, id, '1x2');
-    return { id, board: addPaneInGroup(two, id, two.sheets[0].panes[0].id, null, false) };
+    let board = freshBoard('시트');
+    const id = board.sheets[0].id;
+    board = addPane(board, id, false);
+    board = addPane(board, id, false);
+    const [p0, p1, p2] = board.sheets[0].panes.map(p => p.id);
+    const tree: LayoutNode = { type: 'branch', dir: 'row', sizes: [50, 50], children: [{ type: 'group', panes: [p0, p2], active: p0 }, { type: 'group', panes: [p1], active: p1 }] };
+    return { id, board: setTree(board, id, tree) };
   };
 
   it('restores the stored selection and each group\'s active tab after a save (activating a tab in a background group is saved)', () => {
     const storage = memoryStorage();
-    const { id, board } = twoGroups();
-    const thirdTab = selectPaneActive(board, id, 2);
-    const secondGroup = selectPaneActive(thirdTab, id, 1);
-    expect(saveBoard(storage, 'u1', secondGroup)).toBe(true);
+    const { board } = twoGroups();
+    const s = board.sheets[0];
+    const [p0, p1, p2] = s.panes.map(p => p.id);
+    const secondGroup: Board = {
+      ...board,
+      sheets: [{ ...s, selectedPaneId: p1, tree: { type: 'branch', dir: 'row', sizes: [50, 50], children: [{ type: 'group', panes: [p0, p2], active: p2 }, { type: 'group', panes: [p1], active: p1 }] } }],
+    };
+    expect(saveBoardOutcome(storage, 'u1', secondGroup)).toBe('saved');
     const sheet = loadBoard(storage, 'u1', '시트').board.sheets[0];
-    expect(selectedIndex(sheet)).toBe(1);
+    expect(selectedIdx(sheet)).toBe(1);
     expect(groupHolding(sheet.tree, sheet.panes[0].id)!.active).toBe(sheet.panes[2].id);
     expect(sheet).toEqual(secondGroup.sheets[0]);
   });
 
   it('starts on pane 1 when nothing is stored, and on pane 1 when the stored selection is no pane of its sheet', () => {
     const storage = memoryStorage();
-    expect(selectedIndex(loadBoard(storage, 'u1', '시트').board.sheets[0])).toBe(0);
+    expect(selectedIdx(loadBoard(storage, 'u1', '시트').board.sheets[0])).toBe(0);
     const { board } = twoGroups();
     const sheet = board.sheets[0];
     storage.setItem(V2_KEY, JSON.stringify({ ...board, sheets: [{ ...sheet, selectedPaneId: sheet.panes[1].id }] }));
-    expect(selectedIndex(loadBoard(storage, 'u1', '시트').board.sheets[0])).toBe(1);
+    expect(selectedIdx(loadBoard(storage, 'u1', '시트').board.sheets[0])).toBe(1);
     storage.setItem(V2_KEY, JSON.stringify({ ...board, sheets: [{ ...sheet, selectedPaneId: 'gone' }] }));
-    expect(selectedIndex(loadBoard(storage, 'u1', '시트').board.sheets[0])).toBe(0);
+    expect(selectedIdx(loadBoard(storage, 'u1', '시트').board.sheets[0])).toBe(0);
   });
 
   it('reads a V1-only value as a migrated board, writes nothing, and keeps its selected pane', () => {
@@ -128,32 +144,32 @@ describe('loadBoard', () => {
   });
 });
 
-describe('saveBoard', () => {
+describe('saveBoardOutcome', () => {
   it('reports a refused storage write (#2028 SHE-11)', () => {
     const storage = memoryStorage();
     storage.setItem = () => { throw new Error('unavailable'); };
-    expect(saveBoard(storage, 'u1', freshBoard('Sheet'))).toBe(false);
+    expect(saveBoardOutcome(storage, 'u1', freshBoard('Sheet'))).toBe('failed');
   });
 
   it('first write over a V1 board writes V2, leaves the V1 value byte-identical and backs it up once', () => {
     const storage = memoryStorage();
     const raw = JSON.stringify(v1());
     storage.setItem(V1_KEY, raw);
-    const board = setPane(loadBoard(storage, 'u1', '시트').board, 'mine', 1, shot('b'));
-    expect(saveBoard(storage, 'u1', board)).toBe(true);
-    expect(parseBoardV2(JSON.parse(storage.getItem(V2_KEY)!))).toEqual(board);
+    const board = withPaneScreen(loadBoard(storage, 'u1', '시트').board, 'mine', 1, shot('b'));
+    expect(saveBoardOutcome(storage, 'u1', board)).toBe('saved');
+    expect(parseBoard(JSON.parse(storage.getItem(V2_KEY)!))).toEqual(board);
     expect(storage.getItem(V1_KEY)).toBe(raw);
     expect(storage.getItem(V1_BACKUP)).toBe(raw);
     // A later write does not touch the backup, even if the V1 key changed meanwhile (an old build in another tab).
     storage.setItem(V1_KEY, '{"changed":true}');
-    saveBoard(storage, 'u1', setPane(board, 'mine', 0, shot('c')));
+    saveBoardOutcome(storage, 'u1', withPaneScreen(board, 'mine', 0, shot('c')));
     expect(storage.getItem(V1_BACKUP)).toBe(raw);
     expect(storage.getItem(V1_KEY)).toBe('{"changed":true}');
   });
 
   it('writes no backup when there is no V1 value, and never deletes any key', () => {
     const storage = memoryStorage();
-    saveBoard(storage, 'u1', freshBoard('시트'));
+    saveBoardOutcome(storage, 'u1', freshBoard('시트'));
     expect(keys(storage)).toEqual([V2_KEY]);
   });
 
@@ -163,23 +179,23 @@ describe('saveBoard', () => {
     storage.setItem(V1_KEY, raw);
     storage.setItem(V2_KEY, '{nope');
     const board = loadBoard(storage, 'u1', '시트').board;
-    saveBoard(storage, 'u1', renameSheet(board, 'mine', '새 이름'));
+    saveBoardOutcome(storage, 'u1', renameSheet(board, 'mine', '새 이름'));
     expect(storage.getItem(CORRUPT_V2)).toBe('{nope');
     expect(storage.getItem(V1_BACKUP)).toBe(raw);
-    expect(parseBoardV2(JSON.parse(storage.getItem(V2_KEY)!))?.sheets[0].name).toBe('새 이름');
+    expect(parseBoard(JSON.parse(storage.getItem(V2_KEY)!))?.sheets[0].name).toBe('새 이름');
   });
 
   it('refuses to write while the stored V2 value is from a newer build', () => {
     const storage = memoryStorage();
     const raw = JSON.stringify({ v: 4 });
     storage.setItem(V2_KEY, raw);
-    expect(saveBoard(storage, 'u1', freshBoard('시트'))).toBe(false);
+    expect(saveBoardOutcome(storage, 'u1', freshBoard('시트'))).toBe('newer');
     expect(storage.getItem(V2_KEY)).toBe(raw);
     expect(keys(storage)).toEqual([V2_KEY]);
   });
 });
 
-describe('the board hook and the open-in-board entry', () => {
+describe('the board session hook', () => {
   beforeEach(() => { vi.stubGlobal('localStorage', memoryStorage()); });
   afterEach(() => { vi.unstubAllGlobals(); });
 
@@ -189,9 +205,9 @@ describe('the board hook and the open-in-board entry', () => {
     const { result } = renderHook(() => useBoardStore('u1', '시트'));
     expect(result.current.storageNotice).toBeNull();
     expect(localStorage.getItem(V2_KEY)).toBeNull();
-    act(() => { result.current.update(b => addSheet(b, '시트')); });
+    act(() => { result.current.update(b => appendSheet(b)); });
     expect(result.current.board.sheets).toHaveLength(2);
-    expect(parseBoardV2(JSON.parse(localStorage.getItem(V2_KEY)!))?.sheets).toHaveLength(2);
+    expect(parseBoard(JSON.parse(localStorage.getItem(V2_KEY)!))?.sheets).toHaveLength(2);
     expect(localStorage.getItem(V1_KEY)).toBe(raw);
     expect(localStorage.getItem(V1_BACKUP)).toBe(raw);
   });
@@ -199,12 +215,12 @@ describe('the board hook and the open-in-board entry', () => {
   it('an update with save: false changes the board without writing; the next saving update writes it (#823: splitter drag)', () => {
     const { result } = renderHook(() => useBoardStore('u1', '시트'));
     const written = vi.spyOn(localStorage, 'setItem');
-    act(() => { result.current.update(b => addSheet(b, '시트'), { save: false }); });
+    act(() => { result.current.update(b => appendSheet(b), { save: false }); });
     expect(result.current.board.sheets).toHaveLength(2);
     expect(written).not.toHaveBeenCalled();
     act(() => { result.current.update(b => b); });
     expect(written.mock.calls.filter(([key]) => key === V2_KEY)).toHaveLength(1);
-    expect(parseBoardV2(JSON.parse(localStorage.getItem(V2_KEY)!))?.sheets).toHaveLength(2);
+    expect(parseBoard(JSON.parse(localStorage.getItem(V2_KEY)!))?.sheets).toHaveLength(2);
   });
 
   it('keeps edits in memory, never writes V2 and reports the notice for a newer value', () => {
@@ -212,24 +228,24 @@ describe('the board hook and the open-in-board entry', () => {
     localStorage.setItem(V2_KEY, raw);
     const { result } = renderHook(() => useBoardStore('u1', '시트'));
     expect(result.current.storageNotice).toBe('newer');
-    act(() => { result.current.update(b => addSheet(b, '시트')); });
+    act(() => { result.current.update(b => appendSheet(b)); });
     expect(result.current.board.sheets).toHaveLength(2);
     expect(localStorage.getItem(V2_KEY)).toBe(raw);
   });
 
   it('a newer value written by another tab after load makes the session read-only with the notice, even if the value is later replaced', () => {
     const { result } = renderHook(() => useBoardStore('u1', '시트'));
-    act(() => { result.current.update(b => addSheet(b, '시트')); });
+    act(() => { result.current.update(b => appendSheet(b)); });
     expect(result.current.storageNotice).toBeNull();
     const newer = JSON.stringify({ v: 4 });
     localStorage.setItem(V2_KEY, newer);
-    act(() => { result.current.update(b => addSheet(b, '시트')); });
+    act(() => { result.current.update(b => appendSheet(b)); });
     expect(result.current.board.sheets).toHaveLength(3);
     expect(result.current.storageNotice).toBe('newer');
     expect(localStorage.getItem(V2_KEY)).toBe(newer);
     const other = JSON.stringify(v2());
     localStorage.setItem(V2_KEY, other);
-    act(() => { result.current.update(b => addSheet(b, '시트')); });
+    act(() => { result.current.update(b => appendSheet(b)); });
     expect(result.current.board.sheets).toHaveLength(4);
     expect(result.current.storageNotice).toBe('newer');
     expect(localStorage.getItem(V2_KEY)).toBe(other);
@@ -240,18 +256,8 @@ describe('the board hook and the open-in-board entry', () => {
     const { result } = renderHook(() => useBoardStore('u1', '시트'));
     expect(result.current.storageNotice).toBe('corrupt');
     expect(localStorage.getItem(CORRUPT_V1)).toBe('{nope');
-    act(() => { result.current.update(b => addSheet(b, '시트')); });
-    expect(parseBoardV2(JSON.parse(localStorage.getItem(V2_KEY)!))?.sheets).toHaveLength(2);
+    act(() => { result.current.update(b => appendSheet(b)); });
+    expect(parseBoard(JSON.parse(localStorage.getItem(V2_KEY)!))?.sheets).toHaveLength(2);
     expect(localStorage.getItem(V1_KEY)).toBe('{nope');
-  });
-
-  it('readStoredBoard and writeStoredBoard use the same keys; a write over a newer value reports false', () => {
-    localStorage.setItem(V1_KEY, JSON.stringify(v1()));
-    expect(screens(readStoredBoard('u1', '시트').board.sheets[0])).toEqual([shot('a'), null]);
-    expect(writeStoredBoard('u1', freshBoard('시트'))).toBe(true);
-    expect(localStorage.getItem(V1_BACKUP)).not.toBeNull();
-    localStorage.setItem(V2_KEY, JSON.stringify({ v: 4 }));
-    expect(writeStoredBoard('u1', freshBoard('시트'))).toBe(false);
-    expect(localStorage.getItem(V2_KEY)).toBe(JSON.stringify({ v: 4 }));
   });
 });

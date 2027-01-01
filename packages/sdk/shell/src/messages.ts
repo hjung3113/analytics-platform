@@ -95,6 +95,5 @@ export const SHELL_MESSAGES = {
   myMenusSharedBy: { ko: '공유받음 ({owner})', en: 'Shared by {owner}' },
   primaryNav: { ko: '주 메뉴', en: 'Primary' },
   featuresLabel: { ko: '기능', en: 'Features' },
-  documentTitleBoard: { ko: '분석 보드', en: 'Analysis board' },
   documentTitleShare: { ko: '공유 링크', en: 'Share link' },
 } satisfies Record<string, Text>;

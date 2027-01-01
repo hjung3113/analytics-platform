@@ -99,10 +99,10 @@ describe('another tab (#4523)', () => {
   it.each<[string, () => Promise<unknown>, number]>([
     ['its card', () => click(card('메뉴 b')), 300],
     ['a jump back in the history', () => go(() => { window.history.go(-2); }), 0],
-  ])('comes from the board by %s, as the shown one does', async (_way, move, offset) => {
+  ])('comes from a route without a menu by %s, as the shown one does', async (_way, move, offset) => {
     await twoTabs();
     await click(card('메뉴 a'));
-    await navigate('/board');
+    await navigate('/nowhere');
     await move();
     expect([title(), top()]).toEqual(['메뉴 b', offset]);
   });
@@ -152,9 +152,9 @@ describe('the same tab', () => {
     ['its menu', () => search('b'), 300],
     ['Back', back, 0],
     ['a link', () => navigate('/mars/b?v=1'), 0],
-  ])('comes back from the board by %s', async (_way, move, offset) => {
+  ])('comes back from a route without a menu by %s', async (_way, move, offset) => {
     await twoTabs();
-    await navigate('/board');
+    await navigate('/nowhere');
     drift(20);
     await move();
     expect([title(), top()]).toEqual(['메뉴 b', offset]);
@@ -480,11 +480,11 @@ describe('two screens over each other', () => {
     expect([stacked(), top()]).toEqual([true, 70]);
   });
 
-  it('start at the top of both after the board by Back, also once the window is narrow', async () => {
+  it('start at the top of both after a route without a menu by Back, also once the window is narrow', async () => {
     await pair(NARROW);
     scroll(250, AREA);
     await resize(WIDE);
-    await navigate('/board');
+    await navigate('/nowhere');
     await back();
     expect(stacked()).toBe(false);
     port(AREA).scrollTop = 250;

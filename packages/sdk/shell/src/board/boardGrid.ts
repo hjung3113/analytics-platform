@@ -7,7 +7,7 @@ import {
  * The grid renderer's view of a sheet: a pure projection of the layout tree onto `{ layout, arrangement }` (docs/16 §7). The tree is the
  * source of pane grouping, order and column sizes; only a collapsed column's row ratios live in `gridMemory` alone.
  */
-export type GridView = { layout: BoardLayout; arrangement: Arrangement; order: number[] };
+type GridView = { layout: BoardLayout; arrangement: Arrangement; order: number[] };
 
 /** The grid a pane count gets when the tree is not grid-shaped. Three panes are not a V1 shape and display as 2×2 with the fourth cell empty. */
 export const defaultLayoutFor = (count: number): BoardLayout => (count <= 1 ? '1x1' : count === 2 ? '1x2' : '2x2');

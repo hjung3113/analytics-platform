@@ -125,13 +125,13 @@ it('switching tabs under review reports the destination arrangement', async () =
   expect([first().hidden, side('s1').hidden, side('s2').hidden]).toEqual([false, true, true]);
 });
 
-it('Back from the board remounts the dock without reusing maximized places', async () => {
+it('Back from a menu-less address remounts the dock without reusing maximized places', async () => {
   seed(split(group(['p0']), group(['s1']), group(['s2'])), ['s1', 's2']);
   await waitFor(() => { expect(side('s1').querySelector('[data-pane-maximize]')).toBeTruthy(); });
   const instance = dock();
   fireEvent.click(side('s1').querySelector('[data-pane-maximize]')!);
   expect(first().hidden).toBe(true);
-  await act(async () => { shell.host.navigate('/board'); });
+  await act(async () => { shell.host.navigate('/nowhere'); });
   expect(dock()).toBeNull();
   const stop = watch(first(), 'hidden');
   await shell.go(() => { history.back(); });

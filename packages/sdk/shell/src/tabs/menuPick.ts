@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, type MouseEvent } from 'react';
 import type { MainUsageVia } from '@ap/contracts';
 import { useReadHostPlatform } from '@ap/kernel/host';
-import type { CopySources } from '../board/boardCopySource';
+import type { CopySources } from './copySource';
 import type { LayoutNode, Sheet } from '../board/boardModel';
 import type { PaneSplitter } from '../board/PaneSplitter';
 
@@ -30,6 +30,8 @@ export type LiveTabsHandle = {
   arrange: (owner: string, tab: string, tree: LayoutNode, interrupted?: boolean) => void;
   openLayouts: () => void;
   focusLayouts: () => void;
+  /** Redirects a legacy `/board` address to a saved layout tab, or calls `fallback` when none can open. */
+  openBoard: (sheetId: string | null, fallback: () => void) => void;
   /** Sets the width that `resize` keeps, so it comes with the code of the list and not with the start. */
   Splitter: typeof PaneSplitter;
   applyConditions: (asked: PaneAsked, code: TabConditionsCode) => boolean;
@@ -52,6 +54,8 @@ export type MenuTabs = {
   setNextInNewTab: (next: boolean) => void;
   /** Where the rail draws «탭 배치» and «최근 닫은 탭» while there is no tab strip; null until it is drawn. */
   setRailHost: (host: HTMLElement | null) => void;
+  /** Redirects a legacy `/board` address to a saved layout tab, or calls `fallback` when none can open. */
+  openBoard: (sheetId: string | null, fallback: () => void) => void;
   /**
    * Applies the conditions of the pane, as they are now, to every other pane of its tab. False when nothing was written, also once another person or tab is
    * there. `code` is the loaded `tabConditions`.
@@ -65,6 +69,7 @@ export type MenuTabs = {
 
 const MenuTabsContext = createContext<MenuTabs | null>(null);
 export const MenuTabsProvider = MenuTabsContext.Provider;
+export const useMenuTabsContext = () => useContext(MenuTabsContext);
 
 /** Opens a picked menu in the shown tab, as in a host without live tabs. `onShown` as of `navigate`. */
 export function usePickInPlace() {

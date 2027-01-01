@@ -31,4 +31,4 @@ A panel that another place in the dock or a tab switch brings back gets the late
 
 **Resting is not hiding.** The panel stays mounted, visible to assistive technology and operable. Its scroll offsets, typed text, selections and subscriptions stay, its queries go on, and what it published for the next analysis stays published. A query whose key is built from the held value simply sees no new key while the panel rests. Entering or leaving rest renders only the components that call the hook, and scrolling without a change of state renders nothing.
 
-It differs from a hidden panel, which withdraws its published selection and its open menus, and from the board's minimize and a covered surface, which concern a whole screen.
+It differs from a hidden panel, which withdraws its published selection and its open menus, and from a covered surface, which concerns a whole screen.

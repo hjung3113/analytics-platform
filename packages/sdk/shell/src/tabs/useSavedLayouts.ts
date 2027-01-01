@@ -110,6 +110,11 @@ export function useSavedLayouts({ tabs, held, shown, last, onList }: {
       if (done) say(text.removed(step?.of === 'delete' ? step.removed.sheet.name : name), step);
       return refusal;
     },
+    /** The Board as it is stored now, with retired menu ids resolved to successors. */
+    readBoard: (): Board => {
+      reload();
+      return readSavedBoard(userId, prefix, registry);
+    },
     /** The Board as it is stored now, for opening `id`. Null, and the person is told, when another window deleted it. */
     boardWith: (id: string): Board | null => {
       reload();

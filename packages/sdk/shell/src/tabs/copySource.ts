@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState, useSyncExternalStore } from 'react';
+import { useLayoutEffect } from 'react';
 import { type ScopeState } from '@ap/kernel';
 import { useHostPlatformSelector, useReadLiveScreenScope, type HostPlatform } from '@ap/kernel/host';
 
@@ -12,12 +12,12 @@ export type CopySources = {
   version: () => number;
 };
 
-/** Reuse the Kernel's verdict for a mounted screen, or the adapter's current verdict for a recent visit. */
-export function scopeAllowsCopy(requiresScope: boolean, status: ScopeState['status']): boolean {
+/** Reuse the Kernel's verdict for a mounted screen. */
+function scopeAllowsCopy(requiresScope: boolean, status: ScopeState['status']): boolean {
   return status === 'valid' || (status === 'none' && !requiresScope);
 }
 
-export function screenCopySource({ route, url, appliedUrl, screenMode, scope, scopeGeneration, global, session, isCurrentGeneration, canOpen, contractError }: HostPlatform): CopySource | null {
+function screenCopySource({ route, url, appliedUrl, screenMode, scope, scopeGeneration, global, session, isCurrentGeneration, canOpen, contractError }: HostPlatform): CopySource | null {
   if (!route || contractError || !canOpen(route.menu.id) || scopeGeneration !== isCurrentGeneration || scope.validatedFor !== session || scope.scopeId !== global.scopeId
     || !scopeAllowsCopy(route.menu.requiresScope, scope.status)) return null;
   return { url: screenMode === 'pane' ? url : appliedUrl, isCurrentGeneration: scopeGeneration };
@@ -46,7 +46,7 @@ export function liveScopeAllowsCopy(
 const sameDecision = (a: CopySource | null, b: CopySource | null) =>
   a === b || (a !== null && b !== null && a.url === b.url && a.isCurrentGeneration === b.isCurrentGeneration);
 
-/** Per-host store holding each mounted pane's verified copy-source decision, shared by the board and live tabs. */
+/** Per-host store holding each mounted pane's verified copy-source decision for live tabs. */
 export function createCopySources(): CopySources {
   const sources = new Map<string, CopySource>();
   const listeners = new Set<() => void>();
@@ -73,13 +73,6 @@ export function createCopySources(): CopySources {
     },
     version: () => version,
   };
-}
-
-/** React hook owning a `CopySources` store and re-rendering the caller when any pane's decision changes. */
-export function useCopySources(): CopySources {
-  const [store] = useState(createCopySources);
-  useSyncExternalStore(store.subscribe, store.version, store.version);
-  return store;
 }
 
 /** Reports the mounted screen's copy-source decision to its host (`register`), even while its menu body is suspended. */

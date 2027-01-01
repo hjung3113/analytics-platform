@@ -13,8 +13,7 @@ export function useDocumentTitle(productName: string | undefined): void {
   const { t, tx } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
   let title: string;
-  if (platformScreen === 'board') title = m('documentTitleBoard');
-  else if (platformScreen === 'share') title = m('documentTitleShare');
+  if (platformScreen === 'share') title = m('documentTitleShare');
   else if (!route) title = t('notFoundTitle');
   else if (contractError) title = t('contractError');
   else if (currentSpace !== null && currentSpace.permission !== undefined && !can(currentSpace.permission)) title = tx(currentSpace.label);

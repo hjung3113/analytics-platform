@@ -59,3 +59,8 @@
 - 첫 단계보다 깊은 탭은 이름에 늘 자리를 적는다(#4748, [§7](../contract/layout/07-application-shell.md#탭-줄-decided-adr-0190)). 이름이 겹칠 때만 적는 안은, 다른 탭을 열고 닫을 때 건드리지 않은 탭의 이름과 너비가 바뀌고 겹치는 탭이 없으면 단계를 옮겨도 이름이 그대로여서 고르지 않았다.
 - 보드 제거와 (필요하면) 탭 mount 유지는 뒤 단계다. mount 유지 전까지 탭 전환은 메뉴 이동처럼 화면을 내린다.
 - 저장 뷰, 기본 뷰, 짧은 주소, 되돌리기는 첫 화면에서만 동작한다.
+
+## 후속 결정 (2026-12-27 · 2027-01-01)
+
+- **분석 보드 화면 제거 (2026-12-27, 결정자: 소유자):** 분석 보드 화면(`/board`), 보드 진입점(레일 버튼·`분석 보드에 열기…`·`PlatformSlots.boardEntry`), 최소화·자유 창 표시를 제거하고 여러 화면을 보는 길을 탭 하나로 통일한다. 기존에 저장된 보드 시트는 «탭 배치»로 탭에서 열며, 저장 형식(`localStorage` `platform:board:v2:<userId>`, V2/V3 스키마·트리·상한)은 유지한다. 이에 따라 [ADR-0051](0051-analysis-board-pane-header-signal-chips-numbered-selection.md)·[ADR-0060](0060-analysis-board-pane-sizing-collapse-maximize.md)·[ADR-0087](0087-board-minimize-restore-history.md)·[ADR-0091](0091-board-floating-window.md)은 대체(Superseded)되고, [ADR-0049](0049-analysis-context-belongs-to-a-pane.md)·[ADR-0067](0067-dockview-layout-engine-board-v2.md)·[ADR-0089](0089-board-tab-cap-split.md)·[ADR-0103](0103-compact-analysis-and-snap-dock.md)은 분석 보드 화면 부분이 부분 대체된다.
+- **옛 `/board` 주소 처리 (2027-01-01, 결정자: 리드, 되돌릴 수 있음):** `/board`와 `/board?sheet=<id>`로 들어오면 history `replace`로 저장된 배치(요청 시트 → 활성 시트 → 열 수 있는 첫 시트 순)를 탭으로 열고, `mainTabs`가 꺼져 있거나 열 수 있는 시트가 없으면 플랫폼 홈으로 `replace`한다. 세부 규칙은 [06 §6.4 URL 계약](../contract/kernel/06-05-url-contract.md)이 소유한다.

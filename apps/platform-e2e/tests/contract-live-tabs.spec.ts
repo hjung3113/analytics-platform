@@ -1,5 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { loaded, PRODUCTIVITY } from './contract-helpers';
+import { savedSheet, seedSavedSheets, sheetGroup, sheetScreen } from './saved-sheet-helpers';
 import { expect, test } from './origin-guard';
 import { evidence, mainHeading, nextFrames, query } from './support';
 
@@ -64,15 +65,9 @@ const openBeside = async (page: Page) => {
 /** Nothing in `area` is on its way any more, so a place reached now is one that lasts. */
 
 test('본문으로 건너뛰면 배치를 불러오는 중에는 안내로, 완료되면 보이는 화면으로 간다', async ({ page }, testInfo) => {
-  const panes = ['productivity-overview', 'cycle-time', 'cycle-time'].map((menuId, index) => ({
-    id: `p${index}`, previous: null,
-    screen: { menuId, params: {}, query: `?v=1&scopeId=MEM&roomNames=${index === 2 ? 'ETCH' : 'PHOTO'}&from=2026-09-25T09:00:00&to=2026-09-26T09:00:00` },
-  }));
-  const tree = { type: 'group', panes: panes.map(pane => pane.id), active: 'p0' };
-  await page.addInitScript(board => {
-    const key = 'platform:board:v2:engineer';
-    if (!localStorage.getItem(key)) localStorage.setItem(key, board);
-  }, JSON.stringify({ v: 2, activeSheetId: 's1', sheets: [{ id: 's1', name: '점검 배치', panes, tree, selectedPaneId: 'p0' }] }));
+  await seedSavedSheets(page, [savedSheet('s1', '점검 배치', ['productivity-overview', 'cycle-time', 'cycle-time'].map((menuId, index) =>
+    sheetScreen(menuId, `v=1&scopeId=MEM&roomNames=${index === 2 ? 'ETCH' : 'PHOTO'}&from=2026-09-25T09:00:00&to=2026-09-26T09:00:00`),
+  ), { tree: sheetGroup('p0', 'p1', 'p2') })], { signIn: false });
   await page.goto(PRODUCTIVITY);
   await page.getByRole('button', { name: /^탭 배치 저장 및 열기/ }).click();
   await page.getByRole('dialog', { name: '탭 배치 저장 및 열기', exact: true })

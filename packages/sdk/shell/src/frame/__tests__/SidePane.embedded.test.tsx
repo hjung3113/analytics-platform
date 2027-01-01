@@ -3,15 +3,12 @@ import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { groupId, spaceId } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
+import { PaneScreenProvider } from '@ap/kernel/host';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
-import { PlatformDataTable, PlatformPage } from '@ap/components';
-import { RouteOutlet } from '../../routing/RouteOutlet';
-import { BOARD_LAYOUT_ENGINE_KEY } from '../layoutEngine';
-import { legacyBoard as boardOf, legacySheet as sheet, seedLegacy as seed } from '../__fixtures__/legacyBoard';
-// RouteOutlet loads the board lazily (#821); evaluate it up front so the board itself is not what suspends.
-import '../BoardHost';
+import { EmbeddedPane, PlatformDataTable, PlatformPage } from '@ap/components';
+import { ScreenOutlet } from '../../routing/RouteOutlet';
 
-// #1166: the pane owns the border, so a table inside draws none of its own at the page default density (compact since #1217), with its title still visible.
+// #1166: a pane owns the border, so a table inside draws none of its own at the page default density (compact since #1217), with its title still visible.
 const features = { export: false, savedView: false, annotate: false, compare: false, board: true };
 const apply = { ...noContext, time: 'apply' as const };
 const entry = (id: string, path: string, over: Record<string, unknown>) => ({
@@ -31,18 +28,22 @@ const period = 'from=2026-09-01T00:00:00&to=2026-09-02T00:00:00';
 
 beforeEach(() => {
   for (const name of ['localStorage', 'sessionStorage'] as const) vi.stubGlobal(name, memoryStorage());
-  localStorage.setItem(BOARD_LAYOUT_ENGINE_KEY, 'grid');
   Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: vi.fn() });
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
 
-describe('a table inside a board pane (#1166)', () => {
+describe('a table inside a pane (#1166)', () => {
   it('draws no border of its own at the default density and keeps its visible title', async () => {
-    seed(boardOf([sheet('a', { layout: '1x1', panes: [{ menuId: 'table', params: {}, query: `?${period}` }] })]));
-    window.history.replaceState(null, '', '/board?sheet=a');
+    window.history.replaceState(null, '', `/mars/table?${period}`);
     const session = testSession(['platform:view']);
-    render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry}><RouteOutlet /></PlatformProvider></I18nProvider>);
+    render(
+      <I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry}>
+        <PaneScreenProvider paneId="p1" screen={{ menuId: 'table', params: {}, query: `?${period}` }} onChange={() => {}} onLeave={() => {}}>
+          <EmbeddedPane><ScreenOutlet /></EmbeddedPane>
+        </PaneScreenProvider>
+      </PlatformProvider></I18nProvider>,
+    );
     const section = (await screen.findByRole('table', { name: 'pane-table' })).closest('section')!;
     expect(section).toHaveClass('border-0', 'rounded-none');
     expect(screen.getByRole('heading', { name: 'Pane table' }).classList.contains('sr-only')).toBe(false);

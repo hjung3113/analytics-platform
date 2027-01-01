@@ -1,7 +1,8 @@
 import type { Locator, Page } from '@playwright/test';
 import { PERIOD } from './contract-helpers';
+import { savedSheet, seedSavedSheets, sheetScreen, tabPane, twoByTwoTree } from './saved-sheet-helpers';
 import { expect, test } from './origin-guard';
-import { evidence, fitWorkspace, nextFrames, signInAs } from './support';
+import { evidence, fitWorkspace, nextFrames } from './support';
 
 async function contentProbe(body: Locator) {
   const probe = await body.evaluateHandle(async body => {
@@ -85,37 +86,26 @@ async function drop(source: Locator, target: Locator, side: 'left' | 'right' | '
   }
 }
 
-async function board(page: Page, nested = false) {
-  await signInAs(page, 'engineer');
-  await page.addInitScript(({ period, nested }) => {
-    const panes = ['PHOTO', 'ETCH', 'CVD', 'DIFF'].map((room, index) => ({
-      menuId: nested && index === 1 ? 'cycle-time' : 'productivity-overview',
-      params: {}, query: `?v=1&scopeId=MEM&${period}&roomNames=${room}`,
-    }));
-    localStorage.setItem('platform:board-layout-engine', 'dock');
-    localStorage.setItem('platform:board:engineer', JSON.stringify({
-      v: 1, activeSheetId: 'retention',
-      sheets: [{ id: 'retention', name: '배치', layout: '2x2', selected: 1, panes }],
-    }));
-  }, { period: PERIOD, nested });
-  await page.goto('/board?sheet=retention');
-  const dock = page.locator('[data-board-dock]');
-  await expect(dock.locator('[data-pane-body]').filter({ hasText: '물리 점유율' })).toHaveCount(nested ? 3 : 4);
-  const paneTab = (n: number) => page.getByRole('tab', { name: new RegExp(`^칸 ${n} ·`), includeHidden: true });
-  const tab = (n: number) => dock.locator('[role="tab"]').and(paneTab(n));
-  const group = (n: number) => dock.locator('.dv-groupview').filter({ has: paneTab(n) });
-  const slot = (n: number) => group(n).locator(':scope > [data-dock-slot]');
+async function workspaceDock(page: Page) {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`/mars/cycle-time?v=1&scopeId=MEM&roomNames=PHOTO&${PERIOD}`);
+  const dock = page.getByRole('region', { name: '사이클타임 분석 영역', exact: true });
+  await expect(page.getByTestId('cycle-kpi')).toBeVisible();
+  await expect(dock.getByRole('img', { name: /^사이클타임 추세/ })).toBeVisible();
+  const tab = (title: string) => dock.getByRole('tab', { name: title, exact: true });
+  const group = (title: string) => dock.locator('.dv-groupview').filter({ has: page.getByRole('tab', { name: title, exact: true }) });
+  const slot = (title: string) => group(title).locator(':scope > [data-dock-slot]');
   return { dock, tab, group, slot };
 }
 
 for (const native of [true, false]) {
-  test(`dock preserves browser content through board layout changes (${native ? 'moveBefore' : 'fallback'})`, async ({ page }, testInfo) => {
+  test(`dock preserves browser content through workspace layout changes (${native ? 'moveBefore' : 'fallback'})`, async ({ page }, testInfo) => {
     if (!native) await page.addInitScript(() => {
       Object.defineProperty(Element.prototype, 'moveBefore', { value: undefined, configurable: true });
     });
-    const { dock, tab, group, slot } = await board(page);
+    const { dock, tab, group, slot } = await workspaceDock(page);
     expect(await page.evaluate(() => 'moveBefore' in document.body && typeof document.body.moveBefore === 'function')).toBe(native);
-    const probe = await contentProbe(dock.locator('[data-pane-index="1"] [data-pane-body]'));
+    const probe = await contentProbe(dock.locator('[data-dock-panel="trend"] > [data-dock-panel-content]'));
     const verify = async (step: string, keepsFocus = true) => {
       await nextFrames(page);
       const read = await probe.evaluate(value => value.read());
@@ -129,54 +119,57 @@ for (const native of [true, false]) {
       return read.animationTime;
     };
 
+    const summary = '사이클타임 요약';
+    const trend = '사이클타임 추세';
+    const dist = '사이클타임 분포';
+
     await test.step('swap the two columns of the top row', async () => {
       const before = await verify('initial content');
-      await drop(tab(2), slot(1), 'left');
-      expect((await group(2).boundingBox())!.x).toBeLessThan((await group(1).boundingBox())!.x);
+      await drop(tab(trend), slot(summary), 'left');
+      expect((await group(trend).boundingBox())!.x).toBeLessThan((await group(summary).boundingBox())!.x);
       const after = await verify('swap');
       if (native) expect(after).toBeGreaterThan(before);
     });
     await test.step('stack, split below, then move a group', async () => {
-      await drop(tab(2), slot(1), 'center');
-      await expect(group(1).getByRole('tab')).toHaveCount(2);
+      await drop(tab(trend), slot(summary), 'center');
+      await expect(group(summary).getByRole('tab')).toHaveCount(2);
       await verify('stack');
-      await drop(tab(2), slot(1), 'bottom');
-      await expect(group(1).getByRole('tab')).toHaveCount(1);
+      await drop(tab(trend), slot(summary), 'bottom');
+      await expect(group(summary).getByRole('tab')).toHaveCount(1);
       await verify('split');
-      await drop(group(2).locator('.dv-void-container'), slot(1), 'right');
-      expect((await group(2).boundingBox())!.x).toBeGreaterThan((await group(1).boundingBox())!.x);
+      await drop(group(trend).locator('.dv-void-container'), slot(summary), 'right');
+      expect((await group(trend).boundingBox())!.x).toBeGreaterThan((await group(summary).boundingBox())!.x);
       await verify('group reorder');
     });
     await test.step('move a background tab twice and reveal it', async () => {
-      await drop(tab(2), slot(1), 'center');
-      await expect(group(1).getByRole('tab')).toHaveCount(2);
-      await tab(1).click();
-      await expect(tab(2)).toHaveAttribute('aria-selected', 'false');
-      await drop(group(1).locator('.dv-void-container'), slot(3), 'left');
-      expect((await group(1).boundingBox())!.x).toBeLessThan((await group(3).boundingBox())!.x);
-      await drop(group(1).locator('.dv-void-container'), slot(4), 'right');
-      expect((await group(1).boundingBox())!.x).toBeGreaterThan((await group(4).boundingBox())!.x);
-      await expect(tab(2)).toHaveAttribute('aria-selected', 'false');
-      await tab(2).click();
+      await drop(tab(trend), slot(summary), 'center');
+      await expect(group(summary).getByRole('tab')).toHaveCount(2);
+      await tab(summary).click();
+      await expect(tab(trend)).toHaveAttribute('aria-selected', 'false');
+      await drop(group(summary).locator('.dv-void-container'), slot(dist), 'right');
+      expect((await group(summary).boundingBox())!.x).toBeGreaterThan((await group(dist).boundingBox())!.x);
+      await drop(group(summary).locator('.dv-void-container'), slot(dist), 'left');
+      expect((await group(summary).boundingBox())!.x).toBeLessThan((await group(dist).boundingBox())!.x);
+      await expect(tab(trend)).toHaveAttribute('aria-selected', 'false');
+      await tab(trend).click();
       await verify('two hidden moves', false);
     });
     await test.step('maximize and restore', async () => {
       await probe.evaluate(value => value.prepare());
-      await group(2).getByRole('button', { name: '칸 2 최대화' }).dispatchEvent('click');
-      await expect(group(2).getByRole('button', { name: '원래 크기로' })).toBeVisible();
+      await group(trend).getByRole('button', { name: `${trend} 최대화`, exact: true }).dispatchEvent('click');
+      await expect(group(trend).getByRole('button', { name: '원래 크기로' })).toBeVisible();
       await verify('maximize');
-      await group(2).getByRole('button', { name: '원래 크기로' }).dispatchEvent('click');
-      await expect(group(2).getByRole('button', { name: '칸 2 최대화' })).toBeVisible();
+      await group(trend).getByRole('button', { name: '원래 크기로' }).dispatchEvent('click');
+      await expect(group(trend).getByRole('button', { name: '원래 크기로' })).toHaveCount(0);
       // Restore explicitly returns focus to the dock's own control.
       await verify('restore', false);
     });
     await test.step('project to one group and widen again', async () => {
       await probe.evaluate(value => value.prepare());
-      const root = dock.locator('[data-dock-layout]');
-      const measured = (await root.boundingBox())!.width;
-      await page.setViewportSize({ width: 1440 - Math.ceil(measured - 680), height: 900 });
+      const root = dock;
+      await page.setViewportSize({ width: 680, height: 900 });
       await expect(root).toHaveAttribute('data-dock-narrow', 'true');
-      await expect(tab(2)).toHaveAttribute('aria-selected', 'true');
+      await expect(tab(trend)).toHaveAttribute('aria-selected', 'true');
       await verify('narrow');
       await page.setViewportSize({ width: 1440, height: 900 });
       await expect(root).toHaveAttribute('data-dock-narrow', 'false');
@@ -187,13 +180,15 @@ for (const native of [true, false]) {
   });
 }
 
-test('a board body reveal keeps the reader’s new scroll through a later dock move', async ({ page }, testInfo) => {
+test('a dock body reveal keeps the reader’s new scroll through a later dock move', async ({ page }, testInfo) => {
   // Force a plain DOM insertion so the browser cannot preserve a hidden box’s scroll on its own.
   await page.addInitScript(() => {
     Object.defineProperty(Element.prototype, 'moveBefore', { value: undefined, configurable: true });
   });
-  const { dock, tab, group, slot } = await board(page);
-  const content = dock.locator('[data-pane-index="1"] [data-pane-body]');
+  const { dock, tab, group, slot } = await workspaceDock(page);
+  const summary = '사이클타임 요약';
+  const trend = '사이클타임 추세';
+  const content = dock.locator('[data-dock-panel="trend"] > [data-dock-panel-content]');
   const probe = await contentProbe(content);
   // Its content area is 0x0: a person sees and scrolls the padding.
   const padded = await content.evaluateHandle(body => {
@@ -214,12 +209,12 @@ test('a board body reveal keeps the reader’s new scroll through a later dock m
     return { ...read(), padded: padded.scrollTop };
   }, { padded, reveal });
   try {
-    await group(1).getByRole('button', { name: '칸 1 최대화' }).click();
-    await expect(group(1).getByRole('button', { name: '원래 크기로' })).toBeVisible();
+    await group(summary).getByRole('button', { name: `${summary} 최대화`, exact: true }).click();
+    await expect(group(summary).getByRole('button', { name: '원래 크기로' })).toBeVisible();
     await probe.evaluate(({ body }) => { body.style.display = 'none'; });
-    await group(1).getByRole('button', { name: '원래 크기로' }).click();
-    await drop(tab(2), slot(1), 'left');
-    expect((await group(2).boundingBox())!.x).toBeLessThan((await group(1).boundingBox())!.x);
+    await group(summary).getByRole('button', { name: '원래 크기로' }).click();
+    await drop(tab(trend), slot(summary), 'center');
+    await expect(group(summary).getByRole('tab')).toHaveCount(2);
     expect(await snapshot()).toMatchObject({ scroll: [0, 0], padded: 0 });
     expect(await snapshot(true)).toMatchObject({ connected: true, scroll: [0, 0], padded: 0 });
     await evidence(page, testInfo, 'dock-body-revealed');
@@ -229,8 +224,8 @@ test('a board body reveal keeps the reader’s new scroll through a later dock m
     }, padded);
     expect(await snapshot()).toMatchObject({ scroll: [31, 72], padded: 63 });
     await padded.evaluate(element => { element.scrollTop = 0; });
-    await drop(tab(2), slot(1), 'right');
-    expect((await group(2).boundingBox())!.x).toBeGreaterThan((await group(1).boundingBox())!.x);
+    await drop(tab(trend), slot(summary), 'right');
+    expect((await group(trend).boundingBox())!.x).toBeGreaterThan((await group(summary).boundingBox())!.x);
     expect(await snapshot()).toMatchObject({ connected: true, scroll: [31, 72], padded: 0 });
   } finally {
     await padded.dispose();
@@ -238,14 +233,25 @@ test('a board body reveal keeps the reader’s new scroll through a later dock m
   }
 });
 
-test('moving a board pane keeps the nested workspace content in its own slot', async ({ page }, testInfo) => {
-  const { dock, tab, group, slot } = await board(page, true);
-  const nested = dock.getByRole('region', { name: '사이클타임 분석 영역', exact: true });
+test('moving a tab pane keeps the nested workspace content in its own slot', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await seedSavedSheets(page, [savedSheet('retention', '배치', [
+    sheetScreen('productivity-overview', `v=1&scopeId=MEM&${PERIOD}&roomNames=PHOTO`),
+    sheetScreen('cycle-time', `v=1&scopeId=MEM&${PERIOD}&roomNames=ETCH`),
+    sheetScreen('productivity-overview', `v=1&scopeId=MEM&${PERIOD}&roomNames=CVD`),
+    sheetScreen('productivity-overview', `v=1&scopeId=MEM&${PERIOD}&roomNames=DIFF`),
+  ], { selectedPaneId: 'p1', tree: twoByTwoTree() })]);
+  await page.goto('/board?sheet=retention');
+  const outerDock = page.locator('[data-pane-dock]');
+  const tab = (id: string) => outerDock.locator(`[role="tab"][data-tab-panel-id="${id}"]`);
+  const group = (id: string) => outerDock.locator('.dv-groupview').filter({ has: page.locator(`[role="tab"][data-tab-panel-id="${id}"]`) });
+  const slot = (id: string) => group(id).locator(':scope > [data-dock-slot]');
+  const nested = tabPane(page, 1).getByRole('region', { name: '사이클타임 분석 영역', exact: true });
   await expect(nested.getByRole('img', { name: /^사이클타임 추세/ })).toBeVisible();
   const body = nested.locator('[data-dock-panel="trend"] > [data-dock-panel-content]');
   const probe = await contentProbe(body);
-  await drop(tab(2), slot(1), 'left');
-  expect((await group(2).boundingBox())!.x).toBeLessThan((await group(1).boundingBox())!.x);
+  await drop(tab('p1'), slot('p0'), 'left');
+  expect((await group('p1').boundingBox())!.x).toBeLessThan((await group('p0').boundingBox())!.x);
   await nextFrames(page);
   expect(await probe.evaluate(value => value.read())).toMatchObject({
     connected: true, scroll: [45, 90], typed: 'dock typed text', caret: [2, 5],

@@ -1,31 +1,32 @@
 import {
-  isLiveSource, planApplyConditions, planRestoreConditions,
-  type ApplyConditionsInput, type ApplyConditionsOptions, type ConditionsSource, type MainConditionState, type MembershipConflict, type RestoreConditionsOptions, type WrittenCondition,
+  isLiveSource, planApplyConditions, planConditionsTargets, planRestoreConditions,
+  type ApplyConditionsInput, type ApplyConditionsOptions, type ApplyConditionsRefusalReason, type ConditionTarget, type ConditionsSource, type MainConditionState, type MembershipConflict, type PlannedConditionTarget, type RestoreConditionsOptions, type WrittenCondition,
 } from './main-conditions-plan';
 import { createMainTabAction, type MainTabAction, type MainTabPort } from './main-tab-action';
 
+export { planConditionsTargets };
 export type {
-  ApplyConditionsInput, ApplyConditionsOptions, ConditionsSource, MainConditionState, MainTabAction, RestoreConditionsOptions, WrittenCondition,
+  ApplyConditionsInput, ApplyConditionsOptions, ApplyConditionsRefusalReason, ConditionTarget, ConditionsSource, MainConditionState, MainTabAction, PlannedConditionTarget, RestoreConditionsOptions, WrittenCondition,
 };
 
 /** Applies `global` to the named places of the shown tab in one history entry, computed from live screens at write time. */
 export function applyConditions({ from, to, global }: ApplyConditionsInput, options?: ApplyConditionsOptions): MainTabAction {
   return createMainTabAction((port, key) => {
     const places = [...new Set(to)];
-    if (places.length === 0) { options?.onRefused?.(); return false; }
+    if (places.length === 0) { options?.onRefused?.('refused'); return false; }
     const conflicts: MembershipConflict[] = [];
-    let noChanges = false;
+    let refusalReason: ApplyConditionsRefusalReason = 'refused';
     const reportConflicts = () => { if (conflicts.length) options?.onMembershipConflicts?.(conflicts); };
     return port.commit(port.mainAddress.get().arrival.url, 'push', {
-      onRefused: () => { if (noChanges) reportConflicts(); options?.onRefused?.(); },
+      onRefused: () => { if (refusalReason !== 'refused') reportConflicts(); options?.onRefused?.(refusalReason); },
       amends: true, keepsScroll: true, via: null, sideOnly: !places.includes('main'),
       authority: () => port.isCurrentGeneration() && port.screenKey() === key,
       resolve: (live, policy) => {
         conflicts.length = 0;
-        noChanges = false;
+        refusalReason = 'refused';
         if (from && !isLiveSource(live, from)) return null;
         if (options?.admit && !options.admit(policy)) return null;
-        const plan = planApplyConditions(
+        const result = planApplyConditions(
           live, places, global, policy.registry, policy.canOpen,
           place => (place === 'main'
             ? () => {
@@ -37,8 +38,11 @@ export function applyConditions({ from, to, global }: ApplyConditionsInput, opti
           options && (written => { reportConflicts(); options.onWritten?.(written); }),
           port.mainAddress.get, conflicts,
         );
-        noChanges = plan === null;
-        return plan;
+        if (!result.write) {
+          refusalReason = result.reason;
+          return null;
+        }
+        return result.write;
       },
     });
   });

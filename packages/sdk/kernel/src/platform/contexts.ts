@@ -146,8 +146,6 @@ export type SideWriteOptions = Pick<CommitOptions, 'onWritten'> & { replace?: bo
 export const MainTabContext = createContext<MainTabs | null>(null);
 /** The side screen's id inside `SideScreenProvider`, or null outside it. Never empty while mounted. */
 export const SideScreenContext = createContext<string | null>(null);
-/** True in what the analysis board itself draws; a menu screen inside it is false again (#4641). Read it through `useFailurePlace`. */
-export const BoardFailureContext = createContext(false);
 /** The accepted Back/Forward arrival, stable through repairs of its history entry. */
 export type SavedViewTraversal = { departureMenuId: string | null; departureScopeId: string | null };
 export const LentPanelPlatformContext = createContext<HostPlatform | null>(null);

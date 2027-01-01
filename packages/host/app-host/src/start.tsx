@@ -2,7 +2,7 @@ import { createElement, StrictMode, useMemo, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createBasePathLocation, createBrowserLocation, I18nProvider, type MenuEntry, type PlatformLocation, type PlatformSlots, type Registry } from '@ap/kernel';
 import { menuAccess, preloadScreenFile, screenModuleFor, startMenuPreload } from '@ap/kernel/host';
-import { GlobalContextBar, OpenInBoardAction, RouteOutlet } from '@ap/shell';
+import { GlobalContextBar, RouteOutlet } from '@ap/shell';
 import { AppRoot } from './app-root';
 import { buildRegistry } from './build-registry';
 import { downloadAhead, installStaleChunkNotice } from './stale-chunk-notice';
@@ -23,7 +23,7 @@ type ShellStart = { [SHELL_START_DOWNLOADS]?: (menu?: MenuEntry) => readonly Pro
  * render throw that no inner boundary contains (`StartupBoundary`, #1876).
  * It also installs the global stale-chunk notice once (`vite:preloadError`, unhandled chunk-load rejection: a reload button, never an automatic reload, #1981).
  * With `pendingScreen`, an assembly still unsettled after 1 s shows that node until its outcome (or the failure screen) replaces it (#3559).
- * The Host merges three generic slots (`contextBar`, `boardEntry`, `topBarTools`) under the caller's `slots`.
+ * The Host merges two generic slots (`contextBar`, `topBarTools`) under the caller's `slots`.
  */
 export async function startAppHost<A extends HostAssembly = HostAssembly>(options: StartAppHostOptions<A>): Promise<void> {
   const root = createRoot(options.container);
@@ -131,7 +131,7 @@ function startMenu(registry: Registry, location: PlatformLocation = createBrowse
  * built once per assembly and sit under the caller's slots.
  */
 function HostRoot<A extends HostAssembly>({ options, assembly, registry, location }: { options: StartAppHostOptions<A>; assembly: A; registry: Registry; location: PlatformLocation | undefined }): ReactNode {
-  const defaults = useMemo<PlatformSlots>(() => ({ contextBar: createElement(GlobalContextBar), boardEntry: createElement(OpenInBoardAction), topBarTools: assembly.topBarTools }), [assembly]);
+  const defaults = useMemo<PlatformSlots>(() => ({ contextBar: createElement(GlobalContextBar), topBarTools: assembly.topBarTools }), [assembly]);
   const slots: PlatformSlots = { ...defaults, ...options.slots?.(assembly) };
   return (
     <AppRoot assembly={assembly} registry={registry} queryHistory={options.queryHistory} location={location} slots={slots} spaceIdMigrations={options.spaceIdMigrations} equipmentAxes={options.equipmentAxes} productName={options.productName} mainTabs={options.mainTabs}>

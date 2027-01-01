@@ -27,7 +27,7 @@
    - `retireApp()`은 조립이 세션 종료를 확인하고 복귀 주소와 복원 가능한 초안을 확보한 뒤 호출한다. React 렌더나 커밋 밖에서 호출하면 Host는 React 루트를 동기적으로 내리고 화면의 정리 작업을 실행한다. 조립은 그 뒤 로그인 안내를 표시하거나 로그인으로 이동한다. 계정이 바뀌어 끝난 세션은 로그인 대신 현재 주소를 다시 연다([HTTP 어댑터 계약](../integration/http-adapter-contract.md#6-세션csrf) §6). React effect에서 세션 종료를 확인한 조립은 주소·초안 확보부터 화면 정리와 로그인 안내·이동까지 커밋 뒤 마이크로태스크(`queueMicrotask`)에서 실행한다.
    - `basePath`, `spaceIdMigrations`, `equipmentAxes`, `queryHistory`: 조립자가 주입하는 값. `import.meta.env`와 Vite alias는 쓰지 않는다.
    - `mainTabs`(선택, 기본 꺼짐): 본 화면에서 live 탭을 쓴다. 시작할 때 한 번 읽는다([ADR-0190](../adr/0190-tabs-reuse-board-model-with-two-lifetimes.md)).
-   - `slots(assembly)`: 앱의 `PlatformSlots`. Host는 `contextBar`, `boardEntry`, `topBarTools` 셋만 기본값으로 깔고 주입된 값이 이긴다. 루트가 그릴 때마다 호출되므로 React hook을 쓸 수 있다(hook 순서는 고정). 저장소 변화에 따라 슬롯이 바뀌는 조립은 거기서 구독해 현재 슬롯을 돌려준다.
+   - `slots(assembly)`: 앱의 `PlatformSlots`. Host는 `contextBar`, `topBarTools` 둘만 기본값으로 깔고 주입된 값이 이긴다. 루트가 그릴 때마다 호출되므로 React hook을 쓸 수 있다(hook 순서는 고정). 저장소 변화에 따라 슬롯이 바뀌는 조립은 거기서 구독해 현재 슬롯을 돌려준다.
    - `pendingScreen`(선택): `createAssembly`가 시작 1초 뒤에도 끝나지 않으면 루트에 이 노드를 그리고, 조립 결과나 `StartupFailure`가 그 자리를 바꾸고, `{ redirect }`면 루트를 비운다. 이 노드의 렌더 오류도 `StartupBoundary`가 받아 `StartupFailure`로 보인다. 없으면 기다리는 동안 루트는 비어 있다. Kernel·i18n이 아직 없으므로 `@ap/ui` 부품과 고정 문구만 쓴다. Host는 소유자가 고른 시안 A의 `StartupPending`(«서버에 연결하는 중입니다», 실패 화면과 같은 자리·폭)을 export하고, 이 저장소의 실서버 조립이 이를 넘긴다(#3559).
    - `onAssembly(assembly, registry)`: 앱의 첫 렌더 전에 한 번(`pendingScreen`은 그보다 먼저 그려졌을 수 있다). `children(assembly)`: `PlatformProvider` 안에 붙일 자식. `redirect(url)`: 기본은 `window.location.replace`.
    - `buildRegistry(declarations)`는 따로 export된 동기 단계다. 거부 선언은 Kernel의 `RegistryError`를 그대로 던진다. `startAppHost` 안에서는 이 던짐과 `createAssembly`의 던짐 모두 고정 문구의 `StartupFailure`로 보인다.
@@ -50,7 +50,7 @@ Registry 검사와 위 §3의 거부는 실수를 막는다. 같은 JS 프로세
 
 ## 7. 없어진 메뉴의 저장물
 
-메뉴가 빠진 뒤 그 메뉴의 저장된 뷰, 최근 방문, 보드 칸은 지우지 않고 남긴다(pinned). 이 계약은 «지우지도 던지지도 않는다»까지다. 사이드바의 최근 방문처럼 지금 보이지 않는 곳은 그대로 보이지 않고, 보드가 이미 보여 주는 «사용할 수 없는 패널» 표시는 유지한다. 새 «사용할 수 없음» 표시를 더하는 일은 별도 이슈(UI 시안 필요)로 다룬다. 보드는 더 새 버전을 읽기 전용으로 여는 처리가 있다(`packages/sdk/shell/src/board/boardStore.ts`). 저장된 뷰의 «없는 메뉴» 처리는 아직 확인하지 못했다. 시험 대상이다(§10).
+메뉴가 빠진 뒤 그 메뉴의 저장된 뷰, 최근 방문, 저장한 탭 배치의 화면은 지우지 않고 남긴다(pinned). 이 계약은 «지우지도 던지지도 않는다»까지다. 사이드바의 최근 방문처럼 지금 보이지 않는 곳은 그대로 보이지 않고, 탭 배치에서 보여 주는 «열 수 없음» 표시는 유지한다. 새 «사용할 수 없음» 표시를 더하는 일은 별도 이슈(UI 시안 필요)로 다룬다. 저장한 탭 배치는 더 새 버전을 읽기 전용으로 여는 처리가 있다(`packages/sdk/shell/src/board/boardStore.ts`). 저장된 뷰의 «없는 메뉴» 처리는 아직 확인하지 못했다. 시험 대상이다(§10).
 
 ## 8. 소유자 확인 뒤에 한다
 
@@ -73,7 +73,7 @@ Registry 검사와 위 §3의 거부는 실수를 막는다. 같은 JS 프로세
    - 선언되지 않은 권한.
    - 지원하지 않는 계약 정수.
    - 필수 `HostFeature` 누락.
-   - 없어진 메뉴의 저장물은 남는다: 지우지도 던지지도 않는다(§7, stored items of a removed menu are kept (pinned)). 보드의 기존 «사용할 수 없는 패널» 표시는 바꾸지 않고, 새 표시는 이 시험의 범위가 아니다.
+   - 없어진 메뉴의 저장물은 남는다: 지우지도 던지지도 않는다(§7, stored items of a removed menu are kept (pinned)). 저장한 탭 배치의 기존 «열 수 없음» 표시는 바꾸지 않고, 새 표시는 이 시험의 범위가 아니다.
    - 모르는 URL 키 보존.
    - `@ap/kernel` 사본이 둘이면 빌드 실패(§5).
    - 플랫폼 패키지의 내부 경로 import. 키트의 `check`가 다음 순서로 돌고, 앞 단계가 실패하면 멈춘다.

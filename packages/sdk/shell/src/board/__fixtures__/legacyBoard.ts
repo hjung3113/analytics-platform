@@ -1,4 +1,5 @@
-import { gridOf, parseBoardV2, screens, selectedIndex, type Board, type Sheet } from '../boardModel';
+import { gridOf } from '../boardGrid';
+import { parseBoard, type Board, type Sheet } from '../boardModel';
 import { dropIdleBoardSessionsForTests } from '../boardSession';
 import { migrateV1, type BoardV1, type SheetV1 } from '../boardMigrate';
 
@@ -24,7 +25,7 @@ export const v2Sheet = (id: string, over: Partial<SheetV1> = {}): Sheet => v2Boa
 export function toLegacySheet(sheet: Sheet): SheetV1 {
   const previous = sheet.panes.map(p => p.previous);
   return {
-    ...(sheet.gridMemory ? { arrangement: sheet.gridMemory } : {}), id: sheet.id, name: sheet.name, layout: gridOf(sheet).layout, selected: selectedIndex(sheet), panes: screens(sheet),
+    ...(sheet.gridMemory ? { arrangement: sheet.gridMemory } : {}), id: sheet.id, name: sheet.name, layout: gridOf(sheet).layout, selected: Math.max(0, sheet.panes.findIndex(p => p.id === sheet.selectedPaneId)), panes: sheet.panes.map(p => p.screen),
     ...(previous.some(p => p !== null) ? { previous } : {}),
   };
 }
@@ -36,7 +37,7 @@ export const seedLegacy = (board: unknown) => { dropIdleBoardSessionsForTests();
 /** The board as stored now, as V1 terms: the V2 value if the screen wrote one, else the migrated V1 value. The raw selection is kept (a load resets it to pane 1). */
 export function storedLegacy(): BoardV1 {
   const v2 = localStorage.getItem(V2_KEY);
-  const board = v2 !== null ? parseBoardV2(JSON.parse(v2)) : migrateV1(JSON.parse(localStorage.getItem(V1_KEY) ?? 'null'));
+  const board = v2 !== null ? parseBoard(JSON.parse(v2)) : migrateV1(JSON.parse(localStorage.getItem(V1_KEY) ?? 'null'));
   if (board === null) throw new Error('fixture: the stored board is a V1 or V2 value that parses');
   return toLegacy(board);
 }

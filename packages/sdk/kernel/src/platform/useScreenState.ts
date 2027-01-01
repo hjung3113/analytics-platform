@@ -4,7 +4,7 @@ import { hiddenKeysOf } from '../context/hiddenState';
 import { menuAnalysisSelections } from '../registry/analysis-selections';
 import { classifyMetricInit, sameMetricInit } from '../registry/metric-init';
 import { sameItems } from '../stable';
-import { BOARD_PATH, BOARD_REPORT_ID, isBoardPath, isSharePath, pathFor, RegistryError, type MenuEntry } from '../registry/registry';
+import { isSharePath, pathFor, RegistryError, type MenuEntry } from '../registry/registry';
 import { useI18n, type Lang } from '../i18n';
 import { roundTrips } from './return-origin';
 import { readReturnHidden, rememberReturnHidden, type ReturnHiddenOwner } from '../context/returnHidden';
@@ -19,7 +19,7 @@ import { hasExplicitContext } from '../saved-view/restore';
 import { createEntryRunner } from '../saved-view/entry-runner';
 import { classifyArrival, entryKeyForStage, type ArrivalInput, type ArrivalState, type EntryCandidate, type EntryKey } from '../saved-view/entry-decision';
 import { ADDRESS_STATE_KEY, buildQuery, clientCorrelationId, ContractError, CUSTOM_GROUP_AXIS, emptyGlobal, incompleteMetricPair, LOGIN_ATTEMPT_KEY, type GlobalContext, type Pair, type ParsedQuery, parseQuery, RETURN_TO_KEY, sameGlobal, type SpaceDef } from '@ap/contracts';
-import type { FailurePlace, HostPlatform, LinkOptions, LinkResolution, ObjectLinkOptions, ReturnContextKey, ReturnOrigin, ScopeState, SelectionLinkResolution } from './types';
+import type { HostPlatform, LinkOptions, LinkResolution, ObjectLinkOptions, ReturnContextKey, ReturnOrigin, ScopeState, SelectionLinkResolution } from './types';
 import { type AppValue, type CommitOptions, type PageWriteOptions, type MainBound, type ScreenAddress, type ScreenSource, type ScreenState } from './contexts';
 import { resolveLink as resolveLinkPlan, type LinkCarry, type OpeningOutput } from './resolve-link';
 import { useUsageTracking } from './useUsageTracking';
@@ -220,9 +220,8 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
   const outsideDeployment = url === '';
 
   let platformScreen: ScreenState['platformScreen'] = null;
-  if (mode === 'main' && !outsideDeployment) {
-    if (isBoardPath(pathname)) platformScreen = 'board';
-    else if (source.pendingAddressState || isSharePath(pathname)) platformScreen = 'share';
+  if (mode === 'main' && !outsideDeployment && (source.pendingAddressState || isSharePath(pathname))) {
+    platformScreen = 'share';
   }
   const arrivalNotice = source.arrivalNotice ?? null;
   const detailExpanded = mode === 'main' && platformScreen === null && hasDetailExpansion(url);
@@ -641,11 +640,9 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
   const returnOrigin = derive('returnOrigin', [resolveReturnOrigin], () => (): ReturnOrigin => resolveReturnOrigin());
 
   // One serialization for both reports; only the screen failure cancels the pending arrival (a shell region failing beside a healthy screen must not).
-  // The board has no menu, so what it marks as its own goes out under its reserved id. The address never stands in for that mark; without a menu nothing is sent.
-  const sendClientError = derive('sendClientError', [adapter, registry, route], () => (error: unknown, place?: FailurePlace): string => {
+  const sendClientError = derive('sendClientError', [adapter, registry, route], () => (error: unknown): string => {
     const correlationId = clientCorrelationId();
-    const failed = place === 'board' ? { menuId: BOARD_REPORT_ID, spaceId: null, path: BOARD_PATH }
-      : route ? { menuId: route.menu.id, spaceId: registry.spaceOf(route.menu)?.id ?? null, path: route.menu.path } : null;
+    const failed = route ? { menuId: route.menu.id, spaceId: registry.spaceOf(route.menu)?.id ?? null, path: route.menu.path } : null;
     if (failed === null) return correlationId;
     try {
       // Only an identifier-shaped Error.name leaves the client; the message is free text and stays out (see ClientErrorReport).

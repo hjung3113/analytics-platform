@@ -1,10 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { isValidDockTree } from '@ap/components/dock';
 import { activateInTree, defaultTree, effectiveTree, fromDockTree, groupHolding, groupsOf, reconcileSelection, splitExceedsCap, toDockTree } from '../boardDockTree';
-import {
-  addPane, addPaneInGroup, applyPaneEdits, closePane, freshBoard, normalizeBoard, restoreClosedPane, restorePane, resetTree, revertPaneEdits, selectPane, selectPaneActive, setPane, setTree, withGrid,
-  type Board, type LayoutNode, type Sheet,
-} from '../boardModel';
+import { withGrid } from '../boardGrid';
+import { addPane, closePane, freshBoard, setTree, type Board, type LayoutNode, type Sheet } from '../boardModel';
 import { defaultArrangement } from '../boardTypes';
 
 const screen = (menuId: string) => ({ menuId, params: {}, query: '' });
@@ -87,20 +85,12 @@ describe('defaultTree', () => {
   it('puts pane 1 beside a column of panes 2 and 3 for three panes', () => {
     expect(defaultTree(['p1', 'p2', 'p3'])).toEqual(row([50, 50], g(['p1']), col([50, 50], g(['p2']), g(['p3']))));
   });
-  it('resetTree restores it, keeps the selected pane in front and reports no change when already default', () => {
-    const { board, ids } = boardOf(3);
-    const moved = setTree(board, sid(board), g(ids, ids[2]));
-    const reset = resetTree(moved, sid(moved));
-    expect(sheetOf(reset).tree).toEqual(defaultTree(ids));
-    expect(sheetOf(reset).selectedPaneId).toBe(sheetOf(moved).selectedPaneId);
-    expect(resetTree(reset, sid(reset))).toBe(reset);
-  });
 });
 
 describe('setTree', () => {
   it('stores a valid tree and lets the selection follow the active tab', () => {
     const { board, ids } = boardOf(2);
-    const selectedFirst = selectPaneActive(board, sid(board), 0);
+    const selectedFirst: Board = { ...board, sheets: [{ ...sheetOf(board), selectedPaneId: ids[0]! }] };
     const next = setTree(selectedFirst, sid(board), g(ids, ids[1]));
     expect(sheetOf(next).tree).toEqual(g(ids, ids[1]));
     expect(sheetOf(next).selectedPaneId).toBe(ids[1]);
@@ -118,24 +108,6 @@ describe('setTree', () => {
   it('ignores the tree the sheet already has', () => {
     const { board } = boardOf(2);
     expect(setTree(board, sid(board), sheetOf(board).tree)).toBe(board);
-  });
-});
-
-describe('selectPaneActive vs selectPane', () => {
-  it('selectPane stays tree-free (a collapsed grid column\'s active tab is which pane is open)', () => {
-    const { board, ids } = boardOf(2);
-    const tabbed = setTree(board, sid(board), g(ids, ids[0]));
-    const next = selectPane(tabbed, sid(board), 1);
-    expect(sheetOf(next).selectedPaneId).toBe(ids[1]);
-    expect(sheetOf(next).tree).toEqual(g(ids, ids[0]));
-  });
-  it('selectPaneActive also fronts the pane in its group', () => {
-    const { board, ids } = boardOf(2);
-    const tabbed = setTree(board, sid(board), g(ids, ids[0]));
-    const next = selectPaneActive(tabbed, sid(board), 1);
-    expect(sheetOf(next).selectedPaneId).toBe(ids[1]);
-    expect(sheetOf(next).tree).toEqual(g(ids, ids[1]));
-    expect(selectPaneActive(next, sid(next), 1)).toBe(next);
   });
 });
 
@@ -187,7 +159,7 @@ describe('addPane', () => {
     expect(sheetOf(addPane(board, sid(board), false)).selectedPaneId).toBe(ids[0]);
   });
   it('can leave the selection and the group\'s active tab alone at four groups (893e)', () => {
-    const { board, ids } = boardOf(4);
+    const { board } = boardOf(4);
     const selected = sheetOf(board).selectedPaneId;
     const group = groupHolding(sheetOf(board).tree, selected)!;
     const viaAdd = sheetOf(addPane(board, sid(board), false));
@@ -195,9 +167,6 @@ describe('addPane', () => {
     expect(viaAdd.selectedPaneId).toBe(selected);
     expect(groupHolding(viaAdd.tree, selected)!.active).toBe(group.active);
     expect(groupHolding(viaAdd.tree, viaAdd.panes[4]!.id)!.panes).toContain(selected);
-    const viaGroup = sheetOf(addPaneInGroup(board, sid(board), ids[3]!, null, false));
-    expect(viaGroup.selectedPaneId).toBe(selected);
-    expect(groupHolding(viaGroup.tree, ids[3]!)!.active).toBe(ids[3]);
   });
   it('at four groups adds a tab to the selected pane\'s group instead of a fifth group, and is a no-op at eight panes (893e)', () => {
     const { board, ids } = boardOf(4);
@@ -216,7 +185,13 @@ describe('addPane', () => {
 describe('closePane', () => {
   const withScreens = (count: number) => {
     const { board, ids } = boardOf(count);
-    return { board: ids.reduce((b, _id, i) => setPane(b, sid(b), i, screen(`m${i + 1}`)), board), ids };
+    const filled: Board = { ...board, sheets: [{ ...sheetOf(board), panes: sheetOf(board).panes.map((p, i) => ({ ...p, screen: screen(`m${i + 1}`) })) }] };
+    return { board: filled, ids };
+  };
+  const emptyAt = (board: Board, index: number, selectIndex?: number): Board => {
+    const s = sheetOf(board);
+    const selectedPaneId = selectIndex === undefined ? s.selectedPaneId : s.panes[selectIndex]!.id;
+    return { ...board, sheets: [{ ...s, selectedPaneId, tree: activateInTree(s.tree, selectedPaneId), panes: s.panes.map((p, i) => (i === index ? { ...p, screen: null } : p)) }] };
   };
   it('refuses a pane with a screen and the only pane', () => {
     const { board } = withScreens(2);
@@ -226,10 +201,9 @@ describe('closePane', () => {
   });
   it('removes an empty pane 2 of 3: later numbers move down, the tree stays valid and the selection is kept', () => {
     const { board, ids } = withScreens(3);
-    const emptied = setPane(board, sid(board), 1, null);
-    const kept = selectPaneActive(emptied, sid(emptied), 2);
+    const kept = emptyAt(board, 1, 2);
     const result = closePane(kept, sid(kept), 1)!;
-    const sheet = sheetOf(result.board);
+    const sheet = sheetOf(result);
     expect(sheet.panes.map(p => p.id)).toEqual([ids[0], ids[2]]);
     expect(sheet.panes.map(p => p.screen?.menuId)).toEqual(['m1', 'm3']);
     expect(sheet.selectedPaneId).toBe(ids[2]);
@@ -238,8 +212,8 @@ describe('closePane', () => {
   it('hands a closed selected pane\'s selection to the pane that takes its number (the last one when it was last)', () => {
     const { board, ids } = withScreens(3);
     const open = (index: number) => {
-      const emptied = setPane(selectPaneActive(board, sid(board), index), sid(board), index, null);
-      return sheetOf(closePane(emptied, sid(emptied), index)!.board);
+      const emptied = emptyAt(board, index, index);
+      return sheetOf(closePane(emptied, sid(emptied), index)!);
     };
     expect(open(1).selectedPaneId).toBe(ids[2]);
     expect(open(2).selectedPaneId).toBe(ids[1]);
@@ -250,7 +224,7 @@ describe('closePane', () => {
     const setup = (selectedIndex: number, active: number) => {
       const { board, ids } = withScreens(4);
       const tabbed = setTree(board, sid(board), row([50, 50], g([ids[0]!, ids[1]!, ids[2]!], ids[active]), g([ids[3]!])));
-      const emptied = setPane(selectPaneActive(tabbed, sid(tabbed), selectedIndex), sid(tabbed), selectedIndex, null);
+      const emptied = emptyAt(tabbed, selectedIndex, selectedIndex);
       return { emptied, ids };
     };
     it.each<[string, number, number]>([
@@ -260,7 +234,7 @@ describe('closePane', () => {
     ])('%s', (_name, index, expected) => {
       const { emptied, ids } = setup(index, index);
       const closed = closePane(emptied, sid(emptied), index)!;
-      const sheet = sheetOf(closed.board);
+      const sheet = sheetOf(closed);
       const rest = ids.filter((_, i) => i !== index);
       expect(sheet.selectedPaneId).toBe(ids[expected]);
       expect(groupHolding(sheet.tree, ids[expected]!)!.active).toBe(ids[expected]);
@@ -268,127 +242,13 @@ describe('closePane', () => {
       // The old rule would have picked the pane that takes the number: for a middle tab that is the same tab, for the last tab it is the other group's pane 3.
       expect(sheet.selectedPaneId).not.toBe(index === 2 ? ids[3] : undefined);
     });
-    it('undo brings back the selection and the active tab from before the close', () => {
-      const { emptied, ids } = setup(1, 1);
-      const closed = closePane(emptied, sid(emptied), 1)!;
-      const restored = sheetOf(restoreClosedPane(closed.board, closed.closed)!);
-      expect(restored.selectedPaneId).toBe(ids[1]);
-      expect(groupHolding(restored.tree, ids[1]!)!.active).toBe(ids[1]);
-    });
   });
   it('closes a background tab without moving the selection', () => {
     const { board, ids } = withScreens(2);
-    const tabbed = setTree(setPane(board, sid(board), 1, null), sid(board), g(ids, ids[0]));
-    const selected = selectPaneActive(tabbed, sid(tabbed), 0);
-    const sheet = sheetOf(closePane(selected, sid(selected), 1)!.board);
+    const tabbed = setTree(emptyAt(board, 1, 0), sid(board), g(ids, ids[0]));
+    const sheet = sheetOf(closePane(tabbed, sid(tabbed), 1)!);
     expect(sheet.tree).toEqual(g([ids[0]]));
     expect(sheet.selectedPaneId).toBe(ids[0]);
-  });
-
-  describe('undo (restoreClosedPane)', () => {
-    it('puts the pane back under its number and in its place in the tree', () => {
-      const { board, ids } = withScreens(3);
-      const emptied = setPane(board, sid(board), 1, null);
-      const before = sheetOf(emptied);
-      const closed = closePane(emptied, sid(emptied), 1)!;
-      const restored = sheetOf(restoreClosedPane(closed.board, closed.closed)!);
-      expect(restored.panes.map(p => p.id)).toEqual(ids);
-      expect(restored.tree).toEqual(before.tree);
-      expect(restored.selectedPaneId).toBe(before.selectedPaneId);
-    });
-    it('restores a closed selected pane\'s selection while nothing moved it', () => {
-      const { board, ids } = withScreens(3);
-      const selected = setPane(selectPaneActive(board, sid(board), 2), sid(board), 2, null);
-      const closed = closePane(selected, sid(selected), 2)!;
-      expect(sheetOf(closed.board).selectedPaneId).toBe(ids[1]);
-      expect(sheetOf(restoreClosedPane(closed.board, closed.closed)!).selectedPaneId).toBe(ids[2]);
-      const moved = selectPaneActive(closed.board, sid(closed.board), 0);
-      expect(sheetOf(restoreClosedPane(moved, closed.closed)!).selectedPaneId).toBe(ids[0]);
-    });
-    it('docks the pane right of the selected pane after the arrangement changed, still as the same number', () => {
-      const { board, ids } = withScreens(3);
-      const emptied = setPane(board, sid(board), 1, null);
-      const closed = closePane(emptied, sid(emptied), 1)!;
-      const merged = setTree(closed.board, sid(closed.board), g([ids[0], ids[2]]));
-      const restored = sheetOf(restoreClosedPane(merged, closed.closed)!);
-      expect(restored.panes.map(p => p.id)).toEqual(ids);
-      expect(isValidDockTree(toDockTree(restored.tree), ids)).toBe(true);
-    });
-    it('keeps a resize made after the close out of the way: same arrangement, so the old place is restored', () => {
-      const { board, ids } = withScreens(3);
-      const emptied = setPane(board, sid(board), 1, null);
-      const closed = closePane(emptied, sid(emptied), 1)!;
-      const resized = setTree(closed.board, sid(closed.board), row([70, 30], g([ids[0]]), g([ids[2]])));
-      const restored = restoreClosedPane(resized, closed.closed);
-      expect(restored).not.toBeNull();
-      expect(isValidDockTree(toDockTree(sheetOf(restored!).tree), ids)).toBe(true);
-    });
-    it('keeps the sizes the user set after the close: a resized branch stays resized, the restored pane only gets its own place back', () => {
-      const { board, ids } = withScreens(3);
-      const emptied = setPane(board, sid(board), 1, null);
-      const closed = closePane(emptied, sid(emptied), 1)!;
-      const resized = setTree(closed.board, sid(closed.board), row([70, 30], g([ids[0]!]), g([ids[2]!])));
-      expect(sheetOf(restoreClosedPane(resized, closed.closed)!).tree).toEqual(row([70, 30], g([ids[0]!]), col([50, 50], g([ids[1]!]), g([ids[2]!]))));
-    });
-    it('keeps the sizes of every other group of a 2×2 whose pane 2 was closed and the others resized', () => {
-      const { board, ids } = withScreens(4);
-      const emptied = setPane(board, sid(board), 1, null);
-      const closed = closePane(emptied, sid(emptied), 1)!;
-      expect(sheetOf(closed.board).tree).toEqual(row([50, 50], col([50, 50], g([ids[0]!]), g([ids[2]!])), g([ids[3]!])));
-      const resized = setTree(closed.board, sid(closed.board), row([70, 30], col([80, 20], g([ids[0]!]), g([ids[2]!])), g([ids[3]!])));
-      expect(sheetOf(restoreClosedPane(resized, closed.closed)!).tree)
-        .toEqual(row([70, 30], col([80, 20], g([ids[0]!]), g([ids[2]!])), col([50, 50], g([ids[1]!]), g([ids[3]!]))));
-    });
-    it('gives a restored pane in a branch its old share and takes it from its siblings in proportion to what they have now', () => {
-      const { board, ids } = withScreens(3);
-      const wide = setTree(board, sid(board), row([20, 30, 50], g([ids[0]!]), g([ids[1]!]), g([ids[2]!])));
-      const emptied = setPane(wide, sid(wide), 1, null);
-      const closed = closePane(emptied, sid(emptied), 1)!;
-      const resized = setTree(closed.board, sid(closed.board), row([40, 60], g([ids[0]!]), g([ids[2]!])));
-      const tree = sheetOf(restoreClosedPane(resized, closed.closed)!).tree;
-      expect(tree.type === 'branch' ? tree.sizes : []).toEqual([28, 30, 42]);
-    });
-    it('is null (nothing restored) once the panes changed or the sheet is full again', () => {
-      const { board } = withScreens(3);
-      const emptied = setPane(board, sid(board), 1, null);
-      const closed = closePane(emptied, sid(emptied), 1)!;
-      const grown = addPane(closed.board, sid(closed.board));
-      expect(restoreClosedPane(grown, closed.closed)).toBeNull();
-      const again = restoreClosedPane(closed.board, closed.closed)!;
-      expect(restoreClosedPane(again, closed.closed)).toBeNull();
-      expect(normalizeBoard(again)).toBe(again);
-    });
-  });
-});
-
-describe('undo addresses a pane by its slot, not its number (a close renumbers the panes)', () => {
-  const setup = () => {
-    // Panes [A, B, C]: B has a screen, A and C are empty.
-    const { board, ids } = boardOf(3);
-    return { board: setPane(board, sid(board), 1, screen('b')), ids };
-  };
-  it('a clear undone after an earlier pane closed puts the screen back in the cleared slot and leaves the one now at its old number alone', () => {
-    const { board, ids } = setup();
-    const cleared = setPane(board, sid(board), 1, null);
-    const closedA = closePane(cleared, sid(cleared), 0)!.board;
-    expect(idsOf(closedA)).toEqual([ids[1], ids[2]]);
-    const restored = sheetOf(restorePane(closedA, sid(closedA), 1, screen('b'), ids[1]!)!);
-    expect(restored.panes.map(p => p.screen?.menuId ?? null)).toEqual(['b', null]);
-  });
-  it('is null when the cleared slot itself is gone', () => {
-    const { board, ids } = setup();
-    const cleared = setPane(board, sid(board), 1, null);
-    const closedB = closePane(cleared, sid(cleared), 1)!.board;
-    expect(restorePane(closedB, sid(closedB), 1, screen('b'), ids[1]!)).toBeNull();
-  });
-  it('an edit with a slot id is reverted in that slot after a close, and refused once the slot is gone', () => {
-    const { board, ids } = setup();
-    const edit = { index: 1, paneId: ids[1]!, before: screen('b'), after: { ...screen('b'), query: '?x=2' } };
-    const applied = applyPaneEdits(board, sid(board), [edit]);
-    const closedA = closePane(applied, sid(applied), 0)!.board;
-    expect(sheetOf(revertPaneEdits(closedA, sid(closedA), [edit])!).panes.map(p => p.screen?.query ?? null)).toEqual(['', null]);
-    const withoutB = setPane(closedA, sid(closedA), 0, null);
-    expect(revertPaneEdits(closePane(withoutB, sid(withoutB), 0)!.board, sid(board), [edit])).toBeNull();
   });
 });
 

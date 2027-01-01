@@ -76,10 +76,3 @@ export function saveBoardOutcome(storage: KeyValueStore, userId: string, board: 
   } catch { return 'failed'; }
   return 'saved';
 }
-
-/** False when storage refuses the write or holds a newer board. */
-export const saveBoard = (storage: KeyValueStore, userId: string, board: Board): boolean => saveBoardOutcome(storage, userId, board) === 'saved';
-
-/** The stored board for code outside the board screen (`분석 보드에 열기…`): read and write through the same functions the hook uses. */
-export const readStoredBoard = (userId: string, prefix: string): LoadedBoard => loadBoard(browserStorage, userId, prefix);
-export const writeStoredBoard = (userId: string, board: Board): boolean => saveBoard(browserStorage, userId, board);

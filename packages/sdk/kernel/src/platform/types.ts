@@ -78,7 +78,6 @@ export type HomeTodoSlot = { Todo: ComponentType };
  * features: space-scoped in-shell entries (ADR-0028, ADR-0045).
  * plannedSpaces: the system switcher's not-yet-available rows (ADR-0042, 15 §3.2).
  * analysisActions: items the app adds to the `⋯` menu of every `pageType: 'analysis'` menu's main screen (#1424); see `AnalysisActionsSlot`.
- * boardEntry: the `분석 보드에 열기…` item `PlatformPage` appends to a board menu's `⋯` menu (docs/16 §6); components never import the shell.
  * scopeControl: a space's own sidebar list-scope control in place of the analytics `ScopeSelector` (ADR-0081 decision 4, 06 §8); `For` returns null for spaces and current menus that keep the default. A space with `SpaceDef.scopePresentation: 'hidden'` never falls back to the `ScopeSelector`: a component `For` returns still renders, null draws nothing (#1251).
  * The three sidebar slots (`scopeControl`, `navCounts`, `spaceNavSection`) resolve by the space and the current route's menu (`null` off a route), so a consumer can decline a menu by its own declaration before any of its subtree mounts (#1099c).
  * undeclaredMenus: operator-only list of menus no server declaration grants to anyone; the sidebar draws them greyed in place (#1846, see `UndeclaredMenusSlot`).
@@ -112,7 +111,7 @@ export type SpaceNavSectionSlot = { For: (spaceId: SpaceId, menu: MenuEntry | nu
 export type AnalysisActionsProps = { menuId: string; global: GlobalContext; page: Readonly<Record<string, string | readonly string[]>>; /** Current values of the page keys the menu declares in `MenuMeta.subjectPageKeys` (#1429); a kind with no declared key or no value is absent. */ subject?: Readonly<Record<string, string>> };
 /**
  * Items the app adds to the `⋯` page menu of a main screen whose `pageType` is in `pageTypes` (default `['analysis']`; main screen only, not a board pane), after the page's own
- * `secondaryActions` and the board entry (#1424, same idea as `boardEntry`). `Actions` is rendered inside the menu, so it may use hooks and
+ * `secondaryActions` (#1424). `Actions` is rendered inside the menu, so it may use hooks and
  * `useHeaderOverflowDialog`; it must be module-level (stable identity). Draw each item with `HeaderOverflowItem` (`@ap/components`) so the row looks
  * like the other items and a user who may not use it sees it disabled with a reason, not hidden (06 §22 `allowed`). Absent slot → nothing added.
  * `appliesTo` (optional, a plain function called while rendering, never a hook) lets the app decline a menu: false → no item and no `⋯` of the slot's making.
@@ -181,7 +180,7 @@ export type UndeclaredMenu = { menuId: string; permission: string };
  * Absent slot → no rows, the behaviour before the slot.
  */
 export type UndeclaredMenusSlot = { Read: ComponentType<{ children: (list: readonly UndeclaredMenu[]) => ReactNode }> };
-export type PlatformSlots = { analysisActions?: AnalysisActionsSlot; scopeControl?: ScopeControlSlot; contextBar?: ReactNode; topBarTools?: ReactNode; features?: FeatureSlot; plannedSpaces?: readonly PlannedSpace[]; boardEntry?: ReactNode; notifications?: NotificationsSlot; vocCompose?: VocComposeSlot; homeTodo?: HomeTodoSlot; navCounts?: NavCountsSlot; spaceNavSection?: SpaceNavSectionSlot; accessRequest?: AccessRequestSlot; sidebarNotice?: ReactNode; undeclaredMenus?: UndeclaredMenusSlot };
+export type PlatformSlots = { analysisActions?: AnalysisActionsSlot; scopeControl?: ScopeControlSlot; contextBar?: ReactNode; topBarTools?: ReactNode; features?: FeatureSlot; plannedSpaces?: readonly PlannedSpace[]; notifications?: NotificationsSlot; vocCompose?: VocComposeSlot; homeTodo?: HomeTodoSlot; navCounts?: NavCountsSlot; spaceNavSection?: SpaceNavSectionSlot; accessRequest?: AccessRequestSlot; sidebarNotice?: ReactNode; undeclaredMenus?: UndeclaredMenusSlot };
 export type LinkOptions = { params?: Record<string, string>; /** A value may be a list for a repeated page key of the destination: one pair per item, in order. */ page?: Record<string, string | readonly string[] | null>; global?: Partial<GlobalContext>; returnTo?: boolean };
 /**
  * Read `kind` first (06 §22, ADR-0158). `link`: the destination is registered. `none`: this assembly does not register it — draw no fixed entry,
@@ -217,9 +216,6 @@ export type SelectionLinkResolution =
   | Extract<LinkResolution, { kind: 'none' }>
   | { kind: 'tooLong'; href: null; allowed: false; droppedPageKeys: []; droppedSelections: readonly DroppedSelection[] };
 export type ObjectSelectionLink = Exclude<SelectionLinkResolution, { kind: 'none' }> & Pick<ObjectLink, 'menuId' | 'label'>;
-
-/** What failed when it is not the screen of the address: the analysis board, which has no menu (#4641). */
-export type FailurePlace = 'board';
 
 /**
  * The full platform value the shell, the platform components and the app read through `useHostPlatform()` (`@ap/kernel/host`, ADR-0076).
@@ -268,10 +264,10 @@ export type HostPlatform = {
   pathname: string;
   route: RouteMatch | null;
   /**
-   * The platform-owned screen the main screen shows instead of a Registry route (`'board'` on `/board` or `'share'` under `/share`), else null.
+   * The platform-owned screen the main screen shows instead of a Registry route (`'share'` under `/share`), else null.
    * On it `route` and `contractError` are null, the main Context is empty, and nothing is recorded as a visit, a resume URL or a menu usage event. Read-only; always null in a pane.
    */
-  platformScreen: 'board' | 'share' | null;
+  platformScreen: 'share' | null;
   /** Ephemeral notice for the main screen's current share arrival. */
   arrivalNotice: { kind: 'share'; issuedAt: number } | null;
   contractError: ContractError | null;
@@ -326,8 +322,8 @@ export type HostPlatform = {
    * identity fields go out — no URL, Context value or stack.
    */
   reportError: (error: unknown) => string;
-  /** Host-only: `reportError` for a shell region failing beside a healthy screen. Same report, but the pending arrival focus of the screen stays. `place`: from `useFailurePlace()`. */
-  reportShellError: (error: unknown, place?: FailurePlace) => string;
+  /** Host-only: `reportError` for a shell region failing beside a healthy screen. Same report, but the pending arrival focus of the screen stays. */
+  reportShellError: (error: unknown) => string;
   returnTarget: () => string;
   /** Accepted `returnTo`: that menu's label and its leading drill values. Otherwise an openable parent (or home), an empty trail and no reverted Context. Accepted origins report changed global Context keys. `href` equals `returnTarget()` (06 §22, ADR-0025). */
   returnOrigin: () => ReturnOrigin;

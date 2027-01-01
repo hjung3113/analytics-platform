@@ -57,13 +57,6 @@ describe('freezeVocContext (ADR-0070 decision 5)', () => {
     expect(params.get('equipmentGroup')).toContain('"area"');
   });
 
-  it.each([
-    [{ platformScreen: 'board' as const, route: null }],
-    [{ platformScreen: 'board' as const }],
-  ])('freezes only the analysis board on the board screen (%j)', over => {
-    expect(freezeVocContext(input(over))).toEqual({ items: [{ id: 'menu', label: '화면', value: '분석 보드' }], href: null, spaceId: null, menuId: null, carried: {}, traceId: null, errorMenuId: null });
-  });
-
   it('carries the frozen values of the carry set page keys, including a removed chip, and none when the menu has no set', () => {
     const carrying = createRegistry({
       carrySets: [{ id: carrySetId('s'), pageKeys: ['q'] }],

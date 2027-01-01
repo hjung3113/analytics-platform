@@ -12,7 +12,7 @@ beforeEach(() => { vi.stubGlobal('ResizeObserver', class { observe() {} unobserv
 
 const closer = (at: number) => cards()[at - 1].parentElement!.querySelector<HTMLElement>('[data-tab-close]')!;
 const beside = async (menuId: string) => { await act(async () => { main.setSide({ menuId, params: {}, query: '?v=1' }); }); await settle(); };
-const board = async () => { await act(async () => { host.navigate('/board'); }); await screen.findByRole('heading', { level: 1, name: '분석 보드' }); await settle(); };
+const board = async () => { await act(async () => { host.navigate('/nowhere'); }); await screen.findByRole('heading', { level: 1, name: '없는 화면' }); await settle(); };
 const another = async (menuId: string) => { const before = cards().length; await search(menuId); await waitFor(() => { expect(cards().length).toBeGreaterThan(before); }); await settle(); };
 
 const GIVEN: Record<keyof typeof STATES, () => Promise<unknown>> = {
@@ -35,9 +35,9 @@ const GIVEN: Record<keyof typeof STATES, () => Promise<unknown>> = {
   'the board opened anew at its address': async () => {
     await start('/mars/a?v=1'); await open('b');
     cleanup(); resetLiveTabsForTests();
-    window.history.pushState(null, '', '/board');
+    window.history.pushState(null, '', '/nowhere');
     mount();
-    await screen.findByRole('heading', { level: 1, name: '분석 보드' });
+    await screen.findByRole('heading', { level: 1, name: '없는 화면' });
     await waitFor(() => { expect(cards()).toHaveLength(2); });
     await settle();
   },
@@ -94,7 +94,7 @@ const menuIn = (text: string | null) => text?.replace(/\(\d+\)/, '').match(/메�
 function onScreen() {
   if (strip()) return cards().map(card => (card.getAttribute('aria-selected') === 'true' ? '*' : '') + menuIn(card.textContent)).join('|');
   const side = document.querySelector<HTMLElement>('[data-side-screen]');
-  return host.platformScreen === null ? `*${[host.route!.menu.id, ...(side ? [main.side!.menuId] : [])].join('+')}` : 'board';
+  return host.route !== null && host.platformScreen === null ? `*${[host.route.menu.id, ...(side ? [main.side!.menuId] : [])].join('+')}` : 'board';
 }
 const withoutBoardMark = (after: string) => (after.includes('|') ? after.replace('~', '') : after.startsWith('*') ? after : 'board');
 function where(caller: HTMLElement): Focus | string {

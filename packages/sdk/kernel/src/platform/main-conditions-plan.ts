@@ -1,5 +1,5 @@
 import { ContractError, parseQuery, sameGlobal, type GlobalContext, type Pair } from '@ap/contracts';
-import { applyScreenConditions, canMountPaneScreen } from '../context/paneContext';
+import { applyScreenConditions, canMountPaneScreen, type AppliedGlobal } from '../context/paneContext';
 import { DETAIL_EXPAND_KEY, stripDetailExpansion, withDetailExpansion } from '../links/detail-expansion';
 import type { MenuEntry, Registry } from '../registry/registry';
 import type { ChartKeysReader } from './contexts';
@@ -22,14 +22,23 @@ export type ConditionsSource = { place: 'main'; url: string; first: string | und
  */
 export type ApplyConditionsInput = { from?: ConditionsSource; to: readonly Place[]; global: Partial<GlobalContext> };
 export type MembershipConflict = { place: Place; menuId: string };
+export type ApplyConditionsRefusalReason = 'same' | 'conflict' | 'refused';
 export type ApplyConditionsOptions = {
   /** Event-time admission check run on every attempt with the committed policy, including after leave confirmation and discard. Returning false refuses the write. */
   admit?: (policy: { readonly registry: Registry; readonly canOpen: (menuId: string) => boolean }) => boolean;
   onWritten?: (written: readonly WrittenCondition[]) => void;
-  onRefused?: () => void;
+  onRefused?: (reason: ApplyConditionsRefusalReason) => void;
   /** Membership conflicts from the final plan, delivered with the write or its refusal. */
   onMembershipConflicts?: (conflicts: readonly MembershipConflict[]) => void;
 };
+export type ConditionTarget =
+  | { place: 'main'; pathname: string; query: string; hidden?: readonly Pair[] }
+  | { place: `side:${string}`; screen: PaneScreen };
+export type PlannedConditionTarget =
+  | { kind: 'edit'; place: Place; menuId: string; applied: AppliedGlobal; screen?: PaneScreen }
+  | { kind: 'same'; place: Place; menuId: string }
+  | { kind: 'conflict'; place: Place; menuId: string }
+  | { kind: 'unreceivable'; place: Place; menuId: string | null };
 export type RestoreConditionsOptions = { onWritten?: () => void; onRefused?: (reason: 'stale' | 'write') => void };
 
 const readMainCondition = (entry: Pick<MainAddressEntry, 'arrival' | 'stamp'>): MainConditionState => {
@@ -119,6 +128,43 @@ export function isLiveSource(live: MainAddressEntry, from: ConditionsSource): bo
   return !!screen && routeKey(screen) === routeKey(from.screen) && screen.query === from.screen.query;
 }
 
+/** Evaluates each candidate recipient once with the same mount, parse and membership rules for both pre-checks and the live write. */
+export function planConditionsTargets(
+  targets: readonly ConditionTarget[],
+  global: Partial<GlobalContext>,
+  registry: Registry,
+  canOpen: (menuId: string) => boolean,
+  chartKeysOf?: (place: Place) => ChartKeysReader | undefined,
+): PlannedConditionTarget[] {
+  const results: PlannedConditionTarget[] = [];
+  for (const target of targets) {
+    if (target.place === 'main') {
+      const route = registry.matchRoute(target.pathname);
+      if (!route || !canOpen(route.menu.id)) {
+        results.push({ kind: 'unreceivable', place: 'main', menuId: route?.menu.id ?? null });
+        continue;
+      }
+      const applied = tryApply(route.menu, joinHidden(target.query, target.hidden ?? []), global, chartKeysOf?.('main'));
+      if (applied === undefined) results.push({ kind: 'unreceivable', place: 'main', menuId: route.menu.id });
+      else if (applied === null) results.push({ kind: 'conflict', place: 'main', menuId: route.menu.id });
+      else if (!applied.changed) results.push({ kind: 'same', place: 'main', menuId: route.menu.id });
+      else results.push({ kind: 'edit', place: 'main', menuId: route.menu.id, applied });
+    } else {
+      const { screen } = target;
+      if (!canMountPaneScreen(registry, canOpen, screen)) {
+        results.push({ kind: 'unreceivable', place: target.place, menuId: screen.menuId });
+        continue;
+      }
+      const applied = tryApply(registry.menuById(screen.menuId), screen.query, global, chartKeysOf?.(target.place));
+      if (applied === undefined) results.push({ kind: 'unreceivable', place: target.place, menuId: screen.menuId });
+      else if (applied === null) results.push({ kind: 'conflict', place: target.place, menuId: screen.menuId });
+      else if (!applied.changed) results.push({ kind: 'same', place: target.place, menuId: screen.menuId });
+      else results.push({ kind: 'edit', place: target.place, menuId: screen.menuId, applied, screen });
+    }
+  }
+  return results;
+}
+
 /** Computes the combined write for `applyConditions` from the live entry, registry, and chart-key readers. */
 export function planApplyConditions(
   live: MainAddressEntry,
@@ -130,61 +176,73 @@ export function planApplyConditions(
   onWritten: ((written: readonly WrittenCondition[]) => void) | undefined,
   readAfter: () => MainAddressEntry,
   conflicts: MembershipConflict[],
-): ResolvedWrite | null {
+): { write: ResolvedWrite } | { write: null; reason: ApplyConditionsRefusalReason } {
+  const mainBefore = places.includes('main') ? readMainCondition(live) : undefined;
+  const targets: ConditionTarget[] = [];
+  for (const place of places) {
+    if (place === 'main' && mainBefore) {
+      targets.push({ place: 'main', pathname: mainBefore.pathname, query: mainBefore.query, hidden: mainBefore.hidden });
+    } else if (place !== 'main') {
+      const id = place.slice(5);
+      const item = live.stamp?.side.find(s => s.id === id);
+      if (item) targets.push({ place, screen: item.screen });
+    }
+  }
+  const planned = planConditionsTargets(targets, global, registry, canOpen, chartKeysOf);
   let mainNext: string | undefined;
-  let mainBefore: MainConditionState | undefined;
   let anyScopeChanged = false;
+  let sameCount = 0;
   const sideEdits: SideEdit[] = [];
   const sideBefores = new Map<string, PaneScreen>();
   const order: Place[] = [];
 
-  for (const place of places) {
-    if (place === 'main') {
-      const before = readMainCondition(live);
-      const route = registry.matchRoute(before.pathname);
-      if (!route || !canOpen(route.menu.id)) continue;
-      const applied = tryApply(route.menu, joinHidden(before.query, before.hidden), global, chartKeysOf('main'));
-      if (applied === null) conflicts.push({ place, menuId: route.menu.id });
-      if (!applied?.changed) continue;
-      if (applied.scopeChanged) anyScopeChanged = true;
-      mainBefore = before;
-      mainNext = withDetailExpansion(before.pathname + applied.query, hasExpand(live.arrival.url));
+  for (const result of planned) {
+    if (result.kind === 'conflict') {
+      conflicts.push({ place: result.place, menuId: result.menuId });
+      continue;
+    }
+    if (result.kind === 'same') {
+      sameCount += 1;
+      continue;
+    }
+    if (result.kind !== 'edit') continue;
+    if (result.applied.scopeChanged) anyScopeChanged = true;
+    if (result.place === 'main' && mainBefore) {
+      mainNext = withDetailExpansion(mainBefore.pathname + result.applied.query, hasExpand(live.arrival.url));
       order.push('main');
-    } else {
-      const id = place.slice(5);
-      const item = live.stamp?.side.find(s => s.id === id);
-      if (!item || !canMountPaneScreen(registry, canOpen, item.screen)) continue;
-      const applied = tryApply(registry.menuById(item.screen.menuId), item.screen.query, global, chartKeysOf(place));
-      if (applied === null) conflicts.push({ place, menuId: item.screen.menuId });
-      if (!applied?.changed) continue;
-      if (applied.scopeChanged) anyScopeChanged = true;
-      sideEdits.push({ do: 'edit', id, screen: keepCarried({ menuId: item.screen.menuId, params: item.screen.params, query: applied.query }, item.screen) });
-      sideBefores.set(id, item.screen);
-      order.push(place);
+    } else if (result.place !== 'main' && result.screen) {
+      const id = result.place.slice(5);
+      sideEdits.push({ do: 'edit', id, screen: keepCarried({ menuId: result.screen.menuId, params: result.screen.params, query: result.applied.query }, result.screen) });
+      sideBefores.set(id, result.screen);
+      order.push(result.place);
     }
   }
-  if (order.length === 0) return null;
+  if (order.length === 0) {
+    return { write: null, reason: sameCount > 0 ? 'same' : conflicts.length > 0 ? 'conflict' : 'refused' };
+  }
   return {
-    next: mainNext ?? live.arrival.url,
-    options: {
-      kind: anyScopeChanged ? 'scope-change' : 'navigate',
-      sideOnly: mainNext === undefined,
-      ...(sideEdits.length > 0 && { sideEdits }),
-      onWritten: onWritten && (() => {
-        const afterEntry = readAfter();
-        const written: WrittenCondition[] = [];
-        for (const place of order) {
-          if (place === 'main' && mainBefore) {
-            written.push({ place: 'main', before: mainBefore, after: readMainCondition(afterEntry) });
-          } else if (place !== 'main') {
-            const id = place.slice(5);
-            const before = sideBefores.get(id);
-            const after = afterEntry.stamp?.side.find(entry => entry.id === id)?.screen;
-            if (before && after) written.push({ place, before, after });
+    write: {
+      next: mainNext ?? live.arrival.url,
+      options: {
+        kind: anyScopeChanged ? 'scope-change' : 'navigate',
+        sideOnly: mainNext === undefined,
+        ...(sideEdits.length > 0 && { sideEdits }),
+        onWritten: onWritten && (() => {
+          const afterEntry = readAfter();
+          const written: WrittenCondition[] = [];
+          for (const place of order) {
+            if (place === 'main' && mainBefore) {
+              written.push({ place: 'main', before: mainBefore, after: readMainCondition(afterEntry) });
+            } else if (place !== 'main') {
+              const id = place.slice(5);
+              const before = sideBefores.get(id);
+              const after = afterEntry.stamp?.side.find(entry => entry.id === id)?.screen;
+              if (before && after) written.push({ place, before, after });
+            }
           }
-        }
-        onWritten(written);
-      }),
+          onWritten(written);
+        }),
+      },
     },
   };
 }

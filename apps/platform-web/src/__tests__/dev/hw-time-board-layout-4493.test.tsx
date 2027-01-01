@@ -1,24 +1,23 @@
 // @vitest-environment jsdom
-// #4493: two board panes of HW Time, the left at step 3 and the right at step 4, share one stored layout (same user, menu, Scope, no view).
+// #4493: two panes of HW Time, the left at step 3 and the right at step 4, share one stored layout (same user, menu, Scope, no view).
+import { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { I18nProvider, PlatformProvider } from '@ap/kernel';
-import { createMockAdapter, getRole, setRole } from '@ap/mock-server';
-import { AppShell, RouteOutlet } from '@ap/shell';
+import { PaneScreenProvider } from '@ap/kernel/host';
+import { AppShell, ScreenOutlet } from '@ap/shell';
+import { createAssembly } from '#platform-assembly';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { EQUIPMENT_AXES } from '../../equipmentAxes';
 import { registry } from '../../menus';
-import { MOCK_ENDPOINTS } from '../mock-assembly';
 
-await vi.hoisted(async () => { (await import('../../__tests__/dev/test-support')).mockEchartsCanvas(); });
+await vi.hoisted(async () => { (await import('./test-support')).mockEchartsCanvas(); });
 
 const INDEX = 'platform:workspace:preference:v2:["engineer","hw-time","hw-time-v2"]:scopes';
-const previousRole = getRole();
 beforeEach(() => {
-  setRole('engineer');
   localStorage.clear();
   HTMLElement.prototype.scrollIntoView ??= vi.fn();
   Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: vi.fn() });
-  // jsdom has no layout: the board draws a pane only once its container reports a size. Wide enough that no panel is drawn at its minimum.
+  // jsdom has no layout: the workspace draws panels once its container reports a size. Wide enough that no panel is drawn at its minimum.
   vi.stubGlobal('ResizeObserver', class {
     constructor(private readonly callback: ResizeObserverCallback) {}
     observe(target: Element) {
@@ -33,14 +32,13 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   localStorage.clear();
-  setRole(previousRole);
   window.history.replaceState(null, '', '/');
 });
 
 const settle = () => act(async () => { await new Promise(resolve => { setTimeout(resolve, 60); }); });
 const query = (drill: string) => `?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-12-03T00:00:00&to=2026-12-11T00:00:00&moduleType=PM&drillMotion=Pump${drill}`;
 type Pane = 1 | 2;
-const pane = (number: Pane) => document.querySelector<HTMLElement>(`[data-pane-id="a.pv1_${number - 1}"]`)!;
+const pane = (number: Pane) => document.querySelector<HTMLElement>(`[data-pane-id="pane-${number}"]`)!;
 const workspace = (number: Pane) => pane(number).querySelector<HTMLElement>('[data-panel-workspace]');
 const ready = (number: Pane) => waitFor(() => { expect(workspace(number)?.querySelector(`[data-tab-panel-id="${number === 1 ? 'current' : 'motion-equipment'}"], [data-dock-floating]`)).toBeTruthy(); }, { timeout: 10_000 });
 const tab = (number: Pane, id: string) => workspace(number)!.querySelector<HTMLElement>(`[data-tab-panel-id="${id}"]`);
@@ -51,22 +49,42 @@ const groupOf = (number: Pane, id: string) => groups(number).find(group => group
 const shown = (number: Pane, id: string) => !tab(number, id) ? 'not shown' : tab(number, id)!.closest('[data-dock-floating]') ? 'floating' : `docked ${groupOf(number, id)}`;
 const share = (number: Pane, label: RegExp) => separators(number).find(line => label.test(line.getAttribute('aria-label') ?? ''))?.getAttribute('aria-valuenow') ?? 'no such border';
 
-async function mountBoard() {
-  localStorage.setItem('platform:board:engineer', JSON.stringify({ v: 1, activeSheetId: 'a', sheets: [{ id: 'a', name: 'a', layout: '1x2', selected: 0,
-    panes: ['', '&drillModule=PM1'].map(drill => ({ menuId: 'hw-time', params: {}, query: query(drill) })) }] }));
-  window.history.replaceState(null, '', '/board?v=1');
-  const adapter = createMockAdapter({ equipmentAxes: EQUIPMENT_AXES, endpoints: MOCK_ENDPOINTS, registry, permissions: registry.permissions, latency: 0 });
-  render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} equipmentAxes={EQUIPMENT_AXES}><AppShell><RouteOutlet /></AppShell></PlatformProvider></I18nProvider>);
+function TwoPanes() {
+  const [open, setOpen] = useState<[boolean, boolean]>([true, true]);
+  const [screens, setScreens] = useState([
+    { menuId: 'hw-time', params: {}, query: query('') },
+    { menuId: 'hw-time', params: {}, query: query('&drillModule=PM1') },
+  ]);
+  const toggle = (index: 0 | 1) => setOpen(prev => (index === 0 ? [!prev[0], prev[1]] : [prev[0], !prev[1]]));
+  return <div>
+    {([0, 1] as const).map(index => (
+      <div key={index} data-pane-id={`pane-${index + 1}`}>
+        <button type="button" onClick={() => toggle(index)}>{`toggle-pane-${index + 1}`}</button>
+        {open[index] && (
+          <PaneScreenProvider paneId={`pane-${index + 1}`} screen={screens[index]!} onChange={next => setScreens(prev => prev.map((s, i) => (i === index ? next : s)))} onLeave={() => {}}>
+            <ScreenOutlet />
+          </PaneScreenProvider>
+        )}
+      </div>
+    ))}
+  </div>;
+}
+
+async function mountPanes() {
+  window.history.replaceState(null, '', '/');
+  const assembly = await createAssembly({ registry, basePath: '/' });
+  if (!('adapter' in assembly)) throw new Error('expected mock assembly');
+  render(<I18nProvider><PlatformProvider adapter={assembly.adapter} registry={registry} equipmentAxes={EQUIPMENT_AXES}><AppShell><TwoPanes /></AppShell></PlatformProvider></I18nProvider>);
   await ready(1);
   await ready(2);
   await settle();
 }
-/** Empties a pane and takes that back, so its screen is unmounted and mounted while the other pane stays. */
+/** Unmounts and remounts a pane while the other pane stays. */
 async function reopen(number: Pane) {
   fireEvent(window, new Event('pagehide'));
-  fireEvent.click(within(pane(number)).queryByRole('button', { name: `칸 ${number} 비우기` }) ?? screen.getByRole('button', { name: `칸 ${number} 비우기` }));
+  fireEvent.click(screen.getByRole('button', { name: `toggle-pane-${number}` }));
   await waitFor(() => { expect(workspace(number)).toBeNull(); });
-  fireEvent.click(screen.getAllByRole('button', { name: '실행 취소' }).at(-1)!);
+  fireEvent.click(screen.getByRole('button', { name: `toggle-pane-${number}` }));
   await ready(number);
   await settle();
 }
@@ -103,7 +121,7 @@ it.each<Case>([
   { at: 1, what: 'moves the previous step into the current group', act: () => command(1, 'previous', /^PM · Pump .*묶음으로 옮기기$/), read: () => shown(1, 'previous'), made: /^docked .*\+/ },
   { at: 1, what: 'resizes the hierarchy', act: () => resize(1, TREE_BORDER, 'ArrowRight'), read: () => share(1, TREE_BORDER), made: /^\d+$/ },
 ])('pane $at $what: still so there, live and reopened, after the other pane is opened again and after it is resized', async ({ at, act: gesture, read, made, gone }) => {
-  await mountBoard();
+  await mountPanes();
   const other: Pane = at === 1 ? 2 : 1;
   const before = read();
   await gesture();

@@ -1,10 +1,10 @@
 import type { Page } from '@playwright/test';
 import { PRODUCTIVITY } from './contract-helpers';
+import { savedSheet, seedSavedSheets, sheetGroup, sheetScreen, sheetSplit, type SheetNode } from './saved-sheet-helpers';
 import { expect, test } from './origin-guard';
 import { evidence, mainHeading, signInAs } from './support';
 
 // #5033: lost focus when a focused control disappears or a closing dialog returns focus to a hidden card.
-type Node = { type: 'group'; panes: string[]; active: string } | { type: 'branch'; dir: 'row' | 'column'; sizes: number[]; children: Node[] };
 const PERIOD = 'from=2026-09-25T09:00:00&to=2026-09-26T09:00:00';
 const SOURCE = '/mars/hw-time?v=1&scopeId=MEM&roomNames=ETCH&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00'
   + '&moduleType=PM&drillMotion=Pump&drillModule=PM1&trendRange=09-22/09-23';
@@ -24,16 +24,13 @@ const focusState = (page: Page) => page.evaluate(() => {
 
 type Shape = 'grouped' | 'beside';
 async function openPair(page: Page, shape: Shape) {
-  const panes = [
-    { id: 'p0', previous: null, screen: { menuId: 'productivity-overview', params: {}, query: `?v=1&scopeId=MEM&roomNames=PHOTO&${PERIOD}` } },
-    { id: 'p1', previous: null, screen: { menuId: 'cycle-time', params: {}, query: `?v=1&scopeId=MEM&roomNames=PHOTO&${PERIOD}` } },
-  ];
-  const group = (id: string): Node => ({ type: 'group', panes: [id], active: id });
-  const tree: Node = shape === 'grouped' ? { type: 'group', panes: ['p0', 'p1'], active: 'p1' }
-    : { type: 'branch', dir: 'row', sizes: [50, 50], children: [group('p0'), group('p1')] };
-  await page.addInitScript(board => {
-    if (!localStorage.getItem('platform:board:v2:engineer')) localStorage.setItem('platform:board:v2:engineer', board);
-  }, JSON.stringify({ v: 2, activeSheetId: 's1', sheets: [{ id: 's1', name: '묶음 점검', panes, selectedPaneId: 'p1', tree }] }));
+  const tree: SheetNode = shape === 'grouped'
+    ? { type: 'group', panes: ['p0', 'p1'], active: 'p1' }
+    : sheetSplit('row', [sheetGroup('p0'), sheetGroup('p1')]);
+  await seedSavedSheets(page, [savedSheet('s1', '묶음 점검', [
+    sheetScreen('productivity-overview', `v=1&scopeId=MEM&roomNames=PHOTO&${PERIOD}`),
+    sheetScreen('cycle-time', `v=1&scopeId=MEM&roomNames=PHOTO&${PERIOD}`),
+  ], { selectedPaneId: 'p1', tree })], { signIn: false });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(PRODUCTIVITY);
   await expect(mainHeading(page)).toHaveText('생산성 개요');

@@ -29,7 +29,6 @@ export type StoredDocument<D> = {
   keepingStored?: (next: D, before: D, stored: D) => D;
 };
 export type DocumentUpdate<D> = (change: (board: D) => D, options?: { save?: boolean }) => void;
-export type BoardUpdate = DocumentUpdate<Board>;
 
 export function createDocumentSessions<D>({ storage, key, load, save, keepingLive, keepingStored }: StoredDocument<D>) {
   /** `raw`: the stored text this session last read or wrote (`undefined` when storage could not be read), so a save can tell that another tab wrote since. */
@@ -195,10 +194,9 @@ export function createDocumentSessions<D>({ storage, key, load, save, keepingLiv
   };
 
   /**
-   * Takes the stored value into a live session, so a change another tab made is seen before a confirm judges its target (`분석 보드에 열기…`) and
-   * whenever another tab saves while this session has subscribers (its `storage` event, #2019). A session holding unsaved moves keeps them, and
-   * a read-only one stays as it is (its latch and notice last the session). The selected panes and the active sheet stay as they are on screen;
-   * only the stored document is taken in. Nothing is written. With no live session the next read loads from storage anyway.
+   * Takes the stored value into a live session whenever another tab saves while this session has subscribers (its `storage` event, #2019).
+   * A session holding unsaved moves keeps them, and a read-only one stays as it is (its latch and notice last the session).
+   * The selected panes and the active sheet stay as they are on screen; only the stored document is taken in. Nothing is written.
    */
   function reload(userId: string, prefix: string): void {
     const live = sessions.get(userId);
@@ -246,13 +244,10 @@ const keepingStored = (next: Board, before: Board, stored: Board): Board => {
 
 const boards = createDocumentSessions<Board>({ storage: browserStorage, key: boardStorageKey, load: loadBoard, save: saveBoardOutcome, keepingLive, keepingStored });
 
-/** The signed-in user's board, shared by every caller. */
+/** The signed-in user's saved layout document, shared by every caller. */
 export const useBoardSession = boards.useSession;
-/** For code outside the board screen: the user's board and whether this session may write it. */
+/** Reads the user's saved layout document and whether this session may write it. */
 export const readBoardSession = boards.readSession;
-/** Runs `change` against the one session and returns it afterwards (`readOnly` true: nothing was written). */
-export const updateBoardSession = (userId: string, prefix: string, change: (board: Board) => Board, { save = true }: { save?: boolean } = {}): { board: Board; readOnly: boolean; notice: StorageNotice | null } =>
-  boards.apply(userId, prefix, change, save);
 /** Runs `change` on the board as it is stored now, and keeps it only if it could be written. */
 export const commitBoardSession = boards.commit;
 export const reloadBoardSession = boards.reload;

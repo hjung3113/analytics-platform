@@ -7,10 +7,7 @@ import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@
 import { PlatformPage } from '@ap/components';
 import { AppShell } from '../../frame/AppShell';
 import { RouteOutlet } from '../RouteOutlet';
-import type { BoardV1 } from '../../board/boardMigrate';
 import { groupId, spaceId, type UsageEvent } from '@ap/contracts';
-// RouteOutlet loads the board lazily (#821); evaluate it up front so a short settle does not race a cold dynamic import.
-import '../../board/BoardHost';
 
 // Navigation path (#605): each shell entry point marks the usage entry it leads to with its `via`.
 const features = { export: false, savedView: false, annotate: false, compare: false, board: true };
@@ -90,22 +87,5 @@ describe('shell navigation marks the usage entry (#605)', () => {
     await waitFor(() => expect(window.location.pathname).toBe('/alerts'));
     await settle();
     expect(entries()).toEqual(['alpha:direct:null', 'alerts:switcher:alpha']);
-  });
-
-  it('leaving the board with a pane\'s 본 화면에서 열기 is via board, and the board is not a previous menu', async () => {
-    const board: BoardV1 = { v: 1, activeSheetId: 'a', sheets: [{ id: 'a', name: 'a', layout: '1x1', selected: 0, panes: [{ menuId: 'beta', params: {}, query: '' }] }] };
-    localStorage.setItem('platform:board:u1', JSON.stringify(board));
-    // The pane's own `칸 1 동작` button inside the pane group is the grid head; the dock draws it in the group's strip.
-    localStorage.setItem('platform:board-layout-engine', 'grid');
-    mount('/alpha');
-    await settle();
-    fireEvent.click(screen.getByRole('button', { name: /분석 보드/ }));
-    await settle();
-    const group = screen.getByRole('group', { name: '칸 1' });
-    act(() => { within(group).getByRole('button', { name: '칸 1 동작' }).dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 })); });
-    await settle();
-    fireEvent.click(await screen.findByRole('menuitem', { name: '본 화면에서 열기' }));
-    await settle();
-    expect(entries()).toEqual(['alpha:direct:null', 'beta:board:null']);
   });
 });

@@ -1,4 +1,4 @@
-import type { Lang } from '@ap/kernel';
+import { RETURN_CONTEXT_LABELS, type Lang, type ReturnContextKey } from '@ap/kernel';
 
 /** Words of the tab strip, its list and the saved layouts. They travel with the strip, not with the start-up chunk. */
 const KO = {
@@ -24,6 +24,11 @@ const KO = {
   denied: '권한이 없는 화면',
   conditions: {
     apply: '이 조건을 모든 칸에 적용',
+    none: '조건을 받을 다른 칸이 없습니다',
+    unavailable: '이 칸의 화면을 열 수 없어 조건을 쓸 수 없습니다',
+    unreadable: '이 칸의 주소를 읽을 수 없어 조건을 쓸 수 없습니다',
+    notReady: '이 칸의 조건이 확인되지 않았습니다',
+    conditionName: (key: ReturnContextKey, cleared: boolean) => RETURN_CONTEXT_LABELS[key].ko + (cleared ? ' 비움' : ''),
     /** `targets`: the name of the one pane that received, or `others`. */
     applied: (source: string, targets: string, keys: string) => `${source} 조건(${keys})을 ${targets}에 적용했습니다`,
     others: (panes: number) => `다른 칸 ${panes}개`,
@@ -119,6 +124,11 @@ const EN: typeof KO = {
   denied: 'Screen without access',
   conditions: {
     apply: 'Apply these conditions to every pane',
+    none: 'No other pane to receive the conditions',
+    unavailable: "This pane's screen cannot be opened, so its conditions cannot be used",
+    unreadable: 'This pane’s address could not be read, so its conditions cannot be used',
+    notReady: "This pane's conditions are not verified",
+    conditionName: (key: ReturnContextKey, cleared: boolean) => RETURN_CONTEXT_LABELS[key].en + (cleared ? ' cleared' : ''),
     applied: (source, targets, keys) => `Applied conditions (${keys}) from ${source} to ${targets}`,
     others: panes => (panes === 1 ? '1 other pane' : `${panes} other panes`),
     same: 'There are no conditions to change in the other panes',
