@@ -112,7 +112,6 @@ export function useMainTabOptional() {
   const focusRequest = useSyncExternalStore(tabs?.sideFocus.subscribe ?? noSubscribe, tabs?.sideFocus.get ?? noRequest);
   const tab = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, tabs?.tab ?? noTab);
   const several = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, tabs?.several ?? notSeveral);
-  const mainUrl = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, tabs?.mainUrl ?? noTab);
   const setSide = useCallback((screen: PaneScreen | null, { replace, onWritten }: SideWriteOptions = {}) => {
     if (!tabs) return false;
     const firstId = tabs.sides()[0]?.id ?? null;
@@ -127,6 +126,5 @@ export function useMainTabOptional() {
     return tabs.writeSide(screenKey, { do: 'close', id }, { kind: 'navigate', replace, onWritten, opens: false });
   }, [tabs, screenKey]);
   const act = useCallback((action: MainTabAction) => (tabs ? tabs.act(screenKey, action) : false), [tabs, screenKey]);
-  const chartKeysOf = useCallback((place: Place) => tabs?.chartKeysFor(screenKey)(place), [tabs, screenKey]);
-  return tabs && { screenKey, tab, mainUrl, first, canCloseFirst: tabs.canCloseFirst, closeFirst: tabs.closeFirst, putBeside: tabs.putBeside, several, setSeveral: tabs.setSeveral, open: tabs.open, activate: tabs.activate, forget: tabs.forget, holdTabs: tabs.holdTabs, unsavedWork: tabs.unsavedWork, side, sides, sideOpenings, sideFocus: tabs.sideFocus, focusRequest, setSide, closeSide, act, chartKeysOf, subscribeChartKeys: tabs.subscribeChartKeys, chartKeysVersion: tabs.chartKeysVersion };
+  return tabs && { screenKey, tab, first, canCloseFirst: tabs.canCloseFirst, closeFirst: tabs.closeFirst, putBeside: tabs.putBeside, several, setSeveral: tabs.setSeveral, open: tabs.open, activate: tabs.activate, forget: tabs.forget, holdTabs: tabs.holdTabs, unsavedWork: tabs.unsavedWork, side, sides, sideOpenings, sideFocus: tabs.sideFocus, focusRequest, setSide, closeSide, act };
 }

@@ -22,7 +22,6 @@ export type TabConditionsEnv = {
   /** The address of the first screen as it stands: it can be written another way than the one made from its menu, as with a slash at its end. */
   mainUrl: string;
   getCopySource: (paneId: string) => CopySource | undefined;
-  chartKeysOf?: Parameters<typeof planConditions>[4];
   lang: Lang;
   tx: (text: Text) => string;
 };
@@ -75,12 +74,12 @@ function readSource(shown: ShownTab, fromPaneId: string, env: TabConditionsEnv, 
 
 /**
  * Shows the period «이 조건을 모든 칸에 적용» would copy, or why the row is off.
- * Calls Kernel's pure `planConditions` with the same inputs (including chart keys) as the live write.
+ * Calls Kernel's pure `planConditions` with the same inputs as the live write.
  */
 export function previewTabConditions(shown: ShownTab, fromPaneId: string, env: TabConditionsEnv): ConditionsPreview {
   const source = readSource(shown, fromPaneId, env, false);
   if (!source.ok) return { reason: source.reason };
-  const { registry, canOpen, mainUrl, lang, tx, chartKeysOf } = env;
+  const { registry, canOpen, mainUrl, lang, tx } = env;
   const text = tabsText(lang);
   const q = mainUrl.indexOf('?');
   const mainPathname = q === -1 ? mainUrl : mainUrl.slice(0, q);
@@ -92,7 +91,7 @@ export function previewTabConditions(shown: ShownTab, fromPaneId: string, env: T
       ? { place: 'main', pathname: mainPathname, query: mainQuery }
       : { place: `side:${source.paneIds[i]}`, screen: shown.screens[i] });
   }
-  const plan = planConditions(targets, source.patch, registry, canOpen, chartKeysOf);
+  const plan = planConditions(targets, source.patch, registry, canOpen);
   if (plan.kind === 'edit') {
     if (!plan.period) return {};
     const { from, to } = plan.period;

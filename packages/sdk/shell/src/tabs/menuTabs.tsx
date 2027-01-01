@@ -25,6 +25,16 @@ const NOT_ARRANGED: Arranged = { tab: null, sides: null, share: 50, dock: null }
 const STRIP_HEIGHT = 'h-10 shrink-0';
 export type PaneItems = NonNullable<ContextType<typeof PlatformPageMenuGroup>>;
 
+const createCommitSignal = () => {
+  let version = 0;
+  const listeners = new Set<() => void>();
+  return {
+    bump: () => { version += 1; for (const listener of listeners) listener(); },
+    subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    version: () => version,
+  };
+};
+
 /** What the tabs keep for one person between renders. Another person, or the same one back after another, starts with a new one. */
 const forOwner = (owner: string) => ({
   owner,
@@ -73,6 +83,7 @@ export function useMenuTabs({ hidden, copySources }: { hidden: boolean; copySour
   const arranged = fromList ?? foreseen;
   const onArranged = useCallback((next: Arranged) => { setTold({ owner, arranged: next }); }, [owner]);
   const [gaveUp, setGaveUp] = useState(false);
+  const [conditionsCommit] = useState(createCommitSignal);
   const handle = useRef<LiveTabsHandle | null>(null);
   const [Splitter, setSplitter] = useState<LiveTabsHandle['Splitter'] | null>(null);
   const standIn = useRef<HTMLButtonElement>(null);
@@ -129,7 +140,8 @@ export function useMenuTabs({ hidden, copySources }: { hidden: boolean; copySour
     applyConditions,
     previewConditions,
     conditionSources: copySources,
-  } : null), [enabled, inPlace, forPerson, waiting, nextInNewTab, applyConditions, previewConditions, copySources]);
+    conditionsCommit,
+  } : null), [enabled, inPlace, forPerson, waiting, nextInNewTab, applyConditions, previewConditions, copySources, conditionsCommit]);
   // A report made as the list goes away has no list to be kept in.
   const resize = useCallback<LiveTabsHandle['resize']>((...report) => { handle.current?.resize(...report); }, []);
   const arrange = useCallback<LiveTabsHandle['arrange']>((...report) => { handle.current?.arrange(...report); }, []);
@@ -163,7 +175,7 @@ export function useMenuTabs({ hidden, copySources }: { hidden: boolean; copySour
       className={RAIL_BUTTON}><PanelsTopLeft className="size-4" aria-hidden /></button>, railHost)}
     {(several || beside || asked || ready) && <ShellBoundary fallback={<GiveUp onGiveUp={giveUp} />}>
     <ScreenPartBody module={liveTabsModule} pending={several && !hidden && <div aria-hidden className={STRIP_HEIGHT} />}>
-      {({ LiveTabs }) => <LiveTabs key={owner} owner={owner} last={last} attach={attach} inPlace={inPlace} hidden={hidden} stacked={stacked} inFront={inFront} railHost={railHost} copySources={copySources} onArranged={onArranged} />}
+      {({ LiveTabs }) => <LiveTabs key={owner} owner={owner} last={last} attach={attach} inPlace={inPlace} hidden={hidden} stacked={stacked} inFront={inFront} railHost={railHost} copySources={copySources} onConditionsCommit={conditionsCommit.bump} onArranged={onArranged} />}
     </ScreenPartBody>
   </ShellBoundary>}</>;
   /** `resize` and `Splitter` are null until there is a list to keep a width in. */

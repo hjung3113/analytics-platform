@@ -96,8 +96,6 @@ export const AppContext = createContext<AppValue | null>(null);
 /** The main screen's live tabs (ADR-0190) for the person and deployment being drawn; null in a host that did not ask for `mainTabs`. */
 export type MainTabs = {
   subscribe: (listener: () => void) => () => void;
-  /** The committed address of the primary screen in this tab (readable from any pane). */
-  mainUrl: () => string;
   screenKey: () => string;
   first: () => string | undefined;
   canCloseFirst: (id: string) => boolean;
@@ -135,11 +133,6 @@ export type MainTabs = {
   act: (screenKey: string, action: MainTabAction) => boolean;
   /** Internal: registers or clears a mounted side screen's live person-made chart channel reader. */
   setSideChartKeys: (screenKey: string, id: string, read: ChartKeysReader | null) => void;
-  /** Live chart-channel reader for one place in `screenKey`, shared by preview and press. */
-  chartKeysFor: (screenKey: string) => (place: Place) => ChartKeysReader | undefined;
-  /** Subscribes to side chart-channel reader registrations (only used while a conditions menu is open). */
-  subscribeChartKeys: (listener: () => void) => () => void;
-  chartKeysVersion: () => number;
 };
 /** Live reader for a screen's person-made chart channel keys, tagged with its Scope. */
 export type ChartKeysReader = () => { scopeId: string | null; keys: readonly string[] } | undefined;

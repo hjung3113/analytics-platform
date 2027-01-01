@@ -1,7 +1,7 @@
-import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
 import { HeaderOverflowItem } from '@ap/components';
 import { useI18n } from '@ap/kernel';
-import { createScreenModule, useHostPlatformSelector, useMainTab, useScreenModule } from '@ap/kernel/host';
+import { createScreenModule, useMainTab, useScreenModule } from '@ap/kernel/host';
 import { useTabsOwner } from './forPerson';
 import { useMenuPick } from './menuPick';
 import { tabsText } from './text';
@@ -23,27 +23,20 @@ export function PaneGroupTitle() {
  */
 export function ApplyConditionsItem({ pane, pick }: { pane: string; pick: (action: () => void) => void }) {
   const text = tabsText(useI18n().lang).conditions;
-  const { registry, canOpen, isCurrentGeneration, visit } = useHostPlatformSelector(
-    ({ registry, canOpen, isCurrentGeneration, visit }) => ({ registry, canOpen, isCurrentGeneration, visit }),
-    'shallow',
-  );
   const owner = useTabsOwner();
-  const main = useMainTab();
-  const { tab, mainUrl, sides } = main;
-  const { applyConditions, previewConditions, conditionSources } = useMenuPick();
+  const { tab } = useMainTab();
+  const { applyConditions, previewConditions, conditionSources, conditionsCommit } = useMenuPick();
   useLayoutEffect(() => { conditionsModule.clearFailure(); }, []);
   const code = useScreenModule(conditionsModule);
   const judged = useSyncExternalStore(conditionSources?.subscribe ?? noSubscribe, conditionSources?.version ?? noVersion);
-  const chartKeys = useSyncExternalStore(main.subscribeChartKeys, main.chartKeysVersion);
-  // Only while mounted: re-plan on every committed host input (primary URL, sides, verdicts, chart keys, visit).
-  const request = useMemo(() => ({ code, previewConditions, owner, tab, pane, text, visit, judged, chartKeys, mainUrl, sides, registry, canOpen, isCurrentGeneration }),
-    [code, previewConditions, owner, tab, pane, text, visit, judged, chartKeys, mainUrl, sides, registry, canOpen, isCurrentGeneration]);
-  const [result, setResult] = useState<{ request: typeof request; preview: ConditionsPreview | undefined }>();
+  const committed = useSyncExternalStore(conditionsCommit?.subscribe ?? noSubscribe, conditionsCommit?.version ?? noVersion);
+  // Plan again only on the planner owner's commit signal and the source verdict signal.
+  const [result, setResult] = useState<{ committed: number; judged: number; owner: string; tab: string; pane: string; code: typeof code; preview: ConditionsPreview | undefined }>();
   useEffect(() => {
-    const { code, previewConditions, owner, tab, pane } = request;
-    setResult({ request, preview: code.status === 'ready' ? previewConditions?.({ owner, tab, pane }, code.value) : undefined });
-  }, [request]);
-  const preview = result?.request === request ? result.preview : undefined;
+    setResult({ committed, judged, owner, tab, pane, code, preview: code.status === 'ready' ? previewConditions?.({ owner, tab, pane }, code.value) : undefined });
+  }, [committed, judged, owner, tab, pane, code, previewConditions]);
+  const current = result?.committed === committed && result.judged === judged && result.owner === owner && result.tab === tab && result.pane === pane && result.code === code;
+  const preview = current ? result.preview : undefined;
   const reason = code.status === 'failed' ? text.loadFailed : preview ? preview.reason : text.checking;
   return <HeaderOverflowItem label={text.apply} allowed={reason === undefined} reason={reason} detail={preview?.period}
     onSelect={() => { if (code.status === 'ready') pick(() => { applyConditions?.({ owner, tab, pane }, code.value); }); }} />;

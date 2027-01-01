@@ -180,7 +180,10 @@ export function planConditionsTargets(
   return results;
 }
 
-/** Pure plan shared by the open preview row and the live press: evaluates targets once and reports the changed period and skipped items. */
+/**
+ * Pure plan shared by the open preview row and the live press: evaluates targets once and reports the changed period and skipped items.
+ * Chart keys only change the written query's reset pairs and never change what the preview row shows (enabled state, reason, or period).
+ */
 export function planConditions(
   targets: readonly ConditionTarget[],
   global: Partial<GlobalContext>,

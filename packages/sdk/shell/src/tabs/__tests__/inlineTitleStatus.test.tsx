@@ -91,21 +91,30 @@ describe('PlatformPage declared readOnly status across header hosts (#4694 C13)'
     act(() => { ordinaryTitle.focus(); });
     expect(ordinaryTitle).toHaveFocus();
 
-    // Open a side screen: title moves into the inline query bar.
+    // Open a side screen: title moves into the inline query bar; focus lands on the new side section, never body.
     await act(async () => { main.setSide({ menuId: 'b', params: {}, query: '?v=1&from=2026-09-01T00:00:00&to=2026-09-02T00:00:00' }); });
     await waitFor(() => {
       const inlineBar = mainRegion.querySelector('[data-workspace-query-row]');
       expect(inlineBar).not.toBeNull();
       expect(within(inlineBar as HTMLElement).getByRole('heading', { level: 1, name: '메뉴 a' })).toBeTruthy();
     });
+    const sideSection = document.getElementById(`platform-side-${main.sides[0]!.id}`);
+    expect(sideSection).not.toBeNull();
+    expect(document.activeElement).toBe(sideSection);
+    expect(document.activeElement).not.toBe(document.body);
     const inlineBar = mainRegion.querySelector('[data-workspace-query-row]') as HTMLElement;
     expect(within(inlineBar).getByText('조회 전용')).toBeTruthy();
+    const inlineTitle = within(inlineBar).getByRole('heading', { level: 1, name: '메뉴 a' });
+    act(() => { inlineTitle.focus(); });
+    expect(inlineTitle).toHaveFocus();
 
-    // Close the side screen: title and read-only mark return to the ordinary header.
+    // Close the side screen: title and read-only mark return to the ordinary header; focus lands on main, never body.
     await act(async () => { main.closeSide(main.sides[0]!.id); });
     await waitFor(() => {
       expect(mainRegion.querySelector('header')?.contains(within(mainRegion).getByRole('heading', { level: 1, name: '메뉴 a' }))).toBe(true);
     });
     expect(within(mainRegion.querySelector('header')!).getByText('조회 전용')).toBeTruthy();
+    expect(document.activeElement).toBe(mainRegion);
+    expect(document.activeElement).not.toBe(document.body);
   });
 });

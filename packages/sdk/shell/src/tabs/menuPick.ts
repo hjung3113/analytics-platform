@@ -73,6 +73,8 @@ export type MenuTabs = {
   previewConditions: (asked: PaneAsked, code: TabConditionsCode) => ConditionsPreview | undefined;
   /** Changes when the preview can: a screen of the tab was judged anew. */
   conditionSources: Pick<CopySources, 'subscribe' | 'version'>;
+  /** Bumped after `LiveTabs` commits new planner inputs. */
+  conditionsCommit: Pick<CopySources, 'subscribe' | 'version'>;
 };
 
 const MenuTabsContext = createContext<MenuTabs | null>(null);
@@ -103,6 +105,7 @@ export function useMenuPick() {
     applyConditions: tabs?.applyConditions,
     previewConditions: tabs?.previewConditions,
     conditionSources: tabs?.conditionSources,
+    conditionsCommit: tabs?.conditionsCommit,
   };
 }
 

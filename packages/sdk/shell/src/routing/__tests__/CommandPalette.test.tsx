@@ -818,4 +818,5 @@ it('orders typo suggestions by recency across systems without a mixed-system hea
   expect(document.querySelector('#palette-heading-alpha')).toBeNull();
   expect(document.querySelector('#palette-heading-beta')).toBeNull();
   expect(document.querySelector('#palette-heading-search-results')).toBeNull();
+  expect(screen.getByRole('listbox').querySelector('[role="group"]:not([aria-labelledby]):not([aria-label])')).toBeNull();
 });

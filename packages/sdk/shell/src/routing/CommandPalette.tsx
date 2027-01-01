@@ -182,28 +182,28 @@ export function CommandPalette() {
           {items.length === 0 && <li className="px-3 py-6 text-center text-sm text-text-muted">{t('paletteEmpty')}</li>}
           {suggested && <li role="presentation" className="px-3 pb-1 pt-2 text-sm text-text-muted">{t('paletteDidYouMean')}</li>}
           {sections.map(section => {
+            const renderItems = () => section.items.map(m => {
+              const i = index++;
+              const Icon = m.icon;
+              const description = tx(m.paletteDescription ?? m.description);
+              // <system> › <section> › <menu> (15 §3.2); a name repeated right after itself is written once.
+              const base = [tx(registry.spaceOf(m)?.label ?? platformLabel), tx(registry.groupById(m.group).label), tx(m.label)].filter((name, at, names) => at === 0 || name !== names[at - 1]).join(' › ');
+              return <li key={m.id} id={`palette-${m.id}`} role="option" aria-selected={i === active} data-list-row data-selected={i === active ? '' : undefined} onMouseEnter={() => setActive(i)} onClick={() => go(i)}
+                className={cn('flex cursor-pointer items-center gap-3 rounded-md px-3 py-2', i === active && 'bg-accent-primary-soft forced-active-outline')}>
+                <Icon className="size-4 text-text-muted" aria-hidden />
+                <span className="min-w-0 flex-1 break-keep">
+                  <span className="block text-sm font-medium">{tx(m.label)}</span>
+                  {description && <span className="block truncate text-tiny text-text-secondary" title={description}>{description}</span>}
+                  <span className={cn('block text-tiny row-meta', i === active && 'text-text-secondary')}>{!isImplementedMenu(m) ? `${base} · ${t('planned')}` : base}</span>
+                </span>
+                {i === active && <CornerDownLeft className="size-3.5 text-text-muted" aria-hidden />}
+              </li>;
+            });
+            if (!section.label) return renderItems();
             const headingId = `palette-heading-${section.key}`;
             return <li key={section.key} role="presentation">
-              {section.label && <p id={headingId} role="presentation" className="px-3 pb-1 pt-2 t-nav-group text-text-muted">{tx(section.label)}</p>}
-              <ul role="group" aria-labelledby={section.label ? headingId : undefined}>
-                {section.items.map(m => {
-                  const i = index++;
-                  const Icon = m.icon;
-                  const description = tx(m.paletteDescription ?? m.description);
-                  // <system> › <section> › <menu> (15 §3.2); a name repeated right after itself is written once.
-                  const base = [tx(registry.spaceOf(m)?.label ?? platformLabel), tx(registry.groupById(m.group).label), tx(m.label)].filter((name, at, names) => at === 0 || name !== names[at - 1]).join(' › ');
-                  return <li key={m.id} id={`palette-${m.id}`} role="option" aria-selected={i === active} data-list-row data-selected={i === active ? '' : undefined} onMouseEnter={() => setActive(i)} onClick={() => go(i)}
-                    className={cn('flex cursor-pointer items-center gap-3 rounded-md px-3 py-2', i === active && 'bg-accent-primary-soft forced-active-outline')}>
-                    <Icon className="size-4 text-text-muted" aria-hidden />
-                    <span className="min-w-0 flex-1 break-keep">
-                      <span className="block text-sm font-medium">{tx(m.label)}</span>
-                      {description && <span className="block truncate text-tiny text-text-secondary" title={description}>{description}</span>}
-                      <span className={cn('block text-tiny row-meta', i === active && 'text-text-secondary')}>{!isImplementedMenu(m) ? `${base} · ${t('planned')}` : base}</span>
-                    </span>
-                    {i === active && <CornerDownLeft className="size-3.5 text-text-muted" aria-hidden />}
-                  </li>;
-                })}
-              </ul>
+              <p id={headingId} role="presentation" className="px-3 pb-1 pt-2 t-nav-group text-text-muted">{tx(section.label)}</p>
+              <ul role="group" aria-labelledby={headingId}>{renderItems()}</ul>
             </li>;
           })}
         </ul>

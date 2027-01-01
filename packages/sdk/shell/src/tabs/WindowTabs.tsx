@@ -41,11 +41,12 @@ type Props = {
   inFront: readonly string[];
   railHost: HTMLElement | null;
   copySources: CopySources;
+  onConditionsCommit: () => void;
   onArranged: (arranged: Arranged) => void;
 };
 
 /** The live tabs of one person (`owner`, its key): keeps the list with what the history entry shows, opens and closes tabs, and draws the strip. */
-export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFront, railHost, copySources, onArranged }: Props) {
+export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFront, railHost, copySources, onConditionsCommit, onArranged }: Props) {
   const main = useMainTab();
   const leave = useLeaveRequest();
   const { registry, canOpen, toast, pageNavigation, isCurrentGeneration, appliedUrl } = useHostPlatformSelector(({ registry, canOpen, toast, pageNavigation, isCurrentGeneration, appliedUrl }) => ({ registry, canOpen, toast, pageNavigation, isCurrentGeneration, appliedUrl }), 'shallow');
@@ -229,7 +230,7 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
   const [layoutsAt, setLayoutsAt] = useState<string | null>(null);
   if (layoutsAt !== null && layoutsAt !== place) setLayoutsAt(null);
   const openLayouts = () => { setLayoutsAt(place); };
-  const conditionsEnv = () => ({ registry, canOpen, isCurrentGeneration, mainUrl: appliedUrl, getCopySource: copySources.get, chartKeysOf: main.chartKeysOf, lang, tx });
+  const conditionsEnv = () => ({ registry, canOpen, isCurrentGeneration, mainUrl: appliedUrl, getCopySource: copySources.get, lang, tx });
   const isShown = (asked: PaneAsked) => asked.owner === owner && asked.tab === shown.tab;
   const runConditions = (mod: TabConditionsCode, asked: PaneAsked) =>
     isShown(asked) && mod.runTabConditions(shown, asked.pane, { ...conditionsEnv(), act: main.act, toast, forPerson });
@@ -237,7 +238,10 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
     (isShown(asked) ? mod.previewTabConditions(shown, asked.pane, conditionsEnv()) : undefined);
 
   const actions = useRef({ pick, act, openLayouts, openBoard, runConditions, previewConditions });
-  useLayoutEffect(() => { actions.current = { pick, act, openLayouts, openBoard, runConditions, previewConditions }; });
+  useLayoutEffect(() => {
+    actions.current = { pick, act, openLayouts, openBoard, runConditions, previewConditions };
+    onConditionsCommit();
+  });
   const shownForReports = useRef(shown);
   useLayoutEffect(() => { shownForReports.current = shown; }, [shown]);
   const show = (id: string) => { act({ do: 'show', id }); };

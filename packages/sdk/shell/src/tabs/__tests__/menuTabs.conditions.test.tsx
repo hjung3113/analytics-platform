@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import * as fc from 'fast-check';
 import { House } from 'lucide-react';
 import { StrictMode, type ComponentType } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -378,60 +379,222 @@ describe('apply conditions across tab panes with real PlatformProvider (#4523)',
     resolveScope({ status: 'valid', grantedRooms: [] });
   });
 
-  it('keeps an open preview equal to a fresh plan across mixed changes and does not plan while closed (#4694 C12)', async () => {
-    let resolveScope!: (verdict: { status: 'valid'; grantedRooms: string[] }) => void;
-    validateScopeImpl = () => new Promise(resolve => { resolveScope = resolve; });
+  it('keeps an open preview equal to a fresh plan across seeded mixed changes and applies exact dates (#4694 C17)', async () => {
+    const PERIODS = [
+      { from: '2026-07-01T00:00:00', to: '2026-07-02T00:00:00' },
+      { from: '2026-08-01T00:00:00', to: '2026-08-02T00:00:00' },
+      { from: '2026-09-01T00:00:00', to: '2026-09-02T00:00:00' },
+    ] as const;
+    const queryOf = (p: (typeof PERIODS)[number]) => `?v=1&from=${p.from}&to=${p.to}`;
+    type Step =
+      | { kind: 'primaryPeriod'; idx: number }
+      | { kind: 'sidePeriod'; idx: number }
+      | { kind: 'sideMenu'; menuId: 'b' | 'c' | 'plain' }
+      | { kind: 'toggleSide'; open: boolean; menuId: 'b' | 'c'; idx: number }
+      | { kind: 'scopeVerdict'; verdict: 'valid' | 'forbidden' }
+      | { kind: 'sourceVerdict' }
+      | { kind: 'toggleMenu'; open: boolean; target: 'main' | 'side' };
+
+    const stepArb: fc.Arbitrary<Step> = fc.oneof(
+      { weight: 3, arbitrary: fc.integer({ min: 0, max: 2 }).map(idx => ({ kind: 'primaryPeriod' as const, idx })) },
+      { weight: 3, arbitrary: fc.integer({ min: 0, max: 2 }).map(idx => ({ kind: 'sidePeriod' as const, idx })) },
+      { weight: 2, arbitrary: fc.constantFrom<'b' | 'c' | 'plain'>('b', 'c', 'plain').map(menuId => ({ kind: 'sideMenu' as const, menuId })) },
+      {
+        weight: 2,
+        arbitrary: fc.record({
+          kind: fc.constant('toggleSide' as const),
+          open: fc.boolean(),
+          menuId: fc.constantFrom<'b' | 'c'>('b', 'c'),
+          idx: fc.integer({ min: 0, max: 2 }),
+        }),
+      },
+      { weight: 2, arbitrary: fc.constantFrom<'valid' | 'forbidden'>('valid', 'forbidden').map(verdict => ({ kind: 'scopeVerdict' as const, verdict })) },
+      { weight: 2, arbitrary: fc.constant({ kind: 'sourceVerdict' as const }) },
+      {
+        weight: 3,
+        arbitrary: fc.record({
+          kind: fc.constant('toggleMenu' as const),
+          open: fc.oneof({ weight: 2, arbitrary: fc.constant(true) }, { weight: 1, arbitrary: fc.constant(false) }),
+          target: fc.constantFrom<'main' | 'side'>('main', 'side'),
+        }),
+      },
+    );
+
+    const sequences = fc.sample(
+      fc.array(stepArb, { minLength: 6, maxLength: 9 }),
+      { seed: 4694, numRuns: 10 },
+    );
+
     const previewSpy = vi.spyOn(code, 'previewTabConditions');
-
     try {
-      await startAt(`/mars/scoped?v=1&scopeId=MEM&${T2}`);
-      await openSide('b', `?v=1&${T1}`);
-      const sideId = main.sides[0]!.id;
-      await waitFor(() => { expect(offOf(sideId)).toBeNull(); });
+      let sawScopeResolveWhileMainOpen = 0;
+      let sawRecipientChangeWhileOpen = 0;
+      for (const steps of sequences) {
+        let pendingScopes: Array<(verdict: { status: 'valid' | 'forbidden'; grantedRooms: string[] }) => void> = [];
+        validateScopeImpl = () => new Promise(resolve => { pendingScopes.push(resolve); });
 
-      // Menu is closed: zero planner calls on host changes.
-      previewSpy.mockClear();
-      await act(async () => { host.setGlobal({ from: '2026-07-01T00:00:00', to: '2026-07-02T00:00:00' }); });
-      await settle();
-      await act(async () => { main.setSide({ menuId: 'c', params: {}, query: `?v=1&${T1}` }); });
-      await settle();
-      expect(previewSpy).toHaveBeenCalledTimes(0);
+        // Use `/mars/a?scopeId=MEM` so the main overflow menu stays openable while Scope validates and resolves.
+        const view = await startAt(`/mars/a?v=1&scopeId=MEM&from=${PERIODS[1].from}&to=${PERIODS[1].to}`);
+        await openSide('b', queryOf(PERIODS[0]));
+        const readSideId = () => main.sides[0]?.id;
+        let openPane: string | null = null;
+        let activeRow: HTMLElement | null = null;
+        let closedCalls = 0;
 
-      // Open menu on the side pane and step through primary period, side period, source Scope verdict, and recipients.
-      const sideCard = () => document.getElementById(`platform-side-${main.sides[0]!.id}`)!;
-      const openMenu = async () => {
-        await act(async () => { fireEvent.click(within(sideCard()).getByRole('button', { name: '더보기' })); });
-        return screen.findByRole('button', { name: '이 조건을 모든 칸에 적용' });
-      };
-      const row = await openMenu();
-      const assertMatchesFresh = async () => {
-        await waitFor(() => {
-          const fresh = pickHandle.previewConditions!({ owner, tab: main.tab, pane: main.sides[0]!.id }, code);
-          if (fresh?.reason !== undefined) {
-            expect(row).toHaveAttribute('aria-disabled', 'true');
-            expect(row).toHaveAccessibleDescription(fresh.reason);
-          } else {
-            expect(row).not.toHaveAttribute('aria-disabled', 'true');
-            if (fresh?.period) expect(row).toHaveTextContent(fresh.period.label);
-            else expect(row).not.toHaveTextContent('→');
+        const closeMenu = async () => {
+          if (openPane === null) return;
+          const closing = activeRow;
+          await act(async () => { fireEvent.keyDown(closing ?? document.activeElement ?? document.body, { key: 'Escape' }); });
+          if (closing) await waitFor(() => { expect(closing.isConnected).toBe(false); });
+          await settle();
+          openPane = null;
+          activeRow = null;
+        };
+        const openMenu = async (target: 'main' | 'side') => {
+          if (openPane !== null) return;
+          const sid = readSideId();
+          const wantMain = target === 'main' || !sid;
+          const mainHasMore = !!within(screen.getByRole('main')).queryByRole('button', { name: '더보기' });
+          // While a scoped main page is still validating, its overflow trigger is withheld; open the side pane's menu instead.
+          const pane = wantMain && mainHasMore ? MAIN_PANE : sid ?? MAIN_PANE;
+          const container = pane === MAIN_PANE ? screen.getByRole('main') : document.getElementById(`platform-side-${pane}`);
+          if (!container) return;
+          const more = within(container).queryByRole('button', { name: '더보기' });
+          if (!more) return;
+          await act(async () => { fireEvent.click(more); });
+          activeRow = await screen.findByRole('button', { name: '이 조건을 모든 칸에 적용' });
+          openPane = pane;
+        };
+        const assertMatchesFresh = async () => {
+          if (openPane === null || !activeRow || !activeRow.isConnected) return;
+          const pane = openPane;
+          const row = activeRow;
+          await waitFor(() => {
+            const fresh = pickHandle.previewConditions!({ owner, tab: main.tab, pane }, code);
+            if (!fresh) return;
+            if (fresh.reason !== undefined) {
+              expect(row).toHaveAttribute('aria-disabled', 'true');
+              expect(row).toHaveAccessibleDescription(fresh.reason);
+            } else {
+              expect(row).not.toHaveAttribute('aria-disabled', 'true');
+              if (fresh.period) expect(row).toHaveTextContent(fresh.period.label);
+              else expect(row).not.toHaveTextContent('→');
+            }
+          });
+        };
+
+        for (const step of steps) {
+          const prevFresh = openPane !== null ? pickHandle.previewConditions!({ owner, tab: main.tab, pane: openPane }, code) : undefined;
+          const wasOpen = openPane !== null;
+          const callsBefore = previewSpy.mock.calls.length;
+          if (step.kind === 'primaryPeriod') {
+            const p = PERIODS[step.idx]!;
+            await act(async () => { host.setGlobal({ from: p.from, to: p.to }); });
+          } else if (step.kind === 'sidePeriod') {
+            const sid = readSideId();
+            if (sid) {
+              const p = PERIODS[step.idx]!;
+              await act(async () => { main.setSide({ menuId: main.sides[0]!.screen.menuId, params: {}, query: queryOf(p) }, { replace: true }); });
+            }
+          } else if (step.kind === 'sideMenu') {
+            const sid = readSideId();
+            if (sid) {
+              const q = main.sides[0]!.screen.query;
+              if (openPane !== null && openPane !== MAIN_PANE) await closeMenu();
+              await act(async () => { main.setSide({ menuId: step.menuId, params: {}, query: q }, { replace: true }); });
+            }
+          } else if (step.kind === 'toggleSide') {
+            const sid = readSideId();
+            if (step.open && !sid) {
+              await act(async () => { main.setSide({ menuId: step.menuId, params: {}, query: queryOf(PERIODS[step.idx]!) }); });
+            } else if (!step.open && sid) {
+              if (openPane !== null && openPane !== MAIN_PANE) await closeMenu();
+              await act(async () => { main.closeSide(sid); });
+            }
+          } else if (step.kind === 'scopeVerdict') {
+            const waiters = pendingScopes;
+            pendingScopes = [];
+            await act(async () => { for (const resolve of waiters) resolve({ status: step.verdict, grantedRooms: [] }); });
+          } else if (step.kind === 'sourceVerdict') {
+            await act(async () => { host.retryScope(); });
+            const waiters = pendingScopes;
+            pendingScopes = [];
+            await act(async () => { for (const resolve of waiters) resolve({ status: 'valid', grantedRooms: [] }); });
+          } else if (step.kind === 'toggleMenu') {
+            if (step.open) await openMenu(step.target);
+            else await closeMenu();
           }
-        });
-      };
+          await settle();
+          if (openPane !== null) {
+            const nextFresh = pickHandle.previewConditions!({ owner, tab: main.tab, pane: openPane }, code);
+            const changed = nextFresh?.reason !== prevFresh?.reason || nextFresh?.period?.label !== prevFresh?.period?.label;
+            if (changed && openPane === MAIN_PANE && (step.kind === 'scopeVerdict' || step.kind === 'sourceVerdict')) sawScopeResolveWhileMainOpen += 1;
+            if (changed && (step.kind === 'primaryPeriod' || step.kind === 'sidePeriod' || step.kind === 'sideMenu' || step.kind === 'toggleSide')) sawRecipientChangeWhileOpen += 1;
+          }
+          if (!wasOpen && openPane === null && step.kind !== 'toggleMenu') {
+            const delta = previewSpy.mock.calls.length - callsBefore;
+            expect(delta, `closed planner call on step ${JSON.stringify(step)}`).toBe(0);
+            closedCalls += delta;
+          }
+          await assertMatchesFresh();
+        }
+        expect(closedCalls).toBe(0);
 
-      await assertMatchesFresh();
-      await act(async () => { host.setGlobal({ from: '2026-09-01T00:00:00', to: '2026-09-02T00:00:00' }); });
-      await assertMatchesFresh();
-      await act(async () => { host.setGlobal({ from: '2026-08-01T00:00:00', to: '2026-08-02T00:00:00' }); });
-      await assertMatchesFresh();
-      await act(async () => { resolveScope({ status: 'valid', grantedRooms: [] }); });
-      await assertMatchesFresh();
+        if (!readSideId()) await openSide('b', queryOf(PERIODS[0]));
+        const finalWaiters = pendingScopes;
+        pendingScopes = [];
+        await act(async () => { for (const resolve of finalWaiters) resolve({ status: 'valid', grantedRooms: [] }); });
+        await settle();
+        if (openPane === null) {
+          const sid = readSideId()!;
+          const target = within(screen.getByRole('main')).queryByRole('button', { name: '더보기' })
+            ? MAIN_PANE
+            : sid;
+          const container = target === MAIN_PANE ? screen.getByRole('main') : document.getElementById(`platform-side-${sid}`)!;
+          const more = await within(container).findByRole('button', { name: '더보기' });
+          await act(async () => { fireEvent.click(more); });
+          activeRow = await screen.findByRole('button', { name: '이 조건을 모든 칸에 적용' });
+          openPane = target;
+        }
+        await assertMatchesFresh();
 
-      // Press changes exactly the dates the row named (09-01 → 09-01).
-      expect(row).toHaveTextContent('09-01 → 09-01');
-      fireEvent.click(row);
-      await waitFor(() => {
-        expect(parseQuery(host.appliedUrl.split('?')[1] ?? '', []).global.from).toBe('2026-09-01T00:00:00');
+        const beforeMain = parseQuery(host.appliedUrl.split('?')[1] ?? '', []).global;
+        const beforeSides = main.sides.map(s => ({ id: s.id, global: parseQuery(s.screen.query, []).global }));
+        const sourceId = openPane!;
+        const freshBefore = pickHandle.previewConditions!({ owner, tab: main.tab, pane: sourceId }, code);
+        const pressable = freshBefore !== undefined && freshBefore.reason === undefined;
+        const namedPeriod = pressable && freshBefore.period ? freshBefore.period.label : null;
+        const sourceGlobal = sourceId === MAIN_PANE
+          ? beforeMain
+          : beforeSides.find(s => s.id === sourceId)?.global ?? beforeMain;
+
+        fireEvent.click(activeRow!);
+        await settle();
+
+        const afterMain = parseQuery(host.appliedUrl.split('?')[1] ?? '', []).global;
+        const afterSides = main.sides.map(s => ({ id: s.id, global: parseQuery(s.screen.query, []).global }));
+        const checkPane = (isSource: boolean, before: { from: string | null; to: string | null }, after: { from: string | null; to: string | null }) => {
+          if (!pressable || isSource || !namedPeriod || (before.from === sourceGlobal.from && before.to === sourceGlobal.to)) {
+            expect(after).toEqual(before);
+          } else {
+            expect(after).toEqual({ from: sourceGlobal.from, to: sourceGlobal.to });
+          }
+        };
+        checkPane(sourceId === MAIN_PANE, { from: beforeMain.from, to: beforeMain.to }, { from: afterMain.from, to: afterMain.to });
+        for (const b of beforeSides) {
+          const a = afterSides.find(s => s.id === b.id)!;
+          checkPane(b.id === sourceId, { from: b.global.from, to: b.global.to }, { from: a.global.from, to: a.global.to });
+        }
+
+        view.unmount();
+        resetLiveTabsForTests();
+      }
+      expect({ sawScopeResolveWhileMainOpen, sawRecipientChangeWhileOpen }).toEqual({
+        sawScopeResolveWhileMainOpen: expect.any(Number),
+        sawRecipientChangeWhileOpen: expect.any(Number),
       });
+      expect(sawScopeResolveWhileMainOpen).toBeGreaterThan(0);
+      expect(sawRecipientChangeWhileOpen).toBeGreaterThan(0);
     } finally {
       previewSpy.mockRestore();
     }

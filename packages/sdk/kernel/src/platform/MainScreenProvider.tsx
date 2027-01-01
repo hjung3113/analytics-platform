@@ -145,8 +145,6 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   /** The shown screen's own state, as of the call: opening a tab leaves it as its links do. */
   const mainState = useRef<(() => MainScreenState['state']) | null>(null);
   const sideChartKeys = useRef(new Map<string, ChartKeysReader>());
-  const chartKeysListeners = useRef(new Set<() => void>());
-  const chartKeysVersion = useRef(0);
   const tabs = useMemo<MainTabs | null>(() => {
     if (!mainTabs) return null;
     const chartKeysFor = (key: string) => (place: Place): ChartKeysReader | undefined =>
@@ -165,7 +163,6 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
     };
     return {
       subscribe: mainAddress.subscribe,
-      mainUrl: () => mainAddress.get().arrival.url,
       first: () => mainAddress.first(tabOwner),
       canCloseFirst: id => firstHref(id) !== null,
       closeFirst: (id, { onWritten, run } = {}) => {
@@ -237,20 +234,9 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
       act: (key, action) => runMainTabAction(action, port, key),
       setSideChartKeys: (key, id, read) => {
         const slot = `${key}\0${id}`;
-        const prev = sideChartKeys.current.get(slot);
         if (read) sideChartKeys.current.set(slot, read);
         else sideChartKeys.current.delete(slot);
-        if (prev !== (read ?? undefined)) {
-          chartKeysVersion.current += 1;
-          for (const listener of chartKeysListeners.current) listener();
-        }
       },
-      chartKeysFor,
-      subscribeChartKeys: listener => {
-        chartKeysListeners.current.add(listener);
-        return () => { chartKeysListeners.current.delete(listener); };
-      },
-      chartKeysVersion: () => chartKeysVersion.current,
     };
   }, [mainTabs, mainAddress, screenKey, commit, tabOwner, isCurrentGeneration, recents, tabMemory, keyOf, location, menuFor, registry, canOpen, firstKey, readVisitKey, entryOf, originProofs]);
   const recentStore = useCallback(() => recents.of(recordPlace(mainAddress.first(tabOwner)), screenKey()), [recents, mainAddress, tabOwner, screenKey]);
