@@ -31,7 +31,7 @@ Page
 **VOC 등록 드로어(Decided, [ADR-0070](../../adr/0070-global-features-platform-menu-and-voc-drawer.md)):** 셸이 소유하는 오른쪽 자리이고 페이지 슬롯이 아니다.
 레일 `VOC 등록`이 연다.
 상세 슬롯처럼 본문을 밀어내는 도킹 패널이며 overlay·scrim·본문 inert를 쓰지 않는다.
-열 때 지금 화면의 Context를 고정해 지울 수 있는 칩으로 보인다 — 시스템·메뉴, 등록된 URL page key, 집계 단위, 시각까지 쓴 기간, Global Context(Condition·Selection 포함), 열려 있는 상세 엔티티, 보이는 Correlation ID.
+열 때 지금 화면의 Context를 고정해 지울 수 있는 칩으로 보인다 — 시스템·메뉴, 시각까지 쓴 기간, Global Context(Condition·Selection 포함), 보이는 Correlation ID, 그리고 화면의 URL page key 전부를 묶은 칩 하나 `화면 조건: N개 · 주소에 포함`(키 이름과 값은 보이지 않는다). 메뉴 칩을 지우면 주소가 빠지므로 `화면 조건` 칩도 함께 빠진다.
 지운 칩은 첨부하지 않는다(첨부되는 주소에서도 빠진다).
 Managed System·Analytics Area는 [ADR-0068](../../adr/0068-permission-scope-and-business-system-link.md)의 연결에서 채우고, 연결이 없으면 사용자가 고른다.
 화면 이름으로 추정하지 않는다.

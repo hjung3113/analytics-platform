@@ -54,6 +54,7 @@ export default function UsageOverview() {
           hideTitle
           ariaLabel={m('usageOverviewMenuUsageList')}
           subtitle={m('usageOverviewDistinctUsersAreCountedPerSessionUser')}
+          pageControls={<span className="t-caption text-text-secondary">{m('usageOverviewAllTime')}</span>}
           columns={columns} getRowId={row => row.id}
           preferenceKey="admin-usage:columns:v2" pageSize={25}
           urlState={tableUrlState} activeRowId={focus}

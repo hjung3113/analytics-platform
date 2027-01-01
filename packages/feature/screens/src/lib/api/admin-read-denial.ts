@@ -17,6 +17,7 @@ export function useWorkspaceAdmin({ enabled = true }: { enabled?: boolean } = {}
     listEnabled: allowed || (check.isPending && getAdminSession(client)?.lastDecision === 'approved'),
     pending: check.isPending,
     failed: check.isError,
+    error: check.error,
     refetch: check.refetch,
   };
 }
@@ -41,11 +42,11 @@ export function adminListDenied(
   return (!admin.pending && !admin.failed && !admin.allowed) || isAdminForbidden(listError);
 }
 
-function refuseAdminList(client: QueryClient, session: AdminSession, query: Query | undefined, error: ApiError) {
+function refuseAdminList(client: QueryClient, session: AdminSession, query: Query | undefined, error: ApiError, wasRetry = false) {
   if (query) {
     // A persistent endpoint refusal triggers a fresh point check each time,
     // with one automatic list retry before waiting for another read trigger.
-    session.lists.set(query, session.lists.get(query) === 'retrying' ? 'idle' : 'refused');
+    session.lists.set(query, wasRetry ? 'idle' : 'refused');
   }
   recheckAdmin(client);
   // A later unmount must not restore the prefetch snapshot of the refused read.
@@ -74,17 +75,17 @@ export async function readAdminList<T>(
   if (query && !session.lists.has(query)) {
     session.lists.set(query, session.lastDecision === 'denied' ? 'refused' : 'idle');
   }
+  // The first read after a refusal and a fresh approval is that refusal's one retry, whoever starts it:
+  // `retryAdminLists`, or an observer that is enabled again.
+  const isRetry = query !== undefined && session.lists.get(query) === 'refused' && canReadAdminLists(client);
+  if (isRetry) session.lists.set(query, 'idle');
 
   let result: T;
   try {
     result = await read();
   } catch (error) {
-    if (!signal?.aborted && isCurrentAdminData(client, boundary)) {
-      if (isAdminForbidden(error)) {
-        refuseAdminList(client, session, query, error);
-      } else if (query && session.lists.get(query) === 'retrying') {
-        session.lists.set(query, 'idle');
-      }
+    if (!signal?.aborted && isCurrentAdminData(client, boundary) && isAdminForbidden(error)) {
+      refuseAdminList(client, session, query, error, isRetry);
     }
     throw error;
   }

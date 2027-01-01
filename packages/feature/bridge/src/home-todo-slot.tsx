@@ -1,5 +1,6 @@
 import { lazy, Suspense } from 'react';
 import type { HomeTodoSlot } from '@ap/kernel';
+import { HomeTodoLoadingCard } from '@ap/feature-screens/global-screens/core';
 import { useFeatureSession } from './feature/session';
 
 // The page (and with it the feature panel and its data hooks) loads only once the feature session is ready, so none of it is in the main chunk.
@@ -12,7 +13,7 @@ const HomeTodo = lazy(() => import('./pages/HomeTodo'));
 function Todo() {
   const session = useFeatureSession();
   if (session.status !== 'ready') return null;
-  return <Suspense fallback={null}><HomeTodo /></Suspense>;
+  return <Suspense fallback={<HomeTodoLoadingCard />}><HomeTodo /></Suspense>;
 }
 
 /** The home `내 할 일` section (ADR-0070 decision 8, #657). Only `apps/platform-web/src/main.tsx` imports this. */

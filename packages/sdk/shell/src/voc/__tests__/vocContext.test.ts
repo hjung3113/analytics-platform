@@ -29,14 +29,12 @@ const input = (over: Partial<VocFreezeInput> = {}): VocFreezeInput => ({
 });
 
 describe('freezeVocContext (ADR-0070 decision 5)', () => {
-  it('lists the chips in order with their labels, capping long value lists', () => {
+  it('lists the chips in order with their labels, collapsing unnamed page keys into one chip and capping long value lists', () => {
     const context = freezeVocContext(input());
-    expect(context.items.map(item => item.id)).toEqual(['menu', 'page:granularity', 'page:focus', 'page:q', 'period', 'global:lineNames', 'global:condition', 'global:selection', 'global:metricId', 'global:scopeId']);
+    expect(context.items.map(item => item.id)).toEqual(['menu', 'page-conditions', 'period', 'global:lineNames', 'global:condition', 'global:selection', 'global:metricId', 'global:scopeId']);
     expect(Object.fromEntries(context.items.map(item => [item.id, [item.label, item.value]]))).toEqual({
       menu: ['화면', '분석 · 생산성'],
-      'page:granularity': ['집계 단위', 'day'],
-      'page:focus': ['상세', 'E-9'],
-      'page:q': ['q', 'x'],
+      'page-conditions': ['화면 조건', '3개 · 주소에 포함'],
       period: ['기간', '2026-10-20 09:00 – 2026-10-23 18:00'],
       'global:lineNames': ['Line', 'L1'],
       'global:condition': ['설비 그룹 조건', 'area: A, B · 그 시점 소속'],
@@ -66,7 +64,7 @@ describe('freezeVocContext (ADR-0070 decision 5)', () => {
     });
     const carried = (removed?: string[]) => freezeVocContext(input({ registry: carrying, route: { menu: carrying.menus.find(entry => entry.path === '/mars/prod/:id')!, params: { id: '7' }, viaAlias: false } }), new Set(removed)).carried;
     expect(carried()).toEqual({ q: 'x' });
-    expect(carried(['page:q'])).toEqual({ q: 'x' });
+    expect(carried(['page-conditions'])).toEqual({ q: 'x' });
     expect(freezeVocContext(input()).carried).toEqual({});
   });
 
@@ -84,20 +82,23 @@ describe('freezeVocContext (ADR-0070 decision 5)', () => {
   });
 
   it.each([
-    ['a page chip', ['page:focus'], ['focus'], []],
-    ['the period chip', ['period'], ['from', 'to'], []],
-    ['the metric chip (the pair goes together)', ['global:metricId'], ['metricId', 'metricVersion'], []],
-    ['the condition chip (its basis goes with it)', ['global:condition'], ['equipmentGroup', 'membershipBasis'], []],
+    ['the screen-conditions chip', ['page-conditions'], ['granularity', 'focus', 'q']],
+    ['the period chip', ['period'], ['from', 'to']],
+    ['the metric chip (the pair goes together)', ['global:metricId'], ['metricId', 'metricVersion']],
+    ['the condition chip (its basis goes with it)', ['global:condition'], ['equipmentGroup', 'membershipBasis']],
   ])('removing %s leaves its keys out of items and href', (_name, removed, absent) => {
     const context = freezeVocContext(input(), new Set(removed));
     expect(context.items.some(item => removed.includes(item.id))).toBe(false);
     const params = new URL(context.href!).searchParams;
     for (const key of absent) expect(params.has(key)).toBe(false);
-    expect(params.get('granularity')).toBe('day');
+    if (!removed.includes('page-conditions')) expect(params.get('granularity')).toBe('day');
   });
 
   it('removing the menu chip drops the address but keeps the defaults-only space and menu ids', () => {
-    expect(freezeVocContext(input(), new Set(['menu']))).toMatchObject({ href: null, spaceId: 'mars', menuId: 'prod' });
+    const context = freezeVocContext(input(), new Set(['menu']));
+    expect(context).toMatchObject({ href: null, spaceId: 'mars', menuId: 'prod' });
+    // That chip says «주소에 포함»: it goes with the address.
+    expect(context.items.map(item => item.id)).not.toContain('page-conditions');
   });
 
   it('keeps the membership basis with the PRC groups when there is no Condition', () => {
@@ -164,5 +165,66 @@ describe('freezeVocContext from an error view (#606)', () => {
 
   it('labels the chips in English', () => {
     expect(freezeVocContext(input({ lang: 'en', error })).items.slice(-2).map(item => item.label)).toEqual(['Trace ID', 'Menu']);
+  });
+});
+
+describe('freezeVocContext page key rule (#4694 C2, C3)', () => {
+  it.each([
+    ['ko', '화면 조건', '8개 · 주소에 포함'],
+    ['en', 'Screen conditions', '8 · in the address'],
+  ] as const)('puts every page key into one screen-conditions chip without reading drill, basis, preset, pageConditions or navViews in %s', (lang, chipLabel, chipValue) => {
+    const richRegistry = createRegistry({
+      spaces: [testSpace({ id: spaceId('mars'), label: { ko: '분석', en: 'Analytics' }, homeMenuId: 'home' })],
+      groups: [{ id: groupId('overview'), label: { ko: '개요', en: 'Overview' }, icon: House, space: spaceId('mars') }],
+      menus: [{
+        ...menu('home', '분석', '/a'),
+        context: { ...noContext, condition: 'apply' },
+        pageKeys: ['step', 'stepBasis', 'subStep', 'preset', 'tab', 'sub', 'severity', 'tag'],
+        contextResetKeys: ['step', 'stepBasis', 'subStep'],
+        drill: {
+          levels: [
+            { key: 'step', label: { ko: '단계', en: 'Step' }, valueLabel: (v, l) => l === 'ko' ? `모듈 ${v}` : `Module ${v}`, basisKey: 'stepBasis', bases: [{ id: 'lot', label: l => l === 'ko' ? 'Lot 기준' : 'By lot' }] },
+            { key: 'subStep', label: { ko: '설비', en: 'Equipment' } },
+          ],
+        },
+        conditionPresets: [{ id: 'eq', label: { ko: '설비 기준', en: 'By equipment' }, axes: ['maker'] }, { id: 'org', label: { ko: '조직 기준', en: 'By org' }, axes: ['team'] }],
+        conditionPreset: { key: 'preset', default: 'eq' },
+        navViews: [{ id: 'unassigned', label: { ko: '미배정', en: 'Unassigned' }, page: { tab: 'unassigned', sub: 'open' } }],
+        pageConditions: { categories: [{ id: 'sev', label: { ko: '심각도', en: 'Severity' }, kind: { type: 'select', key: 'severity', options: { static: [{ value: 'high', label: { ko: '높음', en: 'High' } }] } } }] },
+      }],
+    });
+    const route = { menu: richRegistry.menus[0]!, params: {}, viaAlias: false };
+    // 9 pairs across 8 distinct keys (`tag` repeats twice): counted as 8 conditions.
+    const page: [string, string][] = [
+      ['step', 'PM1'], ['stepBasis', 'lot'], ['subStep', 'EQ-RAW-99'],
+      ['preset', 'org'], ['tab', 'unassigned'], ['sub', 'open'],
+      ['severity', 'high'], ['tag', 'alpha'], ['tag', 'beta'],
+    ];
+    const context = freezeVocContext(input({ registry: richRegistry, route, page, lang }));
+    const byId = Object.fromEntries(context.items.map(item => [item.id, [item.label, item.value]]));
+    const ids = context.items.map(item => item.id);
+    expect(ids.filter(id => id.startsWith('page:'))).toEqual([]);
+    expect(ids).not.toContain('nav-view');
+    expect(byId['page-conditions']).toEqual([chipLabel, chipValue]);
+
+    // No raw wire key or wire value leaks into any chip.
+    const serializedChips = context.items.map(item => `${item.label}:${item.value}`).join(' ');
+    for (const raw of ['PM1', 'EQ-RAW-99', 'lot', 'org', 'unassigned', 'open', 'high', 'alpha', 'beta', 'step', 'subStep', 'preset', 'tab', 'severity', 'tag']) {
+      expect(serializedChips).not.toContain(raw);
+    }
+
+    // Handler still receives every raw wire key and repeated value in href.
+    const params = new URL(context.href!).searchParams;
+    expect([params.get('step'), params.get('stepBasis'), params.get('subStep'), params.get('preset'), params.get('tab'), params.get('sub'), params.get('severity')])
+      .toEqual(['PM1', 'lot', 'EQ-RAW-99', 'org', 'unassigned', 'open', 'high']);
+    expect(params.getAll('tag')).toEqual(['alpha', 'beta']);
+
+    // Removing the one chip removes all page keys together, so no half-drill or orphaned basis can remain.
+    const withoutPage = freezeVocContext(input({ registry: richRegistry, route, page, lang }), new Set(['page-conditions']));
+    expect(withoutPage.items.map(item => item.id)).not.toContain('page-conditions');
+    const withoutPageParams = new URL(withoutPage.href!).searchParams;
+    for (const key of ['step', 'stepBasis', 'subStep', 'preset', 'tab', 'sub', 'severity', 'tag']) {
+      expect(withoutPageParams.has(key)).toBe(false);
+    }
   });
 });

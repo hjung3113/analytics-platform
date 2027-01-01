@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
-import { testAdapter, testSession } from '@ap/kernel/testing';
+import { memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { groupId, spaceId, type ApiResponse, type UsageNextQuery, type UsageNextScreens, type UsageSummary } from '@ap/contracts';
 import { manifests } from '../index';
@@ -252,5 +252,38 @@ describe('UsageOverview next screens (#605)', () => {
     const retry = within(drawer).getByRole('button', { name: '다시 시도' });
     fireEvent.click(retry);
     await waitFor(() => expect(calls).toHaveBeenCalledTimes(2));
+  });
+
+  it.each([
+    ['ko', '전체 기간', '설명', /비율의 «—»는 기록이 없거나, 적은 사용자의 이동이 드러날 수 있어 가린 값입니다\./],
+    ['en', 'All time', 'Description', /"—" in a rate means no entries, or hidden because it could reveal the moves of a few users\./],
+  ] as const)('states the all-time period and explains what the dash means in %s, keeping 0.0%% distinct from — (#4694 C9)', async (lang, period, descButton, dashRe) => {
+    const storage = memoryStorage();
+    if (lang === 'en') storage.setItem('platform:lang', 'en');
+    vi.stubGlobal('localStorage', storage);
+    try {
+      window.history.replaceState(null, '', '/admin/usage');
+      const session = testSession(['console:access', 'platform:view']);
+      const zeroSummary: UsageSummary = {
+        preset: 'all',
+        menus: [
+          { menuId: 'admin-roles', visits: 3, distinctUsers: 2, lastUsedAt: 1, backRate: null, searchEntryRate: null },
+          { menuId: 'admin-audit', visits: 10, distinctUsers: 4, lastUsedAt: 1, backRate: 0, searchEntryRate: 0 },
+        ],
+      };
+      const adapter = testAdapter({ session: () => session, usageSummary: async () => ok(zeroSummary), usageNextScreens: vi.fn(async () => ok(nextData())) });
+      render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} equipmentAxes={[]}><DetailPanelSlotProvider><UsageOverview /><Host /></DetailPanelSlotProvider></PlatformProvider></I18nProvider>);
+      await screen.findByText(period);
+      const help = screen.getByRole('button', { name: descButton });
+      const describedId = help.getAttribute('aria-describedby');
+      const descriptionText = describedId ? document.getElementById(describedId)?.textContent ?? '' : '';
+      expect(descriptionText).toMatch(dashRe);
+      const zeroRow = document.querySelector('[data-row-id="admin-audit"]') as HTMLElement;
+      expect(within(zeroRow).getAllByText('0.0%')).toHaveLength(2);
+      const maskedRow = document.querySelector('[data-row-id="admin-roles"]') as HTMLElement;
+      expect(within(maskedRow).getAllByText('—').length).toBeGreaterThanOrEqual(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

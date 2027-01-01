@@ -143,7 +143,7 @@ describe('open', () => {
     mount(slotWith());
     await userEvent.setup().click(screen.getByRole('button', { name: '이 오류 신고' }));
     expect(drawer().hidden).toBe(false);
-    expect(last().context.items.map(item => item.id)).toEqual(['menu', 'page:q', 'trace', 'error-menu']);
+    expect(last().context.items.map(item => item.id)).toEqual(['menu', 'page-conditions', 'trace', 'error-menu']);
     expect(chip(/^추적 번호: client-trace-1/)).toBeInTheDocument();
     expect(chip(/^메뉴: 홈/)).toBeInTheDocument();
     expect([last().context.traceId, last().context.errorMenuId]).toEqual(['client-trace-1', 'home']);

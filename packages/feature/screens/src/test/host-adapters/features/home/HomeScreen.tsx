@@ -43,7 +43,7 @@ export function HomeScreen({
   const unreadCount = unreadNotifications.data;
   const unreadBadge =
     unreadCount !== undefined && unreadCount > 0 ? formatUnreadBadge(unreadCount) : undefined;
-  const data = useDashboardData(me.data?.actor.id, managedSystemId);
+  const data = useDashboardData(me, managedSystemId);
   const summary = data.summary;
   const actorName = me.data?.actor.display_name ?? '지원';
   const refresh = (): void => refreshDashboard(queryClient, managedSystemId);

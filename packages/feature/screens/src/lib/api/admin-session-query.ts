@@ -25,7 +25,8 @@ export function canReadAdminLists(client: QueryClient): boolean {
 // The feature client is cleared on a session change. This marker follows that
 // lifetime and outlives ordinary garbage collection of the permission check.
 const adminSessionKey = ['workspace-admin-session'] as const;
-type ListRecovery = 'idle' | 'refused' | 'retrying';
+/** `refused`: one more read is owed once a check approves. The read that starts next takes it, so nothing outlives that read. */
+type ListRecovery = 'idle' | 'refused';
 export type AdminSession = {
   boundary: object;
   lastDecision: 'unchecked' | 'approved' | 'denied';
@@ -57,10 +58,13 @@ export function ensureAdminSession(client: QueryClient): AdminSession {
       if (event.query === marker) stop();
       return;
     }
-    if (event.type !== 'updated' || event.action.type !== 'success') return;
+    if (event.type !== 'updated' || (event.action.type !== 'success' && event.action.type !== 'error')) return;
     if (event.query.queryKey[0] !== adminKey[0] || event.query !== adminSessionQuery(client)) return;
 
-    if (canReadAdminLists(client)) {
+    if (event.action.type === 'error') {
+      // A failed check decides nothing: no list read starts again until a check approves.
+      if (event.query.state.status === 'error' && session.lastDecision === 'approved') session.lastDecision = 'unchecked';
+    } else if (canReadAdminLists(client)) {
       session.lastDecision = 'approved';
       retryAdminLists(client, session);
     } else if (session.lastDecision !== 'denied') {
@@ -92,7 +96,6 @@ function retryAdminLists(client: QueryClient, session: AdminSession) {
     const retry = () => {
       if (session.boundary !== boundary || session.lists.get(query) !== 'refused') return;
       if (!canReadAdminLists(client) || !query.isActive()) return;
-      session.lists.set(query, 'retrying');
       void client.refetchQueries({ predicate: candidate => candidate === query }, { cancelRefetch: false });
     };
     void Promise.resolve(query.promise).then(retry, retry);

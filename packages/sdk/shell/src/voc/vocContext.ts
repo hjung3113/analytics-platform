@@ -10,8 +10,8 @@ export type VocFreezeInput = Pick<HostPlatform, 'route' | 'platformScreen' | 'gl
 };
 
 const TEXT = {
-  ko: { trace: '추적 번호', errorMenu: '메뉴', screen: '화면', granularity: '집계 단위', focus: '상세', none: '없음', more: (n: number) => `외 ${n}개` },
-  en: { trace: 'Trace ID', errorMenu: 'Menu', screen: 'Screen', granularity: 'Granularity', focus: 'Detail', none: 'None', more: (n: number) => `+${n} more` },
+  ko: { trace: '추적 번호', errorMenu: '메뉴', screen: '화면', screenConditions: '화면 조건', screenConditionsValue: (n: number) => `${n}개 · 주소에 포함`, none: '없음', more: (n: number) => `외 ${n}개` },
+  en: { trace: 'Trace ID', errorMenu: 'Menu', screen: 'Screen', screenConditions: 'Screen conditions', screenConditionsValue: (n: number) => `${n} · in the address`, none: 'None', more: (n: number) => `+${n} more` },
 } as const;
 const MAX_VALUES = 5;
 
@@ -54,14 +54,11 @@ export function freezeVocContext(input: VocFreezeInput, removed: ReadonlySet<str
   const menuLabel = route.menu.label[input.lang];
   const items: VocComposeContextItem[] = removed.has('menu') ? [] : [{ id: 'menu', label: text.screen, value: space === null ? menuLabel : `${space.label[input.lang]} · ${menuLabel}` }];
 
-  const keptPage: Pair[] = [];
-  const pageKeys = [...new Set(page.map(([key]) => key))];
-  for (const key of pageKeys) {
-    const id = `page:${key}`;
-    if (removed.has(id)) continue;
-    const pairs = page.filter(([pairKey]) => pairKey === key);
-    keptPage.push(...pairs);
-    items.push({ id, label: key === 'granularity' ? text.granularity : key === 'focus' ? text.focus : key, value: pairs.map(([, value]) => value).join(', ') });
+  const pageKeyCount = new Set(page.map(([key]) => key)).size;
+  // This chip says the conditions are in the address, so it goes with the address.
+  const keptPage: Pair[] = pageKeyCount > 0 && !removed.has('menu') && !removed.has('page-conditions') ? [...page] : [];
+  if (keptPage.length > 0) {
+    items.push({ id: 'page-conditions', label: text.screenConditions, value: text.screenConditionsValue(pageKeyCount) });
   }
 
   const kept: GlobalContext = { ...emptyGlobal };

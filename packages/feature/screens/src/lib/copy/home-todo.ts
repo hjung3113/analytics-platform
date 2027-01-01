@@ -10,5 +10,6 @@ export const HOME_TODO_COPY = {
   vocs: '내 VOC',
   permissionRequests: '권한 요청',
   viewAll: '모두 보기',
+  loading: '내 할 일 불러오는 중',
   loadError: '불러오지 못했습니다',
 } as const;

@@ -8,9 +8,9 @@ import { notificationTarget } from '../InboxPanel';
 import { useAnswerableSurveysFirstPage } from '../../surveys/hooks/useSurveys';
 import { fetchNotifications, notificationsQueryKey } from '../../../lib/api/notifications';
 import { fetchNavCounts } from '../../../lib/api/nav';
-import { isRateLimited } from '../../../lib/api/types';
+import { isPermissionDenied, isRateLimited } from '../../../lib/api/types';
 import { fetchPermissionRequestsMine, permissionRequestsMineAllKey } from '../../../lib/api/permission-requests';
-import { fetchPermissionRequestsAllViaClient } from '../../../lib/api/permission-reads';
+import { fetchPermissionRequestsAllViaClient, type PermissionCheckResponse } from '../../../lib/api/permission-reads';
 import { permissionRequestsReviewKey } from '../../admin/permissions/useDecidePermissionRequest';
 import { getCapabilityDisplayLabel } from '../../../lib/copy/capabilities';
 import { permissionRequestStatusLabel } from '../../../lib/copy/enum-labels';
@@ -18,7 +18,7 @@ import { HOME_TODO_COPY as COPY } from '../../../lib/copy/home-todo';
 import { readErrorMessage } from '../../../lib/copy/rate-limit';
 import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
 import { HostLink, useHostSeam } from '../../../lib/host/host-seam';
-import { readAdminList, useWorkspaceAdmin } from '../../../lib/api/admin-read-denial';
+import { adminSessionQuery, readAdminList, useWorkspaceAdmin, workspaceAdminApproved } from '../../../lib/api/admin-read-denial';
 import { NAV_COUNTS_QUERY_KEY } from '../../../lib/query/navCounts';
 import {
   type MinePermissionRequestRow,
@@ -27,8 +27,15 @@ import {
   type PermissionRequestStatus,
 } from '@ap/feature-shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Button } from '@ap/ui';
+import { Button, SkeletonRows } from '@ap/ui';
 import * as React from 'react';
+import { HomeTodoLoadingCard } from './HomeTodoLoadingCard';
+import {
+  describeWorkSource,
+  joinWorkSources,
+  type WorkPrerequisiteInput,
+  type WorkSource,
+} from '../workSources';
 
 const MAX_ROWS = 5;
 const DECIDED_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -51,31 +58,39 @@ type QueueCount = { id: string; label: string; to: string; count: number };
 type Group = {
   id: string;
   title: string;
-  state: 'pending' | 'error' | 'ready';
-  error: unknown;
-  retry: () => void;
-  rows: Row[];
+  source: WorkSource<Row>;
   moreTo: string | null;
+  hasOverflow?: boolean;
 };
 
 function useSurveyGroup(): Group {
   const query = useAnswerableSurveysFirstPage();
   const page = query.data;
   const items = page?.items ?? [];
+  const rows = items.slice(0, MAX_ROWS).map((survey) => ({
+    key: survey.survey_id,
+    to: `/surveys/${encodeURIComponent(survey.survey_id)}/respond`,
+    title: survey.title,
+    meta: survey.display_id,
+  }));
+  const refused = isPermissionDenied(query.error);
+  const source = describeWorkSource<Row>({
+    id: 'surveys',
+    rows,
+    pending: query.isPending,
+    failed: query.isError && !refused,
+    refused,
+    errorMessage: readErrorMessage(query.error, COPY.loadError),
+    retry: () => void query.refetch(),
+  });
   return {
     id: 'surveys',
     title: COPY.surveys,
-    error: query.error,
-    retry: () => void query.refetch(),
-    state: query.isError ? 'error' : query.isPending ? 'pending' : 'ready',
-    rows: items.slice(0, MAX_ROWS).map((survey) => ({
-      key: survey.survey_id,
-      to: `/surveys/${encodeURIComponent(survey.survey_id)}/respond`,
-      title: survey.title,
-      meta: survey.display_id,
-    })),
+    source,
     moreTo:
-      query.isError || items.length > MAX_ROWS || page?.page.has_more === true ? SURVEYS_ALL : null,
+      source.outcome === 'failed' || items.length > MAX_ROWS || page?.page.has_more === true
+        ? SURVEYS_ALL
+        : null,
   };
 }
 
@@ -108,14 +123,24 @@ function useVocGroup(): Group {
     queryFn: ({ signal, meta }) => fetchNotifications({ unread: true, limit: 100, signal, meta }),
     retry: false,
   });
+  const rows = query.data ? vocRows(query.data.items) : [];
+  const refused = isPermissionDenied(query.error);
+  const moreTo = !refused && query.data?.page.has_more === true ? NOTIFICATIONS_ALL : null;
+  const source = describeWorkSource<Row>({
+    id: 'vocs',
+    rows,
+    pending: query.isPending,
+    failed: query.isError && !refused,
+    refused,
+    errorMessage: readErrorMessage(query.error, COPY.loadError),
+    retry: () => void query.refetch(),
+  });
   return {
     id: 'vocs',
     title: COPY.vocs,
-    error: query.error,
-    retry: () => void query.refetch(),
-    state: query.isError ? 'error' : query.isPending ? 'pending' : 'ready',
-    rows: query.data ? vocRows(query.data.items) : [],
-    moreTo: query.data?.page.has_more === true ? NOTIFICATIONS_ALL : null,
+    source,
+    moreTo,
+    hasOverflow: moreTo === NOTIFICATIONS_ALL,
   };
 }
 
@@ -148,30 +173,33 @@ function usePermissionGroup(): Group {
     queryFn: ({ signal }) => fetchPermissionRequestsMine({ status: 'all', signal }),
     retry: false,
   });
+  const rows = query.data ? permissionRows(query.data.requests, Date.now()) : [];
+  const refused = isPermissionDenied(query.error);
+  const source = describeWorkSource<Row>({
+    id: 'permission-requests',
+    rows,
+    pending: query.isPending,
+    failed: query.isError && !refused,
+    refused,
+    errorMessage: readErrorMessage(query.error, COPY.loadError),
+    retry: () => void query.refetch(),
+  });
   return {
     id: 'permission-requests',
     title: COPY.permissionRequests,
-    error: query.error,
-    retry: () => void query.refetch(),
-    state: query.isError ? 'error' : query.isPending ? 'pending' : 'ready',
-    rows: query.data ? permissionRows(query.data.requests, Date.now()) : [],
+    source,
     moreTo: PERMISSION_REQUESTS_ALL,
   };
 }
 
 function TodoGroup({ group }: { group: Group }): React.ReactElement {
+  const { source } = group;
   return (
     <div className="min-w-0" data-testid={`home-todo-${group.id}`}>
       <h3 className="mb-2 text-xs font-semibold text-text-muted">{group.title}</h3>
-      {group.state === 'error' && (
-        <div role="alert" className="flex items-center gap-2">
-          <p className="text-sm text-text-muted">{readErrorMessage(group.error, COPY.loadError)}</p>
-          <Button type="button" size="sm" variant="secondary" onClick={group.retry}>다시 시도</Button>
-        </div>
-      )}
-      {group.rows.length > 0 && (
+      {source.rows.length > 0 && (
         <ul className="divide-y divide-border-subtle">
-          {group.rows.map((row) => (
+          {source.rows.map((row) => (
             <li key={row.key}>
               <HostLink
                 to={row.to}
@@ -217,7 +245,11 @@ export function HomeTodoPanel({
   });
   const client = useQueryClient();
   const admin = useWorkspaceAdmin({ enabled: canLinkPermissionReview });
-  const permissionReviewApproved = canLinkPermissionReview && admin.allowed;
+  // Only the display of a cached count during a transient check refresh looks at the last
+  // approved check; `useWorkspaceAdmin().allowed` stays strict for all other callers.
+  const adminWasApproved = workspaceAdminApproved(
+    adminSessionQuery(client)?.state.data as PermissionCheckResponse | undefined,
+  );
   const reviewKey = [...permissionRequestsReviewKey, 'pending'] as const;
   const reviewRequestsQuery = useQuery({
     queryKey: reviewKey,
@@ -226,81 +258,134 @@ export function HomeTodoPanel({
     enabled: canLinkPermissionReview && admin.listEnabled,
     retry: false,
   });
-  const queueCounts: QueueCount[] = [];
-  if (permissionReviewApproved && reviewRequestsQuery.data) {
-    const pendingCount = new Set(
-      reviewRequestsQuery.data.requests.map((request) => request.batch_id ?? request.id),
-    ).size;
-    if (pendingCount > 0) {
-      queueCounts.push({
-        id: 'permission-requests',
-        label: COPY.reviewPermissionRequests,
-        to: PERMISSION_REVIEW_QUEUE_TO,
-        count: pendingCount,
-      });
-    }
-  }
-  const triageRateLimited = canLinkTriage && isRateLimited(navCountsQuery.error);
+  const pendingReviewCount = reviewRequestsQuery.data
+    ? new Set(reviewRequestsQuery.data.requests.map((request) => request.batch_id ?? request.id))
+        .size
+    : 0;
+  const reviewRefused = isPermissionDenied(reviewRequestsQuery.error);
+  const adminPrereq: WorkPrerequisiteInput = {
+    id: 'workspace-admin',
+    pending: admin.pending,
+    failed: admin.failed,
+    refused: !admin.pending && !admin.failed && !admin.allowed,
+    approved: adminWasApproved,
+    errorMessage: readErrorMessage(admin.error, COPY.loadError),
+    retry: () => void admin.refetch(),
+  };
+  const permissionReviewSource = describeWorkSource<QueueCount>({
+    id: 'permission-review',
+    rows: pendingReviewCount > 0
+      ? [{
+          id: 'permission-requests',
+          label: COPY.reviewPermissionRequests,
+          to: PERMISSION_REVIEW_QUEUE_TO,
+          count: pendingReviewCount,
+        }]
+      : [],
+    pending: admin.listEnabled && reviewRequestsQuery.isPending,
+    // While the check does not let the list be read, only the check is asked again.
+    failed: admin.listEnabled && reviewRequestsQuery.isError && !reviewRefused,
+    refused: reviewRefused,
+    errorMessage: readErrorMessage(reviewRequestsQuery.error, COPY.reviewPermissionRequestsLoadError),
+    retry: () => void reviewRequestsQuery.refetch(),
+    prerequisite: adminPrereq,
+  });
+
   const triageCount = navCountsQuery.data?.counts['voc.tab.unassigned'];
-  if (canLinkTriage && isVisibleCount(triageCount) && triageCount > 0) {
-    queueCounts.push({
-      id: 'vocs',
-      label: COPY.triageVocs,
-      to: TRIAGE_QUEUE_TO,
-      count: triageCount,
-    });
-  }
-  const permissionReviewReadFailed = permissionReviewApproved && reviewRequestsQuery.isError;
+  const triageRefused = isPermissionDenied(navCountsQuery.error);
+  const triageSource = describeWorkSource<QueueCount>({
+    id: 'triage',
+    rows: isVisibleCount(triageCount) && triageCount > 0
+      ? [{
+          id: 'vocs',
+          label: COPY.triageVocs,
+          to: TRIAGE_QUEUE_TO,
+          count: triageCount,
+        }]
+      : [],
+    pending: navCountsQuery.isPending,
+    failed: navCountsQuery.isError && !triageRefused,
+    refused: triageRefused,
+    errorMessage: isRateLimited(navCountsQuery.error)
+      ? `${COPY.triageVocs} · ${readErrorMessage(navCountsQuery.error, '')}`
+      : readErrorMessage(navCountsQuery.error, COPY.loadError),
+    retry: () => void navCountsQuery.refetch(),
+  });
+
+  const queueSources: WorkSource<QueueCount>[] = [
+    ...(canLinkPermissionReview ? [permissionReviewSource] : []),
+    ...(canLinkTriage ? [triageSource] : []),
+  ];
+  const queueRows = queueSources.flatMap((source) => source.rows);
+
   const groups = [useSurveyGroup(), useVocGroup(), usePermissionGroup()];
-  const anyItems = queueCounts.length > 0 || groups.some((group) => group.rows.length > 0);
-  if (!anyItems && !triageRateLimited && groups.some((group) => group.state === 'pending')) return null;
-  const shown = groups.filter((group) => group.rows.length > 0 || group.state === 'error' || (group.state === 'ready' && group.moreTo === NOTIFICATIONS_ALL));
-  if (shown.length === 0 && queueCounts.length === 0 && !permissionReviewReadFailed && !triageRateLimited) return null;
+  const panel = joinWorkSources<unknown>([...queueSources, ...groups.map((group) => group.source)]);
+  const shown = groups.filter(
+    (group) =>
+      group.source.rows.length > 0 ||
+      group.hasOverflow === true ||
+      (group.source.outcome === 'failed' && group.moreTo !== null),
+  );
+  if (panel.rows.length === 0 && panel.failure === null && shown.length === 0) {
+    return panel.loading ? <HomeTodoLoadingCard /> : null;
+  }
   return (
     <section
       aria-labelledby={headingId}
+      aria-busy={panel.pending || undefined}
       className="rounded-lg border border-border-subtle bg-surface-card elevation-panel p-4"
       data-testid="home-todo"
     >
       <h2
         id={headingId}
-        className={`${queueCounts.length > 0 ? 'mb-2' : 'mb-3'} text-base font-semibold text-text-primary`}
+        className={`${queueRows.length > 0 ? 'mb-2' : 'mb-3'} text-base font-semibold text-text-primary`}
       >
         {COPY.title}
       </h2>
-      {queueCounts.length > 0 && (
+      {queueRows.length > 0 && (
         <p
           className="mb-3 flex flex-wrap items-center gap-x-2 text-sm text-text-secondary"
           data-testid="home-todo-queue-counts"
         >
-          {queueCounts.map((queue, index) => (
-            <React.Fragment key={queue.id}>
+          {queueRows.map((item, index) => (
+            <React.Fragment key={item.id}>
               {index > 0 && <span aria-hidden="true"> · </span>}
               <HostLink
-                to={queue.to}
+                to={item.to}
                 className="font-medium text-accent-primary hover:underline"
               >
-                {queue.label} {queue.count}
+                {item.label} {item.count}
               </HostLink>
             </React.Fragment>
           ))}
         </p>
       )}
-      {triageRateLimited && (
-        <p className="mb-3 text-sm text-text-muted">
-          {COPY.triageVocs} · {readErrorMessage(navCountsQuery.error, '')}
-        </p>
+      {panel.failure !== null && (
+        <div role="alert" className="mb-3 flex flex-wrap items-center gap-2">
+          <div className="space-y-1">
+            {panel.failure.messages.map((message) => (
+              <p key={message} className="text-sm text-text-muted">
+                {message}
+              </p>
+            ))}
+          </div>
+          <Button type="button" size="sm" variant="secondary" onClick={panel.failure.retry}>
+            다시 시도
+          </Button>
+        </div>
       )}
-      {permissionReviewReadFailed && (
-        <p className="mb-3 text-sm text-text-muted" data-testid="home-todo-queue-counts-error">
-          {readErrorMessage(reviewRequestsQuery.error, COPY.reviewPermissionRequestsLoadError)}
-        </p>
+      {panel.loading && (
+        <div className="mb-3 space-y-2" data-testid="home-todo-loading">
+          <SkeletonRows count={2} size="compact" />
+        </div>
       )}
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(16rem,1fr))] gap-4">
-        {shown.map((group) => (
-          <TodoGroup key={group.id} group={group} />
-        ))}
-      </div>
+      {shown.length > 0 && (
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(16rem,1fr))] gap-4">
+          {shown.map((group) => (
+            <TodoGroup key={group.id} group={group} />
+          ))}
+        </div>
+      )}
     </section>
   );
 }
