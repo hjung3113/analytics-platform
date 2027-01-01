@@ -15,6 +15,8 @@ export const SHELL_MESSAGES = {
   shareUnavailableBody: { ko: '만료되었거나 폐기되었거나 권한이 없습니다.', en: 'The link expired, was revoked, or you do not have access.' },
   shareErrorTitle: { ko: '공유 링크를 불러오지 못했습니다.', en: 'Could not load the share link.' },
   shareErrorBody: { ko: '잠시 뒤 다시 시도하세요.', en: 'Try again shortly.' },
+  boardRedirectStayedTitle: { ko: '이전 화면의 작업을 그대로 두었습니다', en: 'Kept your work on the previous screen' },
+  boardRedirectStayedBody: { ko: '이 주소는 더 이상 쓰지 않습니다. 홈으로 이동하거나 뒤로 돌아가 작업을 이어 갈 수 있습니다.', en: 'This address is no longer used. Go to home, or go back to continue your work.' },
 
   // Saved views
   savedViewWrongMenu: { ko: '다른 메뉴에서 저장한 뷰입니다.', en: 'This view was saved in another menu.' },

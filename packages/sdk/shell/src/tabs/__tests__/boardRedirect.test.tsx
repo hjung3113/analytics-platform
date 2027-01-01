@@ -1,19 +1,24 @@
-import { StrictMode } from 'react';
+import { StrictMode, useLayoutEffect, useState } from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
-import { I18nProvider, PlatformProvider } from '@ap/kernel';
+import { describe, expect, it, vi } from 'vitest';
+import { createRegistry, I18nProvider, PlatformProvider, useTabWork } from '@ap/kernel';
 import type { PaneScreen } from '@ap/kernel/host';
-import { testAdapter } from '@ap/kernel/testing';
+import { testAdapter, testSpace } from '@ap/kernel/testing';
+import { groupId, spaceId } from '@ap/contracts';
+import { House } from 'lucide-react';
 import type { Board, LayoutNode, Sheet } from '../../board/boardModel';
+import { resetBoardSessionsForTests } from '../../board/boardSession';
 import { MAX_LIVE_TABS } from '../liveTabs';
 import { AppShell } from '../../frame/AppShell';
 import { RouteOutlet } from '../../routing/RouteOutlet';
-import { card, cards, click, eachTabsApp, go, host, mount, names, open, registry, session, settle, start, title } from './test-support';
+import { card, cards, click, eachTabsApp, entry, go, host, inPage, main, mount, names, open, registry, session, settle, start, title } from './test-support';
 
 /** Old `/board` and `/board?sheet=<id>` addresses redirect to the saved sheet as a tab, or platform home (#4523). */
 eachTabsApp();
 
 const KEY = `platform:board:v2:${session.user.id}`;
+const unavailable = async () => ({ ok: false as const, reason: 'unavailable' as const });
+const stateHost = { addressMode: 'state' as const, addressStates: { put: unavailable, open: unavailable } };
 const at = (menuId: string, more = ''): PaneScreen => ({ menuId, params: {}, query: `?v=1&from=2026-09-25T00%3A00%3A00&to=2026-09-26T00%3A00%3A00${more}` });
 function sheet(id: string, name: string, ...screens: PaneScreen[]): Sheet {
   const panes = (screens.length > 0 ? screens : [null]).map((one, i) => ({ id: `p${i}`, screen: one, previous: null }));
@@ -82,21 +87,20 @@ describe('old /board address redirect', () => {
     });
   });
 
-  it('falls back to the first openable sheet when the active sheet cannot open', async () => {
+  it('falls back to platform home when neither requested nor active sheet can open (C4: never a third sheet)', async () => {
     writeBoard([sheet('s1', '빈 시트'), sheet('s2', '없어진 메뉴', at('removed-menu')), sheet('s3', '열림', at('old-b'))], 's2');
     window.history.replaceState(null, '', '/board');
     mount();
     await waitFor(() => {
-      expect(window.location.pathname).toBe('/mars/b');
-      expect(title()).toBe('메뉴 b');
+      expect(window.location.pathname).toBe('/home');
+      expect(title()).toBe('메뉴 start');
     });
   });
 
   it.each([
     ['no saved board', () => {}],
     ['only unopenable sheets', () => { writeBoard([sheet('s1', '빈 시트'), sheet('s2', '없어진 메뉴', at('removed-menu'))], 's1'); }],
-    ['newer storage version', () => { localStorage.setItem(KEY, JSON.stringify({ v: 99, activeSheetId: 's1', sheets: [] })); }],
-  ])('replaces with platform home without error when %s', async (_label, setup) => {
+  ])('replaces with platform home silently when %s', async (_label, setup) => {
     setup();
     window.history.replaceState(null, '', '/board?sheet=s1');
     mount();
@@ -105,6 +109,119 @@ describe('old /board address redirect', () => {
       expect(title()).toBe('메뉴 start');
     });
     expect(toasts()).toBe('');
+  });
+
+  it.each([
+    ['newer storage version', () => { const raw = JSON.stringify({ v: 99, activeSheetId: 's1', sheets: [] }); localStorage.setItem(KEY, raw); return raw; }, '더 새 버전'],
+    ['corrupt storage', () => { const raw = '{broken-json'; localStorage.setItem(KEY, raw); return raw; }, '읽을 수 없어'],
+  ])('shows the storage notice and goes home without touching stored bytes when %s (C6)', async (_label, setup, expectedNotice) => {
+    resetBoardSessionsForTests();
+    const raw = setup();
+    window.history.replaceState(null, '', '/board?sheet=s1');
+    mount();
+    await waitFor(() => {
+      expect(window.location.pathname).toBe('/home');
+      expect(title()).toBe('메뉴 start');
+    });
+    expect(toasts()).toContain(expectedNotice);
+    expect(localStorage.getItem(KEY)).toBe(raw);
+  });
+
+  it('shows the unreadable storage notice and goes home when storage throws (C6)', async () => {
+    resetBoardSessionsForTests();
+    vi.spyOn(localStorage, 'getItem').mockImplementation(() => { throw new Error('blocked'); });
+    window.history.replaceState(null, '', '/board');
+    mount();
+    await waitFor(() => {
+      expect(window.location.pathname).toBe('/home');
+      expect(title()).toBe('메뉴 start');
+    });
+    expect(toasts()).toContain('저장 공간을 읽을 수 없어');
+  });
+
+  it.each([
+    ['v1', {}],
+    ['state', stateHost],
+  ])('C1 (%s mode): picks the first permitted screen when the first saved screen is denied, and falls back home for denied-only', async (_mode, providerProps) => {
+    resetBoardSessionsForTests();
+    const reg = createRegistry({
+      spaces: [testSpace({ homeMenuId: 'a' })],
+      groups: [{ id: groupId('g'), label: { ko: '그룹', en: 'G' }, icon: House, space: spaceId('mars') }, { id: groupId('home'), label: { ko: '플랫폼', en: 'P' }, icon: House, space: null }],
+      menus: [
+        entry('a', { primary: true }),
+        entry('b'),
+        entry('secret', { permission: 'console:access' as const }),
+        entry('start', { path: '/home', group: groupId('home'), primary: true }),
+      ],
+      platformHomeMenuId: 'start',
+    });
+    writeBoard([sheet('s1', '혼합', at('secret'), at('b'))], 's1');
+    const rawBefore = localStorage.getItem(KEY);
+    window.history.replaceState(null, '', '/board?sheet=s1');
+    const view = render(
+      <StrictMode><I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={reg} mainTabs {...providerProps}>
+        <AppShell><RouteOutlet /></AppShell>
+      </PlatformProvider></I18nProvider></StrictMode>,
+    );
+    await waitFor(() => {
+      expect(window.location.pathname).toBe('/mars/b');
+      expect(title()).toBe('메뉴 b');
+    });
+    expect(document.querySelectorAll('[data-side-screen]')).toHaveLength(1);
+    expect(localStorage.getItem(KEY)).toBe(rawBefore);
+    view.unmount();
+
+    // Denied-only layout falls back to home without stranding at /board
+    resetBoardSessionsForTests();
+    writeBoard([sheet('s2', '권한없음', at('secret'))], 's2');
+    const rawDenied = localStorage.getItem(KEY);
+    window.history.replaceState(null, '', '/board?sheet=s2');
+    render(
+      <StrictMode><I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={reg} mainTabs {...providerProps}>
+        <AppShell><RouteOutlet /></AppShell>
+      </PlatformProvider></I18nProvider></StrictMode>,
+    );
+    await waitFor(() => {
+      expect(window.location.pathname).toBe('/home');
+      expect(title()).toBe('메뉴 start');
+    });
+    expect(localStorage.getItem(KEY)).toBe(rawDenied);
+  });
+
+  it('C2: guards home fallback when the active tab holds retained costly work, shows stayed page on Stay, and replaces once on Leave', async () => {
+    resetBoardSessionsForTests();
+    function CostlyWork() {
+      const work = useTabWork<string>();
+      const [held, setHeld] = useState(work?.left ?? '');
+      useLayoutEffect(() => { work?.keep(held, held !== ''); });
+      return <button type="button" onClick={() => { setHeld('important'); }}>make-work</button>;
+    }
+    inPage.draw = name => (name === 'a' ? <CostlyWork /> : null);
+    await start('/mars/a?v=1');
+    fireEvent.click(screen.getByRole('button', { name: 'make-work' }));
+    await settle();
+    expect(main.unsavedWork.read('main', 'made')).toBe(true);
+
+    // No saved board: navigating to /board keeps costly work on arrival, then home fallback must guard!
+    await act(async () => { host.navigate('/board'); });
+    const dialog = await screen.findByRole('alertdialog');
+    // Clicking Stay keeps work and renders the stayed page with a button to go home (not blank)
+    fireEvent.click(dialog.querySelector('button[data-cancel], button')!);
+    await settle();
+    expect(window.location.pathname).toBe('/board');
+    const goHomeBtn = await screen.findByRole('button', { name: '홈으로' });
+    expect(goHomeBtn).toBeInTheDocument();
+
+    // Clicking Go to home asks again; confirming discards once and replaces once with /home
+    fireEvent.click(goHomeBtn);
+    const confirmDialog = await screen.findByRole('alertdialog');
+    const buttons = [...confirmDialog.querySelectorAll('button')];
+    fireEvent.click(buttons.at(-1)!);
+    await waitFor(() => {
+      expect(window.location.pathname).toBe('/home');
+      expect(title()).toBe('메뉴 start');
+    });
+    expect(main.unsavedWork.read('main', 'made')).toBe(false);
   });
 
   it('shows the tab-limit message and goes home when every tab place is taken', async () => {

@@ -184,6 +184,35 @@ describe('saving, renaming and deleting a layout (#4523)', () => {
     expect(savedText(stored(), [])).toBe('new Sheet-1 _');
   });
 
+  it('replaces an empty sheet when saving a new layout at the limit, keeping all other sheets byte for byte', () => {
+    const fullWithEmpty: Board = {
+      v: 2,
+      activeSheetId: 's0',
+      sheets: [
+        sheetFrom('s0 Empty _'),
+        ...Array.from({ length: 19 }, (_, i) => sheetFrom(`s${i + 1} Name-${i + 1} a`)),
+      ],
+    };
+    const otherRaw = fullWithEmpty.sheets.slice(1).map(s => JSON.stringify(s));
+    localStorage.setItem(KEY, JSON.stringify(fullWithEmpty));
+    const state = stateOf({ saved: 'x Daily a', tabs: '*b' });
+    const answer = ask(state, { do: 'save-as', name: 'NewOne' });
+    expect(answer.answer).toBe('saved');
+    const after = stored();
+    const emptyId = fullWithEmpty.sheets[0].id;
+    expect(after.sheets).toHaveLength(20);
+    expect(after.sheets.some(s => s.id === emptyId)).toBe(false);
+    expect(after.sheets.slice(0, 19).map(s => JSON.stringify(s))).toEqual(otherRaw);
+    expect(after.sheets[19].name).toBe('NewOne');
+    expect(after.sheets.some(s => s.id === after.activeSheetId)).toBe(true);
+
+    // Full without any empty sheet still refuses and leaves stored bytes untouched
+    const beforeRefuse = localStorage.getItem(KEY);
+    const refused = ask(state, { do: 'save-as', name: 'TooMany' });
+    expect(refused.answer).toBe('full');
+    expect(localStorage.getItem(KEY)).toBe(beforeRefuse);
+  });
+
   it('a window that opened on the Board of a newer build changes it neither in storage nor in memory', () => {
     localStorage.setItem(KEY, NEWER);
     renderHook(() => useBoardSession(PERSON.userId, PERSON.prefix));

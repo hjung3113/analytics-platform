@@ -413,7 +413,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
           // The person agreed to a destination, so a move lands wherever the discard left its tab. A screen's own conditions have none.
           const question = guard.request({ change: plan.change, destination: destination(plan.change, plan.raw, plan.stamp, env), via,
             amends: request.options.amends === true && !request.options.focus, isCurrent: env.originProofs.isCurrentGeneration,
-            onDropped: request.options.onRefused, proceed: () => {
+            onDropped: request.options.onRefused, onCancelled: request.options.onCancelled, proceed: () => {
             if (request.options.amends && moves !== before) { report('NavMovedUnderWrite'); request.options.onRefused?.(); return; }
             dispatch({ kind: 'write', request: { ...request, options: { ...request.options, kind: 'confirmed-leave', via } } });
           } });

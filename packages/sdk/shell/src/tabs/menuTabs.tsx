@@ -116,11 +116,16 @@ export function useMenuTabs({ hidden, copySources }: { hidden: boolean; copySour
     },
     setNextInNewTab: next => { nextInNewTab.current = next; },
     setRailHost,
-    openBoard: (sheetId, fallback) => {
-      const run = () => { if (handle.current) handle.current.openBoard(sheetId, fallback); else fallback(); };
-      if (handle.current || liveTabsModule.status().status === 'failed') { run(); return; }
+    openBoard: request => {
+      const run = () => {
+        if (!request.isAlive()) return;
+        if (handle.current) handle.current.openBoard(request);
+        else request.goHome();
+      };
+      if (handle.current || liveTabsModule.status().status === 'failed') { run(); return 'started'; }
       waiting.current.board = forPerson(run);
       setAsked(true);
+      return 'queued';
     },
     applyConditions,
     conditionsOff,

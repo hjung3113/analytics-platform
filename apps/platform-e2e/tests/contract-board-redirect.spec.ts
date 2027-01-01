@@ -5,7 +5,7 @@ import { evidence, mainHeading, signInAs } from './support';
 
 /**
  * Legacy `/board` and `/board?sheet=<id>` redirect contract (#4523):
- * opens the named saved layout as a tab (or active/first openable sheet), or falls back to platform home by `replace`,
+ * opens the requested or active saved layout as a tab, or falls back to platform home by guarded `replace`,
  * without mutating the stored layout string and without leaving `/board` in browser history.
  */
 test.describe('예전 /board 주소 리다이렉트 (#4523)', () => {

@@ -282,11 +282,11 @@ export type HostPlatform = {
   /**
    * `keepFragment` preserves the main address's fragment on an opted-in `replace`.
    * `guard` (host only, #2061): this `replace` is held by the unsaved-edit guard like a push (ADR-0115) — for a replace that leaves the menu screen,
-   * such as opening the analysis board (ADR-0087). Without it a `replace` is never held.
+   * such as a legacy `/board` fallback replace. Without it a `replace` is never held.
    * `run` (host only): a step that must happen only if the move does, such as saving the board before opening it. It runs once, after a confirmed leave and just before the write; returning `false` cancels the move, and so does a history move it makes itself, which stays with its focus request (reported as `NavMovedUnderWrite`).
    * `onShown` (host only, main screen): runs once this address is the one shown: after the accepted write, also when a question came first, or at once where it is shown already. Not for a move that is refused, given up at the question or dropped by the browser; a `PlatformLocation` without `readState` cannot tell a dropped one.
    */
-  navigate: (url: string, options?: { replace?: boolean; keepFragment?: boolean; focus?: PageFocus; via?: MainUsageVia; carryProof?: CarryProof; guard?: boolean; run?: () => boolean; onShown?: () => void }) => boolean;
+  navigate: (url: string, options?: { replace?: boolean; keepFragment?: boolean; focus?: PageFocus; via?: MainUsageVia; carryProof?: CarryProof; guard?: boolean; run?: () => boolean; onShown?: () => void; onRefused?: () => void; onCancelled?: () => void }) => boolean;
   setGlobal: (patch: Partial<GlobalContext>, options?: { replace?: boolean; silent?: boolean }) => void;
   /** A value may be a list for a `repeatedPageKeys` key (one pair per item; more than one value on another key throws `RangeError`); `[]` and null remove the key. A hidden key is written to a new history entry (or `replace`) whose address is unchanged. */
   setPage: (patch: Record<string, string | readonly string[] | null>, options?: {
@@ -400,7 +400,7 @@ export type HostPlatform = {
  */
 export type MenuPlatform = Pick<HostPlatform, 'route' | 'url' | 'pathname' | 'absoluteUrl' | 'location' | 'global' | 'page' | 'pageParam' | 'pageParams' | 'setGlobal' | 'setPage' | 'resetContext' | 'linkTo' | 'resolveLink' | 'returnOrigin' | 'objectLinks' | 'resolveSelectionLink' | 'objectSelectionLinks' | 'session' | 'user' | 'revision' | 'can' | 'canOpen' | 'scope' | 'toast' | 'dismissToast' | 'registry' | 'adapter' | 'favorites' | 'toggleFavorite' | 'accessibleSpaces' | 'spaceEntry' | 'homeTodo' | 'searchPeople'> & {
   /** Main-screen replacements can opt into retaining the address fragment. */
-  navigate: (url: string, options?: Omit<NonNullable<Parameters<HostPlatform['navigate']>[1]>, 'guard' | 'run' | 'onShown'>) => boolean;
+  navigate: (url: string, options?: Omit<NonNullable<Parameters<HostPlatform['navigate']>[1]>, 'guard' | 'run' | 'onShown' | 'onRefused' | 'onCancelled'>) => boolean;
 };
 
 /** Context items named by return notifications, separate from menu capabilities. */

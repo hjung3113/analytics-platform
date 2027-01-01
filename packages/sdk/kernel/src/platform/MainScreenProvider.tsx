@@ -194,10 +194,10 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
       tab: () => mainAddress.shownTab(tabOwner),
       several: () => mainAddress.hasSeveral(tabOwner),
       setSeveral: several => { if (isCurrentGeneration()) mainAddress.setSeveral(tabOwner, several); },
-      activate: (tab, href, side = [], { replace, onWritten, first: given } = {}) => {
+      activate: (tab, href, side = [], { replace, onWritten, onRefused, onCancelled, first: given } = {}) => {
         const first = readFirst(given, side.map((item, index) => ('screen' in item ? item.id : undefined) ?? (index === 0 ? 'side' : undefined)));
         const stamp = { owner: tabOwner.id, tab, ...(first !== undefined && { first }), side: normalizeSides(side, first) };
-        return commit(href, replace ? 'replace' : 'push', { tab: stamp, guard: true, onWritten });
+        return commit(href, replace ? 'replace' : 'push', { tab: stamp, guard: true, onWritten, onRefused, onCancelled });
       },
       open: (tab, href, { side = [], focus = 'page', via, onWritten } = {}) => {
         const { next, restoreHidden, onWritten: remember } = mainState.current ? mainState.current().departBy(href) : { next: href };
@@ -345,7 +345,7 @@ function writersOfTab({ commit, firstKey, readAddress, app, mainAddress }: MainI
     },
     go: (next, options) => write(next, options?.replace ? 'replace' : 'push', {
       focus: options?.focus, restoreHidden: options?.restoreHidden, guard: options?.guard, run: options?.run, carryProof: options?.carryProof,
-      keepFragment: options?.keepFragment, via: options?.via, onSame: options?.onShown,
+      keepFragment: options?.keepFragment, via: options?.via, onSame: options?.onShown, onRefused: options?.onRefused, onCancelled: options?.onCancelled,
       onWritten: options?.onShown ? () => { options.onWritten?.(); options.onShown?.(); } : options?.onWritten,
     }),
   };

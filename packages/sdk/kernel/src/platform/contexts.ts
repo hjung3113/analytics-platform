@@ -140,7 +140,7 @@ export type ChartKeysReader = () => { scopeId: string | null; keys: readonly str
 export type SideWrite = Extract<SideEdit, { do: 'edit' | 'close' }> | Omit<Extract<SideEdit, { do: 'open' }>, 'id'>;
 /** What a pane says of each of its writes: one that only fills in defaults is no move (#4523). */
 export type PaneWriteKind = NonNullable<CommitOptions['kind']>;
-export type TabWriteOptions = Pick<CommitOptions, 'onWritten'> & { replace?: boolean; first?: string | undefined };
+export type TabWriteOptions = Pick<CommitOptions, 'onWritten' | 'onRefused' | 'onCancelled'> & { replace?: boolean; first?: string | undefined };
 export type TabOpenOptions = Pick<CommitOptions, 'onWritten'> & Pick<ScreenNavigationOptions, 'focus' | 'via'> & { side?: readonly SideScreenInput[] };
 export type SideWriteOptions = Pick<CommitOptions, 'onWritten'> & { replace?: boolean };
 export const MainTabContext = createContext<MainTabs | null>(null);
@@ -199,6 +199,10 @@ export type CommitOptions = {
   run?: (address: AddressTransition) => boolean;
   /** Runs once after this write reached the address (`setPage` `onWritten`). */
   onWritten?: () => void;
+  /** Runs when this write is refused or dropped without landing. */
+  onRefused?: () => void;
+  /** Runs when the person explicitly chooses to stay at the unsaved-work leave dialog. */
+  onCancelled?: () => void;
   /** Runs when the address asked for is the one shown already, so nothing is written (`navigate` `onShown`). */
   onSame?: () => void;
 };

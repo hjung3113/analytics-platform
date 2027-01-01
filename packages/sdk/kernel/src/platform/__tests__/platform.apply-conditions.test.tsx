@@ -401,17 +401,17 @@ describe('applyConditions and restoreConditions (#4523)', () => {
         mainTabsApi.writeSide(tabs.screenKey, { do: 'edit', id: 's1', screen: historical }, { kind: 'materialize', replace: true });
       },
     } } }));
-    const onMembershipConflicts = vi.fn();
+    const onSkipped = vi.fn();
     const onWritten = vi.fn();
     act(() => { tabs.act(applyConditions({
       to: ['main', 'side:s1'], global: { condition: { customGroup: ['given'] }, membershipBasis: null },
-    }, { onMembershipConflicts, onWritten })); });
+    }, { onSkipped, onWritten })); });
     expect(leave).not.toBeNull();
-    expect(onMembershipConflicts).not.toHaveBeenCalled();
+    expect(onSkipped).not.toHaveBeenCalled();
     expect(onWritten).not.toHaveBeenCalled();
     act(() => { leave!.confirm(); });
     expect(tabs.sides[0]?.screen).toEqual(historical);
-    expect(onMembershipConflicts).toHaveBeenCalledExactlyOnceWith([{ place: 'side:s1', menuId: 'm1' }]);
+    expect(onSkipped).toHaveBeenCalledExactlyOnceWith([{ kind: 'conflict', place: 'side:s1', menuId: 'm1' }]);
     expect(onWritten).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({ place: 'main' })]);
   });
 

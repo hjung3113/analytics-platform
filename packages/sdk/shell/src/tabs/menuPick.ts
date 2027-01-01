@@ -23,6 +23,13 @@ type OnPicked = (outcome: PickOutcome) => void;
 export type TabConditionsCode = typeof import('./tabConditions');
 /** A pane as the menu of its page was drawn: of whom (`useTabsOwner`), and in which tab. */
 export type PaneAsked = { owner: string; tab: string; pane: string };
+/** Ownership handle for one mounted `/board` redirect arrival (#4523). */
+export type BoardRedirectRequest = {
+  sheetId: string | null;
+  isAlive: () => boolean;
+  goHome: () => void;
+  onStayed: () => void;
+};
 /** What the tab list does for the shell around it. Arrangement reports name the tab and set of pane ids they were made in. */
 export type LiveTabsHandle = {
   pick: (pick: MenuPick) => PickOutcome;
@@ -30,8 +37,8 @@ export type LiveTabsHandle = {
   arrange: (owner: string, tab: string, tree: LayoutNode, interrupted?: boolean) => void;
   openLayouts: () => void;
   focusLayouts: () => void;
-  /** Redirects a legacy `/board` address to a saved layout tab, or calls `fallback` when none can open. */
-  openBoard: (sheetId: string | null, fallback: () => void) => void;
+  /** Redirects a legacy `/board` arrival to a saved layout tab, home, or stayed page. */
+  openBoard: (request: BoardRedirectRequest) => void;
   /** Sets the width that `resize` keeps, so it comes with the code of the list and not with the start. */
   Splitter: typeof PaneSplitter;
   applyConditions: (asked: PaneAsked, code: TabConditionsCode) => boolean;
@@ -54,8 +61,8 @@ export type MenuTabs = {
   setNextInNewTab: (next: boolean) => void;
   /** Where the rail draws «탭 배치» and «최근 닫은 탭» while there is no tab strip; null until it is drawn. */
   setRailHost: (host: HTMLElement | null) => void;
-  /** Redirects a legacy `/board` address to a saved layout tab, or calls `fallback` when none can open. */
-  openBoard: (sheetId: string | null, fallback: () => void) => void;
+  /** Redirects a legacy `/board` arrival to a saved layout tab, home, or stayed page. Returns `'queued'` while waiting for the tabs chunk. */
+  openBoard: (request: BoardRedirectRequest) => 'started' | 'queued';
   /**
    * Applies the conditions of the pane, as they are now, to every other pane of its tab. False when nothing was written, also once another person or tab is
    * there. `code` is the loaded `tabConditions`.

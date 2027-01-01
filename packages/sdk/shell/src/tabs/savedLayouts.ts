@@ -4,6 +4,7 @@ import { groupsOf, reconcileSelection } from '../board/boardDockTree';
 import { boardWithSuccessors } from '../board/boardMenus';
 import { boardVersionFor, MAX_SHEETS, newSheet, removeSheet, renameSheet, restoreSheet, samePane, sameSheet, selectedAs, type Board, type PaneSlot, type RemovedSheet, type Sheet } from '../board/boardModel';
 import { commitBoardSession, readBoardSession } from '../board/boardSession';
+import type { StorageNotice } from '../board/boardStore';
 import { dockSheetOf, linkOf, projectionOf, sameProjection, sameTree, sheetFromTab, tabProjection, withLink, type LayoutLink, type LiveTabs, type Projection } from './liveTabs';
 import { hasRemoved, listNow, openTabOf, removedBeyond, type HasMenu, type TabsState } from './tabMoves';
 
@@ -119,10 +120,18 @@ function planSave(board: Board, state: TabsState, name: string | null, hasMenu: 
   }
   if (name.trim() === '') return 'blank';
   if (named(board.sheets, name).length > 0) return 'duplicate';
-  if (board.sheets.length >= MAX_SHEETS) return 'full';
+  let baseSheets = board.sheets;
+  let replacedEmptyId: string | null = null;
+  if (baseSheets.length >= MAX_SHEETS) {
+    const emptyIndex = baseSheets.findIndex(sheet => sheet.panes.every(({ screen }) => screen === null));
+    if (emptyIndex === -1) return 'full';
+    replacedEmptyId = baseSheets[emptyIndex].id;
+    baseSheets = [...baseSheets.slice(0, emptyIndex), ...baseSheets.slice(emptyIndex + 1)];
+  }
   const after = sheetFromTab(shown, newSheet('', new Set(board.sheets.map(({ id }) => id))).id, name.trim());
-  const sheets = [...board.sheets, after];
-  return { board: { ...board, v: boardVersionFor(sheets), sheets }, list: linked(after.id), undo: { of: 'save-as', tab, link: link ?? null, after } };
+  const sheets = [...baseSheets, after];
+  const activeSheetId = replacedEmptyId !== null && board.activeSheetId === replacedEmptyId ? after.id : board.activeSheetId;
+  return { board: { ...board, activeSheetId, v: boardVersionFor(sheets), sheets }, list: linked(after.id), undo: { of: 'save-as', tab, link: link ?? null, after } };
 }
 
 function planUndo(board: Board, step: LayoutUndo, prefix: string): Change | Refusal {
@@ -148,9 +157,18 @@ function planUndo(board: Board, step: LayoutUndo, prefix: string): Change | Refu
 /** `prefix` names an empty sheet. */
 type Place = { prefix: string; hasMenu: HasMenu; registry: Registry };
 
+/** Typed saved-board read shared by the layouts list and the legacy `/board` redirect. */
+export type SavedBoardRead = { board: Board; storageNotice: StorageNotice | null; unreadable: boolean };
+
+/** Reads the saved Board and its storage outcome, with retired menu ids moved to their successors. */
+export const readSavedBoardOutcome = (userId: string, prefix: string, registry: Registry): SavedBoardRead => {
+  const session = readBoardSession(userId, prefix);
+  return { board: boardWithSuccessors(registry, session.board), storageNotice: session.notice, unreadable: session.unreadable };
+};
+
 /** Reads the saved Board for tabs with retired menu ids moved to their successors. */
 export const readSavedBoard = (userId: string, prefix: string, registry: Registry): Board =>
-  boardWithSuccessors(registry, readBoardSession(userId, prefix).board);
+  readSavedBoardOutcome(userId, prefix, registry).board;
 
 /** What `action` makes of the Board as it is stored now, or why it makes nothing. */
 function planLayout(board: Board, state: TabsState, action: LayoutAction, { prefix, hasMenu }: Place): Change | Refusal {
@@ -190,11 +208,11 @@ export function changeLayouts({ userId, registry, ...place }: Place & { userId: 
 /** `tab`: the open tab linked to it, and whether that one is `changed`. `removed`: one of its screens is of a menu that is gone; `opens`: another one is not, so it can be opened. */
 export type LayoutItem = { id: string; name: string; screens: readonly PaneScreen[]; tab: string | null; changed: boolean; opens: boolean; removed: boolean };
 /** The layouts of the Board in its order. A sheet without a screen is none. */
-export const layoutList = (board: Board, tabs: LiveTabs | null, hasMenu: HasMenu): LayoutItem[] => board.sheets.flatMap(sheet => {
+export const layoutList = (board: Board, tabs: LiveTabs | null, hasMenu: HasMenu, canFirst: HasMenu = hasMenu): LayoutItem[] => board.sheets.flatMap(sheet => {
   const { screens } = projectionOf(sheet);
   if (screens.length === 0) return [];
-  const tab = tabs && openTabOf(tabs, sheet.id, screens, hasMenu);
-  return { id: sheet.id, name: sheet.name, screens, tab: tab ?? null, changed: !!tab && layoutOfTab(tabs, tab, board)?.changed === true, opens: screens.some(hasMenu), removed: hasRemoved(screens, hasMenu) };
+  const tab = tabs && openTabOf(tabs, sheet.id, screens, hasMenu, canFirst);
+  return { id: sheet.id, name: sheet.name, screens, tab: tab ?? null, changed: !!tab && layoutOfTab(tabs, tab, board)?.changed === true, opens: screens.some(canFirst), removed: hasRemoved(screens, hasMenu) };
 });
 
 /** `name`, or with the smallest number that no sheet has yet: `name (2)`. */

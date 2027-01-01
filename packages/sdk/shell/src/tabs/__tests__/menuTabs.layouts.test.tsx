@@ -158,7 +158,6 @@ describe('a save that is refused keeps the text and the focus, and says why', ()
     { name: 'blank', given: [], text: '  ', why: '배치 이름을 입력하세요.' },
     { name: 'duplicate', given: [sheet('s1', '아침', at('a'))], text: '아침', why: '같은 이름의 배치가 있습니다. 다른 이름을 입력하세요.' },
     { name: 'full', given: twenty, text: '하나 더', why: '배치는 20개까지 저장할 수 있습니다. 쓰지 않는 배치를 삭제한 뒤 다시 저장하세요.' },
-    { name: 'full with an empty sheet', given: [sheet('s0', '시트 1'), ...twenty.slice(1)], text: '하나 더', why: '배치는 20개까지 저장할 수 있습니다. 쓰지 않는 배치를 삭제한 뒤 다시 저장하세요. 분석 보드의 빈 시트도 이 수에 들어갑니다.' },
   ])('$name', async ({ given, text, why }) => {
     if (given.length > 0) write(...given);
     await two();
@@ -230,7 +229,7 @@ describe('a save that is refused keeps the text and the focus, and says why', ()
     localStorage.setItem(KEY, JSON.stringify({ v: 9, sheets: [] }));
     fireEvent.submit(field());
     await settle();
-    expect(reason()).toBe('더 새 버전에서 저장한 보드 · 이 화면에서는 조회 전용');
+    expect(reason()).toBe('더 새 버전에서 저장한 배치 · 이 화면에서는 조회 전용');
     expect(inPanel().queryByRole('button', { name: '다시 시도' })).toBeNull();
     expect(localStorage.getItem(KEY)).toBe('{"v":9,"sheets":[]}');
   });
@@ -243,7 +242,7 @@ describe('a save that is refused keeps the text and the focus, and says why', ()
     await openPanel();
     await elsewhere([{ ...mine, panes: [{ ...mine.panes[0], screen: at('c') }] }], false);
     await pressIn('배치 저장');
-    expect([reason(), saved(), document.activeElement?.textContent]).toEqual(['다른 창이나 분석 보드에서 이 배치를 변경했습니다. 새 배치로 저장하세요.', ['메뉴 b: c'], '배치 저장']);
+    expect([reason(), saved(), document.activeElement?.textContent]).toEqual(['다른 창에서 이 배치를 변경했습니다. 새 배치로 저장하세요.', ['메뉴 b: c'], '배치 저장']);
   });
 
   it('needs a name: another window deleted the layout, so the field for a new one is there', async () => {
@@ -443,7 +442,7 @@ describe('the list', () => {
     act(() => { button.focus(); });
     fireEvent.keyDown(button, { key: 'Enter' });
     const item = await screen.findByRole('menuitem', { name: '삭제' });
-    const what = '열려 있는 탭은 남고, 분석 보드의 시트도 함께 사라집니다.';
+    const what = '열려 있는 탭은 남습니다.';
     expect(item).toHaveAccessibleDescription(what);
     expect([within(item).getByText(what).classList.contains('sr-only'), saved().length]).toEqual([false, 3]);
   });
@@ -519,7 +518,7 @@ describe('the list', () => {
     localStorage.setItem(KEY, '{broken');
     await two();
     await openPanel();
-    expect([panel()!.textContent.includes('저장된 보드를 읽을 수 없어'), panel()!.textContent.includes('저장한 배치가 없습니다')]).toEqual([true, false]);
+    expect([panel()!.textContent.includes('저장된 배치를 읽을 수 없어'), panel()!.textContent.includes('저장한 배치가 없습니다')]).toEqual([true, false]);
   });
 });
 

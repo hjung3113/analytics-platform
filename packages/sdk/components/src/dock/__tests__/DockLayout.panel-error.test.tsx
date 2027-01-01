@@ -31,8 +31,7 @@ describe('DockLayout panel content failure', () => {
     expect(screen.getByTestId('content-b')).toBeInTheDocument();
     expect(screen.getByRole('region', { name: '테스트 배치' })).toBeInTheDocument();
     expect(report).toHaveBeenCalledTimes(1);
-    // No place: outside an analysis board the open menu owns the failure.
-    expect(report).toHaveBeenCalledWith(expect.objectContaining({ message: 'panel content exploded' }), undefined);
+    expect(report).toHaveBeenCalledWith(expect.objectContaining({ message: 'panel content exploded' }));
     expect(alert).toHaveTextContent('corr-panel-1');
   }, 60000);
 

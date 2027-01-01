@@ -21,16 +21,7 @@ export type ConditionsSource = { place: 'main'; url: string; first: string | und
  * does, for the tab it was drawn with. So a host that writes later than it read keeps that `act`. Conditions a host made itself have no `from`.
  */
 export type ApplyConditionsInput = { from?: ConditionsSource; to: readonly Place[]; global: Partial<GlobalContext> };
-export type MembershipConflict = { place: Place; menuId: string };
 export type ApplyConditionsRefusalReason = 'same' | 'conflict' | 'refused';
-export type ApplyConditionsOptions = {
-  /** Event-time admission check run on every attempt with the committed policy, including after leave confirmation and discard. Returning false refuses the write. */
-  admit?: (policy: { readonly registry: Registry; readonly canOpen: (menuId: string) => boolean }) => boolean;
-  onWritten?: (written: readonly WrittenCondition[]) => void;
-  onRefused?: (reason: ApplyConditionsRefusalReason) => void;
-  /** Membership conflicts from the final plan, delivered with the write or its refusal. */
-  onMembershipConflicts?: (conflicts: readonly MembershipConflict[]) => void;
-};
 export type ConditionTarget =
   | { place: 'main'; pathname: string; query: string; hidden?: readonly Pair[] }
   | { place: `side:${string}`; screen: PaneScreen };
@@ -38,7 +29,16 @@ export type PlannedConditionTarget =
   | { kind: 'edit'; place: Place; menuId: string; applied: AppliedGlobal; screen?: PaneScreen }
   | { kind: 'same'; place: Place; menuId: string }
   | { kind: 'conflict'; place: Place; menuId: string }
-  | { kind: 'unreceivable'; place: Place; menuId: string | null };
+  | { kind: 'unreceivable'; place: Place; menuId: string | null; denied?: true };
+export type SkippedConditionTarget = Extract<PlannedConditionTarget, { kind: 'conflict' | 'unreceivable' }>;
+export type ApplyConditionsOptions = {
+  /** Event-time admission check run on every attempt with the committed policy, including after leave confirmation and discard. Returning false refuses the write. */
+  admit?: (policy: { readonly registry: Registry; readonly canOpen: (menuId: string) => boolean }) => boolean;
+  onWritten?: (written: readonly WrittenCondition[]) => void;
+  onRefused?: (reason: ApplyConditionsRefusalReason) => void;
+  /** Targets skipped by the final plan (`conflict` or `unreceivable`), delivered with the write or its refusal. */
+  onSkipped?: (skipped: readonly SkippedConditionTarget[]) => void;
+};
 export type RestoreConditionsOptions = { onWritten?: () => void; onRefused?: (reason: 'stale' | 'write') => void };
 
 const readMainCondition = (entry: Pick<MainAddressEntry, 'arrival' | 'stamp'>): MainConditionState => {
@@ -140,8 +140,12 @@ export function planConditionsTargets(
   for (const target of targets) {
     if (target.place === 'main') {
       const route = registry.matchRoute(target.pathname);
-      if (!route || !canOpen(route.menu.id)) {
-        results.push({ kind: 'unreceivable', place: 'main', menuId: route?.menu.id ?? null });
+      if (!route) {
+        results.push({ kind: 'unreceivable', place: 'main', menuId: null });
+        continue;
+      }
+      if (!canOpen(route.menu.id)) {
+        results.push({ kind: 'unreceivable', place: 'main', menuId: null, denied: true });
         continue;
       }
       const applied = tryApply(route.menu, joinHidden(target.query, target.hidden ?? []), global, chartKeysOf?.('main'));
@@ -151,6 +155,14 @@ export function planConditionsTargets(
       else results.push({ kind: 'edit', place: 'main', menuId: route.menu.id, applied });
     } else {
       const { screen } = target;
+      if (!registry.has(screen.menuId)) {
+        results.push({ kind: 'unreceivable', place: target.place, menuId: screen.menuId });
+        continue;
+      }
+      if (!canOpen(screen.menuId)) {
+        results.push({ kind: 'unreceivable', place: target.place, menuId: null, denied: true });
+        continue;
+      }
       if (!canMountPaneScreen(registry, canOpen, screen)) {
         results.push({ kind: 'unreceivable', place: target.place, menuId: screen.menuId });
         continue;
@@ -175,7 +187,7 @@ export function planApplyConditions(
   chartKeysOf: (place: Place) => ChartKeysReader | undefined,
   onWritten: ((written: readonly WrittenCondition[]) => void) | undefined,
   readAfter: () => MainAddressEntry,
-  conflicts: MembershipConflict[],
+  skipped: SkippedConditionTarget[],
 ): { write: ResolvedWrite } | { write: null; reason: ApplyConditionsRefusalReason } {
   const mainBefore = places.includes('main') ? readMainCondition(live) : undefined;
   const targets: ConditionTarget[] = [];
@@ -197,15 +209,14 @@ export function planApplyConditions(
   const order: Place[] = [];
 
   for (const result of planned) {
-    if (result.kind === 'conflict') {
-      conflicts.push({ place: result.place, menuId: result.menuId });
+    if (result.kind === 'conflict' || result.kind === 'unreceivable') {
+      skipped.push(result);
       continue;
     }
     if (result.kind === 'same') {
       sameCount += 1;
       continue;
     }
-    if (result.kind !== 'edit') continue;
     if (result.applied.scopeChanged) anyScopeChanged = true;
     if (result.place === 'main' && mainBefore) {
       mainNext = withDetailExpansion(mainBefore.pathname + result.applied.query, hasExpand(live.arrival.url));
@@ -218,7 +229,8 @@ export function planApplyConditions(
     }
   }
   if (order.length === 0) {
-    return { write: null, reason: sameCount > 0 ? 'same' : conflicts.length > 0 ? 'conflict' : 'refused' };
+    const hasConflict = skipped.some(item => item.kind === 'conflict');
+    return { write: null, reason: sameCount > 0 ? 'same' : hasConflict ? 'conflict' : 'refused' };
   }
   return {
     write: {

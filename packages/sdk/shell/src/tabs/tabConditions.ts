@@ -2,7 +2,7 @@ import { parseQuery } from '@ap/contracts';
 import { UNDO_WINDOW_MS, type Lang, type Registry, type Text } from '@ap/kernel';
 import {
   applyConditions, canMountPaneScreen, conditionsPatch, hasPaneAddress, paneHref, planConditionsTargets, restoreConditions,
-  type ConditionTarget, type ConditionsSource, type HostPlatform, type MainTabAction, type Place, type WrittenCondition,
+  type ConditionTarget, type ConditionsSource, type HostPlatform, type MainTabAction, type Place, type SkippedConditionTarget, type WrittenCondition,
 } from '@ap/kernel/host';
 import { MAIN_PANE } from '../frame/sideSplit';
 import { changedConditionNames, paneGlobal } from './conditionNames';
@@ -88,11 +88,16 @@ export function tabConditionsOff(shown: ShownTab, fromPaneId: string, env: TabCo
   }
   const planned = planConditionsTargets(targets, source.patch, registry, canOpen);
   if (planned.some(result => result.kind === 'edit' || result.kind === 'same')) return null;
-  const labelOf = (menuId: string | null) => (menuId ? menuLabel(registry, canOpen, tx, text, menuId) : text.unknown);
-  const conflicts = planned.filter(result => result.kind === 'conflict');
+  const labelOf = (item: SkippedConditionTarget) =>
+    item.kind === 'unreceivable' && item.denied
+      ? text.denied
+      : item.menuId ? menuLabel(registry, canOpen, tx, text, item.menuId) : text.unknown;
+  const conflicts = planned.filter((result): result is Extract<SkippedConditionTarget, { kind: 'conflict' }> => result.kind === 'conflict');
   if (conflicts.length > 0) {
-    const clashNames = conflicts.map(result => labelOf(result.menuId));
-    const otherSkippedNames = planned.filter(result => result.kind === 'unreceivable').map(result => labelOf(result.menuId));
+    const clashNames = conflicts.map(labelOf);
+    const otherSkippedNames = planned
+      .filter((result): result is Extract<SkippedConditionTarget, { kind: 'unreceivable' }> => result.kind === 'unreceivable')
+      .map(labelOf);
     return joinWithSkipped(text.conditions.clash(clashNames.join(', ')), otherSkippedNames, text);
   }
   return text.conditions.none;
@@ -116,16 +121,14 @@ export function runTabConditions(
   }
   const { registry, canOpen, tx } = env;
   const labelOf = (menuId: string) => menuLabel(registry, canOpen, tx, text, menuId);
+  const labelOfSkipped = (item: SkippedConditionTarget) =>
+    item.kind === 'unreceivable' && item.denied
+      ? text.denied
+      : item.menuId ? labelOf(item.menuId) : text.unknown;
   const to: Place[] = [];
-  const skippedNames: string[] = [];
   for (let i = 0; i < shown.screens.length; i += 1) {
     if (i === source.fromIndex) continue;
-    const screen = shown.screens[i];
-    const allowed = i === 0
-      ? hasPaneAddress(registry, screen) && canOpen(screen.menuId)
-      : canMountPaneScreen(registry, canOpen, screen);
-    if (allowed && paneGlobal(registry, screen) !== null) to.push(i === 0 ? 'main' : `side:${source.paneIds[i]}`);
-    else skippedNames.push(labelOf(screen.menuId));
+    to.push(i === 0 ? 'main' : `side:${source.paneIds[i]}`);
   }
   if (to.length === 0) {
     env.toast(text.conditions.none, { tone: 'warning' });
@@ -136,23 +139,25 @@ export function runTabConditions(
       onRefused: env.forPerson(reason => { env.toast(reason === 'stale' ? text.conditions.undoStale : text.conditions.undoRefused, { tone: 'warning' }); }),
     }));
   });
-  let liveSkipped: string[] = [];
+  let liveSkipped: readonly SkippedConditionTarget[] = [];
   return env.act(applyConditions({ from: source.from, to, global: source.patch }, {
     admit: source.admit,
-    onMembershipConflicts: conflicts => {
-      liveSkipped = conflicts.map(({ menuId }) => labelOf(menuId));
+    onSkipped: skipped => {
+      liveSkipped = skipped;
     },
     onRefused: env.forPerson(reason => {
+      const skippedNames = liveSkipped.map(labelOfSkipped);
       if (reason === 'same') {
-        env.toast(joinWithSkipped(text.conditions.same, [...skippedNames, ...liveSkipped], text));
+        env.toast(joinWithSkipped(text.conditions.same, skippedNames, text));
         return;
       }
       if (reason === 'conflict') {
-        env.toast(joinWithSkipped(text.conditions.clash(liveSkipped.join(', ')), skippedNames, text), { tone: 'warning' });
+        const clashNames = liveSkipped.filter(item => item.kind === 'conflict').map(labelOfSkipped);
+        const otherNames = liveSkipped.filter(item => item.kind === 'unreceivable').map(labelOfSkipped);
+        env.toast(joinWithSkipped(text.conditions.clash(clashNames.join(', ')), otherNames, text), { tone: 'warning' });
         return;
       }
-      const skipped = liveSkipped.length ? [...skippedNames, ...liveSkipped] : [];
-      env.toast(joinWithSkipped(text.conditions.refused, skipped, text), { tone: 'warning' });
+      env.toast(joinWithSkipped(text.conditions.refused, skippedNames, text), { tone: 'warning' });
     }),
     onWritten: written => {
       if (written.length === 0) return;
@@ -170,7 +175,7 @@ export function runTabConditions(
       // A name tells one pane from the source, unless it shows the same menu; several can show the same one too.
       const target = targets.length === 1 && targets[0] !== source.sourceName ? targets[0] : text.conditions.others(targets.length);
       const keys = changedConditionNames(changes, text.conditions.conditionName);
-      const message = joinWithSkipped(text.conditions.applied(source.sourceName, target, keys), [...skippedNames, ...liveSkipped], text);
+      const message = joinWithSkipped(text.conditions.applied(source.sourceName, target, keys), liveSkipped.map(labelOfSkipped), text);
       env.toast(message, { action: { label: text.undo, onAction: () => { undo(written); } }, durationMs: UNDO_WINDOW_MS });
     },
   }));

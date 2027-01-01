@@ -187,10 +187,11 @@ export function createDocumentSessions<D>({ storage, key, load, save, keepingLiv
   }
 
   /** For code outside a render: the person's document and whether this session may write it. */
-  const readSession = (userId: string, prefix: string): { board: D; readOnly: boolean; notice: StorageNotice | null; unsaved: boolean } => {
+  const readSession = (userId: string, prefix: string): { board: D; readOnly: boolean; notice: StorageNotice | null; unsaved: boolean; unreadable: boolean } => {
     const live = sessions.get(userId);
-    if (live) return live;
-    return { ...loadSession(userId, prefix), unsaved: false };
+    if (live) return { ...live, unreadable: live.raw === undefined };
+    const loaded = loadSession(userId, prefix);
+    return { ...loaded, unsaved: false, unreadable: loaded.raw === undefined };
   };
 
   /**

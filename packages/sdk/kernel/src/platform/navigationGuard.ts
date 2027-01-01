@@ -88,7 +88,7 @@ export type LeaveReleaseSnapshot = { released: (view: LeaveRequest) => boolean }
 export function createNavigationGuard() {
   const entries = new Set<Entry>();
   let seq = 0;
-  let request: { view: LeaveRequest; change: AddressChange; blockers: Entry[]; onDropped?: () => void } | null = null;
+  let request: { view: LeaveRequest; change: AddressChange; blockers: Entry[]; onDropped?: () => void; onCancelled?: () => void } | null = null;
   const confirming = new Set<LeaveRequest>();
   const listeners = new Set<() => void>();
   const traversals = new Set<() => void>();
@@ -139,7 +139,8 @@ export function createNavigationGuard() {
     request = null;
     release(dropped.view);
     notify();
-    if (!stays) dropped.onDropped?.();
+    if (stays) dropped.onCancelled?.();
+    else dropped.onDropped?.();
   };
 
   return {
@@ -176,7 +177,7 @@ export function createNavigationGuard() {
     },
     pending: (): boolean => request !== null,
     /** Opens (or replaces) the pending request for `change`; `proceed` replays the move after the person confirmed. Once `isCurrent` says no, an answer discards nothing. Returns null when nobody blocks. */
-    request(info: { change: AddressChange; destination: Text | null; via: LeaveRequest['via']; amends?: boolean; isCurrent?: () => boolean; proceed: () => void; onDropped?: () => void }): LeaveRequest | null {
+    request(info: { change: AddressChange; destination: Text | null; via: LeaveRequest['via']; amends?: boolean; isCurrent?: () => boolean; proceed: () => void; onDropped?: () => void; onCancelled?: () => void }): LeaveRequest | null {
       const blockers = blockersFor(info.change);
       if (blockers.length === 0) return null;
       const options = blockers.map(blocker => blocker.read()).reverse();
@@ -206,7 +207,7 @@ export function createNavigationGuard() {
       };
       const dropped = request;
       if (dropped) release(dropped.view);
-      request = { view, change: info.change, blockers, onDropped: info.onDropped };
+      request = { view, change: info.change, blockers, onDropped: info.onDropped, onCancelled: info.onCancelled };
       for (const option of options) option.onRequest?.();
       notify();
       dropped?.onDropped?.();

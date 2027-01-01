@@ -55,6 +55,8 @@ export type MainCommitOptions = Omit<CommitOptions, 'kind'> & {
   authority?: () => boolean;
   /** Settles a refused action or a held action retired before it could write. */
   onRefused?: () => void;
+  /** Runs when the person explicitly chooses to stay at the unsaved-work leave dialog. */
+  onCancelled?: () => void;
 };
 /** The one place deciding whether a write leaves the first screen untouched (only side screens or the settings window change). */
 export const isSideOnly = (options: MainCommitOptions): boolean => options.sideOnly === true || options.settings !== undefined;

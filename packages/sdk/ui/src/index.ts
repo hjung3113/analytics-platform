@@ -55,7 +55,7 @@ export { useImeEnterGuard, type ImeEnterGuard } from './forms/useImeEnterGuard';
 export { GROUPED_SELECTION_MESSAGES, GroupedSelectionList, type GroupedSelectionGroup, type GroupedSelectionItem, type GroupedSelectionListProps, type GroupedSelectionMessages, type GroupedSelectionOptionMessages, type GroupedSelectionPreset } from './forms/GroupedSelectionList';
 export { DirtyConfirmation, type DirtyConfirmationProps } from './feedback/DirtyConfirmation';
 export { UndoToast, type UndoToastProps } from './feedback/UndoToast';
-// Kept for consumers that still mount sonner; the analysis board raises its undo notices through the shell toast stack (#886).
+// Kept for consumers that still mount sonner; the shell raises its undo notices through the shell toast stack (#886).
 export { Toaster, toast } from 'sonner';
 export { PreviewModal, type PreviewModalProps } from './feedback/PreviewModal';
 export { EmptyState, type EmptyStateProps } from './feedback/EmptyState';

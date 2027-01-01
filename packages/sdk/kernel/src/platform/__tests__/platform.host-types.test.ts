@@ -20,7 +20,7 @@ describe('MenuPlatform and HostPlatform (ADR-0076)', () => {
     // @ts-expect-error readRecent is a shell-only function, not on the menu surface
     expectTypeOf<MenuPlatform>().toHaveProperty('readRecent');
     // Options of the host alone.
-    expectTypeOf<Extract<keyof NonNullable<Parameters<MenuPlatform['navigate']>[1]>, 'guard' | 'run' | 'onShown'>>().toEqualTypeOf<never>();
+    expectTypeOf<Extract<keyof NonNullable<Parameters<MenuPlatform['navigate']>[1]>, 'guard' | 'run' | 'onShown' | 'onRefused' | 'onCancelled'>>().toEqualTypeOf<never>();
     // @ts-expect-error the shell-only visible menu list is not on the menu surface
     type Hidden = MenuPlatform['visibleMenus'];
     expectTypeOf<keyof MenuPlatform>().not.toEqualTypeOf<keyof HostPlatform>();
