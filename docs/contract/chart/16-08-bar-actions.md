@@ -1,6 +1,6 @@
 #### 분석용 시간선의 막대 동작과 소비자 되돌리기 (Decided)
 
-[TopN·Lane 시간선 §16.8](16-08-topn-lane-timelines.md#분석용-시간선-timeline)의 `Timeline`과 그 [보기](16-08-timeline-history.md)에 적용한다.
+[TopN·Lane 시간선 §16.8](16-08-topn-lane-timelines.md#분석용-시간선-timeline)의 `Timeline`과 그 [보기](16-08-timeline-view-and-hits.md#맞춤과-되돌리기)에 적용한다.
 
 - `barActions`는 우클릭, 초점을 둔 막대의 Shift+F10, 선택 요약의 단추(`summaryButton: false`로 숨길 수 있음)에 같은 차트 동작 메뉴를 연다. 막대가 없는 곳이나 항목 목록이 비었으면 열지 않는다. 막대 조각이나 동작의 `revision`이 바뀌면 닫힌다. 항목은 막대 ID와 조각 위치로 계산한다. 기존 `onBarMenu`도 사용할 수 있다.
 - 동작 항목에 `title`과 `items`를 주면 제목이 있는 하위 메뉴를 연다. 방향키로 이동하고 Escape를 누르면 상위 항목에 초점을 돌려준다. 열린 메뉴의 항목 ID는 늦은 응답 뒤에도 같은 동작을 가리킨다.
