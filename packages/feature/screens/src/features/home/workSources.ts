@@ -14,28 +14,21 @@ export type WorkSourceOutcome = 'pending' | 'failed' | 'refused' | 'answered';
 export type WorkFailedRead = {
   id: string;
   retry?: (() => void) | undefined;
-  retrying?: boolean;
 };
 
 export type WorkSource<TRow = unknown> =
   | {
       id: string;
       rows: readonly TRow[];
-      reads: readonly WorkRead[];
       outcome: 'pending' | 'refused' | 'answered';
     }
   | {
       id: string;
       rows: readonly TRow[];
-      reads: readonly WorkRead[];
       outcome: 'failed';
       messages: readonly string[];
       failedReads: readonly WorkFailedRead[];
     };
-
-export type WorkRead =
-  | { id: string; state: 'reading' | 'ready' | 'refused' }
-  | { id: string; state: 'failed'; message: string; retry?: () => void };
 
 export type WorkPrerequisiteInput = {
   id: string;
@@ -69,7 +62,6 @@ export type WorkPanelFailure = {
   messages: readonly string[];
   failedIds: readonly string[];
   canRetry: boolean;
-  retrying: boolean;
   retry: () => void;
 };
 
@@ -84,44 +76,31 @@ export type JoinedWorkPanel<TRow> = {
 
 export function describeWorkSource<TRow>(input: WorkSourceInput<TRow>): WorkSource<TRow> {
   const { id, prerequisite } = input;
-  const read = (readId: string, pending: boolean, fetching: boolean | undefined, failed: boolean, refused: boolean, message: string | undefined, retry: (() => void) | undefined): WorkRead => {
-    if (pending || fetching) return { id: readId, state: 'reading' };
-    if (refused) return { id: readId, state: 'refused' };
-    if (failed) return { id: readId, state: 'failed', message: message ?? '', ...(retry ? { retry } : {}) };
-    return { id: readId, state: 'ready' };
-  };
-  const reads = [
-    ...(prerequisite ? [read(prerequisite.id, prerequisite.pending, prerequisite.fetching, prerequisite.failed, prerequisite.refused, prerequisite.errorMessage, prerequisite.retry)] : []),
-    read(id, input.pending, input.fetching, input.failed, input.refused, input.errorMessage, input.retry),
-  ];
 
   // An open question comes first: while the prerequisite is being asked again or failed, an older refusal
   // of the read says nothing about its answer.
   const asksAgain = prerequisite !== undefined && !prerequisite.refused && !prerequisite.approved
     && (prerequisite.pending || prerequisite.failed);
   if (prerequisite?.refused || (input.refused && !asksAgain)) {
-    return { id, rows: [], reads, outcome: 'refused' };
+    return { id, rows: [], outcome: 'refused' };
   }
 
   if (prerequisite !== undefined) {
     if (prerequisite.failed) {
-      const failedReads: WorkFailedRead[] = [
-        { id: prerequisite.id, retry: prerequisite.retry, retrying: prerequisite.fetching === true },
-      ];
       if (!prerequisite.approved) {
         return {
           id,
           rows: [],
-          reads,
           outcome: 'failed',
           messages: prerequisite.errorMessage ? [prerequisite.errorMessage] : [],
-          failedReads,
+          failedReads: [{ id: prerequisite.id, retry: prerequisite.retry }],
         };
       }
+      const failedReads: WorkFailedRead[] = [{ id: prerequisite.id, retry: prerequisite.retry }];
       const messages: string[] = [];
       if (prerequisite.errorMessage) messages.push(prerequisite.errorMessage);
       if (input.failed) {
-        failedReads.push({ id, retry: input.retry, retrying: input.fetching === true });
+        failedReads.push({ id, retry: input.retry });
         if (input.errorMessage && !messages.includes(input.errorMessage)) {
           messages.push(input.errorMessage);
         }
@@ -129,17 +108,16 @@ export function describeWorkSource<TRow>(input: WorkSourceInput<TRow>): WorkSour
       return {
         id,
         rows: input.rows,
-        reads,
         outcome: 'failed',
         messages,
         failedReads,
       };
     }
-    if (prerequisite.pending) {
-      return { id, rows: prerequisite.approved ? input.rows : [], reads, outcome: 'pending' };
+    if (prerequisite.pending || prerequisite.fetching) {
+      return { id, rows: prerequisite.approved ? input.rows : [], outcome: 'pending' };
     }
     if (!prerequisite.approved) {
-      return { id, rows: [], reads, outcome: 'refused' };
+      return { id, rows: [], outcome: 'refused' };
     }
   }
 
@@ -147,16 +125,15 @@ export function describeWorkSource<TRow>(input: WorkSourceInput<TRow>): WorkSour
     return {
       id,
       rows: input.rows,
-      reads,
       outcome: 'failed',
       messages: input.errorMessage ? [input.errorMessage] : [],
-      failedReads: [{ id, retry: input.retry, retrying: input.fetching === true }],
+      failedReads: [{ id, retry: input.retry }],
     };
   }
   if (input.pending || input.fetching) {
-    return { id, rows: input.rows, reads, outcome: 'pending' };
+    return { id, rows: input.rows, outcome: 'pending' };
   }
-  return { id, rows: input.rows, reads, outcome: 'answered' };
+  return { id, rows: input.rows, outcome: 'answered' };
 }
 
 export function joinWorkSources<TRow>(
@@ -203,7 +180,7 @@ export function joinWorkSources<TRow>(
 
   if (otherwiseEmpty && scopeCheck.state === 'failed') {
     if (!failedReads.has('scope-check')) {
-      failedReads.set('scope-check', { id: 'scope-check', retry: scopeCheck.retry, retrying: false });
+      failedReads.set('scope-check', { id: 'scope-check', retry: scopeCheck.retry });
     }
     if (scopeCheck.message.length > 0 && !messages.includes(scopeCheck.message)) {
       messages.push(scopeCheck.message);
@@ -214,16 +191,12 @@ export function joinWorkSources<TRow>(
   if (failedReads.size > 0) {
     const readList = [...failedReads.values()];
     const canRetry = readList.some((read) => read.retry !== undefined);
-    const retrying = readList.some((read) => read.retrying === true);
     failure = {
       messages,
       failedIds: [...failedReads.keys()],
       canRetry,
-      retrying,
       retry: () => {
-        for (const read of readList) {
-          if (!read.retrying) read.retry?.();
-        }
+        for (const read of readList) read.retry?.();
       },
     };
   }

@@ -1,6 +1,6 @@
 // HomeTodoPanel — the platform home's `내 할 일` section (platform ADR-0070 decision 8, #657): one count line for
 // accessible permission-review and VOC-triage queues, plus surveys to answer, my VOC updates, and my permission
-// requests. The host combines its rows and read states with the other home task sources.
+// requests. It owns its reads, failures, retries and focus, and reports one word to Home when composed.
 //
 // Bridge-safe: no router, no `../../../lib/api` barrel, no `lib/auth`, no `sonner`; links go through the host seam.
 
@@ -8,7 +8,7 @@ import { notificationTarget } from '../InboxPanel';
 import { useAnswerableSurveysFirstPage } from '../../surveys/hooks/useSurveys';
 import { fetchNotifications, notificationsQueryKey } from '../../../lib/api/notifications';
 import { fetchNavCounts } from '../../../lib/api/nav';
-import { ApiError, isPermissionDenied, isRateLimited } from '../../../lib/api/types';
+import { ApiError, isPermissionDenied, isRateLimited, retryAfterSeconds } from '../../../lib/api/types';
 import { fetchPermissionRequestsMine, permissionRequestsMineAllKey } from '../../../lib/api/permission-requests';
 import { fetchPermissionRequestsAllViaClient, type PermissionCheckResponse } from '../../../lib/api/permission-reads';
 import { permissionRequestsReviewKey } from '../../admin/permissions/useDecidePermissionRequest';
@@ -27,7 +27,7 @@ import {
   type PermissionRequestStatus,
 } from '@ap/feature-shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Button, SkeletonRows } from '@ap/ui';
+import { Button, SkeletonRows, useRowRemoval } from '@ap/ui';
 import { ChevronRight } from 'lucide-react';
 import * as React from 'react';
 import { HomeTodoLoadingCard } from './HomeTodoLoadingCard';
@@ -35,11 +35,11 @@ import {
   describeWorkSource,
   joinWorkSources,
   type WorkPrerequisiteInput,
-  type WorkRead,
   type WorkSource,
 } from '../workSources';
 
 const MAX_ROWS = 5;
+const DEFAULT_RATE_LIMIT_SECONDS = 5;
 const DECIDED_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 const DECIDED_STATUSES: ReadonlySet<PermissionRequestStatus> = new Set([
   'approved',
@@ -55,6 +55,8 @@ const PERMISSION_REQUESTS_ALL = '/permission-requests';
 const TRIAGE_QUEUE_TO = '/vocs?view=triage&tab=unassigned';
 const PERMISSION_REVIEW_QUEUE_TO = '/admin/permissions/requests';
 
+export type HomeTodoState = 'reading' | 'none' | 'empty' | 'shown';
+
 type Row = { key: string; to: string; title: string; meta: React.ReactNode };
 type Group = {
   id: string;
@@ -64,15 +66,40 @@ type Group = {
   hasOverflow?: boolean;
 };
 
-function isRetryableReadError(error: unknown): boolean {
-  if (isRateLimited(error)) return false;
-  if (error instanceof ApiError && (error.status === 413 || error.detail?.retryable === false)) return false;
-  return true;
+type RetryInfo = {
+  error: unknown;
+  errorUpdatedAt: number;
+  refetch: () => Promise<unknown>;
+};
+
+function isTerminalReadError(error: unknown): boolean {
+  return error instanceof ApiError && (error.status === 413 || error.detail?.retryable === false);
 }
 
-type TodoSource = { id: string; rows: readonly React.ReactNode[]; reads: readonly WorkRead[] };
+function rateLimitRetryAt(error: unknown, errorUpdatedAt: number): number | undefined {
+  if (!isRateLimited(error)) return undefined;
+  const wait = retryAfterSeconds(error) ?? DEFAULT_RATE_LIMIT_SECONDS;
+  if (wait <= 0) return 0;
+  return (errorUpdatedAt || Date.now()) + wait * 1000;
+}
 
-function useSurveyGroup(): Group {
+function retryCallback(
+  error: unknown,
+  errorUpdatedAt: number,
+  now: number,
+  run: () => Promise<unknown>,
+  register: (info: RetryInfo) => void,
+): (() => void) | undefined {
+  if (isTerminalReadError(error)) return undefined;
+  const retryAt = rateLimitRetryAt(error, errorUpdatedAt);
+  register({ error, errorUpdatedAt, refetch: run });
+  if (retryAt !== undefined && now < retryAt) return undefined;
+  return () => {
+    void run();
+  };
+}
+
+function useSurveyGroup(now: number, register: (info: RetryInfo) => void, trackRetry: (run: () => Promise<unknown>) => void): Group {
   const COPY = useHomeTodoCopy();
   const lang = useHostLang();
   const query = useAnswerableSurveysFirstPage();
@@ -85,15 +112,19 @@ function useSurveyGroup(): Group {
     meta: `${COPY.surveys} · ${survey.display_id}`,
   }));
   const refused = isPermissionDenied(query.error);
+  const failed = query.isError && !refused;
+  const run = () => query.refetch({ cancelRefetch: false });
+  const retry = failed ? retryCallback(query.error, query.errorUpdatedAt, now, run, register) : undefined;
+  if (retry) trackRetry(run);
   const source = describeWorkSource<Row>({
     id: 'surveys',
     rows,
     pending: query.isPending,
     fetching: query.fetchStatus !== 'idle',
-    failed: query.isError && !refused,
+    failed,
     refused,
     errorMessage: readErrorMessage(query.error, COPY.loadError, lang),
-    retry: isRetryableReadError(query.error) ? () => void query.refetch({ cancelRefetch: false }) : undefined,
+    retry,
   });
   return {
     id: 'surveys',
@@ -129,7 +160,7 @@ function vocRows(items: readonly NotificationDto[]): Row[] {
   return rows;
 }
 
-function useVocGroup(): Group {
+function useVocGroup(now: number, register: (info: RetryInfo) => void, trackRetry: (run: () => Promise<unknown>) => void): Group {
   const COPY = useHomeTodoCopy();
   const lang = useHostLang();
   const query = useQuery({
@@ -139,16 +170,20 @@ function useVocGroup(): Group {
   });
   const rows = query.data ? vocRows(query.data.items) : [];
   const refused = isPermissionDenied(query.error);
+  const failed = query.isError && !refused;
+  const run = () => query.refetch({ cancelRefetch: false });
+  const retry = failed ? retryCallback(query.error, query.errorUpdatedAt, now, run, register) : undefined;
+  if (retry) trackRetry(run);
   const moreTo = !refused && query.data?.page.has_more === true ? NOTIFICATIONS_ALL : null;
   const source = describeWorkSource<Row>({
     id: 'vocs',
     rows,
     pending: query.isPending,
     fetching: query.fetchStatus !== 'idle',
-    failed: query.isError && !refused,
+    failed,
     refused,
     errorMessage: readErrorMessage(query.error, COPY.loadError, lang),
-    retry: isRetryableReadError(query.error) ? () => void query.refetch({ cancelRefetch: false }) : undefined,
+    retry,
   });
   return {
     id: 'vocs',
@@ -182,7 +217,7 @@ function isVisibleCount(count: number | undefined): count is number {
   return typeof count === 'number' && Number.isSafeInteger(count) && count >= 0;
 }
 
-function usePermissionGroup(): Group {
+function usePermissionGroup(now: number, register: (info: RetryInfo) => void, trackRetry: (run: () => Promise<unknown>) => void): Group {
   const COPY = useHomeTodoCopy();
   const lang = useHostLang();
   const query = useQuery({
@@ -192,15 +227,19 @@ function usePermissionGroup(): Group {
   });
   const rows = query.data ? permissionRows(query.data.requests, Date.now(), lang) : [];
   const refused = isPermissionDenied(query.error);
+  const failed = query.isError && !refused;
+  const run = () => query.refetch({ cancelRefetch: false });
+  const retry = failed ? retryCallback(query.error, query.errorUpdatedAt, now, run, register) : undefined;
+  if (retry) trackRetry(run);
   const source = describeWorkSource<Row>({
     id: 'permission-requests',
     rows,
     pending: query.isPending,
     fetching: query.fetchStatus !== 'idle',
-    failed: query.isError && !refused,
+    failed,
     refused,
     errorMessage: readErrorMessage(query.error, COPY.loadError, lang),
-    retry: isRetryableReadError(query.error) ? () => void query.refetch({ cancelRefetch: false }) : undefined,
+    retry,
   });
   return {
     id: 'permission-requests',
@@ -210,9 +249,16 @@ function usePermissionGroup(): Group {
   };
 }
 
-function TodoRow({ row }: { row: Row }) {
+function TodoRow({
+  row,
+  controlRef,
+}: {
+  row: Row;
+  controlRef?: React.RefCallback<HTMLElement>;
+}) {
   return <li data-list-row>
     <HostLink
+      ref={controlRef}
       to={row.to}
       className="flex min-h-11 w-full items-center gap-3 px-4 py-2 text-sm hover:bg-surface-row-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring"
     >
@@ -226,11 +272,11 @@ function TodoRow({ row }: { row: Row }) {
 export function HomeTodoPanel({
   canAccessFeatures = false,
   canReviewPermissionRequests = false,
-  render,
+  onState,
 }: {
   canAccessFeatures?: boolean;
   canReviewPermissionRequests?: boolean;
-  render?: (sources: readonly TodoSource[]) => React.ReactNode;
+  onState?: (state: HomeTodoState) => void;
 } = {}): React.ReactNode {
   const COPY = useHomeTodoCopy();
   const lang = useHostLang();
@@ -239,6 +285,30 @@ export function HomeTodoPanel({
   const { canLink } = useHostSeam();
   const canLinkTriage = canAccessFeatures && canLink(TRIAGE_QUEUE_TO);
   const canLinkPermissionReview = canReviewPermissionRequests && canLink(PERMISSION_REVIEW_QUEUE_TO);
+
+  const listRef = React.useRef<HTMLDivElement>(null);
+  const panelFallbackRef = React.useMemo<React.RefObject<HTMLElement | null>>(() => ({
+    get current() {
+      return listRef.current?.closest('[data-home-work-panel]') as HTMLElement | null;
+    },
+  }), []);
+  const removal = useRowRemoval(panelFallbackRef);
+
+  const [tickNow, setTickNow] = React.useState(() => Date.now());
+  const now = Math.max(tickNow, Date.now());
+  const [retrying, setRetrying] = React.useState(false);
+  const retryingRef = React.useRef(false);
+  const mountedRef = React.useRef(true);
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
+  const cooldownCandidates: RetryInfo[] = [];
+  const registerCooldown = (info: RetryInfo) => { cooldownCandidates.push(info); };
+  const retryRunners: (() => Promise<unknown>)[] = [];
+  const trackRetry = (run: () => Promise<unknown>) => { retryRunners.push(run); };
+
   const navCountsQuery = useQuery({
     queryKey: [...NAV_COUNTS_QUERY_KEY, undefined] as const,
     queryFn: ({ signal }) => fetchNavCounts({ signal }),
@@ -247,8 +317,6 @@ export function HomeTodoPanel({
   });
   const client = useQueryClient();
   const admin = useWorkspaceAdmin({ enabled: canLinkPermissionReview });
-  // Only the display of a cached count during a transient check refresh looks at the last
-  // approved check; `useWorkspaceAdmin().allowed` stays strict for all other callers.
   const adminWasApproved = workspaceAdminApproved(
     adminSessionQuery(client)?.state.data as PermissionCheckResponse | undefined,
   );
@@ -265,6 +333,11 @@ export function HomeTodoPanel({
         .size
     : 0;
   const reviewRefused = isPermissionDenied(reviewRequestsQuery.error);
+  const adminRun = () => admin.refetch({ cancelRefetch: false });
+  const adminRetry = canLinkPermissionReview && admin.failed
+    ? retryCallback(admin.error, admin.errorUpdatedAt, now, adminRun, registerCooldown)
+    : undefined;
+  if (adminRetry) trackRetry(adminRun);
   const adminPrereq: WorkPrerequisiteInput = {
     id: 'workspace-admin',
     pending: admin.pending,
@@ -273,8 +346,14 @@ export function HomeTodoPanel({
     refused: !admin.pending && !admin.failed && !admin.allowed,
     approved: adminWasApproved,
     errorMessage: readErrorMessage(admin.error, COPY.loadError, lang),
-    retry: isRetryableReadError(admin.error) ? () => void admin.refetch({ cancelRefetch: false }) : undefined,
+    retry: adminRetry,
   };
+  const reviewFailed = admin.listEnabled && reviewRequestsQuery.isError && !reviewRefused;
+  const reviewRun = () => reviewRequestsQuery.refetch({ cancelRefetch: false });
+  const reviewRetry = canLinkPermissionReview && reviewFailed
+    ? retryCallback(reviewRequestsQuery.error, reviewRequestsQuery.errorUpdatedAt, now, reviewRun, registerCooldown)
+    : undefined;
+  if (reviewRetry) trackRetry(reviewRun);
   const permissionReviewSource = describeWorkSource<Row>({
     id: 'permission-review',
     rows: pendingReviewCount > 0
@@ -287,18 +366,22 @@ export function HomeTodoPanel({
       : [],
     pending: admin.listEnabled && reviewRequestsQuery.isPending,
     fetching: admin.listEnabled && reviewRequestsQuery.fetchStatus !== 'idle',
-    // While the check does not let the list be read, only the check is asked again.
-    failed: admin.listEnabled && reviewRequestsQuery.isError && !reviewRefused,
+    failed: reviewFailed,
     refused: reviewRefused,
     errorMessage: readErrorMessage(reviewRequestsQuery.error, COPY.reviewPermissionRequestsLoadError, lang),
-    retry: isRetryableReadError(reviewRequestsQuery.error) ? () => void reviewRequestsQuery.refetch({ cancelRefetch: false }) : undefined,
+    retry: reviewRetry,
     prerequisite: adminPrereq,
   });
 
   const triageCount = navCountsQuery.data?.counts['voc.tab.unassigned'];
-  // The nav endpoint omits this key when the caller cannot read that queue.
   const triageRefused = isPermissionDenied(navCountsQuery.error) ||
     (navCountsQuery.isSuccess && triageCount === undefined);
+  const triageFailed = navCountsQuery.isError && !triageRefused;
+  const triageRun = () => navCountsQuery.refetch({ cancelRefetch: false });
+  const triageRetry = canLinkTriage && triageFailed
+    ? retryCallback(navCountsQuery.error, navCountsQuery.errorUpdatedAt, now, triageRun, registerCooldown)
+    : undefined;
+  if (triageRetry) trackRetry(triageRun);
   const triageSource = describeWorkSource<Row>({
     id: 'triage',
     rows: isVisibleCount(triageCount) && triageCount > 0
@@ -311,51 +394,94 @@ export function HomeTodoPanel({
       : [],
     pending: navCountsQuery.isPending,
     fetching: navCountsQuery.fetchStatus !== 'idle',
-    failed: navCountsQuery.isError && !triageRefused,
+    failed: triageFailed,
     refused: triageRefused,
     errorMessage: isRateLimited(navCountsQuery.error)
       ? `${COPY.triageVocs} · ${readErrorMessage(navCountsQuery.error, '', lang)}`
       : readErrorMessage(navCountsQuery.error, COPY.loadError, lang),
-    retry: isRetryableReadError(navCountsQuery.error) ? () => void navCountsQuery.refetch({ cancelRefetch: false }) : undefined,
+    retry: triageRetry,
   });
 
   const queueSources = [
     ...(canLinkPermissionReview ? [permissionReviewSource] : []),
     ...(canLinkTriage ? [triageSource] : []),
   ];
-  const groups = [useSurveyGroup(), useVocGroup(), usePermissionGroup()];
-  const groupRowNodes = (group: Group) => {
-    const groupRows = group.source.rows.map(row => <TodoRow key={`${group.id}-${row.key}`} row={row} />);
-    if (group.moreTo !== null && (groupRows.length > 0 || group.hasOverflow || group.source.outcome === 'failed')) {
-      groupRows.push(<TodoRow key={`${group.id}-more`} row={{ key: 'more', to: group.moreTo, title: COPY.viewAll, meta: group.title }} />);
-    }
-    return groupRows;
-  };
-  if (render) {
-    return render([
-      ...queueSources.map(source => ({ id: source.id, rows: source.rows.map(row => <TodoRow key={row.key} row={row} />), reads: source.reads })),
-      ...groups.map(group => ({ id: group.source.id, rows: groupRowNodes(group), reads: group.source.reads })),
-    ]);
-  }
-  const panel = joinWorkSources([...queueSources, ...groups.map((group) => group.source)]);
-  const rows = [
-    ...queueSources.flatMap(source => source.rows.map(row => <TodoRow key={row.key} row={row} />)),
-    ...groups.flatMap(groupRowNodes),
+  const groups = [
+    useSurveyGroup(now, registerCooldown, trackRetry),
+    useVocGroup(now, registerCooldown, trackRetry),
+    usePermissionGroup(now, registerCooldown, trackRetry),
   ];
-  if (rows.length === 0 && panel.failure === null) {
-    return panel.loading ? <HomeTodoLoadingCard /> : null;
-  }
-  const retrying = panel.failure?.retrying === true;
-  return (
-    <section aria-labelledby={headingId} aria-busy={panel.pending || retrying || undefined} data-testid="home-todo">
-      <h2 id={headingId} className="text-sm font-semibold text-text-primary">{COPY.title}</h2>
-      {rows.length > 0 && <ul className="divide-y divide-border-subtle">{rows}</ul>}
-      {panel.failure !== null && (
-        <div role="alert" className="flex flex-wrap items-center gap-2 px-4 py-3">
-          <div className="space-y-1 text-sm text-text-secondary">
-            {panel.failure.messages.map(message => <p key={message}>{message}</p>)}
-          </div>
-          {panel.failure.canRetry && (
+
+  const nextRetryAt = cooldownCandidates.reduce<number | undefined>((earliest, info) => {
+    if (isTerminalReadError(info.error)) return earliest;
+    const at = rateLimitRetryAt(info.error, info.errorUpdatedAt);
+    if (at === undefined || at <= now) return earliest;
+    return earliest === undefined ? at : Math.min(earliest, at);
+  }, undefined);
+
+  React.useEffect(() => {
+    if (nextRetryAt === undefined) return;
+    const delay = Math.max(0, nextRetryAt - Date.now());
+    const timer = window.setTimeout(() => setTickNow(Date.now()), delay);
+    return () => window.clearTimeout(timer);
+  }, [nextRetryAt]);
+
+  const allSources = [...queueSources, ...groups.map((group) => group.source)];
+  const panel = joinWorkSources(allSources);
+  const anyRefused = allSources.some((source) => source.outcome === 'refused');
+  const rows = [
+    ...queueSources.flatMap((source) => source.rows.map((row) => ({ key: row.key, row }))),
+    ...groups.flatMap((group) => {
+      const groupRows = group.source.rows.map((row) => ({ key: `${group.id}-${row.key}`, row }));
+      if (group.moreTo !== null && (groupRows.length > 0 || group.hasOverflow || group.source.outcome === 'failed')) {
+        groupRows.push({ key: `${group.id}-more`, row: { key: 'more', to: group.moreTo, title: COPY.viewAll, meta: group.title } });
+      }
+      return groupRows;
+    }),
+  ];
+
+  const showRetry = (panel.failure?.canRetry ?? false) || retrying;
+  const hasContent = rows.length > 0 || panel.failure !== null || (Boolean(onState) && anyRefused) || retrying;
+  const reported: HomeTodoState = hasContent
+    ? 'shown'
+    : (panel.pending || retrying)
+      ? 'reading'
+      : 'empty';
+
+  React.useLayoutEffect(() => {
+    onState?.(reported);
+  }, [onState, reported]);
+
+  const handleRetry = () => {
+    if (retryingRef.current || retryRunners.length === 0) return;
+    retryingRef.current = true;
+    setRetrying(true);
+    const promises = retryRunners.map((fn) => {
+      try { return Promise.resolve(fn()); } catch (err) { return Promise.reject(err); }
+    });
+    void Promise.allSettled(promises).finally(() => {
+      if (mountedRef.current) {
+        retryingRef.current = false;
+        setRetrying(false);
+      }
+    });
+  };
+
+  const body = (
+    <>
+      {rows.length > 0 && (
+        <ul className="divide-y divide-border-subtle">
+          {rows.map(({ key, row }) => <TodoRow key={key} row={row} controlRef={removal.control(key)} />)}
+        </ul>
+      )}
+      {(panel.failure !== null || retrying) && (
+        <div role={panel.failure !== null ? 'alert' : undefined} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+          {panel.failure !== null && (
+            <div className="space-y-1 text-sm text-text-secondary">
+              {panel.failure.messages.map((message) => <p key={message}>{message}</p>)}
+            </div>
+          )}
+          {showRetry && (
             <Button
               type="button"
               size="sm"
@@ -363,15 +489,33 @@ export function HomeTodoPanel({
               aria-busy={retrying || undefined}
               aria-disabled={retrying || undefined}
               className="aria-disabled:opacity-50"
-              onClick={() => {
-                if (!retrying) panel.failure?.retry();
-              }}
+              onClick={handleRetry}
             >
               {COPY.retry}
             </Button>
           )}
         </div>
       )}
+    </>
+  );
+
+  if (onState) {
+    if (!hasContent) return null;
+    return (
+      <div ref={listRef}>
+        {body}
+        {anyRefused && <p className="px-4 py-3 text-sm text-text-secondary">{COPY.refused}</p>}
+      </div>
+    );
+  }
+
+  if (rows.length === 0 && panel.failure === null && !retrying) {
+    return panel.loading ? <HomeTodoLoadingCard /> : null;
+  }
+  return (
+    <section ref={listRef} aria-labelledby={headingId} aria-busy={panel.pending || retrying || undefined} data-testid="home-todo">
+      <h2 id={headingId} className="text-sm font-semibold text-text-primary">{COPY.title}</h2>
+      {body}
       {panel.loading && (
         <div className="space-y-2 px-4 py-3" data-testid="home-todo-loading">
           <SkeletonRows count={2} size="compact" />

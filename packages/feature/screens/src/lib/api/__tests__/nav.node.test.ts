@@ -66,6 +66,18 @@ describe('fetchNavCounts with a base path', () => {
     expect((error as ApiError).status).toBe(403);
   });
 
+  it('preserves the typed ApiError on 413 and explicit retryable: false (#4694 C10)', async () => {
+    stub(new Response(JSON.stringify({ code: 'validation.failed', message: 'too large' }), { status: 413 }));
+    const tooLarge = await fetchNavCounts().catch((e: unknown) => e);
+    expect(tooLarge).toBeInstanceOf(ApiError);
+    expect((tooLarge as ApiError).status).toBe(413);
+
+    stub(new Response(JSON.stringify({ code: 'internal.unexpected', message: 'final', detail: { retryable: false } }), { status: 500 }));
+    const finalError = await fetchNavCounts().catch((e: unknown) => e);
+    expect(finalError).toBeInstanceOf(ApiError);
+    expect((finalError as ApiError).detail?.retryable).toBe(false);
+  });
+
   it('rejects other failures with the legacy Error message', async () => {
     stub(new Response(JSON.stringify({ code: 'internal', message: 'x' }), { status: 500 }));
     const error = await fetchNavCounts().catch((e: unknown) => e);

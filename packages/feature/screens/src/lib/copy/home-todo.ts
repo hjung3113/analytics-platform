@@ -12,6 +12,7 @@ const HOME_TODO_COPY = {
     viewAll: '모두 보기',
     loading: '내 할 일 불러오는 중',
     loadError: '불러오지 못했습니다',
+    refused: '일부 할 일 목록을 볼 권한이 없습니다.',
     retry: '다시 시도',
   },
   en: {
@@ -25,6 +26,7 @@ const HOME_TODO_COPY = {
     viewAll: 'View all',
     loading: 'Loading your tasks',
     loadError: 'Could not load tasks.',
+    refused: 'You don’t have access to some task lists.',
     retry: 'Retry',
   },
 } as const;

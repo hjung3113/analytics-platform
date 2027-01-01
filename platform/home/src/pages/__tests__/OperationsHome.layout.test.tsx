@@ -43,7 +43,7 @@ function mount(lang = 'ko', grouped = true) {
   });
   const session = testSession(['platform:view']);
   render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter({ session: () => session })}
-    slots={{ homeTodo: { Todo: () => <section aria-label="My work">My work</section> } }}>
+    slots={{ homeTodo: { sources: [{ id: 'work', Todo: () => <section aria-label="My work">My work</section> }] } }}>
     <OperationsHome launcherGroups={grouped ? [analysis] : undefined} />
   </PlatformProvider></I18nProvider>);
 }

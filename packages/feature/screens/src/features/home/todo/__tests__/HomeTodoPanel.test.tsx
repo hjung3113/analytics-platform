@@ -1138,7 +1138,6 @@ describe('HomeTodoPanel joined rendering and closed-gate retry (#4694 C8, C10)',
       permissionCheck: { state: 'request_access', decision: { allow: false } },
       reviewRequests: { requests: [], count: 0 },
     });
-    let seen: readonly unknown[] = [];
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     registerNotificationAdminRecheck(client);
     const seam: HostSeam = {
@@ -1148,29 +1147,25 @@ describe('HomeTodoPanel joined rendering and closed-gate retry (#4694 C8, C10)',
       notifyError: vi.fn(),
       notifySuccess: vi.fn(),
     };
+    const reported: string[] = [];
     render(
       <QueryClientProvider client={client}>
         <HostSeamProvider value={seam}>
           <HomeTodoPanel
             canAccessFeatures={false}
             canReviewPermissionRequests={true}
-            render={(sources) => {
-              seen = sources;
-              return <div data-testid="probe">{JSON.stringify(sources.map(s => ({ id: s.id, reads: s.reads.map(r => r.state) })))}</div>;
-            }}
+            onState={(state) => reported.push(state)}
           />
         </HostSeamProvider>
       </QueryClientProvider>,
     );
     await settleQueries(client);
-    expect(
-      seen.some((s) => (s as { id?: string; reads?: readonly { id: string; state: string }[] }).id === 'permission-review'
-        && (s as { reads?: readonly { id: string; state: string }[] }).reads?.some((r) => r.id === 'workspace-admin' && r.state === 'refused')),
-    ).toBe(true);
+    expect(reported.at(-1)).toBe('shown');
+    expect(screen.getByText('일부 할 일 목록을 볼 권한이 없습니다.')).toBeTruthy();
   });
 
   it('does not report empty while a cached empty notifications read is re-reading (#4694 C2)', async () => {
-    let seen: readonly unknown[] = [];
+    const reported: string[] = [];
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const seam: HostSeam = {
       canLink: () => true,
@@ -1182,27 +1177,22 @@ describe('HomeTodoPanel joined rendering and closed-gate retry (#4694 C8, C10)',
     render(
       <QueryClientProvider client={client}>
         <HostSeamProvider value={seam}>
-          <HomeTodoPanel
-            render={(sources) => {
-              seen = sources;
-              return <div data-testid="probe" />;
-            }}
-          />
+          <HomeTodoPanel onState={(state) => reported.push(state)} />
         </HostSeamProvider>
       </QueryClientProvider>,
     );
     await settleQueries(client);
+    expect(reported.at(-1)).toBe('empty');
 
     const refresh = held();
     answers.notifications = refresh.promise;
     const refetch = client.refetchQueries({ queryKey: [...notificationsQueryKey, 'home-todo'] });
     await waitFor(() => expect(client.isFetching({ queryKey: [...notificationsQueryKey, 'home-todo'] })).toBe(1));
-    expect(
-      seen.some((s) => (s as { id?: string; reads?: readonly { id: string; state: string }[] }).id === 'vocs' && (s as { reads?: readonly { id: string; state: string }[] }).reads?.some((r) => r.id === 'vocs' && r.state === 'reading')),
-    ).toBe(true);
+    expect(reported.at(-1)).toBe('reading');
     refresh.resolve(empty().notifications);
     await refetch;
     await settleQueries(client);
+    expect(reported.at(-1)).toBe('empty');
   });
 
   it('does not cancel and resend an in-flight retry on a second Retry press (#4694 C3)', async () => {
@@ -1240,7 +1230,7 @@ describe('HomeTodoPanel joined rendering and closed-gate retry (#4694 C8, C10)',
       reviewRequests: { requests: [], count: 0 },
     };
     installQueueFetch(queue);
-    let seen: readonly unknown[] = [];
+    const reported: string[] = [];
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     registerNotificationAdminRecheck(client);
     const seam: HostSeam = {
@@ -1256,24 +1246,67 @@ describe('HomeTodoPanel joined rendering and closed-gate retry (#4694 C8, C10)',
           <HomeTodoPanel
             canAccessFeatures={false}
             canReviewPermissionRequests={true}
-            render={(sources) => {
-              seen = sources;
-              return <div data-testid="probe" />;
-            }}
+            onState={(state) => reported.push(state)}
           />
         </HostSeamProvider>
       </QueryClientProvider>,
     );
     await settleQueries(client);
+    expect(reported.at(-1)).toBe('empty');
 
     queue.permissionCheck = checkHold.promise;
     const adminRefetch = client.refetchQueries({ queryKey: permissionCheckQueryKey({ capability: 'workspace.admin' }) });
-    await waitFor(() => {
-      const src = seen.find((s) => (s as { id?: string }).id === 'permission-review') as { reads?: readonly { id: string; state: string }[] } | undefined;
-      expect(src?.reads?.some((r) => r.id === 'workspace-admin' && r.state === 'reading')).toBe(true);
-    });
+    await waitFor(() => expect(reported.at(-1)).toBe('reading'));
     checkHold.resolve({ state: 'approved', decision: { allow: true } });
     await adminRefetch;
     await settleQueries(client);
+    expect(reported.at(-1)).toBe('empty');
+  });
+
+  it('offers Retry for a 429 survey error only after its wait expires (#4694 C10)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let attempt = 0;
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL(String(input), 'http://x').pathname;
+        if (path === '/api/features/me/answerable-surveys') {
+          attempt += 1;
+          if (attempt === 1) {
+            return new Response(JSON.stringify({ code: 'rate_limited.actor', message: 'slow down', detail: { retry_after_seconds: 10 } }), {
+              status: 429,
+              headers: { 'content-type': 'application/json', 'retry-after': '10' },
+            });
+          }
+          return json(surveysOf(1));
+        }
+        if (path === '/api/features/notifications') return json(empty().notifications);
+        if (path === '/api/features/permission-requests/mine') return json(empty().requests);
+        return new Response('not mocked', { status: 500 });
+      }) as typeof fetch;
+
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const seam: HostSeam = {
+        canLink: () => true,
+        Link: ({ to, children }: HostLinkProps) => <a href={to}>{children}</a>,
+        useHere: () => '/home',
+        notifyError: vi.fn(),
+        notifySuccess: vi.fn(),
+      };
+      render(
+        <QueryClientProvider client={client}>
+          <HostSeamProvider value={seam}>
+            <HomeTodoPanel onState={() => {}} />
+          </HostSeamProvider>
+        </QueryClientProvider>,
+      );
+      await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
+      expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull();
+      await act(async () => { vi.advanceTimersByTime(10_000); });
+      const retry = await screen.findByRole('button', { name: '다시 시도' });
+      fireEvent.click(retry);
+      expect(await screen.findByRole('link', { name: /설문 1/ })).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

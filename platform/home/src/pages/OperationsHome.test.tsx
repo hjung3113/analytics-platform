@@ -1,11 +1,11 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { Suspense, useState } from 'react';
+import { useEffect, useLayoutEffect, useState, Suspense } from 'react';
 import { createHomeComponent } from '../launcher';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { I18nProvider, PlatformProvider, createRegistry, type HomeTodoRead, type HomeTodoSource, type PlatformSlots } from '@ap/kernel';
+import { I18nProvider, PlatformProvider, createRegistry, type HomeTodoState, type PlatformSlots } from '@ap/kernel';
 import { memoryStorage, testAdapter, testScreen, testSession } from '@ap/kernel/testing';
-import OperationsHome, { summarizeHomeTodo } from './OperationsHome';
+import OperationsHome, { summarizeHomeTodoState } from './OperationsHome';
 import { groupId, menuPermission, spaceId, type Permission, type PlatformAdapter, type Session } from '@ap/contracts';
 
 const none = { time: 'unsupported', roomNames: 'unsupported', line: 'unsupported', prcGroup: 'unsupported', condition: 'unsupported', selection: 'unsupported', lot: 'unsupported', ppid: 'unsupported', recipe: 'unsupported', metric: 'unsupported' } as const;
@@ -146,255 +146,83 @@ describe('platform home recent links (#3507)', () => {
 });
 
 describe('platform home launcher', () => {
-  it('derives empty, loading, refusal, failure and retry eligibility over all combinations of two sources', () => {
-    const readStates: readonly ('reading' | 'ready' | 'refused' | 'failed-retry' | 'failed-final')[] = [
-      'reading', 'ready', 'refused', 'failed-retry', 'failed-final',
-    ];
-    let checked = 0;
-    const makeRead = (id: string, kind: typeof readStates[number], fn: () => void): HomeTodoRead =>
-      kind === 'failed-retry'
-        ? { id, state: 'failed', message: `${id} fail`, retry: fn }
-        : kind === 'failed-final'
-          ? { id, state: 'failed', message: `${id} final` }
-          : { id, state: kind };
-    for (const stateA of readStates) {
-      for (const hasRowA of [false, true]) {
-        for (const stateB of readStates) {
-          for (const hasRowB of [false, true]) {
-            checked += 1;
-            const retryA = vi.fn();
-            const retryB = vi.fn();
-            const a: HomeTodoSource = {
-              id: 'a',
-              rows: hasRowA ? [<li key="a">a</li>] : [],
-              reads: [makeRead('ra', stateA, retryA)],
-            };
-            const b: HomeTodoSource = {
-              id: 'b',
-              rows: hasRowB ? [<li key="b">b</li>] : [],
-              reads: [makeRead('rb', stateB, retryB)],
-            };
-            const summary = summarizeHomeTodo([a, b]);
-            const rowCount = (hasRowA ? 1 : 0) + (hasRowB ? 1 : 0);
-            expect(summary.rows).toHaveLength(rowCount);
-            expect(summary.empty).toBe(rowCount === 0 && stateA === 'ready' && stateB === 'ready');
-            expect(summary.loading).toBe(stateA === 'reading' || stateB === 'reading');
-            expect(summary.refused).toBe(stateA === 'refused' || stateB === 'refused');
-            expect(summary.hasFailure).toBe(stateA.startsWith('failed') || stateB.startsWith('failed'));
-            expect(summary.retryAvailable).toBe(stateA === 'failed-retry' || stateB === 'failed-retry');
-            expect(summary.busy).toBe(summary.loading);
-            summary.retry();
-            expect(retryA).toHaveBeenCalledTimes(stateA === 'failed-retry' ? 1 : 0);
-            expect(retryB).toHaveBeenCalledTimes(stateB === 'failed-retry' ? 1 : 0);
-          }
+  it('derives empty, skeleton, checking-empty and hidden states from publisher words and settled flag', () => {
+    const words: readonly HomeTodoState[] = ['reading', 'none', 'empty', 'shown'];
+    for (const settled of [false, true]) {
+      for (const a of words) {
+        for (const b of words) {
+          const states = [a, b];
+          const s = summarizeHomeTodoState(states, settled);
+          expect(s.allNone).toBe(a === 'none' && b === 'none');
+          expect(s.anyReading).toBe(a === 'reading' || b === 'reading');
+          expect(s.anyShown).toBe(a === 'shown' || b === 'shown');
+          expect(s.showEmpty).toBe((a === 'empty' || b === 'empty') && (a === 'empty' || a === 'none') && (b === 'empty' || b === 'none'));
+          expect(s.showSkeleton).toBe(!settled && s.anyReading && !s.anyShown);
+          expect(s.showCheckingEmpty).toBe(settled && s.anyReading && !s.anyShown && !s.showEmpty && !s.allNone);
         }
       }
     }
-    expect(checked).toBe(5 * 2 * 5 * 2);
+    expect(summarizeHomeTodoState(['none'], true).showEmpty).toBe(false);
+    expect(summarizeHomeTodoState(['none'], true).allNone).toBe(true);
+    expect(summarizeHomeTodoState([], true).allNone).toBe(true);
   });
 
-  it('shows the single empty message after the task sources have answered', async () => {
+  it('shows the single empty message only after at least one source says empty and none is reading or shown', async () => {
+    const report = (state: HomeTodoState) => ({ onState }: { onState: (s: HomeTodoState) => void }) => {
+      useLayoutEffect(() => { onState(state); }, [onState]);
+      return null;
+    };
     mount(BOTH, '/?v=1&scopeId=MEM', {
-      homeTodo: { Todo: ({ render }) => render?.([{ id: 'one', rows: [], reads: [{ id: 'r1', state: 'ready' }] }]) },
+      homeTodo: {
+        sources: [
+          { id: 'one', Todo: report('empty') },
+          { id: 'two', Todo: report('none') },
+        ],
+      },
     });
     const todo = await screen.findByRole('region', { name: '내 할 일' });
     expect(within(todo).getByText('할 일이 없습니다')).toBeTruthy();
   });
 
-  it('keeps combined task rows and one retry visible while other reads are pending or refused', async () => {
-    const retryAssignments = vi.fn();
-    const retryFeatures = vi.fn();
-    mount(BOTH, '/?v=1&scopeId=MEM', {
-      homeTodo: { Todo: ({ render }) => render?.([
-        { id: 'assignments', rows: [<li key="assigned"><a href="/tasks">담당 작업 1건</a></li>], reads: [{ id: 'assigned', state: 'failed', message: '담당 건수 조회 실패', retry: retryAssignments }] },
-        { id: 'loading', rows: [], reads: [{ id: 'l1', state: 'reading' }] },
-        { id: 'features', rows: [], reads: [{ id: 'f1', state: 'refused' }] },
-        { id: 'survey', rows: [], reads: [{ id: 's1', state: 'failed', message: '설문 조회 실패', retry: retryFeatures }] },
-      ]) },
-    });
-
-    const todo = within(await screen.findByRole('region', { name: '내 할 일' }));
-    expect(todo.getByRole('link', { name: '담당 작업 1건' }).getAttribute('href')).toBe('/tasks');
-    expect(todo.getByRole('status').textContent).toContain('내 할 일 불러오는 중');
-    expect(todo.getByText('일부 할 일 목록을 볼 권한이 없습니다.')).toBeTruthy();
-    expect(todo.queryByText('할 일이 없습니다')).toBeNull();
-    const alert = within(todo.getByRole('alert'));
-    expect(alert.getByText('담당 건수 조회 실패')).toBeTruthy();
-    expect(alert.getByText('설문 조회 실패')).toBeTruthy();
-    const retryButton = todo.getByRole('button', { name: '다시 시도' });
-    expect(retryButton.getAttribute('aria-busy')).toBeNull();
-    fireEvent.click(retryButton);
-    expect(retryAssignments).toHaveBeenCalledTimes(1);
-    expect(retryFeatures).toHaveBeenCalledTimes(1);
-    expect(retryButton.getAttribute('aria-busy')).toBe('true');
-    fireEvent.click(retryButton);
-    expect(retryAssignments).toHaveBeenCalledTimes(1);
-    expect(retryFeatures).toHaveBeenCalledTimes(1);
-  });
-
-  it('returns focus to My tasks when its retry button disappears', async () => {
-    const Todo: NonNullable<PlatformSlots['homeTodo']>['Todo'] = ({ render }) => {
-      const [failed, setFailed] = useState(true);
-      return render?.([failed
-        ? { id: 'one', rows: [], reads: [{ id: 'r1', state: 'failed', message: '할 일을 불러오지 못했습니다.', retry: () => setFailed(false) }] }
-        : { id: 'one', rows: [], reads: [{ id: 'r1', state: 'ready' }] }]);
+  it('hides the section while keeping publishers mounted when all say none, and unhides when one changes', async () => {
+    let setState!: (state: HomeTodoState) => void;
+    let mounts = 0;
+    const Todo: NonNullable<PlatformSlots['homeTodo']>['sources'][number]['Todo'] = ({ onState }) => {
+      const [state, update] = useState<HomeTodoState>('none');
+      setState = update;
+      useEffect(() => { mounts += 1; }, []);
+      useLayoutEffect(() => { onState(state); }, [onState, state]);
+      return state === 'shown' ? <a href="/item">할 일 1</a> : null;
     };
-    mount(BOTH, '/?v=1&scopeId=MEM', { homeTodo: { Todo } });
-    const panel = await screen.findByRole('region', { name: '내 할 일' });
-    const retry = within(panel).getByRole('button', { name: '다시 시도' });
-    retry.focus();
-    fireEvent.click(retry);
-    expect(within(panel).getByText('할 일이 없습니다')).toBeTruthy();
-    await waitFor(() => expect(document.activeElement === panel).toBe(true));
-  });
-
-  it('hands focus to the next row, previous row, or panel when a focused task row leaves, and not when the user moved away (#4694 C4)', async () => {
-    let setRows!: (rows: string[]) => void;
-    const Todo: NonNullable<PlatformSlots['homeTodo']>['Todo'] = ({ render }) => {
-      const [rows, update] = useState(['a', 'b', 'c']);
-      setRows = update;
-      return render?.([{
-        id: 'assignments',
-        rows: rows.map(id => <li key={id} data-list-row><a href={`/${id}`}>할 일 {id}</a></li>),
-        reads: [{ id: 'assignments', state: 'ready' }],
-      }]);
-    };
-    mount(BOTH, '/?v=1&scopeId=MEM', { homeTodo: { Todo } });
-    const panel = await screen.findByRole('region', { name: '내 할 일' });
-    const linkB = within(panel).getByRole('link', { name: '할 일 b' });
-    linkB.focus();
-    act(() => { setRows(['a', 'c']); });
-    await waitFor(() => expect(document.activeElement === within(panel).getByRole('link', { name: '할 일 c' })).toBe(true));
-
-    act(() => { setRows(['a']); });
-    await waitFor(() => expect(document.activeElement === within(panel).getByRole('link', { name: '할 일 a' })).toBe(true));
-
-    act(() => { setRows([]); });
-    await waitFor(() => expect(document.activeElement === panel).toBe(true));
-
-    // When the user deliberately moved focus away, a departing row does not steal it back.
-    act(() => { setRows(['d']); });
-    const linkD = within(panel).getByRole('link', { name: '할 일 d' });
-    linkD.focus();
-    const outside = screen.getByRole('region', { name: '업무 시스템' });
-    outside.focus();
-    act(() => { setRows([]); });
-    expect(document.activeElement === outside).toBe(true);
-  });
-
-  it('attaches focus listeners when task rows appear after starting with no sources (#4694 C4)', async () => {
-    let setSources!: (sources: readonly HomeTodoSource[]) => void;
-    const Todo: NonNullable<PlatformSlots['homeTodo']>['Todo'] = ({ render }) => {
-      const [sources, update] = useState<readonly HomeTodoSource[]>([]);
-      setSources = update;
-      return render?.(sources);
-    };
-    mount(BOTH, '/?v=1&scopeId=MEM', { homeTodo: { Todo } });
+    mount(BOTH, '/?v=1&scopeId=MEM', { homeTodo: { sources: [{ id: 'one', Todo }] } });
     await settled();
-    act(() => {
-      setSources([{
-        id: 'late',
-        rows: [<li key="1" data-list-row><a href="/late-1">늦게 온 할 일</a></li>],
-        reads: [{ id: 'late', state: 'ready' }],
-      }]);
-    });
-    const panel = await screen.findByRole('region', { name: '내 할 일' });
-    const link = within(panel).getByRole('link', { name: '늦게 온 할 일' });
-    link.focus();
-    act(() => { setSources([{ id: 'late', rows: [], reads: [{ id: 'late', state: 'ready' }] }]); });
-    await waitFor(() => expect(document.activeElement === panel).toBe(true));
-  });
+    expect(mounts).toBe(1);
+    const work = document.querySelector('[data-home-work]') as HTMLElement;
+    expect(work.hidden).toBe(true);
+    expect(work.getAttribute('data-home-work')).toBe('hidden');
+    expect(screen.queryByRole('region', { name: '내 할 일' })).toBeNull();
 
-  it('keeps the same busy, focusable Retry button across a data-less failure retry until it leaves reading, and ends on source removal (#4694 C3)', async () => {
-    let setSources!: (sources: readonly HomeTodoSource[]) => void;
-    const send = vi.fn();
-    const Todo: NonNullable<PlatformSlots['homeTodo']>['Todo'] = ({ render }) => {
-      const [sources, update] = useState<readonly HomeTodoSource[]>([
-        { id: 's1', rows: [], reads: [{ id: 'r1', state: 'failed', message: '조회 실패', retry: send }] },
-      ]);
-      setSources = update;
-      return render?.(sources);
-    };
-    mount(BOTH, '/?v=1&scopeId=MEM', { homeTodo: { Todo } });
-    const panel = await screen.findByRole('region', { name: '내 할 일' });
-    const retry = within(panel).getByRole('button', { name: '다시 시도' });
-    retry.focus();
-    fireEvent.click(retry);
-    // Before the publisher emits `reading`, the attempt must stay active on the old `failed` value.
-    expect(send).toHaveBeenCalledTimes(1);
-    expect(retry.getAttribute('aria-busy')).toBe('true');
-    fireEvent.click(retry);
-    expect(send).toHaveBeenCalledTimes(1);
-
-    // Data-less first failure switches from `failed` to `reading`.
-    act(() => { setSources([{ id: 's1', rows: [], reads: [{ id: 'r1', state: 'reading' }] }]); });
-    const sameRetry = within(panel).getByRole('button', { name: '다시 시도' });
-    expect(sameRetry === retry).toBe(true);
-    expect(sameRetry.getAttribute('aria-busy')).toBe('true');
-    expect(document.activeElement === sameRetry).toBe(true);
-    fireEvent.click(sameRetry);
-    expect(send).toHaveBeenCalledTimes(1);
-
-    // Returning to `failed` after `reading` ends the attempt so the reader can try again.
-    act(() => { setSources([{ id: 's1', rows: [], reads: [{ id: 'r1', state: 'failed', message: '조회 실패', retry: send }] }]); });
-    expect(sameRetry.getAttribute('aria-busy')).toBeNull();
-    fireEvent.click(sameRetry);
-    expect(send).toHaveBeenCalledTimes(2);
-
-    // Removing the source ends the active attempt immediately.
-    act(() => { setSources([{ id: 'other', rows: [], reads: [{ id: 'o1', state: 'ready' }] }]); });
-    expect(within(panel).queryByRole('button', { name: '다시 시도' })).toBeNull();
-    expect(within(panel).getByText('할 일이 없습니다')).toBeTruthy();
-  });
-
-  it('omits Retry for a failed source without recovery while keeping its message (#4694 C10)', async () => {
-    mount(BOTH, '/?v=1&scopeId=MEM', {
-      homeTodo: { Todo: ({ render }) => render?.([
-        { id: 'ext', rows: [], reads: [{ id: 'r1', state: 'failed', message: '영구 오류' }] },
-      ]) },
-    });
-    const panel = await screen.findByRole('region', { name: '내 할 일' });
-    expect(within(panel).getByRole('alert').textContent).toContain('영구 오류');
-    expect(within(panel).queryByRole('button', { name: '다시 시도' })).toBeNull();
-  });
-
-  it('namespaces row identity by source id so removing one source keeps another focused row with the same local key (#4694 C11)', async () => {
-    let setSources!: (sources: readonly HomeTodoSource[]) => void;
-    const Todo: NonNullable<PlatformSlots['homeTodo']>['Todo'] = ({ render }) => {
-      const [sources, update] = useState<readonly HomeTodoSource[]>([
-        { id: 'publisher-a', rows: [<li key="1" data-list-row><a href="/a1">A-1</a></li>], reads: [{ id: 'a', state: 'ready' }] },
-        { id: 'publisher-b', rows: [<li key="1" data-list-row><a href="/b1">B-1</a></li>], reads: [{ id: 'b', state: 'ready' }] },
-      ]);
-      setSources = update;
-      return render?.(sources);
-    };
-    mount(BOTH, '/?v=1&scopeId=MEM', { homeTodo: { Todo } });
-    const panel = await screen.findByRole('region', { name: '내 할 일' });
-    const linkB = within(panel).getByRole('link', { name: 'B-1' });
-    linkB.focus();
-    act(() => {
-      setSources([
-        { id: 'publisher-b', rows: [<li key="1" data-list-row><a href="/b1">B-1</a></li>], reads: [{ id: 'b', state: 'ready' }] },
-      ]);
-    });
-    const linkBAfter = within(panel).getByRole('link', { name: 'B-1' });
-    expect(linkBAfter === linkB).toBe(true);
-    expect(document.activeElement === linkBAfter).toBe(true);
+    act(() => { setState('shown'); });
+    expect(mounts).toBe(1);
+    expect(work.hidden).toBe(false);
+    expect(work.getAttribute('data-home-work')).toBe('shown');
+    expect(within(await screen.findByRole('region', { name: '내 할 일' })).getByRole('link', { name: '할 일 1' })).toBeTruthy();
   });
 
   it('announces busy state and loading text in a persistent status region outside the aria-busy subtree (#4694 C6)', async () => {
-    let setPending!: (pending: boolean) => void;
-    const Todo: NonNullable<PlatformSlots['homeTodo']>['Todo'] = ({ render }) => {
-      const [pending, update] = useState(false);
-      setPending = update;
-      return render?.([{ id: 'one', rows: [], reads: [{ id: 'r1', state: pending ? 'reading' : 'ready' }] }]);
+    let setState!: (state: HomeTodoState) => void;
+    const Todo: NonNullable<PlatformSlots['homeTodo']>['sources'][number]['Todo'] = ({ onState }) => {
+      const [state, update] = useState<HomeTodoState>('empty');
+      setState = update;
+      useLayoutEffect(() => { onState(state); }, [onState, state]);
+      return null;
     };
-    mount(BOTH, '/?v=1&scopeId=MEM', { homeTodo: { Todo } });
+    mount(BOTH, '/?v=1&scopeId=MEM', { homeTodo: { sources: [{ id: 'one', Todo }] } });
     const panel = await screen.findByRole('region', { name: '내 할 일' });
     const status = within(panel).getByRole('status');
     expect(panel.getAttribute('aria-busy')).toBeNull();
     expect(status.closest('[aria-busy="true"]')).toBeNull();
-    act(() => { setPending(true); });
+    act(() => { setState('reading'); });
     expect(panel.getAttribute('aria-busy')).toBeNull();
     expect(status.closest('[aria-busy="true"]')).toBeNull();
     expect(panel.querySelector('[aria-busy="true"]')).toBeTruthy();
@@ -404,135 +232,120 @@ describe('platform home launcher', () => {
   });
 
   it('keeps every line in place while a settled list is read again (#4694)', async () => {
-    let update!: (next: { row: boolean; reading: boolean }) => void;
-    const Todo: NonNullable<PlatformSlots['homeTodo']>['Todo'] = ({ render }) => {
-      const [now, set] = useState({ row: false, reading: true });
-      update = set;
-      return render?.([{ id: 'one', rows: now.row ? [<li key="a"><a href="/a">a</a></li>] : [], reads: [{ id: 'r1', state: now.reading ? 'reading' : 'ready' }] }]);
+    let setState!: (state: { word: HomeTodoState; row: boolean }) => void;
+    const Todo: NonNullable<PlatformSlots['homeTodo']>['sources'][number]['Todo'] = ({ onState }) => {
+      const [now, update] = useState<{ word: HomeTodoState; row: boolean }>({ word: 'reading', row: false });
+      setState = update;
+      useLayoutEffect(() => { onState(now.word); }, [onState, now.word]);
+      return now.row ? <ul><li><a href="/a">a</a></li></ul> : null;
     };
-    mount(BOTH, '/?v=1&scopeId=MEM', { homeTodo: { Todo } });
+    mount(BOTH, '/?v=1&scopeId=MEM', { homeTodo: { sources: [{ id: 'one', Todo }] } });
     const panel = await screen.findByRole('region', { name: '내 할 일' });
-    const body = () => [...panel.querySelector('[aria-busy], ul, p')!.closest('section, [role="region"]')!.querySelectorAll('ul, p, [data-slot="skeleton"], .animate-pulse')].map(el => el.tagName);
-    act(() => { update({ row: false, reading: false }); });
-    const empty = body();
-    act(() => { update({ row: false, reading: true }); });
-    expect(body()).toEqual(empty);
-    act(() => { update({ row: true, reading: false }); });
-    const listed = body();
-    act(() => { update({ row: true, reading: true }); });
-    expect(body()).toEqual(listed);
+    expect(panel.querySelector('.animate-pulse')).toBeTruthy();
+    act(() => { setState({ word: 'empty', row: false }); });
+    expect(panel.querySelector('.animate-pulse')).toBeNull();
+    expect(within(panel).getByText('할 일이 없습니다')).toBeTruthy();
+    act(() => { setState({ word: 'reading', row: false }); });
+    expect(panel.querySelector('.animate-pulse')).toBeNull();
+    expect(within(panel).getByText('내 할 일 불러오는 중', { selector: 'p' })).toBeTruthy();
+    act(() => { setState({ word: 'shown', row: true }); });
+    expect(within(panel).getByRole('link', { name: 'a' })).toBeTruthy();
+    act(() => { setState({ word: 'reading', row: true }); });
+    expect(panel.querySelector('.animate-pulse')).toBeNull();
+    expect(within(panel).getByRole('link', { name: 'a' })).toBeTruthy();
   });
 
-  it('satisfies the Home task state model across sequences of read events and Retry presses (#4694 property)', async () => {
-    type ModelReadState = 'reading' | 'ready' | 'refused' | 'failed-retry' | 'failed-final';
-    type ModelSource = { id: string; hasRow: boolean; reads: Record<string, ModelReadState> };
-    const sends = new Map<string, number>();
-    const bump = (key: string) => sends.set(key, (sends.get(key) ?? 0) + 1);
-    const toSources = (model: readonly ModelSource[]): HomeTodoSource[] =>
-      model.map(src => ({
-        id: src.id,
-        rows: src.hasRow ? [<li key="row" data-list-row><a href={`/${src.id}`}>{src.id} row</a></li>] : [],
-        reads: Object.entries(src.reads).map(([id, st]): HomeTodoRead => {
-          const key = `${src.id}:${id}`;
-          if (st === 'failed-retry') return { id, state: 'failed', message: `${key} failed`, retry: () => bump(key) };
-          if (st === 'failed-final') return { id, state: 'failed', message: `${key} final` };
-          return { id, state: st };
-        }),
-      }));
-
-    let setModel!: (next: readonly ModelSource[]) => void;
-    const Todo: NonNullable<PlatformSlots['homeTodo']>['Todo'] = ({ render }) => {
-      const [model, update] = useState<readonly ModelSource[]>([
-        { id: 's1', hasRow: false, reads: { r1: 'reading' } },
-        { id: 's2', hasRow: false, reads: { r1: 'ready' } },
-      ]);
-      setModel = update;
-      return render?.(toSources(model));
+  it('satisfies the Home state rule across seeded random sequences of words, mounts and unmounts (#4694 property)', async () => {
+    const seed = 46943;
+    let rng = seed >>> 0;
+    const nextInt = (max: number) => {
+      rng = (Math.imul(rng, 1664525) + 1013904223) >>> 0;
+      return rng % max;
     };
-    mount(BOTH, '/?v=1&scopeId=MEM', { homeTodo: { Todo } });
-    const panel = await screen.findByRole('region', { name: '내 할 일' });
+    const words: readonly HomeTodoState[] = ['reading', 'none', 'empty', 'shown'];
 
-    type Step =
-      | { kind: 'set'; sources: readonly ModelSource[] }
-      | { kind: 'press-retry' };
-    const steps: readonly Step[] = [
-      // Settled with a permitted row in s2 and refused sibling in s1
-      { kind: 'set', sources: [{ id: 's1', hasRow: false, reads: { r1: 'refused' } }, { id: 's2', hasRow: true, reads: { r1: 'ready' } }] },
-      // Terminal failure in s1 + recoverable failure in s2
-      { kind: 'set', sources: [{ id: 's1', hasRow: false, reads: { r1: 'failed-final' } }, { id: 's2', hasRow: true, reads: { r1: 'failed-retry' } }] },
-      // Press retry: sends ONLY s2:r1, stays busy before reading arrives
-      { kind: 'press-retry' },
-      { kind: 'press-retry' },
-      // s2:r1 starts reading (no error, still busy!)
-      { kind: 'set', sources: [{ id: 's1', hasRow: false, reads: { r1: 'failed-final' } }, { id: 's2', hasRow: true, reads: { r1: 'reading' } }] },
-      { kind: 'press-retry' },
-      // s2:r1 settles ready -> s1 terminal error remains with NO retry button
-      { kind: 'set', sources: [{ id: 's1', hasRow: false, reads: { r1: 'failed-final' } }, { id: 's2', hasRow: false, reads: { r1: 'ready' } }] },
-      // s1 settles ready -> empty!
-      { kind: 'set', sources: [{ id: 's1', hasRow: false, reads: { r1: 'ready' } }, { id: 's2', hasRow: false, reads: { r1: 'ready' } }] },
-      // Re-read / pause -> reading blocks empty
-      { kind: 'set', sources: [{ id: 's1', hasRow: false, reads: { r1: 'reading' } }, { id: 's2', hasRow: false, reads: { r1: 'ready' } }] },
-      // Failure with retry, pressed, then source leaves
-      { kind: 'set', sources: [{ id: 's1', hasRow: false, reads: { r1: 'failed-retry' } }, { id: 's2', hasRow: false, reads: { r1: 'ready' } }] },
-      { kind: 'press-retry' },
-      { kind: 'set', sources: [{ id: 's2', hasRow: false, reads: { r1: 'ready' } }] },
-    ];
+    const reporters = new Map<string, (state: HomeTodoState) => void>();
+    const makeTodo = (id: string): NonNullable<PlatformSlots['homeTodo']>['sources'][number]['Todo'] =>
+      function SeededPublisher({ onState }) {
+        useLayoutEffect(() => {
+          reporters.set(id, onState);
+          return () => { reporters.delete(id); };
+        }, [onState]);
+        return <span data-pub={id} />;
+      };
+    const allSources = ['s1', 's2', 's3'].map(id => ({ id, Todo: makeTodo(id) }));
 
-    let attempt = new Map<string, boolean>(); // key -> seenReading
-    let expectedSends = 0;
-    let currentModel: readonly ModelSource[] = [
-      { id: 's1', hasRow: false, reads: { r1: 'reading' } },
-      { id: 's2', hasRow: false, reads: { r1: 'ready' } },
-    ];
-    let currentModelRetryKeys: string[] = [];
-    for (const step of steps) {
-      if (step.kind === 'press-retry') {
-        const btn = within(panel).queryByRole('button', { name: '다시 시도' });
-        if (!btn) continue;
-        const wasRetrying = attempt.size > 0;
-        fireEvent.click(btn);
-        if (!wasRetrying) {
-          for (const key of currentModelRetryKeys) {
-            attempt.set(key, false);
-            expectedSends += 1;
-          }
-        }
-      } else {
-        currentModel = step.sources;
-        const stateByKey = new Map<string, ModelReadState>();
-        for (const s of currentModel) {
-          for (const [id, st] of Object.entries(s.reads)) stateByKey.set(`${s.id}:${id}`, st);
-        }
-        const nextAttempt = new Map<string, boolean>();
-        for (const [key, seen] of attempt) {
-          const st = stateByKey.get(key);
-          if (st === undefined || st === 'ready' || st === 'refused') continue;
-          if (st === 'reading') nextAttempt.set(key, true);
-          else if (!seen) nextAttempt.set(key, false);
-        }
-        attempt = nextAttempt;
-        act(() => { setModel(currentModel); });
-      }
-      const allReads = currentModel.flatMap(s => Object.entries(s.reads).map(([id, st]) => ({ key: `${s.id}:${id}`, st })));
-      currentModelRetryKeys = allReads.filter(r => r.st === 'failed-retry').map(r => r.key);
-      const anyRow = currentModel.some(s => s.hasRow);
-      const expectedEmpty = currentModel.length > 0 && !anyRow && allReads.every(r => r.st === 'ready');
-      const expectedMessages = [...new Set(allReads.filter(r => r.st.startsWith('failed')).map(r => r.st === 'failed-retry' ? `${r.key} failed` : `${r.key} final`))];
-      const expectedRetrying = attempt.size > 0;
-      const expectedButton = currentModelRetryKeys.length > 0 || expectedRetrying;
+    let activeIds = ['s1', 's2'];
+    const currentSlots = (ids: string[]): PlatformSlots => ({
+      homeTodo: { sources: allSources.filter(s => ids.includes(s.id)) },
+    });
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    const view = render(
+      <I18nProvider>
+        <PlatformProvider equipmentAxes={equipmentAxes} adapter={adapter(BOTH)} registry={registry} slots={currentSlots(activeIds)}>
+          <OperationsHome />
+        </PlatformProvider>
+      </I18nProvider>,
+    );
+    await screen.findByRole('heading', { name: '플랫폼 홈' });
 
-      expect(within(panel).queryByText('할 일이 없습니다') !== null).toBe(expectedEmpty);
-      for (const s of currentModel) {
-        expect(within(panel).queryByRole('link', { name: `${s.id} row` }) !== null).toBe(s.hasRow);
+    const modelStates = new Map<string, HomeTodoState>();
+    let modelSettled = false;
+
+    const checkInvariants = (stepIndex: number) => {
+      const work = document.querySelector('[data-home-work]') as HTMLElement | null;
+      if (activeIds.length === 0) {
+        expect(work === null, `seed=${seed} step=${stepIndex}: work should be absent`).toBe(true);
+        return;
       }
-      for (const msg of expectedMessages) {
-        expect(within(panel).getByText(msg)).toBeTruthy();
+      expect(work !== null, `seed=${seed} step=${stepIndex}: work should be mounted`).toBe(true);
+      const states = activeIds.map(id => modelStates.get(id) ?? 'reading');
+      const expected = summarizeHomeTodoState(states, modelSettled);
+      expect(work!.hidden, `seed=${seed} step=${stepIndex} states=${states.join(',')}`).toBe(expected.allNone);
+      const panel = work!.querySelector('[data-home-work-panel]')!;
+      const status = panel.querySelector('[role="status"]')!;
+      expect(status.closest('[aria-busy="true"]') === null, `seed=${seed} step=${stepIndex}: status must stay outside aria-busy`).toBe(true);
+      expect(status.textContent ?? '', `seed=${seed} step=${stepIndex}`).toContain(!expected.allNone && expected.anyReading ? '내 할 일 불러오는 중' : '');
+      if (expected.allNone || !expected.anyReading) expect(status.textContent).toBe('');
+      expect(panel.querySelector('[aria-busy="true"]') !== null, `seed=${seed} step=${stepIndex}`).toBe(!expected.allNone && expected.anyReading);
+      expect(within(panel as HTMLElement).queryByText('할 일이 없습니다') !== null, `seed=${seed} step=${stepIndex}`).toBe(expected.showEmpty);
+      expect(panel.querySelector('.animate-pulse') !== null, `seed=${seed} step=${stepIndex}`).toBe(expected.showSkeleton);
+      expect(within(panel as HTMLElement).queryByText('내 할 일 불러오는 중', { selector: 'p' }) !== null, `seed=${seed} step=${stepIndex}`).toBe(expected.showCheckingEmpty);
+    };
+
+    for (let step = 0; step < 100; step += 1) {
+      const action = nextInt(10);
+      if (action < 7 && activeIds.length > 0) {
+        const id = activeIds[nextInt(activeIds.length)]!;
+        const word = words[nextInt(words.length)]!;
+        modelStates.set(id, word);
+        act(() => { reporters.get(id)?.(word); });
+      } else if (action < 9 && activeIds.length > 1) {
+        const removeIdx = nextInt(activeIds.length);
+        const removed = activeIds[removeIdx]!;
+        activeIds = activeIds.filter(id => id !== removed);
+        modelStates.delete(removed);
+        view.rerender(
+          <I18nProvider>
+            <PlatformProvider equipmentAxes={equipmentAxes} adapter={adapter(BOTH)} registry={registry} slots={currentSlots(activeIds)}>
+              <OperationsHome />
+            </PlatformProvider>
+          </I18nProvider>,
+        );
+      } else if (activeIds.length < 3) {
+        const candidate = allSources.find(s => !activeIds.includes(s.id))!.id;
+        activeIds = [...activeIds, candidate];
+        view.rerender(
+          <I18nProvider>
+            <PlatformProvider equipmentAxes={equipmentAxes} adapter={adapter(BOTH)} registry={registry} slots={currentSlots(activeIds)}>
+              <OperationsHome />
+            </PlatformProvider>
+          </I18nProvider>,
+        );
       }
-      const btn = within(panel).queryByRole('button', { name: '다시 시도' });
-      expect(btn !== null).toBe(expectedButton);
-      if (btn) expect(btn.getAttribute('aria-busy') === 'true').toBe(expectedRetrying);
-      const totalSends = [...sends.values()].reduce((a, b) => a + b, 0);
-      expect(totalSends).toBe(expectedSends);
+      const statesNow = activeIds.map(id => modelStates.get(id) ?? 'reading');
+      if (statesNow.length > 0 && statesNow.every(s => s !== 'reading')) modelSettled = true;
+      checkInvariants(step);
     }
   });
 
@@ -545,7 +358,7 @@ describe('platform home launcher', () => {
   it('puts assignments and recent visits together before favorites and systems (#1998)', async () => {
     persisted.setItem('platform:favorites:u1', JSON.stringify(['catalog']));
     persisted.setItem('platform:recent:u1', JSON.stringify([{ menuId: 'catalog', url: '/metrics?page=1', at: 6 }]));
-    mount(BOTH, '/?v=1&scopeId=MEM', { homeTodo: { Todo: () => <section aria-label="내 담당 개선 아이템">내 담당 3건</section> } });
+    mount(BOTH, '/?v=1&scopeId=MEM', { homeTodo: { sources: [{ id: 'work', Todo: ({ onState }) => { useLayoutEffect(() => { onState('shown'); }, [onState]); return <section aria-label="내 담당 개선 아이템">내 담당 3건</section>; } }] } });
     await settled();
     const systems = screen.getByRole('region', { name: '업무 시스템' });
     const todo = screen.getByRole('region', { name: '내 담당 개선 아이템' });
@@ -571,19 +384,19 @@ describe('platform home launcher', () => {
 
     cleanup();
     let setShowTodo!: (show: boolean) => void;
-    const { useState } = await import('react');
-    function ToggleTodo() {
+    function ToggleTodo({ onState }: { onState: (state: HomeTodoState) => void }) {
       const [show, setShow] = useState(false);
       setShowTodo = setShow;
+      useLayoutEffect(() => { onState(show ? 'shown' : 'none'); }, [onState, show]);
       return show ? <section aria-label="내 담당 개선 아이템">내 담당 3건</section> : null;
     }
-    mount(BOTH, '/?v=1&scopeId=MEM', { homeTodo: { Todo: ToggleTodo } });
+    mount(BOTH, '/?v=1&scopeId=MEM', { homeTodo: { sources: [{ id: 'work', Todo: ToggleTodo }] } });
     await settled();
     const recentNullSlot = screen.getByRole('heading', { name: '최근 방문' }).closest('section')!;
     const firstRow = recentNullSlot.closest('[data-home-personal]')!.parentElement!;
     expect(screen.queryByRole('region', { name: '내 담당 개선 아이템' })).toBeNull();
-    expect(firstRow.firstElementChild?.childElementCount).toBe(0);
-    expect(firstRow.firstElementChild?.classList.contains('empty:hidden')).toBe(true);
+    expect((firstRow.firstElementChild as HTMLElement)?.hidden).toBe(true);
+    expect(firstRow.firstElementChild?.getAttribute('data-home-work')).toBe('hidden');
 
     act(() => { setShowTodo(true); });
     const todo = await screen.findByRole('region', { name: '내 담당 개선 아이템' });
@@ -592,7 +405,7 @@ describe('platform home launcher', () => {
   });
 
   it('omits the recent-visits card when only tasks have content', async () => {
-    mount(BOTH, '/?v=1&scopeId=MEM', { homeTodo: { Todo: () => <section aria-label="내 담당 개선 아이템">내 담당 3건</section> } });
+    mount(BOTH, '/?v=1&scopeId=MEM', { homeTodo: { sources: [{ id: 'work', Todo: ({ onState }) => { useLayoutEffect(() => { onState('shown'); }, [onState]); return <section aria-label="내 담당 개선 아이템">내 담당 3건</section>; } }] } });
     await settled();
     const todo = screen.getByRole('region', { name: '내 담당 개선 아이템' });
     expect(todo.closest('[data-home-work]')?.nextElementSibling).toBeNull();

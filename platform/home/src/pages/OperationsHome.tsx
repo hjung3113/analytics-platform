@@ -1,12 +1,12 @@
-import { useMessages, type HomeTodoRead, type HomeTodoSource, type MenuEntry, type PageProps, PlatformLink, useI18n, useMenuQuery, usePlatform, useRecentLinks } from '@ap/kernel';
+import { useMessages, type HomeTodoSlot, type HomeTodoState, type MenuEntry, type PageProps, PlatformLink, useI18n, useMenuQuery, usePlatform, useRecentLinks } from '@ap/kernel';
 import { HOME_MESSAGES } from '../messages';
-import { Fragment, type ReactNode, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Clock3, Megaphone, Star, X } from 'lucide-react';
 import { groupHomeSpaces, type HomeLauncherGroup, type HomeLauncherSpaceNames } from '../launcher-groups';
 import { noticesEndpoint } from '../endpoints';
 import { dismissNotice, useDismissedNotices } from './dismissed-notices';
 import { Panel, PlatformPage, QueryView } from '@ap/components';
-import { Button, canTakeFocus, cn, InfoTip, isFocusUnclaimed, SkeletonRows, useRowRemoval } from '@ap/ui';
+import { Button, cn, InfoTip, SkeletonRows, useRowRemoval } from '@ap/ui';
 
 /** Platform home (ADR-0102, 15 §3.1): personal work, system rows and notices. */
 const NO_LAUNCHER_GROUPS: readonly HomeLauncherGroup[] = [];
@@ -76,10 +76,8 @@ export default function OperationsHome({ launcherGroups = NO_LAUNCHER_GROUPS, sp
   return <PlatformPage secondaryActions={voc.allowed ? <PlatformLink href={voc.href} className="text-xs font-medium text-accent-primary hover:underline">{m('operationsHomeVOC')}</PlatformLink> : undefined}>
     {/* The first row follows body width, including when a detail slot narrows it. */}
     <div className="@container space-y-3">
-      <div className="grid items-stretch gap-3 has-[>[data-home-work]:not(:empty)]:has-[>[data-home-personal]]:@xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-        {homeTodo && <div data-home-work className="min-w-0 empty:hidden">
-          <homeTodo.Todo render={sources => <HomeWork sources={sources} />} />
-        </div>}
+      <div className="grid items-stretch gap-3 has-[>[data-home-work=shown]]:has-[>[data-home-personal]]:@xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        {homeTodo && homeTodo.sources.length > 0 && <HomeWork sources={homeTodo.sources} />}
         {(recentRows.length > 0 || favoriteMenus.length > 0) && <div data-home-personal className="flex min-w-0 flex-col gap-3">
           {recentRows.length > 0 && <Panel
             title={<span className="inline-flex items-center gap-2"><Clock3 className="size-4 text-text-secondary" aria-hidden />{t('recent')}</span>}
@@ -151,180 +149,70 @@ export default function OperationsHome({ launcherGroups = NO_LAUNCHER_GROUPS, sp
   </PlatformPage>;
 }
 
-type RetryAttempt = {
-  pending: ReadonlySet<string>;
-  seenReading: ReadonlySet<string>;
-};
-
-function readKey(sourceId: string, readId: string): string {
-  return `${sourceId}\0${readId}`;
+export function summarizeHomeTodoState(states: readonly HomeTodoState[], settled: boolean) {
+  const allNone = states.length === 0 || states.every(state => state === 'none');
+  const anyReading = states.some(state => state === 'reading');
+  const anyShown = states.some(state => state === 'shown');
+  const showEmpty = states.some(state => state === 'empty') && states.every(state => state === 'empty' || state === 'none');
+  const showSkeleton = !settled && anyReading && !anyShown;
+  const showCheckingEmpty = settled && anyReading && !anyShown && !showEmpty && !allNone;
+  return { allNone, anyReading, anyShown, showEmpty, showSkeleton, showCheckingEmpty };
 }
 
-function reconcileRetryAttempt(attempt: RetryAttempt | null, sources: readonly HomeTodoSource[]): RetryAttempt | null {
-  if (attempt === null) return null;
-  const stateByKey = new Map<string, HomeTodoRead['state']>();
-  for (const source of sources) {
-    for (const read of source.reads) {
-      stateByKey.set(readKey(source.id, read.id), read.state);
-    }
-  }
-  let changed = false;
-  const pending = new Set<string>();
-  const seenReading = new Set<string>();
-  for (const key of attempt.pending) {
-    const state = stateByKey.get(key);
-    if (state === undefined || state === 'ready' || state === 'refused') {
-      changed = true;
-      continue;
-    }
-    if (state === 'reading') {
-      pending.add(key);
-      seenReading.add(key);
-      if (!attempt.seenReading.has(key)) changed = true;
-      continue;
-    }
-    if (attempt.seenReading.has(key)) {
-      changed = true;
-      continue;
-    }
-    pending.add(key);
-  }
-  if (pending.size === 0) return null;
-  return changed ? { pending, seenReading } : attempt;
+function SourceSlot({
+  id,
+  Todo,
+  onReport,
+  onUnmount,
+}: {
+  id: string;
+  Todo: HomeTodoSlot['sources'][number]['Todo'];
+  onReport: (id: string, state: HomeTodoState) => void;
+  onUnmount: (id: string) => void;
+}) {
+  const onState = useCallback((state: HomeTodoState) => onReport(id, state), [id, onReport]);
+  useEffect(() => () => onUnmount(id), [id, onUnmount]);
+  return <Todo onState={onState} />;
 }
 
-export type HomeTodoSummary = {
-  rows: readonly ReactNode[];
-  loading: boolean;
-  refused: boolean;
-  hasFailure: boolean;
-  retryAvailable: boolean;
-  busy: boolean;
-  empty: boolean;
-  messages: readonly string[];
-  retryReads: readonly { key: string; retry: () => void }[];
-  retry: () => void;
-};
-
-/** One rule: Home alone derives every visible state from the list of source values. */
-export function summarizeHomeTodo(sources: readonly HomeTodoSource[]): HomeTodoSummary {
-  const rows = sources.flatMap(source => source.rows);
-  const reads = sources.flatMap(source => source.reads);
-  const failed = reads.filter((read): read is Extract<HomeTodoRead, { state: 'failed' }> => read.state === 'failed');
-  const retryReads = sources.flatMap(source =>
-    source.reads.flatMap(read =>
-      read.state === 'failed' && read.retry !== undefined ? [{ key: readKey(source.id, read.id), retry: read.retry }] : [],
-    ),
-  );
-  const loading = reads.some(read => read.state === 'reading');
-  const refused = reads.some(read => read.state === 'refused');
-  const messages = [...new Set(failed.map(read => read.message))];
-  const empty = sources.length > 0 && rows.length === 0 && reads.every(read => read.state === 'ready');
-  const retry = () => { for (const entry of retryReads) entry.retry(); };
-  return { rows, loading, refused, hasFailure: failed.length > 0, retryAvailable: retryReads.length > 0, busy: loading, empty, messages, retryReads, retry };
-}
-
-const FOCUSABLE_ITEM = 'a[href], button:not(:disabled)';
-
-/**
- * One focus owner for the composed task list: departing focused rows or retry hand focus to next, else previous, else panel.
- * `useRowRemoval` requires refs on each row's control/target, which Home cannot attach to opaque `ReactNode` rows from external publishers.
- */
-function useHomeTodoFocus(panelRef: React.RefObject<HTMLElement | null>) {
-  const focusedRef = useRef<HTMLElement | null>(null);
-  const previousRef = useRef<HTMLElement[]>([]);
-
-  useLayoutEffect(() => {
-    const panel = panelRef.current;
-    if (!panel) return;
-    const onFocusIn = (event: FocusEvent) => {
-      const target = event.target;
-      focusedRef.current = target instanceof HTMLElement && panel.contains(target) ? target : null;
-    };
-    const onFocusOut = (event: FocusEvent) => {
-      const target = event.target;
-      if (!(target instanceof HTMLElement)) return;
-      if (event.relatedTarget !== null || target.isConnected) {
-        if (focusedRef.current === target) focusedRef.current = null;
-      }
-    };
-    panel.addEventListener('focusin', onFocusIn);
-    panel.addEventListener('focusout', onFocusOut);
-    return () => {
-      panel.removeEventListener('focusin', onFocusIn);
-      panel.removeEventListener('focusout', onFocusOut);
-    };
-  }, [panelRef]);
-
-  useLayoutEffect(() => {
-    const panel = panelRef.current;
-    if (!panel) {
-      previousRef.current = [];
-      focusedRef.current = null;
-      return;
-    }
-    const current = [...panel.querySelectorAll<HTMLElement>(FOCUSABLE_ITEM)];
-    const previous = previousRef.current;
-    const focused = focusedRef.current;
-    if (focused && !focused.isConnected) {
-      focusedRef.current = null;
-      if (isFocusUnclaimed(panel.ownerDocument)) {
-        const index = previous.indexOf(focused);
-        const above = index >= 0 ? previous.slice(0, index).reverse().find(el => el.isConnected) : undefined;
-        const at = above ? current.indexOf(above) + 1 : 0;
-        const neighbours = [...current.slice(at), ...current.slice(0, at).reverse()];
-        const next = neighbours.find(canTakeFocus) ?? (canTakeFocus(panel) ? panel : null);
-        next?.focus();
-      }
-    }
-    previousRef.current = current;
-  });
-}
-
-function HomeWork({ sources }: { sources: readonly HomeTodoSource[] }) {
-  if (sources.length === 0) return null;
-  return <HomeWorkPanel sources={sources} />;
-}
-
-function HomeWorkPanel({ sources }: { sources: readonly HomeTodoSource[] }) {
+function HomeWork({ sources }: { sources: HomeTodoSlot['sources'] }) {
   const m = useMessages(HOME_MESSAGES);
   const titleId = useId();
-  const panelRef = useRef<HTMLElement>(null);
-  useHomeTodoFocus(panelRef);
-  const summary = summarizeHomeTodo(sources);
-  const [attempt, setAttempt] = useState<RetryAttempt | null>(null);
-  const activeAttempt = reconcileRetryAttempt(attempt, sources);
-  if (activeAttempt !== attempt) setAttempt(activeAttempt);
-  const retrying = activeAttempt !== null;
-  const busy = summary.busy || retrying;
-  const showRetry = summary.retryAvailable || retrying;
-  // After the first full answer a re-read keeps every line in place: rows stay, and an empty list says it is being checked on the same line.
+  const [states, setStates] = useState<Readonly<Record<string, HomeTodoState>>>({});
   const [settled, setSettled] = useState(false);
-  if (!summary.loading && !settled) setSettled(true);
-  const checkingEmpty = settled && summary.loading && summary.rows.length === 0 && !summary.hasFailure && !summary.refused && !retrying;
-  return <Panel id={titleId} ref={panelRef} tabIndex={-1} title={m('operationsHomeTodo')}
-    className="h-full min-w-0 overflow-hidden" bodyClassName="p-0">
-    <div role="status" aria-live="polite" className="sr-only">{busy && m('operationsHomeTodoLoading')}</div>
-    <div aria-busy={busy || undefined}>
-      {summary.rows.length > 0 && <ul className="divide-y divide-border-subtle">
-        {sources.map(source => <Fragment key={source.id}>{source.rows}</Fragment>)}
-      </ul>}
-      {(summary.hasFailure || retrying) && <div role={summary.hasFailure ? 'alert' : undefined} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
-        {summary.hasFailure && <div className="space-y-1 text-sm text-text-secondary">{summary.messages.map(message => <p key={message}>{message}</p>)}</div>}
-        {showRetry && <Button type="button" size="sm" variant="secondary"
-          aria-busy={retrying || undefined}
-          aria-disabled={retrying || undefined}
-          className="aria-disabled:opacity-50"
-          onClick={() => {
-            if (retrying) return;
-            setAttempt({ pending: new Set(summary.retryReads.map(entry => entry.key)), seenReading: new Set() });
-            summary.retry();
-          }}>{m('operationsHomeTodoRetry')}</Button>}
-      </div>}
-      {summary.refused && <p className="px-4 py-3 text-sm text-text-secondary">{m('operationsHomeTodoRefused')}</p>}
-      {summary.loading && !settled && <div className="space-y-2 px-4 py-3"><SkeletonRows count={2} size="compact" /></div>}
-      {(summary.empty || checkingEmpty) &&
-        <p className="px-4 py-3 text-sm text-text-secondary">{m(summary.empty ? 'operationsHomeTodoEmpty' : 'operationsHomeTodoLoading')}</p>}
+
+  const onReport = useCallback((id: string, state: HomeTodoState) => {
+    setStates(prev => (prev[id] === state ? prev : { ...prev, [id]: state }));
+  }, []);
+  const onUnmount = useCallback((id: string) => {
+    setStates(prev => {
+      if (!(id in prev)) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+  }, []);
+
+  const summary = summarizeHomeTodoState(sources.map(source => states[source.id] ?? 'reading'), settled);
+  if (!summary.anyReading && !settled) setSettled(true);
+
+  return (
+    <div data-home-work={summary.allNone ? 'hidden' : 'shown'} hidden={summary.allNone} className="min-w-0">
+      <Panel id={titleId} data-home-work-panel tabIndex={-1} title={m('operationsHomeTodo')}
+        className="h-full min-w-0 overflow-hidden" bodyClassName="p-0">
+        <div role="status" aria-live="polite" className="sr-only">{!summary.allNone && summary.anyReading && m('operationsHomeTodoLoading')}</div>
+        <div aria-busy={(!summary.allNone && summary.anyReading) || undefined} className="divide-y divide-border-subtle">
+          {sources.map(source => (
+            <SourceSlot key={source.id} id={source.id} Todo={source.Todo} onReport={onReport} onUnmount={onUnmount} />
+          ))}
+          {summary.showSkeleton && <div className="space-y-2 px-4 py-3"><SkeletonRows count={2} size="compact" /></div>}
+          {(summary.showEmpty || summary.showCheckingEmpty) && (
+            <p className="px-4 py-3 text-sm text-text-secondary">
+              {m(summary.showEmpty ? 'operationsHomeTodoEmpty' : 'operationsHomeTodoLoading')}
+            </p>
+          )}
+        </div>
+      </Panel>
     </div>
-  </Panel>;
+  );
 }

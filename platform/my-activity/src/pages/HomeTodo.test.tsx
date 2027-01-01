@@ -1,8 +1,10 @@
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { useLayoutEffect } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { I18nProvider, PlatformProvider } from '@ap/kernel';
+import { I18nProvider, PlatformProvider, type HomeTodoState } from '@ap/kernel';
 import { memoryStorage } from '@ap/kernel/testing';
 import { setFeatureApi } from '@ap/feature-bridge/feature-api';
+import { homeTodoSlot } from '@ap/feature-bridge/home-todo-slot';
 import { ID_A, ID_B, homeTodoRegistry, json, listOf, notification, registry, stubFetch, switchableAdapter } from '../feature/test-support';
 import HomeTodo from '@ap/feature-bridge/home-todo-page';
 
@@ -114,5 +116,77 @@ describe('HomeTodo page', () => {
     expect(triage.searchParams.get('tab')).toBe('unassigned');
     expect(review.pathname).toBe('/operations/permission-request-review');
     expect(review.searchParams.has('tab')).toBe(false);
+  });
+
+  it('composes lazy homeTodoSlot beside another source with real survey href and no stale row across session changes (#4694 C12, C13)', async () => {
+    let activeUser = 'user-a';
+    stubFetch(path => {
+      if (path.startsWith('/api/features/me/answerable-surveys')) {
+        return json({
+          items: activeUser === 'user-a'
+            ? [{ survey_id: SURVEY_ID, display_id: 'SRV-1', title: '사용자 A 설문', type: 'discovery', question_count: 2, opened_at: '2026-10-20T00:00:00.000Z' }]
+            : [],
+          page: { has_more: false },
+        });
+      }
+      if (path.startsWith('/api/features/notifications')) return json({ items: [], page: { has_more: false }, unread_count: 0 });
+      return json({ requests: [] });
+    });
+
+    const reported = new Map<string, HomeTodoState>();
+    const ImprovementRow = ({ onState }: { onState: (state: HomeTodoState) => void }) => {
+      useLayoutEffect(() => { onState('shown'); }, [onState]);
+      return <a href="/improvement-items">담당 개선 아이템 2건</a>;
+    };
+    const sources = [
+      { id: 'improvement-assignments', Todo: ImprovementRow },
+      ...homeTodoSlot.sources,
+    ];
+
+    const seenForUserB: string[] = [];
+    function Observer({ user }: { user: string }) {
+      useLayoutEffect(() => {
+        if (user === 'user-b' && screen.queryByRole('link', { name: /사용자 A 설문/ })) {
+          seenForUserB.push('stale-user-a-survey');
+        }
+      });
+      return null;
+    }
+
+    const userA = switchableAdapter('user-a');
+    const view = render(
+      <I18nProvider>
+        <PlatformProvider adapter={userA.adapter} registry={registry}>
+          <Observer user="user-a" />
+          <div data-home-work-panel tabIndex={-1}>
+            {sources.map(({ id, Todo }) => (
+              <Todo key={id} onState={state => reported.set(id, state)} />
+            ))}
+          </div>
+        </PlatformProvider>
+      </I18nProvider>,
+    );
+
+    const surveyLink = await screen.findByRole('link', { name: /사용자 A 설문/ });
+    expect(surveyLink.getAttribute('href')!.split('?')[0]).toBe(`/survey/${SURVEY_ID}/respond`);
+    expect(screen.getByRole('link', { name: '담당 개선 아이템 2건' })).toBeTruthy();
+
+    activeUser = 'user-b';
+    const userB = switchableAdapter('user-b');
+    view.rerender(
+      <I18nProvider>
+        <PlatformProvider adapter={userB.adapter} registry={registry}>
+          <Observer user="user-b" />
+          <div data-home-work-panel tabIndex={-1}>
+            {sources.map(({ id, Todo }) => (
+              <Todo key={id} onState={state => reported.set(id, state)} />
+            ))}
+          </div>
+        </PlatformProvider>
+      </I18nProvider>,
+    );
+
+    await waitFor(() => expect(screen.queryByRole('link', { name: /사용자 A 설문/ })).toBeNull());
+    expect(seenForUserB).toEqual([]);
   });
 });

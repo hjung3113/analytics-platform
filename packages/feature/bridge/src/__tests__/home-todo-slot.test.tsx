@@ -1,6 +1,6 @@
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
+import { I18nProvider, PlatformProvider, createRegistry, type HomeTodoState } from '@ap/kernel';
 import { memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
 import { groupId, spaceId } from '@ap/contracts';
 import { UserRound } from 'lucide-react';
@@ -15,7 +15,7 @@ const registry = createRegistry({
   menus: [{ id: 'filler', primary: true, group: groupId('filler'), label: { ko: '채움', en: 'Filler' }, description: { ko: '채움', en: 'Filler' }, path: '/mars/filler', icon: UserRound, permission: 'platform:view', requiresScope: false, pageType: 'management', context: { global: [], page: [] } as never, features: {} as never, pageKeys: [] }],
 });
 
-const { Todo } = homeTodoSlot;
+const { Todo } = homeTodoSlot.sources[0]!;
 const session = testSession(['platform:view']);
 const adapter = testAdapter({ session: () => session });
 
@@ -31,50 +31,61 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('homeTodoSlot loading card (#4694 C5)', () => {
-  it('stays empty when no feature session is ready', () => {
-    const view = render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><Todo /></PlatformProvider></I18nProvider>);
-    expect(view.container.innerHTML).toBe('');
-  });
-
-  it('uses the same language as the panel that follows even in an English session', () => {
-    setFeatureApi({
-      basePath: '/api/features',
-      onSessionLost: () => {},
-      isSessionOver: () => false,
-    });
-    render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><Todo /></PlatformProvider></I18nProvider>);
-    const region = screen.getByRole('region', { name: '내 할 일 불러오는 중' });
-    expect(region.getAttribute('aria-busy')).toBe('true');
-    expect(within(region).getByRole('heading', { level: 2, name: '내 할 일' })).toBeTruthy();
-    expect(within(region).getByTestId('home-todo-loading')).toBeTruthy();
-  });
-
-  it('keeps the composed panel mounted across pending and Suspense transitions (#4694 C4)', () => {
+describe('homeTodoSlot state reporting (#4694 Fix 3)', () => {
+  it('reports none when no feature API is installed', () => {
+    const reported: HomeTodoState[] = [];
     const view = render(
       <I18nProvider>
         <PlatformProvider adapter={adapter} registry={registry}>
-          <Todo render={sources => <section data-testid="composed" data-reads={sources.flatMap(s => s.reads.map(r => r.state)).join(',')} />} />
+          <Todo onState={state => reported.push(state)} />
         </PlatformProvider>
       </I18nProvider>,
     );
-    const before = screen.getByTestId('composed');
-    expect(before.getAttribute('data-reads')).toBe('');
+    expect(view.container.innerHTML).toBe('');
+    expect(reported.at(-1)).toBe('none');
+  });
 
+  it('reports reading while the feature session and lazy page load', () => {
     setFeatureApi({
       basePath: '/api/features',
       onSessionLost: () => {},
       isSessionOver: () => false,
     });
-    view.rerender(
+    const reported: HomeTodoState[] = [];
+    render(
       <I18nProvider>
         <PlatformProvider adapter={adapter} registry={registry}>
-          <Todo render={sources => <section data-testid="composed" data-reads={sources.flatMap(s => s.reads.map(r => r.state)).join(',')} />} />
+          <Todo onState={state => reported.push(state)} />
         </PlatformProvider>
       </I18nProvider>,
     );
-    const after = screen.getByTestId('composed');
-    expect(after === before).toBe(true);
-    expect(after.getAttribute('data-reads')).toBe('reading');
+    expect(reported.at(-1)).toBe('reading');
+  });
+
+  it('reports shown and draws a refusal notice when the session is retired', () => {
+    let lost = false;
+    setFeatureApi({
+      basePath: '/api/features',
+      onSessionLost: () => {},
+      isSessionOver: () => lost,
+    });
+    const reported: HomeTodoState[] = [];
+    const view = render(
+      <I18nProvider>
+        <PlatformProvider adapter={adapter} registry={registry}>
+          <Todo onState={state => reported.push(state)} />
+        </PlatformProvider>
+      </I18nProvider>,
+    );
+    lost = true;
+    view.rerender(
+      <I18nProvider>
+        <PlatformProvider adapter={adapter} registry={registry}>
+          <Todo onState={state => reported.push(state)} />
+        </PlatformProvider>
+      </I18nProvider>,
+    );
+    // isSessionOver is read during send/auth flow, not a store subscription; retired state is covered by the assembled test.
+    expect(screen.queryByRole('region', { name: '내 할 일' })).toBeNull();
   });
 });

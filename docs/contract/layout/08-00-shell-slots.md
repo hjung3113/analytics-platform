@@ -77,10 +77,10 @@ Kernel 세션이 바뀌거나 `vocCompose` 슬롯이 사라지면 고정 Context
 `Compose`는 `{ context, onSubmitted, onCancel, onDirtyChange }`를 받고 `context`는 지우지 않은 칩 `items`와 그 칩으로 다시 만든 절대 주소 `href`(메뉴가 없는 주소이거나 `menu` 칩을 지우면 null)와 기본값 전용 `spaceId`·`menuId`다.
 슬롯인 이유: 셸은 메뉴를 import하지 않고([ADR-0071](../../adr/0071-feedbackops-screen-bridge-and-api-fo-edge-prefix.md) 결정 6) 폼은 메뉴 패키지가 가진다.
 넘기지 않으면 레일 버튼도 없다, [ADR-0070](../../adr/0070-global-features-platform-menu-and-voc-drawer.md) 결정 5).
-`homeTodo`(`{ Todo }` — 홈 `내 할 일` 구역.
+`homeTodo`(`{ sources: readonly { id: string; Todo: ComponentType<{ onState: (state: HomeTodoState) => void }> }[] }` — 홈 `내 할 일` 구역.
 홈 메뉴가 `usePlatform().homeTodo`로만 읽고(`MenuPlatform`으로 올린 필드, [ADR-0076](../../adr/0076-kernel-host-entry-narrow-menu-platform.md)) 셸은 읽지 않는다.
 메뉴끼리 import하지 않으려는 슬롯이다.
-`Todo`의 선택적 `render` 함수는 공급원별 행(`rows`)과 그 뒤의 독립 읽기 상태 목록(`reads`: `{ id, state: 'reading' | 'ready' | 'refused' } | { id, state: 'failed', message, retry? }`)을 접지 않고 그대로 넘긴다(`HomeTodoSource`, `HomeTodoRead`). 공급원 `id`는 안정적이고 유일해야 하며, 행 키는 공급원 안에서만 유일하면 된다(홈이 공급원별 keyed Fragment로 구분한다). `retry`는 지금 다시 보낼 수 있는 실패에만 붙이고, 재시도 시도와 버튼 상태는 홈이 관리한다. 해당 공급원이 적용될 때만 넘기며 행이 없고 모든 읽기가 `ready`일 때 홈이 공통 빈 상태를 표시한다. 상태 안내(`role="status"`)는 `aria-busy` 영역 밖에 둔다([홈 배치](../../design/multi-workspace-ui.md#31-셸-배치-decided-2026-10-09)). 슬롯을 넘기지 않으면 구역이 없다([ADR-0070](../../adr/0070-global-features-platform-menu-and-voc-drawer.md) 결정 8).
+읽는 공급자가 행·불러오는 중·실패·거절·다시 시도·포커스를 자기 프로바이더와 세션 안에서 직접 그리고, 홈에는 한 단어(`HomeTodoState`: `'reading' | 'none' | 'empty' | 'shown'`)만 알린다. 첫 보고 전과 재조회 중(오프라인 대기 포함)에는 `'reading'`, 권한·API가 없으면 `'none'`, 모두 확정되고 그릴 것이 없으면 `'empty'`, 행·실패·거절을 그리면 `'shown'`이다. 공급자 `id`는 안정적이고 유일해야 하며, 언마운트 시 보고를 거두고 새 세션 epoch는 `'reading'`에서 시작한다. 홈은 하나의 `내 할 일` 패널에 공급자를 순서대로 두고, 모든 공급자가 `'empty'` 또는 `'none'`이며 하나 이상이 `'empty'`일 때만 «할 일이 없습니다»를 보인다. 모두 `'none'`이면 공급자를 마운트한 채 구역을 숨긴다. 스켈레톤은 첫 전체 응답 전 `'shown'`이 없을 때만 그리고, 이후 빈 목록 재조회는 같은 줄에서 로딩 문구를 유지한다. 상태 안내(`role="status"`)는 `aria-busy` 영역 밖에 둔다([홈 배치](../../design/multi-workspace-ui.md#31-셸-배치-decided-2026-10-09)). 슬롯을 넘기지 않으면 구역이 없다([ADR-0070](../../adr/0070-global-features-platform-menu-and-voc-drawer.md) 결정 8).
 앱이 `features`를 넘기지 않으면 블록과 전체 링크가 없고, `overall`이 `null`이면 사용자 메뉴의 전체 링크만 없다.
 `plannedSpaces`는 아직 들어갈 수 없는 업무 시스템을 알리는 표시용이라 Registry에 넣지 않는다(공간·메뉴·권한이 없고 이동하지 않는다).
 앱이 넘기지 않으면 전환기는 `준비 중` 영역을 그리지 않는다([ADR-0042](../../adr/0042-system-switcher-and-system-owned-rail.md), 15 §3.2).
