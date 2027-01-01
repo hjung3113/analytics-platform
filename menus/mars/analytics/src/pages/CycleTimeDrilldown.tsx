@@ -396,8 +396,8 @@ function CycleTimeFrame({ metric, queryResult, secondaryActions, dataTrustSummar
 
   return <PlatformPage layout="fill" queryResult={queryResult} secondaryActions={secondaryActions} dataTrustSummary={dataTrustSummary}
     queryBarExtension={{ pageSummary, appliedPageSummary, historyPageSummary, issues }}
-    description={m('cycleTimeDrilldownCycleTimeForTheAppliedPeriodAnd')}
     contextNotes={[
+      <p key="population" className="text-xs text-text-muted">{m('cycleTimeDrilldownCycleTimeForTheAppliedPeriodAnd')}</p>,
       <MetricBanner key="metric" metric={metric} />,
       <p key="grain" className="text-xs text-text-muted">
         {!draftGrain.ok || draftGrain.explicit ? m('cycleTimeDrilldownTheDefaultGrainIsHoursWhenThe') : m('cycleTimeDefaultGrainWithCurrent', { grain: m(draftGrain.value === 'hour' ? 'cycleTimeGrainHour' : draftGrain.value === 'day' ? 'cycleTimeGrainDay' : 'cycleTimeGrainWeek') })}

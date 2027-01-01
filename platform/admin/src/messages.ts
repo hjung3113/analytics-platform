@@ -97,7 +97,7 @@ export const ADMIN_MESSAGES = {
   auditTrailTargetID: { ko: '대상 ID', en: 'Target ID' },
   auditTrailChangedFields: { ko: '변경 필드', en: 'Changed fields' },
   auditTrailReason: { ko: '사유', en: 'Reason' },
-  auditTrailMasterChangeLogAcrossAllSitesRow: { ko: '모든 사이트의 마스터 변경 로그 · 상세 링크가 있는 행만 대상의 변경 이력으로 이동', en: "Master-change log across all sites · Rows with a detail link open the target's change history" },
+  auditTrailMasterChangeLogAcrossAllSitesRow: { ko: '모든 사이트의 마스터 변경 로그입니다.', en: 'Master-change log across all sites.' },
   auditTrailAuditTrail: { ko: '변경 감사', en: 'Audit trail' },
   auditTrailAuditTrailList: { ko: '변경 감사 목록', en: 'Audit trail list' },
   auditTrailDefaultSortIsNewestFirstNoRoom: { ko: '기본 정렬은 최신순이며 room 필터를 적용하지 않습니다.', en: 'Default sort is newest first; no room filter is applied.' },

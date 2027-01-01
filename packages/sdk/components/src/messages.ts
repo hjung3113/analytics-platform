@@ -8,6 +8,7 @@ export const COMPONENTS_MESSAGES = {
   screenFavoriteAdd: { ko: '화면을 즐겨찾기에 추가', en: 'Add screen to favorites' },
   screenFavoriteRemove: { ko: '화면을 즐겨찾기에서 제거', en: 'Remove screen from favorites' },
   screenFavoriteScope: { ko: '조회 조건은 저장하지 않습니다.', en: 'Query conditions are not saved.' },
+  readOnly: { ko: '조회 전용', en: 'Read-only' },
   targetStaged: { ko: '선택한 대상이 아직 적용되지 않았습니다.', en: 'The selected target has not been applied yet.' },
   panelTrustChecking: { ko: '확인 중', en: 'Checking' },
   panelTrustEmpty: { ko: '결과 없음', en: 'No results' },

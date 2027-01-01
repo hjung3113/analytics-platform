@@ -128,8 +128,10 @@ function HeaderOverflow({ actions, tools, menu: trigger }: { actions: ReactNode;
 export type PlatformPageProps = {
   /** Overrides the registry label (e.g. detail pages show the object ID). */
   title?: ReactNode;
-  /** Legacy page description. Only a plain-text read-only marker is shown. Declare menu search copy in the registry. */
+  /** Legacy compatibility prop. It is accepted but no longer rendered; move search copy to the menu registry. */
   description?: ReactNode;
+  /** Declares that this page is read-only. */
+  readOnly?: boolean;
   primaryAction?: ReactNode;
   secondaryActions?: ReactNode;
   /** Page-owned controls. The context line opens them in the page editor on an apply workspace or a live page with an applied page summary. */
@@ -200,7 +202,7 @@ function PageArrivalFocus({ onArrival }: { onArrival: Parameters<typeof useArriv
   return null;
 }
 
-function PlatformPageFrame({ title, description, primaryAction, secondaryActions, contextExtension, contextNotes, notice, dataTrustSummary, queryBarExtension, queryResult, crumbs = emptyCrumbs, layout = 'flow', density = 'compact', bodyInset = 'default', showReturnRow = true, arrivalTarget, children, conditionTrigger, conditionLayer }: PlatformPageProps & { conditionTrigger?: ReactNode; conditionLayer?: ReactNode }) {
+function PlatformPageFrame({ title, description, readOnly = false, primaryAction, secondaryActions, contextExtension, contextNotes, notice, dataTrustSummary, queryBarExtension, queryResult, crumbs = emptyCrumbs, layout = 'flow', density = 'compact', bodyInset = 'default', showReturnRow = true, arrivalTarget, children, conditionTrigger, conditionLayer }: PlatformPageProps & { conditionTrigger?: ReactNode; conditionLayer?: ReactNode }) {
   const wrapBody = useContext(PlatformPageBodyBoundary);
   const titleLead = useContext(PlatformPageTitleLead);
   const { global, equipmentAxes, route, favorites, toggleFavorite, scope, retryScope, setGlobal, lastScope, registry, slots, currentSpace, screenMode, arrivalNotice, canOpen, scopeSelector } = useHostPlatformSelector(({ global, equipmentAxes, route, favorites, toggleFavorite, scope, retryScope, setGlobal, lastScope, registry, slots, currentSpace, screenMode, arrivalNotice, canOpen, scopeSelector }) => ({ global, equipmentAxes, route, favorites, toggleFavorite, scope, retryScope, setGlobal, lastScope, registry, slots, currentSpace, screenMode, arrivalNotice, canOpen, scopeSelector }), 'shallow');
@@ -415,8 +417,6 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   const withoutDeclaredConditions = (items: readonly PageFilterSummaryItem[]) => items.filter(item => !conditionTrigger || !menu.pageConditions?.categories.some(category => pageConditionKeys(category).includes(item.key)));
   const headSummary = withoutDeclaredConditions(appliedSummary ?? legacySummary ?? []);
   const titleResolved = title ?? tx(menu.label);
-  const legacyDescription = description ?? tx(menu.description);
-  const readOnly = typeof legacyDescription === 'string' && legacyDescription.match(/조회 전용|\bread[ -]only\b/i)?.[0];
   const m = useMessages(COMPONENTS_MESSAGES);
 
   // rem like the classes it mirrors: title floor, 1.5rem = size-6 star, 0.5rem = gap-2.
@@ -590,7 +590,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
             className="grid size-6 shrink-0 place-items-center rounded-md text-text-muted hover:bg-surface-row-hover hover:text-accent-warn">
             <Star className={cn('size-3.5', isFavorite && 'fill-accent-warn text-accent-warn')} aria-hidden />
           </button>}
-          {readOnly && <span className="w-(--header-status-width) shrink-0 text-xs leading-tight text-text-secondary">{readOnly}</span>}
+          {readOnly && <span className="w-(--header-status-width) shrink-0 text-xs leading-tight text-text-secondary">{m('readOnly')}</span>}
         </div>
         <div className="flex shrink-0 flex-nowrap items-center gap-2 whitespace-nowrap">
           {headActions()}

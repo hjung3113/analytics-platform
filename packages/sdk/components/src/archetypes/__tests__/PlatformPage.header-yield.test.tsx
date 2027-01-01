@@ -401,10 +401,6 @@ describe('page header yield order (#303)', () => {
     const widths = headerWidths();
     widths.set(constrainedWidth);
     vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(chipWidth);
-    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) {
-      const clipped = this.matches('[data-title-lead] .truncate') && this.textContent === longName;
-      return clipped ? chipWidth + 24 : chipWidth;
-    });
 
     function ScopeChip() {
       const { global, setGlobal } = usePlatform();

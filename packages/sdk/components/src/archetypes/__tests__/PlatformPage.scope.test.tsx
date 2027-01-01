@@ -263,17 +263,23 @@ describe('page header width (#194 FIX2)', () => {
     expect(view.container.querySelector('header div[tabindex="0"]')).toBeNull();
   });
 
-  it.each([
-    ['등록된 메뉴 선언 (조회 전용)', '조회 전용'],
-    ['Registered menu declarations (read-only)', 'read-only'],
-  ])('retains the read-only mark from %s', async (description, mark) => {
+  it.each(['등록된 메뉴 선언 (조회 전용)', 'Registered menu declarations (read-only)'])('does not infer the read-only mark from description %s', async description => {
     window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
     const view = render(<I18nProvider><PlatformProvider adapter={adapterWith(async () => ({ status: 'valid', grantedRooms: [] }))} registry={registry}>
       <PlatformPage description={description}><p>body</p></PlatformPage>
     </PlatformProvider></I18nProvider>);
     await screen.findByText('body');
-    expect(view.container.querySelector('header')).toContainElement(screen.getByText(mark));
+    expect(screen.queryByText(/조회 전용|read-only/i)).toBeNull();
     expect(screen.queryByText(description)).toBeNull();
+  });
+
+  it('shows an explicitly declared read-only mark', async () => {
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    const view = render(<I18nProvider><PlatformProvider adapter={adapterWith(async () => ({ status: 'valid', grantedRooms: [] }))} registry={registry}>
+      <PlatformPage readOnly description="Editable reports mention read-only access"><p>body</p></PlatformPage>
+    </PlatformProvider></I18nProvider>);
+    await screen.findByText('body');
+    expect(view.container.querySelector('header')).toContainElement(screen.getByText('조회 전용'));
   });
 
   it('keeps the actual parent link shrinkable and exposes its full label', async () => {

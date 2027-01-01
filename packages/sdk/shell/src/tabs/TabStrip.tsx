@@ -41,7 +41,7 @@ type MenuAt = { id: string; x: number; y: number; button?: HTMLButtonElement };
 
 /** The row of live tabs above the screens (#4523): the shown one is a card like the page below it. */
 export function TabStrip({ ref, sheets, entryId, onScreen, names, marks, flash, text, list: tabList, hasClosed, layouts, onShow, onClose, onDuplicate, putReason, onPut, onMove }: Props) {
-  const { list, dragging, tabOf, onKeyDown, dragProps } = useTabRow({ ids: sheets.map(({ id }) => id), onMove });
+  const { list, dragging, tabOf, onKeyDown, dragProps, dropProps } = useTabRow({ ids: sheets.map(({ id }) => id), onMove });
   const setPaletteOpen = useHostPlatformSelector(platform => platform.setPaletteOpen);
   const { setNextInNewTab } = useMenuPick();
   const [menuAt, setMenuAt] = useState<MenuAt | null>(null);
@@ -92,7 +92,7 @@ export function TabStrip({ ref, sheets, entryId, onScreen, names, marks, flash, 
           const box = button.getBoundingClientRect();
           openMenu({ id, x: box.left, y: box.bottom, button });
         };
-        return <div key={id} role="presentation" data-tab-card data-shown={shown || undefined} data-flash={flash === id || undefined}
+        return <div key={id} role="presentation" data-tab-card data-shown={shown || undefined} data-flash={flash === id || undefined} {...dropProps(id)}
           onFocus={() => setFocusedCard(id)}
           onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocusedCard(undefined); }}
           onContextMenu={event => { event.preventDefault(); if (!menuOpen) openMenu({ id, x: event.clientX, y: event.clientY }); }}
@@ -103,7 +103,7 @@ export function TabStrip({ ref, sheets, entryId, onScreen, names, marks, flash, 
             shown ? 'border-border-subtle bg-surface-card' : 'border-transparent hover:bg-surface-row-hover', flash === id && 'bg-accent-primary-soft', dragging === id && 'opacity-50')}>
           <FocusTooltip label={label ?? ''}><button type="button" role="tab" id={`live-tab-${id}`} data-sheet-id={id} aria-selected={shown} aria-controls="platform-main" aria-label={label}
             onFocus={event => { if (event.currentTarget.matches(':focus-visible')) event.currentTarget.parentElement?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }}
-            tabIndex={id === stopId ? 0 : -1} {...dragProps(id)} onClick={() => { onShow(id); }}
+            tabIndex={id === (focusedCard ?? stopId) ? 0 : -1} {...dragProps(id)} onClick={() => { onShow(id); }}
             className={cn('flex h-full flex-1 items-center gap-1.5 rounded-md pl-3 pr-1 text-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring', shown ? 'font-semibold text-text-primary' : 'text-text-secondary')}>
             {name?.parts.map((part, at) => {
               const Icon = part.menu?.icon;

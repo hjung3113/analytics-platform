@@ -63,6 +63,24 @@ export function useMenuTabs({ hidden, copySources }: { hidden: boolean; copySour
   const fromList = told?.owner === owner ? told.arranged : null;
   const hasList = fromList !== null;
   const tab = main?.tab ?? null;
+  const recipientProjection = JSON.stringify([tab, main?.sides.map(side => [side.id, side.screen.menuId, side.screen.query, side.screen.params]) ?? []]);
+  const recipientVersion = useRef(0);
+  const recipientListeners = useRef(new Set<() => void>());
+  const previousRecipientProjection = useRef(recipientProjection);
+  useEffect(() => {
+    if (previousRecipientProjection.current === recipientProjection) return;
+    previousRecipientProjection.current = recipientProjection;
+    recipientVersion.current += 1;
+    recipientListeners.current.forEach(listener => listener());
+  }, [recipientProjection]);
+  const conditionSources = useMemo(() => ({
+    subscribe(listener: () => void) {
+      recipientListeners.current.add(listener);
+      const unsubscribeSources = copySources.subscribe(listener);
+      return () => { recipientListeners.current.delete(listener); unsubscribeSources(); };
+    },
+    version: () => copySources.version() + recipientVersion.current,
+  }), [copySources]);
   const first = main?.first;
   const onlySide = main?.sides.length === 1 ? main.sides[0]?.id ?? null : null;
   /** What the list will say of a pair, where what is stored makes that certain: side by side, so nothing about the pair is still open. */
@@ -128,8 +146,8 @@ export function useMenuTabs({ hidden, copySources }: { hidden: boolean; copySour
     },
     applyConditions,
     previewConditions,
-    conditionSources: copySources,
-  } : null), [enabled, inPlace, forPerson, waiting, nextInNewTab, applyConditions, previewConditions, copySources]);
+    conditionSources,
+  } : null), [enabled, inPlace, forPerson, waiting, nextInNewTab, applyConditions, previewConditions, conditionSources]);
   // A report made as the list goes away has no list to be kept in.
   const resize = useCallback<LiveTabsHandle['resize']>((...report) => { handle.current?.resize(...report); }, []);
   const arrange = useCallback<LiveTabsHandle['arrange']>((...report) => { handle.current?.arrange(...report); }, []);

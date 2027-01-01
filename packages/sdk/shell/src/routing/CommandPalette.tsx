@@ -92,7 +92,20 @@ export function CommandPalette() {
       return implemented;
     };
     const found = build((_m, target) => searching ? matchRank(words, target) : MATCH_NAME);
-    if (found.length || !searching) return { sections: found, suggested: false };
+    if (found.length || !searching) {
+      if (!searching) return { sections: found, suggested: false };
+      const ranked = found.flatMap(section => section.items.map(menu => ({ menu, section, rank: matchRank(words, targetOf(menu, section.key === 'platform'
+        ? [platformLabel.ko, platformLabel.en]
+        : [section.label.ko, section.label.en])) ?? MATCH_NAME })));
+      ranked.sort((a, b) => a.rank - b.rank || recentRank(a.menu.id) - recentRank(b.menu.id));
+      const implemented = ranked.filter(({ menu }) => isImplementedMenu(menu)).map(({ menu }) => menu);
+      const planned = ranked.filter(({ menu }) => !isImplementedMenu(menu)).map(({ menu }) => menu);
+      const sections = [
+        ...(implemented.length ? [{ key: 'search-results', label: platformLabel, items: implemented }] : []),
+        ...(planned.length ? [{ key: '@planned', label: plannedLabel, items: planned }] : []),
+      ];
+      return { sections, suggested: false };
+    }
     // Nothing matched: offer menus one letter away from the query.
     const near = build((_m, target) => isNearMiss(q, target) ? MATCH_NAME : null);
     return { sections: near, suggested: near.length > 0 };

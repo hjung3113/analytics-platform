@@ -20,7 +20,7 @@ export const EQUIPMENT_MESSAGES = {
   equipmentDetailValidityHistory: { ko: "유효구간 이력", en: "Validity history" },
   equipmentDetailChangeHistory2: { ko: "변경 이력", en: "Change history" },
   equipmentDetailRelatedAnalysis: { ko: "관련 분석", en: "Related analysis" },
-  equipmentDetailThisEquipmentIsSeparateFromTheEquipment: { ko: "이 설비는 위에 전달된 설비 선택과 별개입니다. Scope와 설비 접근 권한은 다시 확인합니다.", en: "This equipment is separate from the equipment selection above. Scope and equipment access are checked again." },
+  equipmentDetailThisEquipmentIsSeparateFromTheEquipment: { ko: "이 설비는 위에 전달된 설비 선택과 별개입니다.", en: "This equipment is separate from the equipment selection above." },
   equipmentDetailEquipmentSummary: { ko: "설비 요약", en: "Equipment summary" },
   equipmentDetailThisTabIsNotRegistered: { ko: "등록되지 않은 탭입니다", en: "This tab is not registered" },
   equipmentDetailGoBackToTheAttributesTab: { ko: "속성 탭으로 돌아가세요.", en: "Go back to the attributes tab." },

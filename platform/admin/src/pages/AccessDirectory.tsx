@@ -121,7 +121,7 @@ export default function AccessDirectory() {
         <p>{m('accessDirectoryPrincipalNotOnThisPage')} <span className="t-mono">{focus}</span></p>
         <Button size="sm" variant="secondary" className="mt-2" onClick={() => setPage({ focus: null, tab: null })}>{m('accessDirectoryClose')}</Button>
       </div>) : null;
-  return <PlatformPage description={m('accessDirectoryPermissionsAndRoomGrantsByRoleReadOnly')}>
+  return <PlatformPage readOnly>
     <ManagementLayout drawer={drawer}
       table={invalid ? <TableUrlWarning sentences={sentences} recoverKeys={recoverKeys} cause={cause} />
         : focusRule.invalid ? <PageKeyWarning sentences={focusRule.sentences} onRecover={focusRule.recover} /> :
