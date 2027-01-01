@@ -150,7 +150,7 @@ function useVocGroup(): Group {
   return { id: 'vocs', title: COPY.vocs, source, moreTo, hasOverflow: moreTo === NOTIFICATIONS_ALL, retrying: retry !== undefined && fetching };
 }
 
-function permissionRows(requests: readonly MinePermissionRequestRow[], now: number, lang: 'ko' | 'en'): Row[] {
+function permissionRows(requests: readonly MinePermissionRequestRow[], now: number, lang: 'ko' | 'en'): { rows: Row[]; more: boolean } {
   const visible = requests.filter(
     (row) =>
       OPEN_PERMISSION_REQUEST_STATUSES.has(row.status) ||
@@ -158,7 +158,7 @@ function permissionRows(requests: readonly MinePermissionRequestRow[], now: numb
   );
   const rank = (row: MinePermissionRequestRow): number =>
     OPEN_PERMISSION_REQUEST_STATUSES.has(row.status) ? 0 : 1;
-  return visible
+  const rows = visible
     .sort((a, b) => rank(a) - rank(b) || Date.parse(b.updated_at) - Date.parse(a.updated_at))
     .slice(0, MAX_ROWS)
     .map((row) => ({
@@ -167,6 +167,7 @@ function permissionRows(requests: readonly MinePermissionRequestRow[], now: numb
       title: getCapabilityDisplayLabel(row.requested_capability, [], lang),
       meta: permissionRequestStatusText[row.status][lang],
     }));
+  return { rows, more: visible.length > MAX_ROWS };
 }
 
 function isVisibleCount(count: number | undefined): count is number {
@@ -181,7 +182,7 @@ function usePermissionGroup(): Group {
     queryFn: ({ signal }) => fetchPermissionRequestsMine({ status: 'all', signal }),
     retry: false,
   });
-  const rows = query.data ? permissionRows(query.data.requests, Date.now(), lang) : [];
+  const { rows, more } = permissionRows(query.data?.requests ?? [], Date.now(), lang);
   const refused = isPermissionDenied(query.error);
   const failed = query.isError && !refused;
   const retry = retryIfRecoverable(failed, query.error, query.refetch);
@@ -196,7 +197,7 @@ function usePermissionGroup(): Group {
     errorMessage: readErrorMessage(query.error, COPY.loadError, lang),
     retry,
   });
-  return { id: 'permission-requests', title: COPY.permissionRequests, source, moreTo: PERMISSION_REQUESTS_ALL, retrying: retry !== undefined && fetching };
+  return { id: 'permission-requests', title: COPY.permissionRequests, source, moreTo: more || failed ? PERMISSION_REQUESTS_ALL : null, retrying: retry !== undefined && fetching };
 }
 
 function TodoRow({ row }: { row: Row }) {
@@ -312,7 +313,7 @@ export function HomeTodoPanel({
     ...groups.flatMap((group) => {
       const groupRows = group.source.rows.map((row) => ({ key: `${group.id}-${row.key}`, row }));
       if (group.moreTo !== null && (groupRows.length > 0 || group.hasOverflow || group.source.outcome === 'failed')) {
-        groupRows.push({ key: `${group.id}-more`, row: { key: 'more', to: group.moreTo, title: COPY.viewAll, meta: group.title } });
+        groupRows.push({ key: `${group.id}-more`, row: { key: 'more', to: group.moreTo, title: COPY.viewAll(group.title), meta: null } });
       }
       return groupRows;
     }),

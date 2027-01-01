@@ -232,7 +232,7 @@ describe('HomeTodoPanel', () => {
     expect(within(list).getAllByRole('link').map(link => link.getAttribute('href'))).toEqual([
       `/surveys/${uuid(1)}/respond`,
       `/vocs?view=my&selected=${uuid(201)}`,
-      '/permission-requests',
+      // Its one request is in the list: no «모두 보기».
       '/permission-requests',
     ]);
     expect(within(list).getByText('검토 중')).toBeTruthy();
@@ -698,7 +698,7 @@ describe('HomeTodoPanel', () => {
         expect(linksTo('/vocs')).toHaveLength(0);
         expect(linksTo('/notifications')).toHaveLength(0);
       } else {
-        expect(within(region).getByRole('link', { name: `모두 보기 ${failed}` }).getAttribute('href')).toBe(
+        expect(within(region).getByRole('link', { name: `${failed} 모두 보기` }).getAttribute('href')).toBe(
           moreHref,
         );
       }
@@ -757,11 +757,11 @@ describe('HomeTodoPanel', () => {
   it('T5 shows five surveys and a 모두 보기 link when more exist', async () => {
     answers.surveys = surveysOf(6);
     mount();
-    await screen.findByRole('link', { name: '모두 보기 응답할 설문' });
+    await screen.findByRole('link', { name: '응답할 설문 모두 보기' });
     const links = linksTo('/surveys');
     expect(links).toHaveLength(6);
     expect(links.map((a) => a.getAttribute('href')).at(-1)).toBe('/surveys/participate');
-    expect(links.at(-1)).toHaveAccessibleName('모두 보기 응답할 설문');
+    expect(links.at(-1)).toHaveAccessibleName('응답할 설문 모두 보기');
   });
 
   it.each([true, false])('shows the notification destination for an incomplete first page, even without VOC rows: %s', async (withVoc) => {
@@ -771,7 +771,7 @@ describe('HomeTodoPanel', () => {
       unread_count: 101,
     };
     mount();
-    expect(await screen.findByRole('link', { name: '모두 보기 내 VOC' })).toHaveAttribute('href', '/notifications');
+    expect(await screen.findByRole('link', { name: '내 VOC 모두 보기' })).toHaveAttribute('href', '/notifications');
   });
 
   it('Z1 renders a lone survey as one whole-row link', async () => {
@@ -1127,7 +1127,7 @@ describe('HomeTodoPanel joined rendering and closed-gate retry (#4694 C8, C10)',
     const { client } = mount();
     const region = await screen.findByRole('region', { name: '내 할 일' });
     await within(region).findByRole('alert');
-    expect(await within(region).findByRole('link', { name: '모두 보기 내 VOC' })).toBeInTheDocument();
+    expect(await within(region).findByRole('link', { name: '내 VOC 모두 보기' })).toBeInTheDocument();
     expect(within(region).getByTestId('home-todo-loading')).toBeInTheDocument();
     requests.resolve(empty().requests);
     await settleQueries(client);

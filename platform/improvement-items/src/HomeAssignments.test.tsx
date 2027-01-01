@@ -213,6 +213,16 @@ describe('home improvement assignments (#1328 e2)', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull());
   });
 
+  it('leaves no element in Home while it has nothing to draw (#4694)', async () => {
+    persisted.setItem('platform:lang', 'ko');
+    const session = testSession(['platform:view']);
+    const said: string[] = [];
+    const { Todo } = improvementHomeTodoSlot.sources[0]!;
+    const view = render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session, menuQuery: async () => reply(0) })} registry={registry}><Suspense fallback={null}><Todo onState={state => said.push(state)} /></Suspense></PlatformProvider></I18nProvider>);
+    await waitFor(() => expect(said.at(-1)).toBe('empty'));
+    expect(view.container.innerHTML).toBe('');
+  });
+
   it.each([
     ['terminal recovery.retryable: false', { outcome: 'error' as const, data: null, recovery: { retryable: false } }],
     ['too_large', { outcome: 'too_large' as const, data: null }],

@@ -36,12 +36,12 @@ describe('HomeTodo page', () => {
     window.history.replaceState(null, '', '/notices?v=1');
     try {
       stubFetch(path => path.startsWith('/api/features/permission-requests/mine')
-        ? json({ requests: [request] })
+        ? json({ requests: Array.from({ length: 6 }, (_, i) => ({ ...request, id: `${ID_A.slice(0, -1)}${i}` })) })
         : json({ items: [], page: { has_more: false }, unread_count: 0 }));
       render(<I18nProvider><PlatformProvider adapter={switchableAdapter().adapter} registry={registry}><HomeTodo /></PlatformProvider></I18nProvider>);
       const requests = within(await screen.findByRole('region', { name: '내 할 일' }));
-      const row = await requests.findByRole('link', { name: /검토 중/ });
-      for (const link of [row, requests.getByRole('link', { name: '모두 보기 권한 요청' })]) {
+      const [row] = await requests.findAllByRole('link', { name: /검토 중/ });
+      for (const link of [row!, requests.getByRole('link', { name: '권한 요청 모두 보기' })]) {
         const href = new URL(link.getAttribute('href')!, window.location.origin);
         expect(href.pathname).toBe('/permission-requests');
         expect(Object.fromEntries(href.searchParams)).toEqual({ v: '1', tab: 'history' });

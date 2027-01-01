@@ -40,7 +40,8 @@ export default function HomeAssignments({ onState }: { onState?: (state: HomeTod
 
   useLayoutEffect(() => { onState?.(state); }, [onState, state]);
 
-  if (!allowed) return null;
+  // An empty element would leave its divider in Home's list.
+  if (!allowed || (onState && state !== 'shown')) return null;
 
   return (
     <div>
