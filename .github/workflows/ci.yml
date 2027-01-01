@@ -545,8 +545,9 @@ jobs:
     name: Platform test (${{ matrix.label }})
     needs: changes
     if: ${{ !cancelled() }}
-    # ARM64: 10-14 % shorter test wait per PR than x64 over three paired cold runs (#5083). PRs and main share it because each skips what
-    # the other passed. Build, server integration and E2E stay on x64.
+    # ARM64: three paired cold runs took 3-31 % less test time per shard than x64, a projected 10-14 % shorter test wait per PR (#5083).
+    # PRs and main share it because each skips what the other passed; RUNNER_ARCH in turbo's globalEnv keeps a pass from counting on
+    # another architecture. Build, server integration and E2E stay on x64.
     runs-on: ubuntu-24.04-arm
     # Runaway guard, not a budget (#1680: #1749 was cancelled twice at 30 with no failing test on the old single job).
     timeout-minutes: 30
@@ -589,8 +590,8 @@ jobs:
         if: ${{ env.DOCS_ONLY != 'true' && env.TURBO_FORCE != 'true' }}
         with:
           path: .turbo/cache
-          key: turbo-${{ runner.os }}-node${{ hashFiles('.nvmrc') }}-test-${{ matrix.shard }}-${{ github.sha }}
-          restore-keys: turbo-${{ runner.os }}-node${{ hashFiles('.nvmrc') }}-test-${{ matrix.shard }}-
+          key: turbo-${{ runner.os }}-${{ runner.arch }}-node${{ hashFiles('.nvmrc') }}-test-${{ matrix.shard }}-${{ github.sha }}
+          restore-keys: turbo-${{ runner.os }}-${{ runner.arch }}-node${{ hashFiles('.nvmrc') }}-test-${{ matrix.shard }}-
       - id: passed_find
         name: Find PR passed tasks
         if: ${{ env.DOCS_ONLY != 'true' && env.TURBO_FORCE != 'true' && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) }}
@@ -682,7 +683,7 @@ jobs:
         if: ${{ !cancelled() && github.event_name == 'push' && env.DOCS_ONLY != 'true' }}
         with:
           path: .turbo/cache
-          key: turbo-${{ runner.os }}-node${{ hashFiles('.nvmrc') }}-test-${{ matrix.shard }}-${{ github.sha }}
+          key: turbo-${{ runner.os }}-${{ runner.arch }}-node${{ hashFiles('.nvmrc') }}-test-${{ matrix.shard }}-${{ github.sha }}
 
   feature-integration:
     needs: changes
@@ -920,8 +921,8 @@ jobs:
         run: node tooling/sdk/sdk-upgrade-gate.mjs --self-test
 
   # #2181: knip (unused files, exports, dependencies) and madge (SDK import cycles) counts, as a report in the run summary and an artifact.
-  # Never on a PR (PR CI stays at about 10 minutes, #1931): main push and manual runs only, and no job waits for it, so
-  # it adds no wait to the run (an install plus about 20 s of tools, measured locally; E2E runs longer). One gate (owner 2026-12-07): the runtime
+  # Never on a PR (PR CI stays at about 10 minutes, #1931): main push and manual runs only, and only `main-failure-summary`
+  # waits for it (an install plus about 20 s of tools, measured locally). One gate (owner 2026-12-07): the runtime
   # cycle count (type imports excluded) may not exceed RUNTIME_CYCLE_LIMIT in tooling/scripts/static-report.mjs, which exits 3 then and fails this job.
   # A tool or network failure of the report itself (exit 1) is reported but never fails the run. knip stays a report.
   # The gate alone also runs on a PR that changes the SDK bundle (owner 2026-12-24): step «SDK runtime import cycles» of Platform static.

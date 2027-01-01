@@ -163,6 +163,15 @@ function checkBalancedSdkChecks(yaml) {
   assert.equal(jobs['sdk-upgrade-gate-selftest'].needs, 'changes', 'the self-test has no input from Platform static');
   assert.deepEqual(Object.keys(jobs).filter(id => [jobs[id].needs].flat().includes('static-report')), ['main-failure-summary'],
     'the push SDK check holds no other job up; its failure fails the main run and its summary');
+  const summary = jobs['main-failure-summary'];
+  assert.equal(summary.if, "${{ failure() && github.event_name == 'push' }}", 'the summary runs on a failed push');
+  assert.match(summary.steps.find(step => step.env?.FAILED_GATES).env.FAILED_GATES, /static-report=\$\{\{ needs\.static-report\.result \}\}/,
+    'the summary names the real report result');
+  for (const { id, step } of instances(sdkReleaseStep)) {
+    const install = jobs[id].steps.findIndex(({ id: stepId }) => stepId === 'install');
+    assert.match(jobs[id].steps[install]?.run ?? '', /^pnpm install --frozen-lockfile/, `${id}: the SDK check reads a real install step`);
+    assert.ok(install < jobs[id].steps.indexOf(step), `${id}: install precedes the SDK check`);
+  }
   assert.ok(jobs['platform-workspace'].needs.includes('platform-static'), 'required workspace consumes the PR/dispatch SDK result');
   assert.ok(jobs['platform-contracts-e2e'].needs.includes('sdk-upgrade-gate'), 'required E2E consumes the browser and upgrade result');
   const workspaceVerdict = jobs['platform-workspace'].steps.find(step => step.name === 'All workspace gates succeeded');
@@ -244,6 +253,19 @@ function checkBalancedSdkChecks(yaml) {
     }
   }
 }
+
+test('package tests run on ARM and a pass counts only on the architecture it ran on', () => {
+  assert.equal(parse(workflow).jobs['platform-test']['runs-on'], 'ubuntu-24.04-arm');
+  const keys = workflow.match(/turbo-\$\{\{ runner\.os \}\}\S*.*-test-.*/g);
+  assert.ok(keys.length > 0 && keys.every(key => key.includes('${{ runner.arch }}')), 'the test cache key names the architecture');
+  const hashes = (arch) => JSON.parse(spawnSync('pnpm', ['exec', 'turbo', 'run', 'test', '--dry=json', '--filter=@ap/platform-web', '--filter=@ap/platform-api-ops'], {
+    cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, RUNNER_ARCH: arch },
+  }).stdout).tasks.filter(({ task }) => task === 'test').map(({ hash }) => hash);
+  const [x64, arm, armAgain] = ['X64', 'ARM64', 'ARM64'].map(hashes);
+  assert.equal(x64.length, 2);
+  assert.deepEqual(arm, armAgain, 'PR and main share a pass on one architecture');
+  assert.ok(x64.every((hash, index) => hash !== arm[index]), 'a pass on x64 is no pass on ARM');
+});
 
 test('balanced SDK placements keep every check once and connect its result to a required check', () => {
   checkBalancedSdkChecks(workflow);
@@ -451,7 +473,7 @@ function checkTestShards(yaml) {
   assert.equal(job.env.VITEST_MAX_WORKERS, '${{ matrix.workers }}');
   const runs = job.steps.find(step => step.name?.startsWith('Test (shard')).run.split('\n').filter(line => line.includes('turbo run test'));
   assert.ok(runs.length > 0 && runs.every(line => line.includes(' $SHARD_FILTER --concurrency=${{ matrix.packages }}')), 'every test command sets the package count');
-  assert.match(job.steps.find(step => step.uses?.startsWith('actions/cache/restore@')).with.key, /^turbo-\$\{\{ runner\.os \}\}-node\$\{\{ hashFiles\('\.nvmrc'\) \}\}-test-\$\{\{ matrix\.shard \}\}-/);
+  assert.match(job.steps.find(step => step.uses?.startsWith('actions/cache/restore@')).with.key, /^turbo-\$\{\{ runner\.os \}\}-\$\{\{ runner\.arch \}\}-node\$\{\{ hashFiles\('\.nvmrc'\) \}\}-test-\$\{\{ matrix\.shard \}\}-/);
 }
 
 test('Platform test shards cover every package once', () => {
