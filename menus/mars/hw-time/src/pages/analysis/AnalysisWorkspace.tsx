@@ -31,7 +31,7 @@ import { DistributionPanel } from './DistributionPanel';
 import { EquipmentComparisonPanel, type EquipmentComparisonTab } from './EquipmentComparisonPanel';
 import { MOTION_ANSWER_PANELS, MotionAnswer, type MotionAnswerId, type MotionDaysQuery } from './MotionRangePanels';
 import { NoticedBody, SelectionNotice, SelectionSummary, type NoticeReason } from './SelectionSummary';
-import { equipmentClearHolds, isConclusivePopulation, type EquipmentClearCurrent, type EquipmentClearOpening } from './equipmentNotice';
+import { equipmentClearHolds, equipmentClearOpening, isConclusivePopulation, PINS_KEY, type EquipmentClearOpening } from './equipmentNotice';
 import { arriveAtRuns, NO_RUNS, runsScreenId, type RunsRequest } from './runsArrival';
 import { RunSourceTable } from './RunSourceTable';
 import { createMotionRangeSelection, motionRangeDrillPatch, NO_INPUTS, useMotionRangeSelection, useTrendBrush, useTrendRangeDates, type MotionDrillPath, type MotionRangeLink } from './motionRangeSelection';
@@ -438,7 +438,7 @@ const markFor = (key: string) => ({ marks: { key } });
 /** Which panels are open and what each one keeps through a drill, a query change, a pin and a save (#4493). */
 const PANELS = panelSlots({
   source: { panel: panelDeclarations.moduleMotions.id, role: { id: 'current', depth: 4 }, reserved: 'held-source' },
-  keep: { depth: 'held', query: 'pinned' }, pins: 'pins', toleratedPins: TOLERATED_FUTURE_PINS, layoutPerView: true,
+  keep: { depth: 'held', query: 'pinned' }, pins: PINS_KEY, toleratedPins: TOLERATED_FUTURE_PINS, layoutPerView: true,
   // D6, open with the owner: a panel only its pin opened has no «삭제». Delete this line if it should.
   closePinned: false,
   // D7, open with the owner: a chart a hold took its values from cannot go. Delete this line if it can.
@@ -517,6 +517,7 @@ function AnalysisWorkspaceBody({ onEquipmentStatus }: { onEquipmentStatus: (text
   const { t, lang } = useI18n();
   const m = useMessages(S);
   const global = usePlatformSelector(platform => platform.global);
+  const page = usePlatformSelector(platform => platform.page);
   const pageParam = usePlatformSelector(platform => platform.pageParam);
   const pageParams = usePlatformSelector(platform => platform.pageParams);
   const setPage = usePlatformSelector(platform => platform.setPage);
@@ -531,24 +532,15 @@ function AnalysisWorkspaceBody({ onEquipmentStatus }: { onEquipmentStatus: (text
   const dayPanel = step === 3 && pageParam(MOTION_BASIS_KEY) === DAY_BASIS_ID ? panelDeclarations.equipmentDays : null;
   const owner = JSON.stringify([session.user.id, revision, context.scopeId]);
   const workspaceOwner = JSON.stringify([owner, context]);
-  // One rule (#4764): the last accepted opening by the person on this screen took a nonempty equipment pick away,
-  // and the owner, conditions, drill and empty equipment it produced are still the current ones.
   const selectedEquipment = pageParams(MOTION_EQUIPMENT_KEY);
-  const currentClearState: EquipmentClearCurrent = {
-    userId: session.user.id, revision, global, typeId, motionId, moduleId, selectedEquipment,
-  };
+  // The last opening by the person took a picked equipment away, and the screen is still where that opening put it (#4764).
+  const sessionOwner = JSON.stringify([session.user.id, revision]);
   const [clearedOpening, setClearedOpening] = useState<EquipmentClearOpening | null>(null);
   useSavedViewOpened(({ before, after }) => {
-    const hadEquipment = before.page.some(([key]) => key === MOTION_EQUIPMENT_KEY);
-    const hasEquipment = after.page.some(([key]) => key === MOTION_EQUIPMENT_KEY);
-    if (!hadEquipment || hasEquipment) { setClearedOpening(null); return; }
-    const paramOf = (name: string) => after.page.find(([key]) => key === name)?.[1] ?? null;
-    setClearedOpening({
-      userId: session.user.id, revision, global: after.global,
-      typeId: paramOf('moduleType'), motionId: paramOf('drillMotion'), moduleId: paramOf('drillModule'),
-    });
+    const picked = (pairs: typeof after.page) => pairs.some(([key]) => key === MOTION_EQUIPMENT_KEY);
+    setClearedOpening(picked(before.page) && !picked(after.page) ? equipmentClearOpening(sessionOwner, after) : null);
   }, { when: 'accepted' });
-  const equipmentCleared = equipmentClearHolds(clearedOpening, currentClearState);
+  const equipmentCleared = equipmentClearHolds(clearedOpening, sessionOwner, global, page);
   useEffect(() => {
     if (clearedOpening !== null && !equipmentCleared) setClearedOpening(null);
   }, [clearedOpening, equipmentCleared]);
@@ -560,7 +552,7 @@ function AnalysisWorkspaceBody({ onEquipmentStatus }: { onEquipmentStatus: (text
   }, [workspaceOwner]);
   const options = useMemo(() => workspaceOptions(step), [step]);
   const state = usePanelOptions(options);
-  const pinKey = usePinnedPanels('pins', CATALOG_IDS);
+  const pinKey = usePinnedPanels(PINS_KEY, CATALOG_IDS);
   const trend = pageParam('trend');
   const trendBrush = useTrendBrush();
   const catalog = useMemo(() => panelCatalog({ step, typeId, motionId, moduleId, trend }), [step, typeId, motionId, moduleId, trend]);

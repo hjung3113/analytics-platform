@@ -1,44 +1,31 @@
-import { isAnswered, sameGlobal, type ApiResponse, type GlobalContext } from '@ap/contracts';
-import { emptyCauses } from '@ap/components';
+import { buildQuery, isAnswered, type ApiResponse, type GlobalContext, type Pair } from '@ap/contracts';
 
-export interface EquipmentClearOpening {
-  readonly userId: string;
-  readonly revision: number;
-  readonly global: GlobalContext;
-  readonly typeId: string | null;
-  readonly motionId: string | null;
-  readonly moduleId: string | null;
-}
+/** Chart pins: the workspace itself drops a retired one from the address, so they are the one page key that no person's act stands for. */
+export const PINS_KEY = 'pins';
 
-export interface EquipmentClearCurrent extends EquipmentClearOpening {
-  readonly selectedEquipment: readonly string[];
-}
+/** The applied analysis as the URL codec writes it, in one key order and without pins. */
+const addressOf = (global: GlobalContext, page: readonly Pair[]) =>
+  buildQuery(global, page.filter(([key]) => key !== PINS_KEY).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 
-/**
- * Whether the equipment-cleared notice from an accepted saved-view opening still holds.
- * Compares GlobalContext using the platform's own URL-codec equality (`sameGlobal`), never serialized text.
- */
-export function equipmentClearHolds(
-  opened: EquipmentClearOpening | null,
-  current: EquipmentClearCurrent,
-): boolean {
-  if (opened === null) return false;
-  return opened.userId === current.userId
-    && opened.revision === current.revision
-    && opened.typeId === current.typeId
-    && opened.motionId === current.motionId
-    && opened.moduleId === current.moduleId
-    && current.selectedEquipment.length === 0
-    && sameGlobal(opened.global, current.global);
+/** The address a saved view was opened at, when that opening took the picked equipment away, and the session it was opened in. */
+export type EquipmentClearOpening = { readonly owner: string; readonly address: string };
+
+export function equipmentClearOpening(owner: string, after: { readonly global: GlobalContext; readonly page: readonly Pair[] }): EquipmentClearOpening {
+  return { owner, address: addressOf(after.global, after.page) };
 }
 
 /**
- * Only a conclusive population answer (not a confirmed empty cause such as missing collection/coverage)
- * may explain that selected equipment does not match the current conditions (06 §19, COM-05).
+ * The notice lasts while the screen is still at the address the opening made. It names no list of changes that end it, so none can be forgotten (#4764):
+ * conditions, drill, checks, equipment and every other key count, whoever adds one later.
  */
-export function isConclusivePopulation(
-  response: Pick<ApiResponse<unknown>, 'outcome' | 'assessments'> | null | undefined,
-): boolean {
-  if (!response || !isAnswered(response.outcome)) return false;
-  return response.outcome !== 'empty' || emptyCauses(response).length === 0;
+export function equipmentClearHolds(opened: EquipmentClearOpening | null, owner: string, global: GlobalContext, page: readonly Pair[]): boolean {
+  return opened !== null && opened.owner === owner && opened.address === addressOf(global, page);
+}
+
+/**
+ * Whether an answer may explain that selected equipment does not match the conditions. Every confirmed finding says that data is missing or late (06 §19),
+ * and then absence from the answer proves nothing; an `unknown` finding is no such statement.
+ */
+export function isConclusivePopulation(response: Pick<ApiResponse<unknown>, 'outcome' | 'assessments'> | null | undefined): boolean {
+  return !!response && isAnswered(response.outcome) && !response.assessments.some(finding => finding.state === 'confirmed');
 }

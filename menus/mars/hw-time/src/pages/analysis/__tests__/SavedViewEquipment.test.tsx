@@ -22,8 +22,9 @@ const makeView = (id: string, over: Partial<Parameters<typeof testSavedView>[0]>
 let views: SavedViews;
 function Controls() {
   views = useSavedViews();
-  const { setPage, setGlobal } = usePlatform();
+  const { setPage, setGlobal, pageParams } = usePlatform();
   return <>
+    <output data-testid="module-checks">{pageParams('module').join()}</output>
     <output data-testid="saved-view">{`${views.status}:${views.selected?.view.id ?? ''}:${views.state.modified}`}</output>
     <button onClick={() => setPage({ [MOTION_EQUIPMENT_KEY]: ['PHOTO0105'] })}>Pick PHOTO0105</button>
     <button onClick={() => setPage({ [MOTION_EQUIPMENT_KEY]: ['PHOTO0103'] })}>Pick PHOTO0103</button>
@@ -31,6 +32,8 @@ function Controls() {
     <button onClick={() => setGlobal({ from: '2026-09-20T09:00:00' })}>Change period</button>
     <button onClick={() => setGlobal({ from: '2026-09-19T09:00:00' })}>Restore period</button>
     <button onClick={() => setGlobal({ scopeId: 'FDRY', roomNames: ['PHOTO'] })}>Switch to FDRY</button>
+    <button onClick={() => setPage({ module: ['~none'] }, { replace: true })}>Uncheck modules</button>
+    <button onClick={() => setPage({ module: null }, { replace: true })}>Check all modules</button>
   </>;
 }
 
@@ -513,4 +516,55 @@ it('C7: empty matrix and motionDays with a confirmed cause do not report equipme
   await waitReady();
   expect(pickedEquipment()).toEqual(['PHOTO0105']);
   expect(screen.queryByText('선택한 설비 중 현재 조건에 해당하지 않는 설비가 있습니다.')).toBeNull();
+});
+
+const told = () => [summary().textContent?.includes(CLEARED_NOTICE), screen.getAllByRole('status').some(node => node.textContent === CLEARED_NOTICE)];
+
+it('a check in the hierarchy ends the clear notice for good, seen and announced', async () => {
+  await renderOverview(`${step}&${MOTION_EQUIPMENT_KEY}=PHOTO0105`, answer, { savedViews: createFakeSavedViewStore([makeView('old')]), children: <Controls /> });
+  await waitReady();
+  await openView('old');
+  await waitFor(() => expect(told()).toEqual([true, true]));
+  for (const name of ['Uncheck modules', 'Check all modules']) {
+    fireEvent.click(screen.getByRole('button', { name }));
+    await waitFor(() => expect(told()).toEqual([false, false]));
+  }
+});
+
+it('the clear notice does not follow the person back to an entry where nothing was cleared', async () => {
+  await renderOverview(step, answer, { savedViews: createFakeSavedViewStore([makeView('old')]), children: <Controls /> });
+  await waitReady();
+  const checks = () => screen.getByTestId('module-checks').textContent;
+  fireEvent.click(screen.getByRole('button', { name: 'Uncheck modules' }));
+  await waitFor(() => expect(checks()).toBe('~none'));
+  fireEvent.click(screen.getByRole('button', { name: 'Pick PHOTO0105' }));
+  await waitFor(() => expect(pickedEquipment()).toEqual(['PHOTO0105']));
+  await openView('old');
+  await waitFor(() => expect(told()).toEqual([true, true]));
+  expect(checks()).toBe('');
+  act(() => window.history.go(-2));
+  await waitFor(() => expect(checks()).toBe('~none'));
+  await waitFor(() => expect(told()).toEqual([false, false]));
+});
+
+// The other population read fails, so the line rests on this one alone. With nothing missing the line shows: the control that the case is real.
+it.each([
+  ['hwTime.matrix', 'clear', true], ['hwTime.matrix', 'confirmed', false],
+  ['hwTime.motionDays', 'clear', true], ['hwTime.motionDays', 'confirmed', false],
+] as const)('%s with coverage %s tells of equipment outside the conditions: %s', async (endpoint, state, tells) => {
+  const answered = new Set<string>();
+  const respond = (request: MenuQuery): ApiResponse<unknown> => {
+    answered.add(request.endpoint);
+    if (request.endpoint !== 'hwTime.matrix' && request.endpoint !== 'hwTime.motionDays') return answer(request);
+    if (request.endpoint !== endpoint) return { outcome: 'timeout', data: null, assessments: [], trust: null, correlationId: 'other' };
+    const reply = answer(request);
+    return { ...reply, assessments: reply.assessments.map(finding => finding.kind === 'coverage'
+      ? { kind: 'coverage', state, statusSource: 'upstream-routing', observedAt: '2026-09-26T09:00:00Z' } : finding) };
+  };
+  await renderOverview(`${step}&${MOTION_EQUIPMENT_KEY}=ETCH0101`, respond, { savedViews: createFakeSavedViewStore([]), waitForData: false, children: <Controls /> });
+  await waitReady();
+  await waitFor(() => expect([...answered]).toEqual(expect.arrayContaining(['hwTime.matrix', 'hwTime.motionDays'])));
+  await settle();
+  await waitFor(() => expect(screen.queryAllByText('선택한 설비 중 현재 조건에 해당하지 않는 설비가 있습니다.').length > 0).toBe(tells));
+  expect(pickedEquipment()).toEqual(['ETCH0101']);
 });
