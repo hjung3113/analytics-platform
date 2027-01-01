@@ -29,7 +29,6 @@ export const EQUIPMENT_MESSAGES = {
 
   // EquipmentMaster
   equipmentMasterSearchEquipmentId: { ko: "설비 ID 검색", en: "Search equipment ID" },
-  equipmentMasterEquipmentAttributesValidityChangeHistoryReadOnly: { ko: "설비 속성 · 유효구간 · 변경 이력 (조회 전용)", en: "Equipment attributes · Validity · Change history (read-only)" },
   equipmentMasterEquipmentDetailsSyntheticData: { ko: "설비 상세 · 합성 데이터", en: "Equipment details · synthetic data" },
   equipmentMasterListFiltersAndTheEquipmentSelectionStay: { ko: "목록 필터와 설비 선택은 그대로입니다.", en: "List filters and the equipment selection stay as they are." },
   equipmentMasterFullPage: { ko: "전체 화면", en: "Full page" },

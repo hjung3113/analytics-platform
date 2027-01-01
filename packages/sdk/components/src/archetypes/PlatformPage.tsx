@@ -202,7 +202,7 @@ function PageArrivalFocus({ onArrival }: { onArrival: Parameters<typeof useArriv
   return null;
 }
 
-function PlatformPageFrame({ title, description, readOnly = false, primaryAction, secondaryActions, contextExtension, contextNotes, notice, dataTrustSummary, queryBarExtension, queryResult, crumbs = emptyCrumbs, layout = 'flow', density = 'compact', bodyInset = 'default', showReturnRow = true, arrivalTarget, children, conditionTrigger, conditionLayer }: PlatformPageProps & { conditionTrigger?: ReactNode; conditionLayer?: ReactNode }) {
+function PlatformPageFrame({ title, readOnly = false, primaryAction, secondaryActions, contextExtension, contextNotes, notice, dataTrustSummary, queryBarExtension, queryResult, crumbs = emptyCrumbs, layout = 'flow', density = 'compact', bodyInset = 'default', showReturnRow = true, arrivalTarget, children, conditionTrigger, conditionLayer }: PlatformPageProps & { conditionTrigger?: ReactNode; conditionLayer?: ReactNode }) {
   const wrapBody = useContext(PlatformPageBodyBoundary);
   const titleLead = useContext(PlatformPageTitleLead);
   const { global, equipmentAxes, route, favorites, toggleFavorite, scope, retryScope, setGlobal, lastScope, registry, slots, currentSpace, screenMode, arrivalNotice, canOpen, scopeSelector } = useHostPlatformSelector(({ global, equipmentAxes, route, favorites, toggleFavorite, scope, retryScope, setGlobal, lastScope, registry, slots, currentSpace, screenMode, arrivalNotice, canOpen, scopeSelector }) => ({ global, equipmentAxes, route, favorites, toggleFavorite, scope, retryScope, setGlobal, lastScope, registry, slots, currentSpace, screenMode, arrivalNotice, canOpen, scopeSelector }), 'shallow');
@@ -344,7 +344,7 @@ function PlatformPageFrame({ title, description, readOnly = false, primaryAction
   useLayoutEffect(() => {
     measuredYield.current = headerYield;
     measureRef.current();
-  }, [headerYield, shareArrival, titleLead, global.scopeId, lang, title, description, primaryAction, dataTrustSummary, crumbs, currentSpace, route?.menu]);
+  }, [headerYield, shareArrival, titleLead, global.scopeId, lang, title, readOnly, primaryAction, dataTrustSummary, crumbs, currentSpace, route?.menu]);
   function focusPageDestination(target: HTMLElement) {
     programmaticHeadingFocus.current = target === heading.current;
     if (programmaticHeadingFocus.current) setHeadingTooltipOpen(false);
@@ -549,8 +549,17 @@ function PlatformPageFrame({ title, description, readOnly = false, primaryAction
   </>;
   // The host draws the side screen's close button over the end of the head. Its room stands beside the scrolling row, so nothing can slide under it.
   const corner = (className: string) => cornered && <span ref={headerCorner} aria-hidden={hostCorner === null ? true : undefined} data-page-head-corner className={cn('flex shrink-0 items-center border-b', place === 'side' ? hostCorner === null ? 'w-9' : 'pr-10' : 'pr-2', className)}>{hostCorner}</span>;
+  const readOnlyMark = readOnly && (
+    <span data-page-read-only className={cn('shrink-0 text-xs leading-tight text-text-secondary', headInLine ? 'whitespace-nowrap' : 'w-(--header-status-width)')}>{m('readOnly')}</span>
+  );
+  const titleWithStatus = (short: boolean, squeeze = false, trailing?: ReactNode) => <>{headingNode(short, squeeze)}{trailing}{readOnlyMark}</>;
+  const favoriteButton = favoriteTarget && <button ref={watchFavoriteButton} type="button" onClick={() => toggleFavorite(favoriteTarget.id)} aria-pressed={isFavorite}
+    aria-label={favoriteName} title={`${favoriteName}. ${m('screenFavoriteScope')}`}
+    className="grid size-6 shrink-0 place-items-center rounded-md text-text-muted hover:bg-surface-row-hover hover:text-accent-warn">
+    <Star className={cn('size-3.5', isFavorite && 'fill-accent-warn text-accent-warn')} aria-hidden />
+  </button>;
   const lineHead = !oneLine ? null : {
-    lead: (short: boolean, squeeze?: boolean) => headInLine && <>{headingNode(short, squeeze)}{titleLead !== null && <div data-title-lead={squeeze ? 'short' : ''} className={cn('flex max-w-36 items-center empty:hidden', squeeze ? 'min-w-0 shrink' : 'min-w-20 shrink-[99]')}>{titleLead}</div>}</>,
+    lead: (short: boolean, squeeze?: boolean) => headInLine && <>{titleWithStatus(short, squeeze)}{titleLead !== null && <div data-title-lead={squeeze ? 'short' : ''} className={cn('flex max-w-36 items-center empty:hidden', squeeze ? 'min-w-0 shrink' : 'min-w-20 shrink-[99]')}>{titleLead}</div>}</>,
     // On the line only what the person works with stays: the Trust summary goes into `⋯` with the tools.
     tail: (menuButton: RefObject<HTMLButtonElement | null>, tools: ReactNode) => headInLine && headActions(<>{!gate && dataTrustSummary}{tools}</>, menuButton),
     corner: corner('border-border-chrome'),
@@ -584,13 +593,7 @@ function PlatformPageFrame({ title, description, readOnly = false, primaryAction
               <ChevronRight className="size-3 shrink-0" aria-hidden />
             </span>)}
           </nav>}
-          {headingNode(tight)}
-          {favoriteTarget && <button ref={watchFavoriteButton} type="button" onClick={() => toggleFavorite(favoriteTarget.id)} aria-pressed={isFavorite}
-            aria-label={favoriteName} title={`${favoriteName}. ${m('screenFavoriteScope')}`}
-            className="grid size-6 shrink-0 place-items-center rounded-md text-text-muted hover:bg-surface-row-hover hover:text-accent-warn">
-            <Star className={cn('size-3.5', isFavorite && 'fill-accent-warn text-accent-warn')} aria-hidden />
-          </button>}
-          {readOnly && <span className="w-(--header-status-width) shrink-0 text-xs leading-tight text-text-secondary">{m('readOnly')}</span>}
+          {titleWithStatus(tight, false, favoriteButton)}
         </div>
         <div className="flex shrink-0 flex-nowrap items-center gap-2 whitespace-nowrap">
           {headActions()}

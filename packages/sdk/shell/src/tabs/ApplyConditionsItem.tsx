@@ -23,16 +23,21 @@ export function PaneGroupTitle() {
  */
 export function ApplyConditionsItem({ pane, pick }: { pane: string; pick: (action: () => void) => void }) {
   const text = tabsText(useI18n().lang).conditions;
-  const visit = useHostPlatformSelector(value => value.visit);
+  const { registry, canOpen, isCurrentGeneration, visit } = useHostPlatformSelector(
+    ({ registry, canOpen, isCurrentGeneration, visit }) => ({ registry, canOpen, isCurrentGeneration, visit }),
+    'shallow',
+  );
   const owner = useTabsOwner();
-  const { tab } = useMainTab();
+  const main = useMainTab();
+  const { tab, mainUrl, sides } = main;
   const { applyConditions, previewConditions, conditionSources } = useMenuPick();
   useLayoutEffect(() => { conditionsModule.clearFailure(); }, []);
   const code = useScreenModule(conditionsModule);
   const judged = useSyncExternalStore(conditionSources?.subscribe ?? noSubscribe, conditionSources?.version ?? noVersion);
-  // Scope judgments and visits can change the preview while the menu stays open.
-  const request = useMemo(() => ({ code, previewConditions, owner, tab, pane, text, visit, judged }),
-    [code, previewConditions, owner, tab, pane, text, visit, judged]);
+  const chartKeys = useSyncExternalStore(main.subscribeChartKeys, main.chartKeysVersion);
+  // Only while mounted: re-plan on every committed host input (primary URL, sides, verdicts, chart keys, visit).
+  const request = useMemo(() => ({ code, previewConditions, owner, tab, pane, text, visit, judged, chartKeys, mainUrl, sides, registry, canOpen, isCurrentGeneration }),
+    [code, previewConditions, owner, tab, pane, text, visit, judged, chartKeys, mainUrl, sides, registry, canOpen, isCurrentGeneration]);
   const [result, setResult] = useState<{ request: typeof request; preview: ConditionsPreview | undefined }>();
   useEffect(() => {
     const { code, previewConditions, owner, tab, pane } = request;

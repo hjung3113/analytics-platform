@@ -115,9 +115,13 @@ describe('TabStrip context menu focus (#5024)', () => {
     expect(selected).toHaveAttribute('tabindex', '-1');
     await user.tab();
     expect(beforeMenu).toHaveFocus();
+    await user.keyboard('{Enter}');
+    await screen.findByRole('menu');
+    await user.keyboard('{Escape}');
+    await waitFor(() => { expect(screen.queryByRole('menu')).toBeNull(); });
+    await waitFor(() => { expect(beforeMenu).toHaveFocus(); });
     await user.tab({ shift: true });
     expect(before).toHaveFocus();
-    await user.keyboard('{Escape}');
     expect(before).toHaveAttribute('tabindex', '0');
 
     // Inactive card after the selected card (c)
@@ -129,9 +133,13 @@ describe('TabStrip context menu focus (#5024)', () => {
     expect(selected).toHaveAttribute('tabindex', '-1');
     await user.tab();
     expect(afterMenu).toHaveFocus();
+    await user.keyboard('{Enter}');
+    await screen.findByRole('menu');
+    await user.keyboard('{Escape}');
+    await waitFor(() => { expect(screen.queryByRole('menu')).toBeNull(); });
+    await waitFor(() => { expect(afterMenu).toHaveFocus(); });
     await user.tab({ shift: true });
     expect(after).toHaveFocus();
-    await user.keyboard('{Escape}');
     expect(after).toHaveAttribute('tabindex', '0');
 
     // Leaving the strip returns the stop to the selected card.

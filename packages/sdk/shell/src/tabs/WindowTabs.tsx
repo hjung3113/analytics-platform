@@ -229,7 +229,7 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
   const [layoutsAt, setLayoutsAt] = useState<string | null>(null);
   if (layoutsAt !== null && layoutsAt !== place) setLayoutsAt(null);
   const openLayouts = () => { setLayoutsAt(place); };
-  const conditionsEnv = () => ({ registry, canOpen, isCurrentGeneration, mainUrl: appliedUrl, getCopySource: copySources.get, lang, tx });
+  const conditionsEnv = () => ({ registry, canOpen, isCurrentGeneration, mainUrl: appliedUrl, getCopySource: copySources.get, chartKeysOf: main.chartKeysOf, lang, tx });
   const isShown = (asked: PaneAsked) => asked.owner === owner && asked.tab === shown.tab;
   const runConditions = (mod: TabConditionsCode, asked: PaneAsked) =>
     isShown(asked) && mod.runTabConditions(shown, asked.pane, { ...conditionsEnv(), act: main.act, toast, forPerson });

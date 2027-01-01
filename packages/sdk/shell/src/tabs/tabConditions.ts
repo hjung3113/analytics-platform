@@ -1,7 +1,7 @@
 import { formatExactPeriod, formatPeriod, parseQuery } from '@ap/contracts';
 import { UNDO_WINDOW_MS, type Lang, type Registry, type Text } from '@ap/kernel';
 import {
-  applyConditions, canMountPaneScreen, conditionsPatch, hasPaneAddress, paneHref, planConditionsTargets, restoreConditions,
+  applyConditions, canMountPaneScreen, conditionsPatch, hasPaneAddress, paneHref, planConditions, restoreConditions,
   type ConditionTarget, type ConditionsSource, type HostPlatform, type MainTabAction, type Place, type SkippedConditionTarget, type WrittenCondition,
 } from '@ap/kernel/host';
 import { MAIN_PANE } from '../frame/sideSplit';
@@ -22,6 +22,7 @@ export type TabConditionsEnv = {
   /** The address of the first screen as it stands: it can be written another way than the one made from its menu, as with a slash at its end. */
   mainUrl: string;
   getCopySource: (paneId: string) => CopySource | undefined;
+  chartKeysOf?: Parameters<typeof planConditions>[4];
   lang: Lang;
   tx: (text: Text) => string;
 };
@@ -74,12 +75,12 @@ function readSource(shown: ShownTab, fromPaneId: string, env: TabConditionsEnv, 
 
 /**
  * Shows the period «이 조건을 모든 칸에 적용» would copy, or why the row is off.
- * Uses the Kernel's `planConditionsTargets` so the pre-check and the live write share one plan.
+ * Calls Kernel's pure `planConditions` with the same inputs (including chart keys) as the live write.
  */
 export function previewTabConditions(shown: ShownTab, fromPaneId: string, env: TabConditionsEnv): ConditionsPreview {
   const source = readSource(shown, fromPaneId, env, false);
   if (!source.ok) return { reason: source.reason };
-  const { registry, canOpen, mainUrl, lang, tx } = env;
+  const { registry, canOpen, mainUrl, lang, tx, chartKeysOf } = env;
   const text = tabsText(lang);
   const q = mainUrl.indexOf('?');
   const mainPathname = q === -1 ? mainUrl : mainUrl.slice(0, q);
@@ -91,36 +92,23 @@ export function previewTabConditions(shown: ShownTab, fromPaneId: string, env: T
       ? { place: 'main', pathname: mainPathname, query: mainQuery }
       : { place: `side:${source.paneIds[i]}`, screen: shown.screens[i] });
   }
-  const planned = planConditionsTargets(targets, source.patch, registry, canOpen);
-  const targetByPlace = new Map(targets.map(target => [target.place, target]));
-  const changesPeriod = planned.some(result => {
-    if (result.kind !== 'edit') return false;
-    const target = targetByPlace.get(result.place);
-    if (!target || !registry.has(result.menuId)) return false;
-    const menu = registry.menuById(result.menuId);
-    const beforeQuery = target.place === 'main' ? target.query : target.screen.query;
-    const before = parseQuery(beforeQuery, menu.pageKeys, { repeated: menu.repeatedPageKeys }).global;
-    return before.from !== result.applied.global.from || before.to !== result.applied.global.to;
-  });
-  if (changesPeriod) {
-    const { from, to } = source.patch;
-    if (!from || !to) return {};
+  const plan = planConditions(targets, source.patch, registry, canOpen, chartKeysOf);
+  if (plan.kind === 'edit') {
+    if (!plan.period) return {};
+    const { from, to } = plan.period;
     const hasSeconds = from.length >= 19 && to.length >= 19 && (from.slice(-2) !== '00' || to.slice(-2) !== '00');
     const full = hasSeconds ? formatExactPeriod(from, to, lang, { precision: 'second' }) : formatPeriod(from, to, lang);
     const short = hasSeconds ? formatExactPeriod(from, to, lang, { short: true, precision: 'second' }) : formatPeriod(from, to, lang, { short: true });
     return { period: { label: from.slice(0, 4) === to.slice(0, 4) ? short : full, full } };
   }
+  if (plan.reason === 'same') return {};
   const labelOf = (item: SkippedConditionTarget) =>
     item.kind === 'unreceivable' && item.denied
       ? text.denied
       : item.menuId ? menuLabel(registry, canOpen, tx, text, item.menuId) : text.unknown;
-  const conflicts = planned.filter((result): result is Extract<SkippedConditionTarget, { kind: 'conflict' }> => result.kind === 'conflict');
-  if (planned.some(result => result.kind === 'edit' || result.kind === 'same')) return {};
-  if (conflicts.length > 0) {
-    const clashNames = conflicts.map(labelOf);
-    const otherSkippedNames = planned
-      .filter((result): result is Extract<SkippedConditionTarget, { kind: 'unreceivable' }> => result.kind === 'unreceivable')
-      .map(labelOf);
+  if (plan.reason === 'conflict') {
+    const clashNames = plan.skipped.filter(item => item.kind === 'conflict').map(labelOf);
+    const otherSkippedNames = plan.skipped.filter(item => item.kind === 'unreceivable').map(labelOf);
     return { reason: joinWithSkipped(text.conditions.clash(clashNames.join(', ')), otherSkippedNames, text) };
   }
   return { reason: text.conditions.none };

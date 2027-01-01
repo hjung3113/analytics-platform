@@ -311,9 +311,7 @@ describe('apply conditions across tab panes with real PlatformProvider (#4523)',
         { id: 's1', screen: { menuId: 'plain', params: {}, query: `?v=1&${T2}` } },
       ]);
     });
-    await settle();
-    await settle();
-    expect(offOf(MAIN_PANE)).toBe('조건을 받을 다른 칸이 없습니다');
+    await waitFor(() => { expect(offOf(MAIN_PANE)).toBe('조건을 받을 다른 칸이 없습니다'); });
 
     await openSide('b', `?v=1&${T1}`);
     await waitFor(() => { expect(offOf(MAIN_PANE)).toBeNull(); });
@@ -354,6 +352,89 @@ describe('apply conditions across tab panes with real PlatformProvider (#4523)',
     await waitFor(() => { expect(main.sides.map(one => one.screen.menuId)).toEqual(['plain']); });
     await waitFor(() => { expect(row).not.toHaveTextContent('09-01 → 09-01'); });
     expect(row).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('invalidates an open side-source preview when the primary recipient period changes (#4694 C12)', async () => {
+    let resolveScope!: (verdict: { status: 'valid'; grantedRooms: string[] }) => void;
+    validateScopeImpl = () => new Promise(resolve => { resolveScope = resolve; });
+
+    await startAt(`/mars/scoped?v=1&scopeId=MEM&${T2}`);
+    await openSide('b', `?v=1&${T1}`);
+    const sideId = main.sides[0]!.id;
+    await waitFor(() => { expect(offOf(sideId)).toBeNull(); });
+
+    await act(async () => { fireEvent.click(within(document.getElementById(`platform-side-${sideId}`)!).getByRole('button', { name: '더보기' })); });
+    const row = await screen.findByRole('button', { name: '이 조건을 모든 칸에 적용' });
+    await waitFor(() => { expect(row).toHaveTextContent('09-01 → 09-01'); });
+
+    // Primary period becomes September without changing tab, sides, or side source verdict.
+    await act(async () => { host.setGlobal({ from: '2026-09-01T00:00:00', to: '2026-09-02T00:00:00' }); });
+    await waitFor(() => {
+      const fresh = pickHandle.previewConditions!({ owner, tab: main.tab, pane: sideId }, code);
+      expect(fresh?.period).toBeUndefined();
+      expect(row).not.toHaveTextContent('09-01');
+    });
+    expect(row).not.toHaveAttribute('aria-disabled', 'true');
+    resolveScope({ status: 'valid', grantedRooms: [] });
+  });
+
+  it('keeps an open preview equal to a fresh plan across mixed changes and does not plan while closed (#4694 C12)', async () => {
+    let resolveScope!: (verdict: { status: 'valid'; grantedRooms: string[] }) => void;
+    validateScopeImpl = () => new Promise(resolve => { resolveScope = resolve; });
+    const previewSpy = vi.spyOn(code, 'previewTabConditions');
+
+    try {
+      await startAt(`/mars/scoped?v=1&scopeId=MEM&${T2}`);
+      await openSide('b', `?v=1&${T1}`);
+      const sideId = main.sides[0]!.id;
+      await waitFor(() => { expect(offOf(sideId)).toBeNull(); });
+
+      // Menu is closed: zero planner calls on host changes.
+      previewSpy.mockClear();
+      await act(async () => { host.setGlobal({ from: '2026-07-01T00:00:00', to: '2026-07-02T00:00:00' }); });
+      await settle();
+      await act(async () => { main.setSide({ menuId: 'c', params: {}, query: `?v=1&${T1}` }); });
+      await settle();
+      expect(previewSpy).toHaveBeenCalledTimes(0);
+
+      // Open menu on the side pane and step through primary period, side period, source Scope verdict, and recipients.
+      const sideCard = () => document.getElementById(`platform-side-${main.sides[0]!.id}`)!;
+      const openMenu = async () => {
+        await act(async () => { fireEvent.click(within(sideCard()).getByRole('button', { name: '더보기' })); });
+        return screen.findByRole('button', { name: '이 조건을 모든 칸에 적용' });
+      };
+      const row = await openMenu();
+      const assertMatchesFresh = async () => {
+        await waitFor(() => {
+          const fresh = pickHandle.previewConditions!({ owner, tab: main.tab, pane: main.sides[0]!.id }, code);
+          if (fresh?.reason !== undefined) {
+            expect(row).toHaveAttribute('aria-disabled', 'true');
+            expect(row).toHaveAccessibleDescription(fresh.reason);
+          } else {
+            expect(row).not.toHaveAttribute('aria-disabled', 'true');
+            if (fresh?.period) expect(row).toHaveTextContent(fresh.period.label);
+            else expect(row).not.toHaveTextContent('→');
+          }
+        });
+      };
+
+      await assertMatchesFresh();
+      await act(async () => { host.setGlobal({ from: '2026-09-01T00:00:00', to: '2026-09-02T00:00:00' }); });
+      await assertMatchesFresh();
+      await act(async () => { host.setGlobal({ from: '2026-08-01T00:00:00', to: '2026-08-02T00:00:00' }); });
+      await assertMatchesFresh();
+      await act(async () => { resolveScope({ status: 'valid', grantedRooms: [] }); });
+      await assertMatchesFresh();
+
+      // Press changes exactly the dates the row named (09-01 → 09-01).
+      expect(row).toHaveTextContent('09-01 → 09-01');
+      fireEvent.click(row);
+      await waitFor(() => {
+        expect(parseQuery(host.appliedUrl.split('?')[1] ?? '', []).global.from).toBe('2026-09-01T00:00:00');
+      });
+    } finally {
+      previewSpy.mockRestore();
+    }
   });
 
   it('keeps seconds in visible and accessible previews for distinct second-aligned periods (#4694 C8)', async () => {

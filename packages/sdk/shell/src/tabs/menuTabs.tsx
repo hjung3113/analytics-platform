@@ -63,38 +63,6 @@ export function useMenuTabs({ hidden, copySources }: { hidden: boolean; copySour
   const fromList = told?.owner === owner ? told.arranged : null;
   const hasList = fromList !== null;
   const tab = main?.tab ?? null;
-  const sides = main?.sides;
-  const recipientVersion = useRef(0);
-  const recipientListeners = useRef(new Set<() => void>());
-  const previousRecipients = useRef<{ tab: string | null; sides: typeof sides }>({ tab, sides });
-  useEffect(() => {
-    const prev = previousRecipients.current;
-    const sameParams = (a: Readonly<Record<string, string>>, b: Readonly<Record<string, string>>) => {
-      const keysA = Object.keys(a);
-      return keysA.length === Object.keys(b).length && keysA.every(key => a[key] === b[key]);
-    };
-    const sameSides = (a: typeof sides, b: typeof sides) => {
-      const listA = a ?? [];
-      const listB = b ?? [];
-      return listA.length === listB.length && listA.every((side, i) => {
-        const other = listB[i];
-        return other !== undefined && side.id === other.id && side.screen.menuId === other.screen.menuId
-          && side.screen.query === other.screen.query && sameParams(side.screen.params, other.screen.params);
-      });
-    };
-    if (prev.tab === tab && sameSides(prev.sides, sides)) return;
-    previousRecipients.current = { tab, sides };
-    recipientVersion.current += 1;
-    recipientListeners.current.forEach(listener => listener());
-  }, [tab, sides]);
-  const conditionSources = useMemo(() => ({
-    subscribe(listener: () => void) {
-      recipientListeners.current.add(listener);
-      const unsubscribeSources = copySources.subscribe(listener);
-      return () => { recipientListeners.current.delete(listener); unsubscribeSources(); };
-    },
-    version: () => copySources.version() + recipientVersion.current,
-  }), [copySources]);
   const first = main?.first;
   const onlySide = main?.sides.length === 1 ? main.sides[0]?.id ?? null : null;
   /** What the list will say of a pair, where what is stored makes that certain: side by side, so nothing about the pair is still open. */
@@ -160,8 +128,8 @@ export function useMenuTabs({ hidden, copySources }: { hidden: boolean; copySour
     },
     applyConditions,
     previewConditions,
-    conditionSources,
-  } : null), [enabled, inPlace, forPerson, waiting, nextInNewTab, applyConditions, previewConditions, conditionSources]);
+    conditionSources: copySources,
+  } : null), [enabled, inPlace, forPerson, waiting, nextInNewTab, applyConditions, previewConditions, copySources]);
   // A report made as the list goes away has no list to be kept in.
   const resize = useCallback<LiveTabsHandle['resize']>((...report) => { handle.current?.resize(...report); }, []);
   const arrange = useCallback<LiveTabsHandle['arrange']>((...report) => { handle.current?.arrange(...report); }, []);

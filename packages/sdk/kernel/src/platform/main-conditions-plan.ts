@@ -31,6 +31,9 @@ export type PlannedConditionTarget =
   | { kind: 'conflict'; place: Place; menuId: string }
   | { kind: 'unreceivable'; place: Place; menuId: string | null; denied?: true };
 export type SkippedConditionTarget = Extract<PlannedConditionTarget, { kind: 'conflict' | 'unreceivable' }>;
+export type ConditionsPlan =
+  | { kind: 'edit'; period: { from: string; to: string } | null; skipped: SkippedConditionTarget[]; planned: PlannedConditionTarget[] }
+  | { kind: 'refused'; reason: ApplyConditionsRefusalReason; skipped: SkippedConditionTarget[]; planned: PlannedConditionTarget[] };
 export type ApplyConditionsOptions = {
   /** Event-time admission check run on every attempt with the committed policy, including after leave confirmation and discard. Returning false refuses the write. */
   admit?: (policy: { readonly registry: Registry; readonly canOpen: (menuId: string) => boolean }) => boolean;
@@ -177,6 +180,35 @@ export function planConditionsTargets(
   return results;
 }
 
+/** Pure plan shared by the open preview row and the live press: evaluates targets once and reports the changed period and skipped items. */
+export function planConditions(
+  targets: readonly ConditionTarget[],
+  global: Partial<GlobalContext>,
+  registry: Registry,
+  canOpen: (menuId: string) => boolean,
+  chartKeysOf?: (place: Place) => ChartKeysReader | undefined,
+): ConditionsPlan {
+  const planned = planConditionsTargets(targets, global, registry, canOpen, chartKeysOf);
+  const skipped: SkippedConditionTarget[] = [];
+  let editCount = 0;
+  let periodChanged = false;
+  let sameCount = 0;
+  for (const result of planned) {
+    if (result.kind === 'conflict' || result.kind === 'unreceivable') skipped.push(result);
+    else if (result.kind === 'same') sameCount += 1;
+    else {
+      editCount += 1;
+      if (result.applied.periodChanged) periodChanged = true;
+    }
+  }
+  if (editCount === 0) {
+    const hasConflict = skipped.some(item => item.kind === 'conflict');
+    return { kind: 'refused', reason: sameCount > 0 ? 'same' : hasConflict ? 'conflict' : 'refused', skipped, planned };
+  }
+  const period = periodChanged && global.from && global.to ? { from: global.from, to: global.to } : null;
+  return { kind: 'edit', period, skipped, planned };
+}
+
 /** Computes the combined write for `applyConditions` from the live entry, registry, and chart-key readers. */
 export function planApplyConditions(
   live: MainAddressEntry,
@@ -200,23 +232,17 @@ export function planApplyConditions(
       if (item) targets.push({ place, screen: item.screen });
     }
   }
-  const planned = planConditionsTargets(targets, global, registry, canOpen, chartKeysOf);
+  const plan = planConditions(targets, global, registry, canOpen, chartKeysOf);
+  skipped.push(...plan.skipped);
+  if (plan.kind === 'refused') return { write: null, reason: plan.reason };
   let mainNext: string | undefined;
   let anyScopeChanged = false;
-  let sameCount = 0;
   const sideEdits: SideEdit[] = [];
   const sideBefores = new Map<string, PaneScreen>();
   const order: Place[] = [];
 
-  for (const result of planned) {
-    if (result.kind === 'conflict' || result.kind === 'unreceivable') {
-      skipped.push(result);
-      continue;
-    }
-    if (result.kind === 'same') {
-      sameCount += 1;
-      continue;
-    }
+  for (const result of plan.planned) {
+    if (result.kind !== 'edit') continue;
     if (result.applied.scopeChanged) anyScopeChanged = true;
     if (result.place === 'main' && mainBefore) {
       mainNext = withDetailExpansion(mainBefore.pathname + result.applied.query, hasExpand(live.arrival.url));
@@ -227,10 +253,6 @@ export function planApplyConditions(
       sideBefores.set(id, result.screen);
       order.push(result.place);
     }
-  }
-  if (order.length === 0) {
-    const hasConflict = skipped.some(item => item.kind === 'conflict');
-    return { write: null, reason: sameCount > 0 ? 'same' : hasConflict ? 'conflict' : 'refused' };
   }
   return {
     write: {
