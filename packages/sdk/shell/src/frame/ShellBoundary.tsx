@@ -1,8 +1,7 @@
 import { Component, type ReactNode } from 'react';
 import { useI18n } from '@ap/kernel';
-import { useFailurePlace, useHostPlatformSelector } from '@ap/kernel/host';
+import { isChunkLoadFailure, useHostPlatformSelector } from '@ap/kernel/host';
 import { Button } from '@ap/ui';
-import { isChunkLoadFailure } from '@ap/kernel/host';
 import { reloadApp } from './reload';
 
 type Props = {
@@ -20,8 +19,7 @@ type Props = {
  */
 export function ShellBoundary({ fallback, children, onFailure }: Props) {
   const { reportShellError, session, revision } = useHostPlatformSelector(({ reportShellError, session, revision }) => ({ reportShellError, session, revision }), 'shallow');
-  const place = useFailurePlace();
-  return <ShellBoundaryInner onError={error => reportShellError(error, place)} onFailure={onFailure} resetKey={onFailure ? null : `${session.user.id}|${revision}`} fallback={fallback}>{children}</ShellBoundaryInner>;
+  return <ShellBoundaryInner onError={error => reportShellError(error)} onFailure={onFailure} resetKey={onFailure ? null : `${session.user.id}|${revision}`} fallback={fallback}>{children}</ShellBoundaryInner>;
 }
 
 type InnerProps = Props & { onError: (error: unknown) => string; resetKey: string | null };

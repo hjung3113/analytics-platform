@@ -21,7 +21,7 @@ Page
 
 `notice`(`ReactNode`, `null`·`false`이면 그리지 않음)는 Apply 조회 바(`slots.contextBar`) 바로 위에 그리는 선택 페이지 수준 안내 슬롯이다. 링크 이관 안내처럼 자동으로 열리는 조회 조건 편집기에 가려지면 안 되는 안내에 쓴다.
 
-**페이지 조건 레이어(Candidate, 소유자 시각 확인 전):** `pageConditions`를 선언한 analysis/overview 메뉴에서만 `PlatformPage`가 자동 제공하는 본문 overlay 자리다. fill/flow 모두 sticky 머리·조회 바 아래 본문 시작 가장자리에 놓고, 보드에서는 칸의 본문 안에 둔다(ADR-0049). 폭은 [`--page-condition-layer-width`](../../../packages/sdk/ui/src/styles/tokens.css)를 쓰며 칸이 더 좁으면 칸 폭을 따른다. 높이는 `visibleArea`와 `--page-sticky-offset`이 계산한 보이는 본문 끝까지다. 내부 스크롤은 하나이며 레이어를 열어도 본문의 폭과 결과를 바꾸지 않는다. scrim·바깥 클릭 닫기·본문 inert·포커스 가두기를 쓰지 않는다. 본문 콘텐츠 위 z-10, sticky 머리/조회 바 z-20 아래이며, 별도 오른쪽 DetailDrawer aside와 사이드바·Context 바를 덮지 않는다. 상세 크게 보기와 모달은 레이어보다 위에 놓이고 기존 상세의 본문 inert가 우선한다. 레이어의 상호작용 원본은 [Components §13](../components/13-01-page-condition-layer.md#13-shared-component-layers)이다. pin/rail은 제공하지 않는다.
+**페이지 조건 레이어(Candidate, 소유자 시각 확인 전):** `pageConditions`를 선언한 analysis/overview 메뉴에서만 `PlatformPage`가 자동 제공하는 본문 overlay 자리다. fill/flow 모두 sticky 머리·조회 바 아래 본문 시작 가장자리에 놓고, 옆 화면에서는 카드 본문 안에 둔다(ADR-0049). 폭은 [`--page-condition-layer-width`](../../../packages/sdk/ui/src/styles/tokens.css)를 쓰며 칸이 더 좁으면 칸 폭을 따른다. 높이는 `visibleArea`와 `--page-sticky-offset`이 계산한 보이는 본문 끝까지다. 내부 스크롤은 하나이며 레이어를 열어도 본문의 폭과 결과를 바꾸지 않는다. scrim·바깥 클릭 닫기·본문 inert·포커스 가두기를 쓰지 않는다. 본문 콘텐츠 위 z-10, sticky 머리/조회 바 z-20 아래이며, 별도 오른쪽 DetailDrawer aside와 사이드바·Context 바를 덮지 않는다. 상세 크게 보기와 모달은 레이어보다 위에 놓이고 기존 상세의 본문 inert가 우선한다. 레이어의 상호작용 원본은 [Components §13](../components/13-01-page-condition-layer.md#13-shared-component-layers)이다. pin/rail은 제공하지 않는다.
 
 이 Slot 외의 위치에 페이지가 직접 전역 UI를 삽입하지 않는다. 상세 내용은 등록 경계로 넘기고, 셸이 main 옆의 전체 높이 오른쪽 aside 배치를 소유한다(§13).
 
@@ -63,20 +63,18 @@ Kernel 세션이 바뀌거나 `vocCompose` 슬롯이 사라지면 고정 Context
 넘기지 않으면 `scopePresentation`이 `default`(또는 없음)인 모든 공간이 `ScopeSelector`를 쓴다, [ADR-0081](../../adr/0081-feedbackops-operator-screens-platform-frame.md) 결정 4).
 `plannedSpaces`(전환기의 `준비 중` 행 `{ id, label, subtitle?, icon }[]`), `analysisActions`(`{ Actions, appliesTo?, pageTypes? }` — `pageTypes`(기본 `['analysis']`)가 슬롯이 붙을 화면 종류를 고르고, `Actions`는 메뉴가 `subjectPageKeys`로 선언한 설비·공정 키의 현재 값을 `subject`로 받는다.
 `appliesTo(menuId)`가 false면 그 메뉴는 건너뛴다.
-`Actions`는 그 외에 항목을 하나 이상 그려야 한다 — `pageTypes`에 든 `pageType` 메뉴(기본 analysis)의 본 화면(보드 pane 제외) `⋯` 메뉴에서 `secondaryActions`·`boardEntry` 뒤에 `Actions`를 그린다.
+`Actions`는 그 외에 항목을 하나 이상 그려야 한다 — `pageTypes`에 든 `pageType` 메뉴(기본 analysis)의 본 화면(옆 화면 제외) `⋯` 메뉴에서 `secondaryActions` 뒤에 `Actions`를 그린다.
 메뉴 id·전역 Context·그 메뉴가 선언한 `pageKeys` 스냅샷(없는 키는 빠지고 `repeatedPageKeys`는 배열)을 props로 받고, 항목은 `HeaderOverflowItem`으로 그리며 `allowed: false`면 숨기지 않고 비활성 + `reason`을 보인다(§22).
 넘기지 않으면 `⋯`는 그대로), `sidebarNotice`(`ReactNode` — 펼친 사이드바 맨 아래, 기능 블록 아래의 안내 한 줄 자리.
   접으면 그리지 않는다.
   셸은 이 자리에 고정 문구를 갖지 않고(데이터 출처 같은 안내는 앱이 아는 사실이다) 넘기지 않으면 아무것도 그리지 않는다.
-  이 앱은 mock 조립만 «통합 프로토타입 · 합성 데이터»를 넘기고 실서버 조립은 넘기지 않는다), `boardEntry`(보드 지원 메뉴의 본 화면 페이지 머리 `⋯`에 PlatformPage가 덧붙이는 `분석 보드에 열기…` 항목, [16 §6](../../design/analysis-board.md#6-메뉴-쪽-요구-decided) — 컴포넌트가 셸을 import하지 않도록 앱이 넘긴다.
-슬롯이 없거나 메뉴가 보드를 지원하지 않거나 열 수 없거나 칸 안이면 항목도 `⋯`도 만들지 않는다.
-항목의 대화상자는 `⋯` 메뉴가 닫혀도 남도록 머리가 들고 있다), `notifications`(`{ menuId, UnreadCount, Recent }` — 레일 `알림` 종과 플랫폼 메뉴 배지(전환기·플랫폼 사이드바).
+  이 앱은 mock 조립만 «통합 프로토타입 · 합성 데이터»를 넘기고 실서버 조립은 넘기지 않는다), `notifications`(`{ menuId, UnreadCount, Recent }` — 레일 `알림` 종과 플랫폼 메뉴 배지(전환기·플랫폼 사이드바).
 셸이 버튼·팝오버 틀·배지·접근 이름을 그리고 슬롯은 건수(`children(count)` 렌더 함수, `null`이면 배지 없음)와 팝오버 본문(`Recent`)만 준다.
 넘기지 않으면 종과 배지를 그리지 않는다.
 [ADR-0070](../../adr/0070-global-features-platform-menu-and-voc-drawer.md) 결정 4)다.
 `vocCompose`(`{ Compose }` — 레일 `VOC 등록` 드로어의 본문.
 위치·고정 Context 칩·초안 유지·닫기 확인·Esc·포커스는 셸이, 폼과 제출은 슬롯이 가진다.
-`Compose`는 `{ context, onSubmitted, onCancel, onDirtyChange }`를 받고 `context`는 지우지 않은 칩 `items`와 그 칩으로 다시 만든 절대 주소 `href`(보드이거나 `menu` 칩을 지우면 null)와 기본값 전용 `spaceId`·`menuId`다.
+`Compose`는 `{ context, onSubmitted, onCancel, onDirtyChange }`를 받고 `context`는 지우지 않은 칩 `items`와 그 칩으로 다시 만든 절대 주소 `href`(메뉴가 없는 주소이거나 `menu` 칩을 지우면 null)와 기본값 전용 `spaceId`·`menuId`다.
 슬롯인 이유: 셸은 메뉴를 import하지 않고([ADR-0071](../../adr/0071-feedbackops-screen-bridge-and-api-fo-edge-prefix.md) 결정 6) 폼은 메뉴 패키지가 가진다.
 넘기지 않으면 레일 버튼도 없다, [ADR-0070](../../adr/0070-global-features-platform-menu-and-voc-drawer.md) 결정 5).
 `homeTodo`(`{ Todo }` — 홈 `내 할 일` 구역.

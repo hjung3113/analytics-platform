@@ -14,7 +14,7 @@ function recordScopeSelectorEvent(event: { nativeEvent: Event }) {
 
 /**
  * Single requested Scope; validation and retries belong to the Kernel. `layout="chip"` (default) is the compact chip at the start of the
- * page title row (#2727); its status line is read by assistive technology only. `layout="bar"` is the analysis board's Context bar: it edits
+ * page title row (#2727); its status line is read by assistive technology only. `layout="bar"` is the compact Context bar: it edits
  * the selected pane's Scope and is the only Scope selector on that screen (06 §7).
  */
 export function ScopeSelector({ layout = 'chip' }: { layout?: 'chip' | 'bar' }) {

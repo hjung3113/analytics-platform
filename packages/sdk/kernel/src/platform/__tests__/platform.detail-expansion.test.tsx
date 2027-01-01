@@ -73,12 +73,12 @@ describe('host-only detail expansion', () => {
     act(() => host.navigate('/mars/other?v=1&expand=1', { replace: true }));
     expect(address()).not.toContain('expand');
   });
-  it('ignores expansion on the board and never writes its query there', () => {
-    mount('/board?sheet=s&expand=1');
+  it('ignores expansion on a platform screen and never writes its query there', () => {
+    mount('/share/abc?expand=1');
     expect(host.detailExpanded).toBe(false);
     const replace = vi.spyOn(history, 'replaceState');
     act(() => host.setDetailExpanded(true));
-    expect(replace).not.toHaveBeenCalled(); expect(address()).toBe('/board?sheet=s&expand=1');
+    expect(replace).not.toHaveBeenCalled(); expect(address()).toBe('/share/abc?expand=1');
   });
   it('keeps an unapplied draft and selected saved view unchanged while toggling, then applies without losing expand', async () => {
     const period = buildQuery({ ...emptyGlobal, from: '2026-09-01T00:00:00', to: '2026-09-02T00:00:00' });

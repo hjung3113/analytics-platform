@@ -14,10 +14,6 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import * as fc from 'fast-check';
 import { useLayoutEffect, useState } from 'react';
 import { expect, it, vi } from 'vitest';
-import { BoardSurface } from '../../board/BoardSurface';
-import { legacyBoard, legacySheet, seedLegacy } from '../../board/__fixtures__/legacyBoard';
-import { dropIdleBoardSessionsForTests } from '../../board/boardSession';
-import { BOARD_LAYOUT_ENGINE_KEY } from '../../board/layoutEngine';
 import * as shell from '../../tabs/__tests__/test-support';
 import { resetLiveTabsForTests } from '../../tabs/liveTabsSession';
 import { tabDockModule } from '../usePanes';
@@ -243,8 +239,6 @@ function RecordDisplay() {
   useLayoutEffect(() => { keep?.(value); }, [keep, value]);
   return <input aria-label="Record display" value={value} onChange={event => { setValue(event.target.value); }} />;
 }
-
-function BoardRecordOutlet() { return null; }
 
 function mountTab(withHistory: boolean) {
   const arrange = () => seed(split(group(['p0']), ...ids.map(id => group([id]))), ids,
@@ -871,20 +865,7 @@ it('follows the lasting values through a first-screen promotion (generated recor
       this.scrollTop = typeof options === 'number' ? y ?? this.scrollTop : options?.top ?? this.scrollTop;
     });
     shell.inPage.draw = menu => <><PlatformLink href={menu === 'item' ? '/mars/b?v=1' : '/mars/item/one?v=1'}>Follow record link</PlatformLink><RecordWork /><RecordDisplay /></>;
-    const withBoard = sides.length === 3;
-    if (withBoard) {
-      localStorage.setItem(BOARD_LAYOUT_ENGINE_KEY, 'grid');
-      seedLegacy(legacyBoard([legacySheet('board', { layout: '1x2', panes: [address('a'), address('c')] })]));
-    }
     let view = seed(split(...groups.map(records => group(records))), sides, undefined, 'p0', true);
-    let boardMaximized = false;
-    const board = () => screen.getByRole('region', { name: 'Independent board' });
-    const showBoard = () => {
-      view.rerender(shell.app(shell.session, { before: <section aria-label="Independent board">
-        <BoardSurface sheetId="board" onSheetChange={() => {}} arrivalKey="board" windowed Outlet={BoardRecordOutlet} />
-      </section> }));
-    };
-    if (withBoard) showBoard();
     installStack();
     const outside = () => screen.getByRole('button', { name: /검색/ });
     const skip = () => screen.getByRole('link', { name: '본문으로 건너뛰기' });
@@ -941,10 +922,6 @@ it('follows the lasting values through a first-screen promotion (generated recor
       expect(title()?.textContent, context).toBe(`메뉴 ${firstMenu}`);
       expect(readDrawing().cards.map(c => c.id).sort(), `duplicate or missing card: ${context}`).toEqual(records.map(id => card(id)?.id).sort());
       const drawing = readDrawing();
-      if (withBoard) {
-        expect(within(board()).getByRole('region', { name: '칸 2 · 분석 Context' })).toBeInTheDocument();
-        expect(Boolean(within(board()).queryByRole('button', { name: '원래 크기로' })), `board maximize: ${context}`).toBe(boardMaximized);
-      }
       if (width === 500) expect(getArea().scrollTop, `shared reveal: ${context}`).toBe(sharedOffset);
       if (drawing.dockHidden === false) {
         expect(drawing.groups.map(g => g.tabs.map(t => t.pane)), `arrangement: ${context}`).toEqual(arrangement.map(g => g.records));
@@ -994,12 +971,6 @@ it('follows the lasting values through a first-screen promotion (generated recor
 
     try {
       await within(first()).findByRole('link', { name: 'Follow record link' });
-      if (withBoard) {
-        fireEvent.click(await within(board()).findByRole('button', { name: '칸 2 최대화' }));
-        boardMaximized = true;
-        act(() => { outside().focus(); });
-        focus = 'outside';
-      }
       await check('initial');
       if (groups[0]!.includes('s1')) {
         click(tab('s1')!, true);
@@ -1184,12 +1155,7 @@ it('follows the lasting values through a first-screen promotion (generated recor
       view.unmount();
       view.container.remove();
       resetLiveTabsForTests();
-      if (withBoard) dropIdleBoardSessionsForTests();
       view = shell.mount();
-      if (withBoard) {
-        showBoard();
-        boardMaximized = false;
-      }
       installStack();
       focus = 'body';
       working = firstRecord;

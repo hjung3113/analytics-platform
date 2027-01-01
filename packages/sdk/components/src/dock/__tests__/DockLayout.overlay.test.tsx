@@ -5,7 +5,7 @@ import { group, installResizeObserver, mountDock, resetMounts, row } from './har
 import { drawnBounds } from './drawnBounds';
 
 // #1173: a retained overlay previously kept its old width after the group slot grew without a window resize.
-// contract-board.spec.ts checks the overlay's actual 500 px and 800 px widths in Chromium.
+// dock-resize-retention.spec.ts checks the drawn width after a resize in Chromium.
 const observer = installResizeObserver();
 beforeAll(() => { observer.resize(900, 600); });
 afterAll(() => { observer.restore(); });

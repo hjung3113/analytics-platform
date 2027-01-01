@@ -518,7 +518,9 @@ describe('apply conditions across tab panes with real PlatformProvider (#4523)',
     expect((window.history.state as { apIdx: number }).apIdx).toBe(idxBefore + 1);
     expect(main.sides[0]!.screen).toEqual(bBefore);
     expect(parseQuery(main.sides[1]!.screen.query, []).global.from).toBe('2026-09-01T00:00:00');
-    expect(document.querySelector('[data-toast-item]')).toHaveTextContent('메뉴 a 조건(기간)을 메뉴 c에 적용했습니다');
+    const notice = document.querySelector('[data-toast-item]');
+    expect(notice).toHaveTextContent('메뉴 a 조건(기간)을 메뉴 c에 적용했습니다. 권한이 없는 화면에는 적용하지 못했습니다');
+    expect(notice?.textContent).not.toContain('메뉴 b');
   });
 
   it('refuses a held Apply when the source pane is unmounted and remounted at the same id and address during the question (C2)', async () => {

@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, type MouseEvent } from 'react';
 import type { MainUsageVia } from '@ap/contracts';
 import { useReadHostPlatform } from '@ap/kernel/host';
-import type { CopySources } from '../board/boardCopySource';
+import type { CopySources } from './copySource';
 import type { LayoutNode, Sheet } from '../board/boardModel';
 import type { PaneSplitter } from '../board/PaneSplitter';
 
@@ -23,6 +23,13 @@ type OnPicked = (outcome: PickOutcome) => void;
 export type TabConditionsCode = typeof import('./tabConditions');
 /** A pane as the menu of its page was drawn: of whom (`useTabsOwner`), and in which tab. */
 export type PaneAsked = { owner: string; tab: string; pane: string };
+/** Ownership handle for one accepted `/board` redirect arrival (#4523). */
+export type BoardRedirectRequest = {
+  sheetId: string | null;
+  isCurrent: () => boolean;
+  goHome: () => void;
+  onStayed: () => void;
+};
 /** What the tab list does for the shell around it. Arrangement reports name the tab and set of pane ids they were made in. */
 export type LiveTabsHandle = {
   pick: (pick: MenuPick) => PickOutcome;
@@ -30,6 +37,8 @@ export type LiveTabsHandle = {
   arrange: (owner: string, tab: string, tree: LayoutNode, interrupted?: boolean) => void;
   openLayouts: () => void;
   focusLayouts: () => void;
+  /** Redirects a legacy `/board` arrival to a saved layout tab, home, or stayed page. */
+  openBoard: (request: BoardRedirectRequest) => void;
   /** Sets the width that `resize` keeps, so it comes with the code of the list and not with the start. */
   Splitter: typeof PaneSplitter;
   applyConditions: (asked: PaneAsked, code: TabConditionsCode) => boolean;
@@ -52,6 +61,8 @@ export type MenuTabs = {
   setNextInNewTab: (next: boolean) => void;
   /** Where the rail draws «탭 배치» and «최근 닫은 탭» while there is no tab strip; null until it is drawn. */
   setRailHost: (host: HTMLElement | null) => void;
+  /** Redirects a legacy `/board` arrival to a saved layout tab, home, or stayed page. */
+  openBoard: (request: BoardRedirectRequest) => void;
   /**
    * Applies the conditions of the pane, as they are now, to every other pane of its tab. False when nothing was written, also once another person or tab is
    * there. `code` is the loaded `tabConditions`.
@@ -65,6 +76,7 @@ export type MenuTabs = {
 
 const MenuTabsContext = createContext<MenuTabs | null>(null);
 export const MenuTabsProvider = MenuTabsContext.Provider;
+export const useMenuTabsContext = () => useContext(MenuTabsContext);
 
 /** Opens a picked menu in the shown tab, as in a host without live tabs. `onShown` as of `navigate`. */
 export function usePickInPlace() {

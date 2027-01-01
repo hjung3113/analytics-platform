@@ -44,7 +44,7 @@ const focusStopsUndo = `${editableTarget}, ${dialogSelector()}`;
 const openOverlay = `${dialogSelector(':not([aria-modal="false"]):not([data-state="closed"])')}, [role="menu"][data-state="open"], [role="listbox"][data-state="open"]`;
 // `data-floating-window` marks a shown floating frame (window or fill), title bar included. The frame's mode attribute name is a
 // lazy-chunk marker (tooling/scripts/check-lazy-chunks.mjs), so this start-up module must not spell it.
-const boardOrWindow = '[data-pane-id], [data-board-host], [data-floating-window]';
+const paneOrWindow = '[data-pane-id], [data-floating-window]';
 const segmentSuffixLength = 8;
 const segmentFractionOffset = '0.'.length;
 const NO_SIDES: readonly SideScreen[] = [];
@@ -53,7 +53,7 @@ function isAnalysisUndo(event: KeyboardEvent) {
   if (event.defaultPrevented || event.repeat || event.isComposing || event.shiftKey || event.altKey
     || !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'z') return false;
   const focused = document.activeElement;
-  if ((event.target instanceof Element && event.target.closest(boardOrWindow)) || focused?.closest(boardOrWindow)) return false;
+  if ((event.target instanceof Element && event.target.closest(paneOrWindow)) || focused?.closest(paneOrWindow)) return false;
   if (focused?.closest(focusStopsUndo) || (focused instanceof HTMLElement && focused.isContentEditable)) return false;
   return !Array.from(document.querySelectorAll(openOverlay)).some(node => !node.closest('[hidden], [aria-hidden="true"]'));
 }
@@ -80,7 +80,7 @@ type AddressEnvironment = WriteEnvironment & {
   dropPick: () => void;
   /** Whether showing this entry of a tab ends unsaved work that tab keeps. */
   losesWork?: (url: string, stamp: TabStamp | undefined, hidden?: readonly Pair[], place?: Place) => boolean;
-  /** Whether the destination keeps tab work (`'all'` for the board, `'main'` for an unread short address of the same menu). */
+  /** Whether the destination keeps tab work (`'all'` for a route without a menu, `'main'` for an unread short address of the same menu). */
   keepsTabWork?: (url: string, stamp: TabStamp | undefined) => 'all' | 'main' | undefined;
   /** Applies the record rule to the accepted entry before subscribers can draw it. */
   arriveWork?: (entry: MainAddressEntry, handover?: TabHandover) => void;
@@ -413,7 +413,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
           // The person agreed to a destination, so a move lands wherever the discard left its tab. A screen's own conditions have none.
           const question = guard.request({ change: plan.change, destination: destination(plan.change, plan.raw, plan.stamp, env), via,
             amends: request.options.amends === true && !request.options.focus, isCurrent: env.originProofs.isCurrentGeneration,
-            onDropped: request.options.onRefused, proceed: () => {
+            onDropped: request.options.onRefused, onCancelled: request.options.onCancelled, proceed: () => {
             if (request.options.amends && moves !== before) { report('NavMovedUnderWrite'); request.options.onRefused?.(); return; }
             dispatch({ kind: 'write', request: { ...request, options: { ...request.options, kind: 'confirmed-leave', via } } });
           } });

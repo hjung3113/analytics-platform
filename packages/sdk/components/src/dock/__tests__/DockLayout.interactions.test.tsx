@@ -128,11 +128,11 @@ it('raises a pressed float and clamps it to a narrower canvas before release', a
   }]]);
 });
 
-it.each([false, true])('scrolls overflowing tabs with wheel chaining (Board = %s)', async board => {
+it('scrolls overflowing tabs with wheel chaining', async () => {
   const tabs = group(['a', 'b', 'c']);
   const panels = tabs.type === 'group' ? tabs.panels.map(id => ({ id, title: id, render: () => id })) : [];
-  render(<I18nProvider><div data-board-dock={board ? '' : undefined}><DockLayout
-    label="Crowded tabs" layout={tabs} panels={panels} onLayoutChange={vi.fn()} separatorLabel={() => ''} /></div></I18nProvider>);
+  render(<I18nProvider><DockLayout
+    label="Crowded tabs" layout={tabs} panels={panels} onLayoutChange={vi.fn()} separatorLabel={() => ''} /></I18nProvider>);
   const list = await screen.findByRole('tablist');
   Object.defineProperties(list, {
     clientWidth: { value: 120 },
@@ -153,7 +153,7 @@ it.each([false, true])('scrolls overflowing tabs with wheel chaining (Board = %s
   expect(list.scrollLeft).toBe(35);
   list.scrollLeft = 120;
   expect(wheel(35)).toBe(false);
-  expect(screen.queryByRole('button', { name: /탭 더 보기|More tabs/ }) !== null).toBe(!board);
+  expect(screen.queryByRole('button', { name: /탭 더 보기|More tabs/ })).not.toBeNull();
 });
 
 it('moves from the outer tab into its own body before a nested header and back again', async () => {

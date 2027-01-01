@@ -3,16 +3,16 @@ import { createPortal } from 'react-dom';
 import { RETURN_TO_KEY } from '@ap/contracts';
 import { pathFor, UNDO_WINDOW_MS, useI18n } from '@ap/kernel';
 import { canMountPaneScreen, paneHref, useHostPlatformSelector, useLeaveRequest, useMainTab } from '@ap/kernel/host';
-import type { CopySources } from '../board/boardCopySource';
+import type { CopySources } from './copySource';
 import { hasAddress } from '../board/boardMenus';
 import { moveSheet, newSheet, type Sheet } from '../board/boardModel';
 import { MAIN_PANE } from '../frame/sideSplit';
 import { useForPerson } from './forPerson';
-import { dockSheetOf, MAX_LIVE_TABS, onTabs, placesOf, screensOf, shareOf, showTab, startTabs, treeKeyOf, withShare, withTree, type ShownTab } from './liveTabs';
+import { dockSheetOf, MAX_LIVE_TABS, onTabs, placesOf, projectionOf, screensOf, shareOf, showTab, startTabs, treeKeyOf, withShare, withTree, type ShownTab } from './liveTabs';
 import { useLiveTabs } from './liveTabsSession';
 import { LayoutMenu } from './LayoutMenu';
 import { PaneSplitter } from '../board/PaneSplitter';
-import { setKeyOf, type Arranged, type LiveTabsHandle, type MenuPick, type PaneAsked, type PickOutcome, type TabConditionsCode } from './menuPick';
+import { setKeyOf, type Arranged, type BoardRedirectRequest, type LiveTabsHandle, type MenuPick, type PaneAsked, type PickOutcome, type TabConditionsCode } from './menuPick';
 import { TabList } from './TabList';
 import { landMove, planMove, type FocusSpot, type MenuFacts, type TabAction } from './tabMoves';
 import { tabNames } from './tabNames';
@@ -117,10 +117,12 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
   }, [active, onArranged]);
   const nameOf = (id: string) => names.get(id)?.full ?? '';
   const startMenu = registry.platformHome;
+  const canOpenFirst = (screen: { menuId: string; params: Record<string, string>; query: string }) =>
+    hasAddress(registry, screen) && canOpen(screen.menuId);
   /** The address of a tab's first screen; the start screen where it has none any more. */
   const hrefOf = (sheet: Sheet) => {
     const [first] = screensOf(sheet);
-    return first && hasAddress(registry, first) ? paneHref(registry, first) : startMenu ? pathFor(startMenu, {}) : '/';
+    return first && canOpenFirst(first) ? paneHref(registry, first) : startMenu ? pathFor(startMenu, {}) : '/';
   };
   /** An address as a space remembers it, without the way back, and without the page state its menu keeps out of sight. */
   const placeOf = (href: string) => {
@@ -134,11 +136,12 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
     rowOf: id => { const menu = registry.has(id) ? registry.menuById(id) : null; return menu?.navHidden ? menu.parent : undefined; },
     addressOf: screen => (hasAddress(registry, screen) ? placeOf(paneHref(registry, screen)) : null),
     canMount: screen => canMountPaneScreen(registry, canOpen, screen),
+    canOpenFirst,
   };
   const moveFor = (action: TabAction) => planMove({ tabs, shown, last: last.current, firstBehind: inFront.length > 0 && !inFront.includes(MAIN_PANE) }, action, facts);
 
   /** Carries out what `planMove` answers. `picked` is the menu for a write that leads to one; `onDone` runs once the write is accepted. */
-  const act = (action: TabAction, { picked, callerGone = false, onDone }: { picked?: MenuPick; callerGone?: boolean; onDone?: () => void } = {}): PickOutcome => {
+  const act = (action: TabAction, { picked, callerGone = false, onDone, run, onRefused, onCancelled }: { picked?: MenuPick; callerGone?: boolean; onDone?: () => void; run?: () => boolean; onRefused?: () => void; onCancelled?: () => void } = {}): PickOutcome => {
     const { write, ...move } = moveFor(action);
     if (move.putBlocked) return 'refused';
     if (move.full) toast(text.full(MAX_LIVE_TABS), { tone: 'warning' });
@@ -173,7 +176,7 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
       case 'show': {
         const { sheet, replace } = write;
         const sides = sheet.panes.slice(1).flatMap(({ id, screen }) => (screen ? [{ id, screen }] : []));
-        main.activate(sheet.id, hrefOf(sheet), sides, { replace, first: sheet.first, onWritten: () => { onReturn(sheet.id); land(sheet.id); } });
+        main.activate(sheet.id, hrefOf(sheet), sides, { replace, first: sheet.first, run, onWritten: () => { onReturn(sheet.id); land(sheet.id); }, onRefused, onCancelled });
         break;
       }
       case 'put': {
@@ -198,7 +201,30 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
     const board = layouts.boardWith(id);
     if (board) act({ do: 'layout', board, id, newId: newSheet('', new Set()).id });
   };
-  /** Its popover belongs to what it was opened over: another tab, the board or a review closes it. */
+  const openBoard = (request: BoardRedirectRequest) => {
+    if (!request.isCurrent()) return;
+    const { board, notice } = layouts.readBoard();
+    const canOpenSheet = (sheet: Sheet) => projectionOf(sheet).screens.some(canOpenFirst);
+    const candidates = [
+      request.sheetId ? board.sheets.find(s => s.id === request.sheetId) : undefined,
+      board.sheets.find(s => s.id === board.activeSheetId),
+    ];
+    const target = candidates.find((s): s is Sheet => s !== undefined && canOpenSheet(s));
+    if (!target) {
+      if (notice) toast(notice, { tone: 'warning' });
+      request.goHome();
+      return;
+    }
+    const action: TabAction = { do: 'layout', board, id: target.id, newId: newSheet('', new Set()).id, replace: true };
+    if (moveFor(action).full) {
+      toast(text.full(MAX_LIVE_TABS), { tone: 'warning' });
+      request.goHome();
+      return;
+    }
+    const stayed = () => { if (request.isCurrent()) request.onStayed(); };
+    act(action, { run: request.isCurrent, onRefused: stayed, onCancelled: stayed });
+  };
+  /** Its popover belongs to what it was opened over: another tab or a review closes it. */
   const place = hidden ? null : `${shown.tab} ${onScreen}`;
   const [layoutsAt, setLayoutsAt] = useState<string | null>(null);
   if (layoutsAt !== null && layoutsAt !== place) setLayoutsAt(null);
@@ -207,14 +233,11 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
   const isShown = (asked: PaneAsked) => asked.owner === owner && asked.tab === shown.tab;
   const runConditions = (mod: TabConditionsCode, asked: PaneAsked) =>
     isShown(asked) && mod.runTabConditions(shown, asked.pane, { ...conditionsEnv(), act: main.act, toast, forPerson });
-  const conditionsOff = (mod: TabConditionsCode, asked: PaneAsked) => {
-    if (!isShown(asked)) return undefined;
-    const plan = mod.planTabConditions(shown, asked.pane, conditionsEnv());
-    return plan.kind === 'off' ? plan.reason : null;
-  };
+  const conditionsOff = (mod: TabConditionsCode, asked: PaneAsked) =>
+    (isShown(asked) ? mod.tabConditionsOff(shown, asked.pane, conditionsEnv()) : undefined);
 
-  const actions = useRef({ pick, act, openLayouts, runConditions, conditionsOff });
-  useLayoutEffect(() => { actions.current = { pick, act, openLayouts, runConditions, conditionsOff }; });
+  const actions = useRef({ pick, act, openLayouts, openBoard, runConditions, conditionsOff });
+  useLayoutEffect(() => { actions.current = { pick, act, openLayouts, openBoard, runConditions, conditionsOff }; });
   const shownForReports = useRef(shown);
   useLayoutEffect(() => { shownForReports.current = shown; }, [shown]);
   const show = (id: string) => { act({ do: 'show', id }); };
@@ -232,6 +255,7 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
       pick: picked => actions.current.pick(picked),
       openLayouts: () => { actions.current.openLayouts(); },
       focusLayouts: () => { layoutMenu.current?.focus(); },
+      openBoard: request => { actions.current.openBoard(request); },
       // Reports carry the tab and full set they were made in.
       resize: (ownerAtPress, tab, pair, next) => {
         if (ownerAtPress !== owner) return;

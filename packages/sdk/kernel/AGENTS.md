@@ -17,7 +17,7 @@ Platform Kernel runtime (contract/kernel.md §4). It knows neither the menu list
 
 ## Platform provider (`platform/`)
 
-- A secondary read-only `PaneScreenProvider` on the same pane sets `countUsage={false}` (Shell’s Board Context bar) so only the primary provider counts usage.
+- A secondary read-only `PaneScreenProvider` on the same pane sets `countUsage={false}` so only the primary provider counts usage.
 - Follow [Context ownership](../../../docs/contract/kernel.md) for main and pane screen state. Keep app-level state and fast-changing screen state separate so unrelated consumers do not redraw.
 - Align main/pane at entry boundary. Strip presentation keys (`expand`, `personal-settings`) before URLs leave (menus, nav, recents, sharing): [contract](../../../docs/contract/kernel/06-05-presentation-keys.md).
 - Use `linkTo` for guaranteed destinations ([ADR-0158](../../../docs/adr/0158-unregistered-link-destinations-and-declared-link-targets.md)). Keep return origin metadata separate from restored screen Context.
@@ -25,8 +25,6 @@ Platform Kernel runtime (contract/kernel.md §4). It knows neither the menu list
 ## Navigation and URL helpers
 
 - Shell copy acknowledgements follow [SHL-05/06](../shell/AGENTS.md#invariants).
-
-- For the board address handoff, follow [SHL-09](../shell/AGENTS.md#invariants).
 
 - Before changing address, page keys, Back/Forward or short-state URLs, read [the URL contract](../../../docs/contract/kernel/06-05-url-contract.md#64-url-계약-decided-필드명enum-문자열은-candidate). Keep long and short address modes aligned.
 - State-address writes and copy confirmations belong to the session generation that initiated them and its Registry policy (after a host `run`, the committed one).

@@ -19,5 +19,5 @@
 
 - 공유받은 사람은 읽기 전용이며 `canCopy`로 «복제해서 탐색»에 해당하는 기존 새 뷰 저장을 쓴다. 공유 그룹 관리자의 편집 권한은 기존 객체 ACL을 따른다. 편집한 화면은 기존 `수정됨`, «저장본으로 되돌리기», «새 뷰로 저장» 흐름을 쓴다. [서버 ACL](../../../apps/platform-api/src/modules/platform-saved-views/acl.ts), [저장·복원](../../../packages/sdk/kernel/src/saved-view/useSavedViews.tsx), §21.3.
 - 복제는 새 ID와 소유자의 독립 객체를 만든다. 공식 등록본의 복제본도 나만 볼 수 있는 상태(`private`, `approval: none`)에서 시작한다. 원본 ID를 기록하지 않고 원본의 이후 변경을 따라가지 않는다. 그룹에서 빠지거나 공유가 회수되면 받은 사람의 목록에서 사라지고, 먼저 저장한 복제본은 복제한 사람에게 남는다. [새 뷰 저장](../../../packages/sdk/kernel/src/saved-view/useSavedViews.tsx), [서버 저장·목록](../../../apps/platform-api/src/modules/platform-saved-views/service.ts).
-- 분석 보드는 메뉴 화면 여러 개를 나란히 놓고, 내 메뉴는 화면 하나의 패널 조합을 담는다(§21.1). 공유·복제·내보내기·링크는 원래 데이터 권한을 늘리지 않는다. 저장된 뷰는 객체 ACL을 적용하고, 메뉴·Scope·room 권한은 열 때 데이터 경계에서 다시 판정한다. [ADR-0176](../../adr/0176-user-analysis-menu-one-definition-two-homes.md), [ADR-0099](../../adr/0099-server-saved-view-persistence.md).
+- 탭과 옆 화면은 메뉴 화면 여러 개를 나란히 놓고, 내 메뉴는 화면 하나의 패널 조합을 담는다(§21.1). 공유·복제·내보내기·링크는 원래 데이터 권한을 늘리지 않는다. 저장된 뷰는 객체 ACL을 적용하고, 메뉴·Scope·room 권한은 열 때 데이터 경계에서 다시 판정한다. [ADR-0176](../../adr/0176-user-analysis-menu-one-definition-two-homes.md), [ADR-0099](../../adr/0099-server-saved-view-persistence.md).
 

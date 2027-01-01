@@ -120,8 +120,7 @@ describe('rail button (S3)', () => {
     });
     mount('/?v=1', { ...SLOTS, notifications: { menuId: 'alerts', UnreadCount: ({ children }) => <>{children(0)}</>, Recent: () => <p>recent body</p> } }, withBell);
     const names = rail().getAllByRole('button').map(button => button.getAttribute('aria-label'));
-    expect(names).toEqual(expect.arrayContaining(['분석 보드', 'VOC 등록', '알림']));
-    expect(names.indexOf('분석 보드')).toBeLessThan(names.indexOf('VOC 등록'));
+    expect(names).toEqual(expect.arrayContaining(['VOC 등록', '알림']));
     expect(names.indexOf('VOC 등록')).toBeLessThan(names.indexOf('알림'));
     expect(railButton()).toHaveAttribute('aria-expanded', 'false');
     expect(railButton()).toHaveAttribute('aria-controls', drawer().id);
@@ -172,12 +171,6 @@ describe('chips and the frozen Context (S2, S4)', () => {
     expect(within(drawer()).queryAllByRole('button', { name: /^화면: / })).toHaveLength(0);
     expect(last().context.href).toBeNull();
     expect(within(drawer()).getByLabelText('내용')).toHaveValue('draft');
-  });
-
-  it('shows the board source chip when opened on the analysis board', () => {
-    mount('/board');
-    openDrawer();
-    expect(within(drawer()).getByRole('button', { name: '화면: 분석 보드 제거' })).toBeInTheDocument();
   });
 
   it('removing chips drops them from items and from the attached address, which is built from the frozen Context', async () => {

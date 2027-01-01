@@ -1,6 +1,7 @@
 import { type Page } from '@playwright/test';
 import { expect, test } from './origin-guard';
-import { PRODUCTIVITY } from './contract-helpers';
+import { PERIOD, PRODUCTIVITY } from './contract-helpers';
+import { savedSheet, seedSavedSheets, sheetScreen, tabPane } from './saved-sheet-helpers';
 import { evidence, mainHeading, signInAs } from './support';
 
 // CatalogDrawer, SpecScreen, EquipmentWorkspace and Item drawers adopt useUnsavedGuard. These shell cases use the stable mock-only fixture
@@ -172,25 +173,36 @@ test.describe('메뉴 이동 가드 — 편집 중 시뮬레이션 (06 §6.4, §
     await stay(page).click();
   });
 
-  test('레일 분석 보드(replace 이동)도 묻는다: 머무르면 메뉴와 입력을 지키고 버리면 보드를 연다 (#2061)', async ({ page }, testInfo) => {
+  test('저장된 탭 배치 열기도 묻는다: 머무르면 메뉴와 입력을 지키고 버리면 배치를 연다 (#2061)', async ({ page }, testInfo) => {
+    await seedSavedSheets(page, [savedSheet('s1', '점검 배치', [
+      sheetScreen('productivity-overview', `v=1&scopeId=MEM&roomNames=PHOTO&${PERIOD}`),
+      sheetScreen('cycle-time', `v=1&scopeId=MEM&roomNames=ETCH&${PERIOD}`),
+    ])], { signIn: false });
+    await page.reload();
+    await expect(mainHeading(page)).toHaveText('차트 카탈로그');
     await makeDirty(page);
     const before = page.url();
-    const boardButton = page.getByRole('navigation', { name: '시스템 레일' }).getByRole('button', { name: '분석 보드', exact: true });
+    const openSavedLayout = async () => {
+      await page.getByRole('button', { name: /^탭 배치 저장 및 열기/ }).click();
+      await page.getByRole('dialog', { name: '탭 배치 저장 및 열기', exact: true })
+        .getByRole('button', { name: /^점검 배치,.*새 탭에서 열기$/ }).click();
+    };
 
-    await boardButton.click();
+    await openSavedLayout();
     await expect(dialog(page)).toBeVisible();
     await expect(dialog(page)).toContainText('이동하면 변경이 사라집니다.');
-    await evidence(page, testInfo, '보드 열기 이동 확인');
+    await evidence(page, testInfo, '탭 배치 열기 이동 확인');
     await stay(page).click();
     await expect(dialog(page)).toHaveCount(0);
     expect(page.url()).toBe(before);
     await expect(mainHeading(page)).toHaveText('차트 카탈로그');
     await expectDraft(page, '규칙 A 수정');
 
-    await boardButton.click();
+    await openSavedLayout();
     await leave(page).click();
     await expect(dialog(page)).toHaveCount(0);
-    await expect(page).toHaveURL(/\/board(\?|$)/);
+    await expect(page).toHaveURL(/\/mars\/productivity-overview/);
+    await expect(tabPane(page, 1)).toBeVisible();
   });
 
   test('초안을 지우면 등록이 풀려 확인 없이 이동한다', async ({ page }) => {

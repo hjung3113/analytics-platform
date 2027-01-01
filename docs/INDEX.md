@@ -81,7 +81,7 @@
 | 13 | [../menus/bravo/metrics/docs/metric-catalog.md](../menus/bravo/metrics/docs/metric-catalog.md) |
 | 14 | [design/drilldown-platform.md](design/drilldown-platform.md) |
 | 15 | [design/multi-workspace-ui.md](design/multi-workspace-ui.md) |
-| 16 | [design/analysis-board.md](design/analysis-board.md) |
+| 16 | [design/history/analysis-board.md](design/history/analysis-board.md) (과거 기록 — 현행은 [탭 배치](contract/layout/07-tab-layouts.md)·[옆 화면](contract/layout/07-side-screen.md)) |
 | 17 | [product/platform-requirements.md](product/platform-requirements.md) |
 | 18 | [design/user-analysis-menu-direction.md](design/user-analysis-menu-direction.md) |
 | 19 | [design/platform-functions-by-menu.md](design/platform-functions-by-menu.md) (Deferred) |

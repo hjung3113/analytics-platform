@@ -2,8 +2,9 @@ import { act, renderHook } from '@testing-library/react';
 import { memoryStorage } from '@ap/kernel/testing';
 import type { PaneScreen } from '@ap/kernel/host';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { moveSheet, selectPaneActive, type Board, type Sheet } from '../../board/boardModel';
-import { readBoardSession, reloadBoardSession, resetBoardSessionsForTests, updateBoardSession, useBoardSession } from '../../board/boardSession';
+import { activateInTree } from '../../board/boardDockTree';
+import { moveSheet, type Board, type Sheet } from '../../board/boardModel';
+import { readBoardSession, reloadBoardSession, resetBoardSessionsForTests, useBoardSession } from '../../board/boardSession';
 import { projectionOf, sheetOf, startTabs, withLink } from '../liveTabs';
 import { changeLayouts, type LayoutAction, type LayoutAnswer, type LayoutUndo } from '../savedLayouts';
 import type { TabsState } from '../tabMoves';
@@ -78,7 +79,7 @@ const CASES = (Object.keys(OWNS) as Name[]).flatMap(name => (Object.entries(OWNS
 it.each(CASES)('$name · another window changed $field ($heard) → $outcome', ({ name, field, outcome, heard }) => {
   localStorage.setItem(KEY, JSON.stringify(start()));
   // Held by this window from here on, with the selection it has on screen.
-  renderHook(() => useBoardSession('u1', 'Sheet'));
+  const sessionHook = renderHook(() => useBoardSession('u1', 'Sheet'));
   let state = stateOf(start());
   let step: LayoutUndo | null = null;
   if (name.startsWith('undo ')) {
@@ -94,7 +95,7 @@ it.each(CASES)('$name · another window changed $field ($heard) → $outcome', (
   if (heard !== 'not heard of') act(() => { reloadBoardSession('u1', 'Sheet'); });
   const ask = () => {
     if (name !== 'move on the board') return run(state, step ? { do: 'undo', step } : ACTIONS[name]!).answer;
-    act(() => { updateBoardSession('u1', 'Sheet', board => moveSheet(board, 'z', 0)); });
+    act(() => { sessionHook.result.current.update(board => moveSheet(board, 'z', 0)); });
     return 'saved';
   };
   if (heard === 'taken in, then a refused try' && name !== 'move on the board') refused(ask);
@@ -144,19 +145,28 @@ it('an undone delete brings back the pane that was selected in storage', () => {
   expect(x(stored())).toEqual(before);
 });
 
+const activatePane = (board: Board, sheetId: string, index: number): Board => ({
+  ...board,
+  sheets: board.sheets.map(s => {
+    if (s.id !== sheetId) return s;
+    const id = s.panes[index]!.id;
+    return { ...s, selectedPaneId: id, tree: activateInTree(s.tree, id) };
+  }),
+});
+
 it('a click on another tab of a board group is no change to an undone save, and stays', () => {
   const grouped = onX(({ panes }) => ({ tree: { type: 'group', panes: panes.map(({ id }) => id), active: panes[0].id } }))(start());
   hold(grouped);
   const { undo } = run(stateOf(grouped), { do: 'save' });
-  write(board => selectPaneActive(board, 'x', 1));
+  write(board => activatePane(board, 'x', 1));
   expect(run(stateOf(grouped), { do: 'undo', step: undo! }).answer).toBe('saved');
-  expect(x(stored())).toEqual(x(selectPaneActive(grouped, 'x', 1)));
+  expect(x(stored())).toEqual(x(activatePane(grouped, 'x', 1)));
 });
 
 it('a click on the board is stored, also over what another window selected', () => {
   localStorage.setItem(KEY, JSON.stringify(start()));
-  renderHook(() => useBoardSession('u1', 'Sheet'));
+  const sessionHook = renderHook(() => useBoardSession('u1', 'Sheet'));
   localStorage.setItem(KEY, JSON.stringify({ ...start(), activeSheetId: 'z' }));
-  act(() => { updateBoardSession('u1', 'Sheet', board => ({ ...board, activeSheetId: 'y' })); });
+  act(() => { sessionHook.result.current.update(board => ({ ...board, activeSheetId: 'y' })); });
   expect(stored().activeSheetId).toBe('y');
 });

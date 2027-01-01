@@ -1,6 +1,7 @@
 import type { PaneScreen } from '@ap/kernel/host';
 import { describe, expect, it } from 'vitest';
-import { layoutOf, moveSheet, setTree } from '../../board/boardModel';
+import { gridOf } from '../../board/boardGrid';
+import { moveSheet, setTree } from '../../board/boardModel';
 import { closeTab, MAX_LIVE_TABS, onTabs, screensOf, shareOf, showTab, startTabs, withShare, withTree, type LiveTabs, type ShownTab } from '../liveTabs';
 import { landMove, planMove, stopOf, type MenuFacts, type TabAction, type TabMove, type TabsState } from '../tabMoves';
 import { nameOf, STATES, TABLE, type Action, type Focus, type State, type Write } from './tabTable';
@@ -153,7 +154,7 @@ describe('the record of a tab, the limit and a list that changed', () => {
   it('keeps the width of the two screens in a copy', () => {
     const state = at(onTabs(split, board => { const tree = board.sheets.find(({ id }) => id === 'c')!.tree; return tree.type === 'branch' ? setTree(board, 'c', { ...tree, sizes: [30, 70] }) : board; }), 'c', screen('c'), screen('y'));
     const copy = carryOut(state, planMove(state, { do: 'duplicate', id: 'c', newId: 'copy' }, facts), '').tabs!.board.sheets.at(-1)!;
-    expect([copy.id, layoutOf(copy), shareOf(copy)]).toEqual(['copy', '1x2', 30]);
+    expect([copy.id, gridOf(copy).layout, shareOf(copy)]).toEqual(['copy', '1x2', 30]);
   });
 
   it('focuses the matching side pane by id for pick and resume across multiple side screens', () => {

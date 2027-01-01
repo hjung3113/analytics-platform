@@ -3,7 +3,7 @@ import { memoryStorage } from '@ap/kernel/testing';
 import type { PaneScreen } from '@ap/kernel/host';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { freshBoard } from '../../board/boardModel';
-import { resetBoardSessionsForTests, updateBoardSession } from '../../board/boardSession';
+import { commitBoardSession, readBoardSession, resetBoardSessionsForTests } from '../../board/boardSession';
 import { closeTab, MAX_CLOSED, showTab, startTabs } from '../liveTabs';
 import { liveTabsKey, resetLiveTabsForTests, useLiveTabs } from '../liveTabsSession';
 import { registry } from './test-support';
@@ -61,14 +61,16 @@ describe('the live tabs of a window (#4523)', () => {
   });
 
   it('keeps its own list in each window, and out of the saved board', () => {
-    const board = updateBoardSession('u1', '시트', () => ({ ...freshBoard('시트') })).board;
+    const initial = freshBoard('시트');
+    commitBoardSession('u1', '시트', () => ({ ...initial }));
+    const board = readBoardSession('u1', '시트').board;
     const saved = localStorage.getItem('platform:board:v2:u1');
     const { result } = renderHook(() => useLiveTabs(OWNER, registry));
     act(() => { result.current.update(() => list); });
     expect([localStorage.getItem('platform:board:v2:u1'), localStorage.length]).toEqual([saved, 1]);
     vi.stubGlobal('sessionStorage', memoryStorage());
     expect(reload().result.current.tabs).toBeNull();
-    expect(updateBoardSession('u1', '시트', b => b).board).toEqual(board);
+    expect(readBoardSession('u1', '시트').board).toEqual(board);
   });
 
   it('holds one list for each owner', () => {

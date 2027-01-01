@@ -8,10 +8,9 @@ import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@
 import { AppShell } from '../AppShell';
 import { RouteOutlet } from '../../routing/RouteOutlet';
 
-// #1876: a stale lazy shell chunk after a deploy (board host, sidebar hierarchy nav) rejects its import; the region shows a retry, not an empty root.
+// #1876: a stale lazy shell chunk after a deploy (sidebar hierarchy nav) rejects its import; the region shows a retry, not an empty root.
 const { chunkError } = vi.hoisted(() => ({ chunkError: () => new TypeError('Failed to fetch dynamically imported module: /assets/fixture-chunk.js') }));
 vi.mock('../SidebarHierarchyNav', () => { throw chunkError(); });
-vi.mock('../../board/BoardHost', () => { throw chunkError(); });
 
 const source: HierarchySource = { listChildren: async () => ({ nodes: [], nextCursor: null }), resolveAncestors: async () => [] } as unknown as HierarchySource;
 function Source({ children }: { children: (source: HierarchySource) => ReactNode }) { return children(source); }
@@ -47,12 +46,5 @@ describe('lazy shell chunk failures (#1876)', { timeout: 15_000 }, () => {
     expect(screen.getByRole('group', { name: '동적 항목' })).toBeInTheDocument();
     expect(screen.getByRole('navigation', { name: '시스템 레일' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'fixture-other' })).toBeInTheDocument();
-  });
-
-  it('a rejected board host chunk shows a retry instead of an empty root', async () => {
-    window.history.replaceState(null, '', '/board');
-    mount();
-    expect(await screen.findByRole('button', { name: '다시 시도' })).toBeInTheDocument();
-    expect(screen.getByRole('navigation', { name: '시스템 레일' })).toBeInTheDocument();
   });
 });

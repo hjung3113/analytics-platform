@@ -79,7 +79,7 @@ export function pruneEmpty(sheet: Sheet): Sheet | null {
     if (empty === -1) return board.sheets[0];
     const closed = closePane(board, sheet.id, empty);
     if (!closed) return board.sheets[0];
-    board = closed.board;
+    board = closed;
   }
 }
 

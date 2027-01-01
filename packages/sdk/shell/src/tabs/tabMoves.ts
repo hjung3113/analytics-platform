@@ -16,18 +16,26 @@ export type TabAction =
   | { do: 'resume'; address: string }
   /** One more tab, also for an open menu. */
   | { do: 'new' }
-  | { do: 'show' | 'close'; id: string }
+  | { do: 'show'; id: string; replace?: boolean }
+  | { do: 'close'; id: string }
   | { do: 'duplicate'; id: string; newId: string }
   | { do: 'put'; id: string }
   /** `show` false puts the tab back in its place only. */
   | { do: 'reopen'; id: string; show: boolean }
   /** The saved layout `id` of the person's `board`, in the tab `newId` when no open one is linked to it. */
-  | { do: 'layout'; board: Board; id: string; newId: string };
+  | { do: 'layout'; board: Board; id: string; newId: string; replace?: boolean };
 /**
  * What the plan asks about menus: the one a window starts on, the one whose row stands for a detail screen, and the address of a screen without the state
  * that nobody sees, null where the app no longer has its menu. `canMount` admits a concrete screen for a side pane.
  */
-export type MenuFacts = { startMenuId: string | undefined; rowOf: (menuId: string) => string | undefined; addressOf: (screen: PaneScreen) => string | null; canMount: (screen: PaneScreen) => boolean };
+export type MenuFacts = {
+  startMenuId: string | undefined;
+  rowOf: (menuId: string) => string | undefined;
+  addressOf: (screen: PaneScreen) => string | null;
+  canMount: (screen: PaneScreen) => boolean;
+  /** Whether a concrete screen has a registered address and the current user may open it as a tab's first screen. */
+  canOpenFirst?: (screen: PaneScreen) => boolean;
+};
 
 /**
  * `here`: the shown tab goes to the menu, as in a shell without tabs. `open`: a new tab arrives at it. For both the write gives focus. `show`: a tab as it was
@@ -65,11 +73,11 @@ export const removedBeyond = (held: readonly PaneScreen[], kept: readonly PaneSc
  * The open tab that has the layout `sheet` and can be shown. One whose first screen is of a removed menu cannot, and one with such a screen that the
  * layout has not gives way too: the layout then opens in a new tab, which takes the link.
  */
-export const openTabOf = (tabs: LiveTabs, sheet: string, layout: readonly PaneScreen[], hasMenu: HasMenu): string | undefined => {
+export const openTabOf = (tabs: LiveTabs, sheet: string, layout: readonly PaneScreen[], hasMenu: HasMenu, canFirst: HasMenu = hasMenu): string | undefined => {
   const tab = openLinkTo(tabs, sheet)?.tab;
   const shows = tabs.board.sheets.find(({ id }) => id === tab);
   const screens = shows ? screensOf(shows) : [];
-  return screens.length > 0 && hasMenu(screens[0]) && !removedBeyond(screens, layout, hasMenu) ? tab : undefined;
+  return screens.length > 0 && canFirst(screens[0]) && !removedBeyond(screens, layout, hasMenu) ? tab : undefined;
 };
 
 const same = (held: LiveTabs | null) => held;
@@ -148,7 +156,7 @@ export function planMove(state: TabsState, action: TabAction, facts: MenuFacts):
     case 'pick': case 'resume': case 'new': return planPick(state, action, facts);
     case 'show': {
       const sheet = tabOf(now, action.id);
-      return !sheet || (sheet.id === shown.tab && shown.screens.length > 0) ? stay('tab') : showing(sheet);
+      return !sheet || (sheet.id === shown.tab && shown.screens.length > 0) ? stay('tab') : showing(sheet, { replace: action.replace });
     }
     case 'duplicate': {
       const sheet = tabOf(now, action.id);
@@ -184,15 +192,17 @@ export function planMove(state: TabsState, action: TabAction, facts: MenuFacts):
       const seen = saved && projectionOf(saved);
       if (!seen || seen.screens.length === 0) return stay('caller');
       const hasMenu: HasMenu = screen => facts.addressOf(screen) !== null;
-      const sheet = sheetFromLayout(saved, action.newId, hasMenu);
+      const canFirst: HasMenu = facts.canOpenFirst ?? hasMenu;
+      const sheet = sheetFromLayout(saved, action.newId, canFirst);
       if (!sheet) return { ...stay('caller'), removed: true };
-      const linked = openTabOf(now, action.id, seen.screens, hasMenu);
-      if (linked !== undefined) return planMove(state, { do: 'show', id: linked }, facts);
+      const linked = openTabOf(now, action.id, seen.screens, hasMenu, canFirst);
+      if (linked !== undefined) return planMove(state, { do: 'show', id: linked, replace: action.replace }, facts);
       if (full) return { ...stay('caller'), full: true };
-      return showing(sheet, { list: held => {
+      return showing(sheet, { replace: action.replace, list: held => {
         const { board, ...rest } = held ?? now;
         const links = rest.links?.filter(link => link.sheet !== action.id);
-        const sheets = [...board.sheets, sheet];
+        const blank = action.replace && board.sheets.length === 1 && screensOf(board.sheets[0]).length === 0;
+        const sheets = blank ? [sheet] : [...board.sheets, sheet];
         return withLink({ ...rest, links, board: { ...board, v: boardVersionFor(sheets), sheets } }, sheet.id, { sheet: action.id, seen });
       } });
     }
