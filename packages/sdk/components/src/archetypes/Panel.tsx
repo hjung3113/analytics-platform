@@ -7,7 +7,7 @@ export function Panel({ title, subtitle, actions, badge, footer, children, class
   /** A status signal next to the title. A defined slot keeps the title row on one line. */
   badge?: ReactNode;
   footer?: ReactNode;
-} & Pick<ComponentPropsWithRef<'section'>, 'ref' | 'tabIndex' | 'aria-describedby'>) {
+} & Pick<ComponentPropsWithRef<'section'>, 'ref' | 'tabIndex' | 'aria-describedby' | 'onFocus' | 'onBlur'>) {
   return <PanelFrame {...section} title={title} subtitle={subtitle} actions={actions} badge={badge} footer={footer}
     className={className} bodyClassName={bodyClassName} id={id}>{children}</PanelFrame>;
 }

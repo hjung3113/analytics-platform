@@ -17,9 +17,7 @@ function mountTodo() {
     ...render(
       <I18nProvider>
         <PlatformProvider adapter={switchableAdapter().adapter} registry={registry}>
-          <div data-home-work-panel tabIndex={-1}>
-            <Todo onState={state => reported.push(state)} />
-          </div>
+          <Todo onState={state => reported.push(state)} />
         </PlatformProvider>
       </I18nProvider>,
     ),
@@ -35,7 +33,7 @@ describe('home 내 할 일 slot', () => {
     const calls = stubFetch(() => json({}));
     const { container, reported } = mountTodo();
     await new Promise(resolve => setTimeout(resolve, 0));
-    expect(container.querySelector('[data-home-work-panel]')?.innerHTML).toBe('');
+    expect(container.innerHTML).toBe('');
     expect(reported.at(-1)).toBe('none');
     expect(screen.queryByText('실서버 필요')).toBeNull();
     expect(calls).toEqual([]);
@@ -47,6 +45,23 @@ describe('home 내 할 일 slot', () => {
     const { reported } = mountTodo();
     expect(await screen.findByText('만족도 설문')).toBeTruthy();
     expect(screen.queryByRole('heading', { name: '내 할 일' })).toBeNull();
+    expect(reported.at(-1)).toBe('shown');
+  });
+
+  it('says what it shows when Home is opened again with its code and rows at hand (#4694)', async () => {
+    setFeatureApi({ basePath: '/api/features', onSessionLost: vi.fn() });
+    stubFetch(path => path.startsWith('/api/features/me/answerable-surveys') ? json(surveys) : path.startsWith('/api/features/notifications') ? listOf() : json({ requests: [] }));
+    const { Todo } = homeTodoSlot.sources[0]!;
+    const reported: string[] = [];
+    const onState = (state: string) => { reported.push(state); };
+    const { adapter } = switchableAdapter();
+    const app = (open: boolean) => <I18nProvider><PlatformProvider adapter={adapter} registry={registry}>{open && <Todo onState={onState} />}</PlatformProvider></I18nProvider>;
+    const view = render(app(true));
+    expect(await screen.findByText('만족도 설문')).toBeTruthy();
+    view.rerender(app(false));
+    reported.length = 0;
+    view.rerender(app(true));
+    expect(await screen.findByText('만족도 설문')).toBeTruthy();
     expect(reported.at(-1)).toBe('shown');
   });
 

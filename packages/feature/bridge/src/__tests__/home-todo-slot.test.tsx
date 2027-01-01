@@ -61,31 +61,4 @@ describe('homeTodoSlot state reporting (#4694 Fix 3)', () => {
     );
     expect(reported.at(-1)).toBe('reading');
   });
-
-  it('reports shown and draws a refusal notice when the session is retired', () => {
-    let lost = false;
-    setFeatureApi({
-      basePath: '/api/features',
-      onSessionLost: () => {},
-      isSessionOver: () => lost,
-    });
-    const reported: HomeTodoState[] = [];
-    const view = render(
-      <I18nProvider>
-        <PlatformProvider adapter={adapter} registry={registry}>
-          <Todo onState={state => reported.push(state)} />
-        </PlatformProvider>
-      </I18nProvider>,
-    );
-    lost = true;
-    view.rerender(
-      <I18nProvider>
-        <PlatformProvider adapter={adapter} registry={registry}>
-          <Todo onState={state => reported.push(state)} />
-        </PlatformProvider>
-      </I18nProvider>,
-    );
-    // isSessionOver is read during send/auth flow, not a store subscription; retired state is covered by the assembled test.
-    expect(screen.queryByRole('region', { name: '내 할 일' })).toBeNull();
-  });
 });

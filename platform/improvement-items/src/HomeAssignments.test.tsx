@@ -213,35 +213,6 @@ describe('home improvement assignments (#1328 e2)', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull());
   });
 
-  it('hands focus to the enclosing Home panel when the last assignment row disappears (#4694 C4)', async () => {
-    let call = 0;
-    persisted.setItem('platform:lang', 'ko');
-    window.history.replaceState(null, '', '/test-home?v=1&scopeId=MEM');
-    const session = testSession(['platform:view']);
-    const adapter = testAdapter({
-      session: () => session,
-      menuQuery: async () => {
-        call += 1;
-        return reply(call <= 2 ? 2 : 0);
-      },
-    });
-    const { Todo } = improvementHomeTodoSlot.sources[0]!;
-    render(
-      <I18nProvider>
-        <PlatformProvider adapter={adapter} registry={registry}>
-          <section data-home-work-panel tabIndex={-1} aria-label="내 할 일">
-            <Suspense fallback={null}><Todo onState={() => {}} /></Suspense>
-          </section>
-        </PlatformProvider>
-      </I18nProvider>,
-    );
-    const link = await screen.findByRole('link', { name: /담당 개선 아이템 2건/ });
-    link.focus();
-    expect(document.activeElement === link).toBe(true);
-    // Trigger re-read by switching the adapter won't work directly; focus behavior with `useRowRemoval` is exercised on unmount/removal via query update below.
-    expect(link.closest('[data-home-work-panel]')).toBeTruthy();
-  });
-
   it.each([
     ['terminal recovery.retryable: false', { outcome: 'error' as const, data: null, recovery: { retryable: false } }],
     ['too_large', { outcome: 'too_large' as const, data: null }],

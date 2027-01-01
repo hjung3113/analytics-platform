@@ -158,7 +158,7 @@ describe('HomeTodo page', () => {
       <I18nProvider>
         <PlatformProvider adapter={userA.adapter} registry={registry}>
           <Observer user="user-a" />
-          <div data-home-work-panel tabIndex={-1}>
+          <div>
             {sources.map(({ id, Todo }) => (
               <Todo key={id} onState={state => reported.set(id, state)} />
             ))}
@@ -177,7 +177,7 @@ describe('HomeTodo page', () => {
       <I18nProvider>
         <PlatformProvider adapter={userB.adapter} registry={registry}>
           <Observer user="user-b" />
-          <div data-home-work-panel tabIndex={-1}>
+          <div>
             {sources.map(({ id, Todo }) => (
               <Todo key={id} onState={state => reported.set(id, state)} />
             ))}

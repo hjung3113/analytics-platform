@@ -27,7 +27,7 @@ import {
   type PermissionRequestStatus,
 } from '@ap/feature-shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Button, SkeletonRows, useRowRemoval } from '@ap/ui';
+import { Button, SkeletonRows } from '@ap/ui';
 import { ChevronRight } from 'lucide-react';
 import * as React from 'react';
 import { HomeTodoLoadingCard } from './HomeTodoLoadingCard';
@@ -199,16 +199,9 @@ function usePermissionGroup(): Group {
   return { id: 'permission-requests', title: COPY.permissionRequests, source, moreTo: PERMISSION_REQUESTS_ALL, retrying: retry !== undefined && fetching };
 }
 
-function TodoRow({
-  row,
-  controlRef,
-}: {
-  row: Row;
-  controlRef?: React.RefCallback<HTMLElement>;
-}) {
+function TodoRow({ row }: { row: Row }) {
   return <li data-list-row>
     <HostLink
-      ref={controlRef}
       to={row.to}
       className="flex min-h-11 w-full items-center gap-3 px-4 py-2 text-sm hover:bg-surface-row-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring"
     >
@@ -235,12 +228,6 @@ export function HomeTodoPanel({
   const { canLink } = useHostSeam();
   const canLinkTriage = canAccessFeatures && canLink(TRIAGE_QUEUE_TO);
   const canLinkPermissionReview = canReviewPermissionRequests && canLink(PERMISSION_REVIEW_QUEUE_TO);
-
-  const listRef = React.useRef<HTMLDivElement>(null);
-  const panelFallbackRef = React.useMemo<React.RefObject<HTMLElement | null>>(() => ({
-    get current() { return listRef.current?.closest('[data-home-work-panel]') as HTMLElement | null; },
-  }), []);
-  const removal = useRowRemoval(panelFallbackRef);
 
   const navCountsQuery = useQuery({
     queryKey: [...NAV_COUNTS_QUERY_KEY, undefined] as const,
@@ -342,7 +329,7 @@ export function HomeTodoPanel({
     <>
       {rows.length > 0 && (
         <ul className="divide-y divide-border-subtle">
-          {rows.map(({ key, row }) => <TodoRow key={key} row={row} controlRef={removal.control(key)} />)}
+          {rows.map(({ key, row }) => <TodoRow key={key} row={row} />)}
         </ul>
       )}
       {panel.failure !== null && (
@@ -371,7 +358,7 @@ export function HomeTodoPanel({
   if (onState) {
     if (!hasContent) return null;
     return (
-      <div ref={listRef}>
+      <div>
         {body}
         {anyRefused && <p className="px-4 py-3 text-sm text-text-secondary">{COPY.refused}</p>}
       </div>
@@ -382,7 +369,7 @@ export function HomeTodoPanel({
     return panel.loading ? <HomeTodoLoadingCard /> : null;
   }
   return (
-    <section ref={listRef} aria-labelledby={headingId} aria-busy={panel.pending || undefined} data-testid="home-todo">
+    <section aria-labelledby={headingId} aria-busy={panel.pending || undefined} data-testid="home-todo">
       <h2 id={headingId} className="text-sm font-semibold text-text-primary">{COPY.title}</h2>
       {body}
       {panel.loading && (

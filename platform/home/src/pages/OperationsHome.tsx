@@ -6,7 +6,7 @@ import { groupHomeSpaces, type HomeLauncherGroup, type HomeLauncherSpaceNames } 
 import { noticesEndpoint } from '../endpoints';
 import { dismissNotice, useDismissedNotices } from './dismissed-notices';
 import { Panel, PlatformPage, QueryView } from '@ap/components';
-import { Button, cn, InfoTip, SkeletonRows, useRowRemoval } from '@ap/ui';
+import { Button, cn, InfoTip, SkeletonRows, useFocusHome, useRowRemoval } from '@ap/ui';
 
 /** Platform home (ADR-0102, 15 §3.1): personal work, system rows and notices. */
 const NO_LAUNCHER_GROUPS: readonly HomeLauncherGroup[] = [];
@@ -178,6 +178,8 @@ function SourceSlot({
 function HomeWork({ sources }: { sources: HomeTodoSlot['sources'] }) {
   const m = useMessages(HOME_MESSAGES);
   const titleId = useId();
+  // The panel outlives every row and button the publishers draw, so it keeps the focus of one that leaves.
+  const focusHome = useFocusHome<HTMLElement>();
   const [states, setStates] = useState<Readonly<Record<string, HomeTodoState>>>({});
   const [settled, setSettled] = useState(false);
 
@@ -198,8 +200,8 @@ function HomeWork({ sources }: { sources: HomeTodoSlot['sources'] }) {
 
   return (
     <div data-home-work={summary.allNone ? 'hidden' : 'shown'} hidden={summary.allNone} className="min-w-0">
-      <Panel id={titleId} data-home-work-panel tabIndex={-1} title={m('operationsHomeTodo')}
-        className="h-full min-w-0 overflow-hidden" bodyClassName="p-0">
+      <Panel id={titleId} title={m('operationsHomeTodo')}
+        className="h-full min-w-0 overflow-hidden" bodyClassName="p-0" {...focusHome}>
         <div role="status" aria-live="polite" className="sr-only">{!summary.allNone && summary.anyReading && m('operationsHomeTodoLoading')}</div>
         <div aria-busy={(!summary.allNone && summary.anyReading) || undefined} className="divide-y divide-border-subtle">
           {sources.map(source => (

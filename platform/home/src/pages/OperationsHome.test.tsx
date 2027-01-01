@@ -302,7 +302,7 @@ describe('platform home launcher', () => {
       const states = activeIds.map(id => modelStates.get(id) ?? 'reading');
       const expected = summarizeHomeTodoState(states, modelSettled);
       expect(work!.hidden, `seed=${seed} step=${stepIndex} states=${states.join(',')}`).toBe(expected.allNone);
-      const panel = work!.querySelector('[data-home-work-panel]')!;
+      const panel = work!.querySelector('section')!;
       const status = panel.querySelector('[role="status"]')!;
       expect(status.closest('[aria-busy="true"]') === null, `seed=${seed} step=${stepIndex}: status must stay outside aria-busy`).toBe(true);
       expect(status.textContent ?? '', `seed=${seed} step=${stepIndex}`).toContain(!expected.allNone && expected.anyReading ? '내 할 일 불러오는 중' : '');
@@ -645,6 +645,30 @@ describe('platform home launcher', () => {
     expect(await screen.findByRole('link', { name: 'VOC' })).toBeTruthy();
   });
 });
+
+describe('My tasks keeps the focus of what leaves it (#4694 C4)', () => {
+  type Todo = NonNullable<PlatformSlots['homeTodo']>['sources'][number]['Todo'];
+  const leaving = (Content: (props: { leave: () => void }) => React.ReactNode): Todo => function LeavingTodo({ onState }) {
+    const [left, setLeft] = useState(false);
+    useLayoutEffect(() => { onState(left ? 'empty' : 'shown'); }, [onState, left]);
+    return left ? null : <Content leave={() => setLeft(true)} />;
+  };
+
+  it.each([
+    ['a Retry button that succeeded', leaving(({ leave }) => <button type="button" onClick={leave}>떠나는 것</button>)],
+    ['the last row, after its re-read', leaving(({ leave }) => { useEffect(() => { onLeave = leave; }, [leave]); return <a href="/a">떠나는 것</a>; })],
+  ])('%s', async (_name, Todo) => {
+    onLeave = undefined;
+    mount(BOTH, '/?v=1&scopeId=MEM', { homeTodo: { sources: [{ id: 'one', Todo }] } });
+    const panel = await screen.findByRole('region', { name: '내 할 일' });
+    const control = within(panel).getByText('떠나는 것');
+    control.focus();
+    if (onLeave) act(onLeave); else fireEvent.click(control);
+    await waitFor(() => expect(within(panel).queryByText('떠나는 것')).toBeNull());
+    await waitFor(() => expect(document.activeElement === panel).toBe(true));
+  });
+});
+let onLeave: (() => void) | undefined;
 
 // AA-2 (#398, 06 §26): the row's remove button disappears with the row it removes, so focus must
 // move deliberately instead of falling to BODY. Scoped to the favorites section — the header star

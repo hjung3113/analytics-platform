@@ -1,7 +1,7 @@
-import { useLayoutEffect, useMemo, useRef, type RefObject } from 'react';
+import { useLayoutEffect } from 'react';
 import { type HomeTodoState, useMessages, PlatformLink, useMenuQuery, usePlatform } from '@ap/kernel';
 import { ChevronRight } from 'lucide-react';
-import { Button, useRowRemoval } from '@ap/ui';
+import { Button } from '@ap/ui';
 import { START_MESSAGES, useStartCopy } from './start-text';
 import { itemsEndpoint, IMPROVEMENT_ITEMS_MENU_ID, type ListParams } from './endpoints';
 import { filtersForView } from './model';
@@ -17,12 +17,6 @@ export default function HomeAssignments({ onState }: { onState?: (state: HomeTod
   const allowed = canOpen(IMPROVEMENT_ITEMS_MENU_ID);
   const assigned = useMenuQuery(itemsEndpoint, mine, allowed);
   const done = useMenuQuery(itemsEndpoint, pending, allowed);
-
-  const listRef = useRef<HTMLDivElement>(null);
-  const panelFallbackRef = useMemo<RefObject<HTMLElement | null>>(() => ({
-    get current() { return listRef.current?.closest('[data-home-work-panel]') as HTMLElement | null; },
-  }), []);
-  const removal = useRowRemoval(panelFallbackRef);
 
   const queries = [assigned, done];
   const isReading = (q: typeof assigned) =>
@@ -49,12 +43,11 @@ export default function HomeAssignments({ onState }: { onState?: (state: HomeTod
   if (!allowed) return null;
 
   return (
-    <div ref={listRef}>
+    <div>
       {hasRow && (
         <ul>
           <li key="improvement-assignments" data-list-row>
             <PlatformLink
-              ref={removal.control('improvement-assignments')}
               href={myAssignmentsLink(linkTo)}
               className="flex min-h-11 w-full items-center gap-3 px-4 py-2 text-sm hover:bg-surface-row-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring"
             >
