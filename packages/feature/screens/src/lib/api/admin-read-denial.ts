@@ -19,7 +19,6 @@ export function useWorkspaceAdmin({ enabled = true }: { enabled?: boolean } = {}
     fetching: check.fetchStatus !== 'idle',
     failed: check.isError,
     error: check.error,
-    errorUpdatedAt: check.errorUpdatedAt,
     refetch: check.refetch,
   };
 }

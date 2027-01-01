@@ -859,7 +859,7 @@ it('shows the rate-limit wait on Home when a to-do group read returns 429', asyn
     expect(await within(region).findByRole('alert')).toHaveTextContent(
       '요청이 너무 많습니다. 7초 후 다시 시도해 주세요.',
     );
-    expect(within(region).queryByRole('button', { name: '다시 시도' })).toBeNull();
+    expect(within(region).getAllByRole('button', { name: '다시 시도' })).toHaveLength(1);
   } finally {
     globalThis.fetch = original;
     configureApiClient({ basePath: '' });
@@ -1263,50 +1263,43 @@ describe('HomeTodoPanel joined rendering and closed-gate retry (#4694 C8, C10)',
     expect(reported.at(-1)).toBe('empty');
   });
 
-  it('offers Retry for a 429 survey error only after its wait expires (#4694 C10)', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    try {
-      let attempt = 0;
-      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-        const path = new URL(String(input), 'http://x').pathname;
-        if (path === '/api/features/me/answerable-surveys') {
-          attempt += 1;
-          if (attempt === 1) {
-            return new Response(JSON.stringify({ code: 'rate_limited.actor', message: 'slow down', detail: { retry_after_seconds: 10 } }), {
-              status: 429,
-              headers: { 'content-type': 'application/json', 'retry-after': '10' },
-            });
-          }
-          return json(surveysOf(1));
+  it('offers Retry immediately for a 429 survey error (#4694 C10)', async () => {
+    let attempt = 0;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const path = new URL(String(input), 'http://x').pathname;
+      if (path === '/api/features/me/answerable-surveys') {
+        attempt += 1;
+        if (attempt === 1) {
+          return new Response(JSON.stringify({ code: 'rate_limited.actor', message: 'slow down', detail: { retry_after_seconds: 10 } }), {
+            status: 429,
+            headers: { 'content-type': 'application/json', 'retry-after': '10' },
+          });
         }
-        if (path === '/api/features/notifications') return json(empty().notifications);
-        if (path === '/api/features/permission-requests/mine') return json(empty().requests);
-        return new Response('not mocked', { status: 500 });
-      }) as typeof fetch;
+        return json(surveysOf(1));
+      }
+      if (path === '/api/features/notifications') return json(empty().notifications);
+      if (path === '/api/features/permission-requests/mine') return json(empty().requests);
+      return new Response('not mocked', { status: 500 });
+    }) as typeof fetch;
 
-      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-      const seam: HostSeam = {
-        canLink: () => true,
-        Link: ({ to, children }: HostLinkProps) => <a href={to}>{children}</a>,
-        useHere: () => '/home',
-        notifyError: vi.fn(),
-        notifySuccess: vi.fn(),
-      };
-      render(
-        <QueryClientProvider client={client}>
-          <HostSeamProvider value={seam}>
-            <HomeTodoPanel onState={() => {}} />
-          </HostSeamProvider>
-        </QueryClientProvider>,
-      );
-      await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
-      expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull();
-      await act(async () => { vi.advanceTimersByTime(10_000); });
-      const retry = await screen.findByRole('button', { name: '다시 시도' });
-      fireEvent.click(retry);
-      expect(await screen.findByRole('link', { name: /설문 1/ })).toBeTruthy();
-    } finally {
-      vi.useRealTimers();
-    }
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const seam: HostSeam = {
+      canLink: () => true,
+      Link: ({ to, children }: HostLinkProps) => <a href={to}>{children}</a>,
+      useHere: () => '/home',
+      notifyError: vi.fn(),
+      notifySuccess: vi.fn(),
+    };
+    render(
+      <QueryClientProvider client={client}>
+        <HostSeamProvider value={seam}>
+          <HomeTodoPanel onState={() => {}} />
+        </HostSeamProvider>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
+    const retry = await screen.findByRole('button', { name: '다시 시도' });
+    fireEvent.click(retry);
+    expect(await screen.findByRole('link', { name: /설문 1/ })).toBeTruthy();
   });
 });

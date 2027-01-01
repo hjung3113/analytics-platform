@@ -8,7 +8,7 @@ import { notificationTarget } from '../InboxPanel';
 import { useAnswerableSurveysFirstPage } from '../../surveys/hooks/useSurveys';
 import { fetchNotifications, notificationsQueryKey } from '../../../lib/api/notifications';
 import { fetchNavCounts } from '../../../lib/api/nav';
-import { ApiError, isPermissionDenied, isRateLimited, retryAfterSeconds } from '../../../lib/api/types';
+import { ApiError, isPermissionDenied, isRateLimited } from '../../../lib/api/types';
 import { fetchPermissionRequestsMine, permissionRequestsMineAllKey } from '../../../lib/api/permission-requests';
 import { fetchPermissionRequestsAllViaClient, type PermissionCheckResponse } from '../../../lib/api/permission-reads';
 import { permissionRequestsReviewKey } from '../../admin/permissions/useDecidePermissionRequest';
@@ -39,7 +39,6 @@ import {
 } from '../workSources';
 
 const MAX_ROWS = 5;
-const DEFAULT_RATE_LIMIT_SECONDS = 5;
 const DECIDED_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 const DECIDED_STATUSES: ReadonlySet<PermissionRequestStatus> = new Set([
   'approved',
@@ -58,48 +57,15 @@ const PERMISSION_REVIEW_QUEUE_TO = '/admin/permissions/requests';
 export type HomeTodoState = 'reading' | 'none' | 'empty' | 'shown';
 
 type Row = { key: string; to: string; title: string; meta: React.ReactNode };
-type Group = {
-  id: string;
-  title: string;
-  source: WorkSource<Row>;
-  moreTo: string | null;
-  hasOverflow?: boolean;
-};
+type Group = { id: string; title: string; source: WorkSource<Row>; moreTo: string | null; hasOverflow?: boolean; retrying: boolean };
 
-type RetryInfo = {
-  error: unknown;
-  errorUpdatedAt: number;
-  refetch: () => Promise<unknown>;
-};
+const isTerminalReadError = (error: unknown): boolean =>
+  error instanceof ApiError && (error.status === 413 || error.detail?.retryable === false);
 
-function isTerminalReadError(error: unknown): boolean {
-  return error instanceof ApiError && (error.status === 413 || error.detail?.retryable === false);
-}
+const retryIfRecoverable = (failed: boolean, error: unknown, refetch: (opts: { cancelRefetch: false }) => unknown) =>
+  failed && !isTerminalReadError(error) ? () => { void refetch({ cancelRefetch: false }); } : undefined;
 
-function rateLimitRetryAt(error: unknown, errorUpdatedAt: number): number | undefined {
-  if (!isRateLimited(error)) return undefined;
-  const wait = retryAfterSeconds(error) ?? DEFAULT_RATE_LIMIT_SECONDS;
-  if (wait <= 0) return 0;
-  return (errorUpdatedAt || Date.now()) + wait * 1000;
-}
-
-function retryCallback(
-  error: unknown,
-  errorUpdatedAt: number,
-  now: number,
-  run: () => Promise<unknown>,
-  register: (info: RetryInfo) => void,
-): (() => void) | undefined {
-  if (isTerminalReadError(error)) return undefined;
-  const retryAt = rateLimitRetryAt(error, errorUpdatedAt);
-  register({ error, errorUpdatedAt, refetch: run });
-  if (retryAt !== undefined && now < retryAt) return undefined;
-  return () => {
-    void run();
-  };
-}
-
-function useSurveyGroup(now: number, register: (info: RetryInfo) => void, trackRetry: (run: () => Promise<unknown>) => void): Group {
+function useSurveyGroup(): Group {
   const COPY = useHomeTodoCopy();
   const lang = useHostLang();
   const query = useAnswerableSurveysFirstPage();
@@ -113,14 +79,13 @@ function useSurveyGroup(now: number, register: (info: RetryInfo) => void, trackR
   }));
   const refused = isPermissionDenied(query.error);
   const failed = query.isError && !refused;
-  const run = () => query.refetch({ cancelRefetch: false });
-  const retry = failed ? retryCallback(query.error, query.errorUpdatedAt, now, run, register) : undefined;
-  if (retry) trackRetry(run);
+  const retry = retryIfRecoverable(failed, query.error, query.refetch);
+  const fetching = query.fetchStatus !== 'idle';
   const source = describeWorkSource<Row>({
     id: 'surveys',
     rows,
     pending: query.isPending,
-    fetching: query.fetchStatus !== 'idle',
+    fetching,
     failed,
     refused,
     errorMessage: readErrorMessage(query.error, COPY.loadError, lang),
@@ -130,10 +95,8 @@ function useSurveyGroup(now: number, register: (info: RetryInfo) => void, trackR
     id: 'surveys',
     title: COPY.surveys,
     source,
-    moreTo:
-      source.outcome === 'failed' || items.length > MAX_ROWS || page?.page.has_more === true
-        ? SURVEYS_ALL
-        : null,
+    retrying: retry !== undefined && fetching,
+    moreTo: source.outcome === 'failed' || items.length > MAX_ROWS || page?.page.has_more === true ? SURVEYS_ALL : null,
   };
 }
 
@@ -160,7 +123,7 @@ function vocRows(items: readonly NotificationDto[]): Row[] {
   return rows;
 }
 
-function useVocGroup(now: number, register: (info: RetryInfo) => void, trackRetry: (run: () => Promise<unknown>) => void): Group {
+function useVocGroup(): Group {
   const COPY = useHomeTodoCopy();
   const lang = useHostLang();
   const query = useQuery({
@@ -171,27 +134,20 @@ function useVocGroup(now: number, register: (info: RetryInfo) => void, trackRetr
   const rows = query.data ? vocRows(query.data.items) : [];
   const refused = isPermissionDenied(query.error);
   const failed = query.isError && !refused;
-  const run = () => query.refetch({ cancelRefetch: false });
-  const retry = failed ? retryCallback(query.error, query.errorUpdatedAt, now, run, register) : undefined;
-  if (retry) trackRetry(run);
+  const retry = retryIfRecoverable(failed, query.error, query.refetch);
+  const fetching = query.fetchStatus !== 'idle';
   const moreTo = !refused && query.data?.page.has_more === true ? NOTIFICATIONS_ALL : null;
   const source = describeWorkSource<Row>({
     id: 'vocs',
     rows,
     pending: query.isPending,
-    fetching: query.fetchStatus !== 'idle',
+    fetching,
     failed,
     refused,
     errorMessage: readErrorMessage(query.error, COPY.loadError, lang),
     retry,
   });
-  return {
-    id: 'vocs',
-    title: COPY.vocs,
-    source,
-    moreTo,
-    hasOverflow: moreTo === NOTIFICATIONS_ALL,
-  };
+  return { id: 'vocs', title: COPY.vocs, source, moreTo, hasOverflow: moreTo === NOTIFICATIONS_ALL, retrying: retry !== undefined && fetching };
 }
 
 function permissionRows(requests: readonly MinePermissionRequestRow[], now: number, lang: 'ko' | 'en'): Row[] {
@@ -217,7 +173,7 @@ function isVisibleCount(count: number | undefined): count is number {
   return typeof count === 'number' && Number.isSafeInteger(count) && count >= 0;
 }
 
-function usePermissionGroup(now: number, register: (info: RetryInfo) => void, trackRetry: (run: () => Promise<unknown>) => void): Group {
+function usePermissionGroup(): Group {
   const COPY = useHomeTodoCopy();
   const lang = useHostLang();
   const query = useQuery({
@@ -228,25 +184,19 @@ function usePermissionGroup(now: number, register: (info: RetryInfo) => void, tr
   const rows = query.data ? permissionRows(query.data.requests, Date.now(), lang) : [];
   const refused = isPermissionDenied(query.error);
   const failed = query.isError && !refused;
-  const run = () => query.refetch({ cancelRefetch: false });
-  const retry = failed ? retryCallback(query.error, query.errorUpdatedAt, now, run, register) : undefined;
-  if (retry) trackRetry(run);
+  const retry = retryIfRecoverable(failed, query.error, query.refetch);
+  const fetching = query.fetchStatus !== 'idle';
   const source = describeWorkSource<Row>({
     id: 'permission-requests',
     rows,
     pending: query.isPending,
-    fetching: query.fetchStatus !== 'idle',
+    fetching,
     failed,
     refused,
     errorMessage: readErrorMessage(query.error, COPY.loadError, lang),
     retry,
   });
-  return {
-    id: 'permission-requests',
-    title: COPY.permissionRequests,
-    source,
-    moreTo: PERMISSION_REQUESTS_ALL,
-  };
+  return { id: 'permission-requests', title: COPY.permissionRequests, source, moreTo: PERMISSION_REQUESTS_ALL, retrying: retry !== undefined && fetching };
 }
 
 function TodoRow({
@@ -288,26 +238,9 @@ export function HomeTodoPanel({
 
   const listRef = React.useRef<HTMLDivElement>(null);
   const panelFallbackRef = React.useMemo<React.RefObject<HTMLElement | null>>(() => ({
-    get current() {
-      return listRef.current?.closest('[data-home-work-panel]') as HTMLElement | null;
-    },
+    get current() { return listRef.current?.closest('[data-home-work-panel]') as HTMLElement | null; },
   }), []);
   const removal = useRowRemoval(panelFallbackRef);
-
-  const [tickNow, setTickNow] = React.useState(() => Date.now());
-  const now = Math.max(tickNow, Date.now());
-  const [retrying, setRetrying] = React.useState(false);
-  const retryingRef = React.useRef(false);
-  const mountedRef = React.useRef(true);
-  React.useEffect(() => {
-    mountedRef.current = true;
-    return () => { mountedRef.current = false; };
-  }, []);
-
-  const cooldownCandidates: RetryInfo[] = [];
-  const registerCooldown = (info: RetryInfo) => { cooldownCandidates.push(info); };
-  const retryRunners: (() => Promise<unknown>)[] = [];
-  const trackRetry = (run: () => Promise<unknown>) => { retryRunners.push(run); };
 
   const navCountsQuery = useQuery({
     queryKey: [...NAV_COUNTS_QUERY_KEY, undefined] as const,
@@ -329,15 +262,10 @@ export function HomeTodoPanel({
     retry: false,
   });
   const pendingReviewCount = reviewRequestsQuery.data
-    ? new Set(reviewRequestsQuery.data.requests.map((request) => request.batch_id ?? request.id))
-        .size
+    ? new Set(reviewRequestsQuery.data.requests.map((request) => request.batch_id ?? request.id)).size
     : 0;
   const reviewRefused = isPermissionDenied(reviewRequestsQuery.error);
-  const adminRun = () => admin.refetch({ cancelRefetch: false });
-  const adminRetry = canLinkPermissionReview && admin.failed
-    ? retryCallback(admin.error, admin.errorUpdatedAt, now, adminRun, registerCooldown)
-    : undefined;
-  if (adminRetry) trackRetry(adminRun);
+  const adminRetry = retryIfRecoverable(canLinkPermissionReview && admin.failed, admin.error, admin.refetch);
   const adminPrereq: WorkPrerequisiteInput = {
     id: 'workspace-admin',
     pending: admin.pending,
@@ -349,21 +277,10 @@ export function HomeTodoPanel({
     retry: adminRetry,
   };
   const reviewFailed = admin.listEnabled && reviewRequestsQuery.isError && !reviewRefused;
-  const reviewRun = () => reviewRequestsQuery.refetch({ cancelRefetch: false });
-  const reviewRetry = canLinkPermissionReview && reviewFailed
-    ? retryCallback(reviewRequestsQuery.error, reviewRequestsQuery.errorUpdatedAt, now, reviewRun, registerCooldown)
-    : undefined;
-  if (reviewRetry) trackRetry(reviewRun);
+  const reviewRetry = retryIfRecoverable(canLinkPermissionReview && reviewFailed, reviewRequestsQuery.error, reviewRequestsQuery.refetch);
   const permissionReviewSource = describeWorkSource<Row>({
     id: 'permission-review',
-    rows: pendingReviewCount > 0
-      ? [{
-          key: 'permission-review',
-          title: COPY.reviewPermissionRequests,
-          to: PERMISSION_REVIEW_QUEUE_TO,
-          meta: countText(pendingReviewCount),
-        }]
-      : [],
+    rows: pendingReviewCount > 0 ? [{ key: 'permission-review', title: COPY.reviewPermissionRequests, to: PERMISSION_REVIEW_QUEUE_TO, meta: countText(pendingReviewCount) }] : [],
     pending: admin.listEnabled && reviewRequestsQuery.isPending,
     fetching: admin.listEnabled && reviewRequestsQuery.fetchStatus !== 'idle',
     failed: reviewFailed,
@@ -374,24 +291,12 @@ export function HomeTodoPanel({
   });
 
   const triageCount = navCountsQuery.data?.counts['voc.tab.unassigned'];
-  const triageRefused = isPermissionDenied(navCountsQuery.error) ||
-    (navCountsQuery.isSuccess && triageCount === undefined);
+  const triageRefused = isPermissionDenied(navCountsQuery.error) || (navCountsQuery.isSuccess && triageCount === undefined);
   const triageFailed = navCountsQuery.isError && !triageRefused;
-  const triageRun = () => navCountsQuery.refetch({ cancelRefetch: false });
-  const triageRetry = canLinkTriage && triageFailed
-    ? retryCallback(navCountsQuery.error, navCountsQuery.errorUpdatedAt, now, triageRun, registerCooldown)
-    : undefined;
-  if (triageRetry) trackRetry(triageRun);
+  const triageRetry = retryIfRecoverable(canLinkTriage && triageFailed, navCountsQuery.error, navCountsQuery.refetch);
   const triageSource = describeWorkSource<Row>({
     id: 'triage',
-    rows: isVisibleCount(triageCount) && triageCount > 0
-      ? [{
-          key: 'triage',
-          title: COPY.triageVocs,
-          to: TRIAGE_QUEUE_TO,
-          meta: countText(triageCount),
-        }]
-      : [],
+    rows: isVisibleCount(triageCount) && triageCount > 0 ? [{ key: 'triage', title: COPY.triageVocs, to: TRIAGE_QUEUE_TO, meta: countText(triageCount) }] : [],
     pending: navCountsQuery.isPending,
     fetching: navCountsQuery.fetchStatus !== 'idle',
     failed: triageFailed,
@@ -406,25 +311,11 @@ export function HomeTodoPanel({
     ...(canLinkPermissionReview ? [permissionReviewSource] : []),
     ...(canLinkTriage ? [triageSource] : []),
   ];
-  const groups = [
-    useSurveyGroup(now, registerCooldown, trackRetry),
-    useVocGroup(now, registerCooldown, trackRetry),
-    usePermissionGroup(now, registerCooldown, trackRetry),
-  ];
-
-  const nextRetryAt = cooldownCandidates.reduce<number | undefined>((earliest, info) => {
-    if (isTerminalReadError(info.error)) return earliest;
-    const at = rateLimitRetryAt(info.error, info.errorUpdatedAt);
-    if (at === undefined || at <= now) return earliest;
-    return earliest === undefined ? at : Math.min(earliest, at);
-  }, undefined);
-
-  React.useEffect(() => {
-    if (nextRetryAt === undefined) return;
-    const delay = Math.max(0, nextRetryAt - Date.now());
-    const timer = window.setTimeout(() => setTickNow(Date.now()), delay);
-    return () => window.clearTimeout(timer);
-  }, [nextRetryAt]);
+  const groups = [useSurveyGroup(), useVocGroup(), usePermissionGroup()];
+  const retrying = (adminRetry !== undefined && admin.fetching)
+    || (reviewRetry !== undefined && reviewRequestsQuery.fetchStatus !== 'idle')
+    || (triageRetry !== undefined && navCountsQuery.fetchStatus !== 'idle')
+    || groups.some((group) => group.retrying);
 
   const allSources = [...queueSources, ...groups.map((group) => group.source)];
   const panel = joinWorkSources(allSources);
@@ -440,32 +331,12 @@ export function HomeTodoPanel({
     }),
   ];
 
-  const showRetry = (panel.failure?.canRetry ?? false) || retrying;
-  const hasContent = rows.length > 0 || panel.failure !== null || (Boolean(onState) && anyRefused) || retrying;
-  const reported: HomeTodoState = hasContent
-    ? 'shown'
-    : (panel.pending || retrying)
-      ? 'reading'
-      : 'empty';
+  const hasContent = rows.length > 0 || panel.failure !== null || (Boolean(onState) && anyRefused);
+  const state: HomeTodoState = hasContent ? 'shown' : panel.pending ? 'reading' : 'empty';
 
   React.useLayoutEffect(() => {
-    onState?.(reported);
-  }, [onState, reported]);
-
-  const handleRetry = () => {
-    if (retryingRef.current || retryRunners.length === 0) return;
-    retryingRef.current = true;
-    setRetrying(true);
-    const promises = retryRunners.map((fn) => {
-      try { return Promise.resolve(fn()); } catch (err) { return Promise.reject(err); }
-    });
-    void Promise.allSettled(promises).finally(() => {
-      if (mountedRef.current) {
-        retryingRef.current = false;
-        setRetrying(false);
-      }
-    });
-  };
+    onState?.(state);
+  }, [onState, state]);
 
   const body = (
     <>
@@ -474,14 +345,12 @@ export function HomeTodoPanel({
           {rows.map(({ key, row }) => <TodoRow key={key} row={row} controlRef={removal.control(key)} />)}
         </ul>
       )}
-      {(panel.failure !== null || retrying) && (
-        <div role={panel.failure !== null ? 'alert' : undefined} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
-          {panel.failure !== null && (
-            <div className="space-y-1 text-sm text-text-secondary">
-              {panel.failure.messages.map((message) => <p key={message}>{message}</p>)}
-            </div>
-          )}
-          {showRetry && (
+      {panel.failure !== null && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+          <div className="space-y-1 text-sm text-text-secondary">
+            {panel.failure.messages.map((message) => <p key={message}>{message}</p>)}
+          </div>
+          {panel.failure.canRetry && (
             <Button
               type="button"
               size="sm"
@@ -489,7 +358,7 @@ export function HomeTodoPanel({
               aria-busy={retrying || undefined}
               aria-disabled={retrying || undefined}
               className="aria-disabled:opacity-50"
-              onClick={handleRetry}
+              onClick={() => { if (!retrying) panel.failure?.retry(); }}
             >
               {COPY.retry}
             </Button>
@@ -509,11 +378,11 @@ export function HomeTodoPanel({
     );
   }
 
-  if (rows.length === 0 && panel.failure === null && !retrying) {
+  if (rows.length === 0 && panel.failure === null) {
     return panel.loading ? <HomeTodoLoadingCard /> : null;
   }
   return (
-    <section ref={listRef} aria-labelledby={headingId} aria-busy={panel.pending || retrying || undefined} data-testid="home-todo">
+    <section ref={listRef} aria-labelledby={headingId} aria-busy={panel.pending || undefined} data-testid="home-todo">
       <h2 id={headingId} className="text-sm font-semibold text-text-primary">{COPY.title}</h2>
       {body}
       {panel.loading && (

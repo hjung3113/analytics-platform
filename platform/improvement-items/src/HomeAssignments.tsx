@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useLayoutEffect, useMemo, useRef, type RefObject } from 'react';
 import { type HomeTodoState, useMessages, PlatformLink, useMenuQuery, usePlatform } from '@ap/kernel';
 import { ChevronRight } from 'lucide-react';
 import { Button, useRowRemoval } from '@ap/ui';
@@ -9,15 +9,6 @@ import { myAssignmentsLink } from './links';
 
 const mine: ListParams = { page: 0, pageSize: 1, sorting: [], filters: filtersForView('mine') };
 const pending: ListParams = { ...mine, filters: [...filtersForView('mine').filter(f => f.id !== 'status'), { id: 'status', op: 'in', value: ['done'] }] };
-const DEFAULT_RATE_LIMIT_SECONDS = 5;
-
-function rateLimitRetryAt(response: unknown, completedAt: number | null): number | undefined {
-  const capacity = (response as { capacity?: { reason?: string; retryAfterSeconds?: number } } | null | undefined)?.capacity;
-  if (capacity?.reason !== 'rate_limit') return undefined;
-  const wait = capacity.retryAfterSeconds ?? DEFAULT_RATE_LIMIT_SECONDS;
-  if (!Number.isFinite(wait) || wait <= 0) return 0;
-  return (completedAt ?? Date.now()) + wait * 1000;
-}
 
 export default function HomeAssignments({ onState }: { onState?: (state: HomeTodoState) => void } = {}) {
   const m = useMessages(START_MESSAGES);
@@ -29,97 +20,33 @@ export default function HomeAssignments({ onState }: { onState?: (state: HomeTod
 
   const listRef = useRef<HTMLDivElement>(null);
   const panelFallbackRef = useMemo<RefObject<HTMLElement | null>>(() => ({
-    get current() {
-      return listRef.current?.closest('[data-home-work-panel]') as HTMLElement | null;
-    },
+    get current() { return listRef.current?.closest('[data-home-work-panel]') as HTMLElement | null; },
   }), []);
   const removal = useRowRemoval(panelFallbackRef);
 
-  const [tickNow, setTickNow] = useState(() => Date.now());
-  const [retryingIds, setRetryingIds] = useState<readonly string[] | null>(null);
-  const retryingRef = useRef(false);
+  const queries = [assigned, done];
+  const isReading = (q: typeof assigned) =>
+    !q.response || q.status === 'loading' || q.status === 'refreshing' || q.cancel !== undefined;
+  const isError = (q: typeof assigned) =>
+    q.response !== null && q.response.outcome !== 'ok' && q.response.outcome !== 'empty' && q.response.outcome !== 'forbidden';
+  const count = (q: typeof assigned) =>
+    q.response?.outcome === 'ok' ? q.response.data?.total : q.response?.outcome === 'empty' ? q.response.data?.total ?? 0 : undefined;
 
-  const queries = [
-    { id: 'assigned', query: assigned },
-    { id: 'done-awaiting-effect-check', query: done },
-  ];
-
-  const isReading = (query: typeof assigned) =>
-    !query.response || query.status === 'loading' || query.status === 'refreshing' || query.cancel !== undefined;
-
-  const isErrorOutcome = (query: typeof assigned) =>
-    query.response !== null && query.response.outcome !== 'ok' && query.response.outcome !== 'empty' && query.response.outcome !== 'forbidden';
-
-  const now = Math.max(tickNow, Date.now());
-  const nextRetryAt = queries.reduce<number | undefined>((earliest, { query }) => {
-    if (isReading(query) || !isErrorOutcome(query)) return earliest;
-    if (query.response?.outcome === 'too_large' || query.response?.recovery?.retryable === false) return earliest;
-    const at = rateLimitRetryAt(query.response, query.completedAt);
-    if (at === undefined || at <= now) return earliest;
-    return earliest === undefined ? at : Math.min(earliest, at);
-  }, undefined);
-
-  useEffect(() => {
-    if (nextRetryAt === undefined) return;
-    const delay = Math.max(0, nextRetryAt - Date.now());
-    const timer = window.setTimeout(() => setTickNow(Date.now()), delay);
-    return () => window.clearTimeout(timer);
-  }, [nextRetryAt]);
-
-  const stillRetrying = retryingIds !== null && queries.some(({ id, query }) => retryingIds.includes(id) && isReading(query));
-  useEffect(() => {
-    if (retryingIds !== null && !stillRetrying) {
-      retryingRef.current = false;
-      setRetryingIds(null);
-    }
-  }, [retryingIds, stillRetrying]);
-
-  const reads = queries.map(({ id, query }) => {
-    const response = query.response;
-    if (!response || isReading(query)) return { id, state: 'reading' as const };
-    if (response.outcome === 'forbidden') return { id, state: 'refused' as const };
-    if (response.outcome === 'ok' || response.outcome === 'empty') return { id, state: 'ready' as const };
-    const terminal = response.outcome === 'too_large' || response.recovery?.retryable === false;
-    const retryAt = rateLimitRetryAt(response, query.completedAt);
-    const retryableNow = !terminal && (retryAt === undefined || now >= retryAt);
-    return { id, state: 'failed' as const, retryableNow, refetch: query.refetch };
-  });
-
-  const count = (query: typeof assigned) => {
-    const response = query.response;
-    return response?.outcome === 'ok' ? response.data?.total : response?.outcome === 'empty' ? response.data?.total ?? 0 : undefined;
-  };
   const total = count(assigned);
   const waiting = count(done);
   const hasRow = (total ?? 0) > 0 || (waiting ?? 0) > 0;
-  const refused = allowed && reads.some(read => read.state === 'refused');
-  const failed = allowed && reads.some(read => read.state === 'failed');
-  const loading = allowed && reads.some(read => read.state === 'reading');
-  const retrying = retryingIds !== null;
-  const retryTargets = reads.filter((read): read is { id: string; state: 'failed'; retryableNow: true; refetch: () => void } => read.state === 'failed' && read.retryableNow);
-  const showRetry = retryTargets.length > 0 || retrying;
+  const refused = allowed && queries.some(q => q.response?.outcome === 'forbidden');
+  const failed = allowed && queries.some(isError);
+  const loading = allowed && queries.some(isReading);
+  const retryTargets = allowed
+    ? queries.filter(q => isError(q) && q.response?.outcome !== 'too_large' && q.response?.recovery?.retryable !== false)
+    : [];
+  const retrying = retryTargets.some(isReading);
+  const state: HomeTodoState = !allowed ? 'none' : (hasRow || failed || refused) ? 'shown' : loading ? 'reading' : 'empty';
 
-  const reported: HomeTodoState = !allowed
-    ? 'none'
-    : (hasRow || failed || refused || retrying)
-      ? 'shown'
-      : loading
-        ? 'reading'
-        : 'empty';
-
-  useLayoutEffect(() => {
-    onState?.(reported);
-  }, [onState, reported]);
+  useLayoutEffect(() => { onState?.(state); }, [onState, state]);
 
   if (!allowed) return null;
-
-  const onRetry = () => {
-    if (retryingRef.current || retryTargets.length === 0) return;
-    retryingRef.current = true;
-    const ids = retryTargets.map(target => target.id);
-    setRetryingIds(ids);
-    for (const target of retryTargets) target.refetch();
-  };
 
   return (
     <div ref={listRef}>
@@ -144,10 +71,10 @@ export default function HomeAssignments({ onState }: { onState?: (state: HomeTod
       )}
       {!onState && loading && <p role="status">{c.loading}</p>}
       {refused && <p className="px-4 py-3 text-sm text-text-secondary">{c.homeDenied}</p>}
-      {(failed || retrying) && (
-        <div role={failed ? 'alert' : undefined} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
-          {failed && <p className="text-sm text-text-secondary">{c.homeFailed}</p>}
-          {showRetry && (
+      {failed && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+          <p className="text-sm text-text-secondary">{c.homeFailed}</p>
+          {retryTargets.length > 0 && (
             <Button
               type="button"
               variant="secondary"
@@ -155,7 +82,7 @@ export default function HomeAssignments({ onState }: { onState?: (state: HomeTod
               aria-busy={retrying || undefined}
               aria-disabled={retrying || undefined}
               className="aria-disabled:opacity-50"
-              onClick={onRetry}
+              onClick={() => { if (!retrying) for (const q of retryTargets) q.refetch(); }}
             >
               {c.retry}
             </Button>

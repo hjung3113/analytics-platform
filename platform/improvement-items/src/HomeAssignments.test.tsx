@@ -168,32 +168,25 @@ describe('home improvement assignments (#1328 e2)', () => {
     expect(reported.at(-1)).toBe('shown');
   });
 
-  it('offers Retry for a 429 rate-limit response only after its wait expires (#4694 C10)', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    try {
-      const reads: number[] = [];
-      mount(async () => {
-        reads.push(1);
-        if (reads.length <= 2) {
-          return {
-            ...reply(0),
-            outcome: 'error',
-            data: null,
-            recovery: { retryable: true },
-            capacity: { reason: 'rate_limit', retryAfterSeconds: 10 },
-          } as ApiResponse<unknown>;
-        }
-        return reply(2);
-      });
-      await screen.findByRole('alert');
-      expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull();
-      await act(async () => { vi.advanceTimersByTime(10_000); });
-      const retry = await screen.findByRole('button', { name: '다시 시도' });
-      fireEvent.click(retry);
-      expect(await screen.findByRole('link', { name: /담당 개선 아이템 2건/ })).toBeTruthy();
-    } finally {
-      vi.useRealTimers();
-    }
+  it('offers Retry immediately for a 429 rate-limit response (#4694 C10)', async () => {
+    const reads: number[] = [];
+    mount(async () => {
+      reads.push(1);
+      if (reads.length <= 2) {
+        return {
+          ...reply(0),
+          outcome: 'error',
+          data: null,
+          recovery: { retryable: true },
+          capacity: { reason: 'rate_limit', retryAfterSeconds: 10 },
+        } as ApiResponse<unknown>;
+      }
+      return reply(2);
+    });
+    await screen.findByRole('alert');
+    const retry = await screen.findByRole('button', { name: '다시 시도' });
+    fireEvent.click(retry);
+    expect(await screen.findByRole('link', { name: /담당 개선 아이템 2건/ })).toBeTruthy();
   });
 
   it('keeps the same busy, focusable Retry button without sending twice while held (#4694 C3)', async () => {
