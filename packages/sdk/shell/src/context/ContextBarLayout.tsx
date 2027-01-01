@@ -47,7 +47,7 @@ function ContextEditorRegistration({ open }: { open: () => void }) {
 
 export function ContextBarLayout({ controls, revision, actions, regionName, activeControl, openTargetEditor, hasPeriodEditor }: {
   controls: Control[]; revision: string; actions: (compact: boolean) => ReactNode;
-  /** The analysis board names the bar after the pane it edits: the region's accessible name (docs/16 §4). */
+  /** A pane host names the bar after the pane it edits: the region's accessible name. */
   regionName?: string;
   /** A modal owned above relocating controls keeps its overflow opener mounted. */
   activeControl?: ControlKey;

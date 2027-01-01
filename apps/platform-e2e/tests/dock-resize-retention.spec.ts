@@ -1,7 +1,8 @@
 import type { Locator, Page } from '@playwright/test';
 import { PERIOD } from './contract-helpers';
+import { savedSheet, seedSavedSheets, sheetScreen, twoByTwoTree } from './saved-sheet-helpers';
 import { expect, test } from './origin-guard';
-import { nextFrames, signInAs } from './support';
+import { nextFrames } from './support';
 
 async function expectResizeRetainsContent(page: Page, layout: Locator, rootSelector: string, count: number) {
   const roots = layout.locator(rootSelector);
@@ -76,23 +77,15 @@ async function expectResizeRetainsContent(page: Page, layout: Locator, rootSelec
   }
 }
 
-test('board viewport resize retains all four dock panes and their scroll positions', async ({ page }) => {
+test('tab dock viewport resize retains all four panes and their scroll positions', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await signInAs(page, 'engineer');
-  await page.addInitScript(period => {
-    const panes = ['PHOTO', 'ETCH', 'CVD', 'DIFF'].map(room => ({
-      menuId: 'productivity-overview', params: {}, query: `?v=1&scopeId=MEM&${period}&roomNames=${room}`,
-    }));
-    localStorage.setItem('platform:board-layout-engine', 'dock');
-    localStorage.setItem('platform:board:engineer', JSON.stringify({
-      v: 1, activeSheetId: 'resize',
-      sheets: [{ id: 'resize', name: '크기', layout: '2x2', selected: 0, panes }],
-    }));
-  }, PERIOD);
+  await seedSavedSheets(page, [savedSheet('resize', '크기', ['PHOTO', 'ETCH', 'CVD', 'DIFF'].map(room =>
+    sheetScreen('productivity-overview', `v=1&scopeId=MEM&${PERIOD}&roomNames=${room}`),
+  ), { tree: twoByTwoTree() })]);
   await page.goto('/board?sheet=resize');
-  const layout = page.locator('[data-dock-layout]');
-  await expect(layout.locator('[data-pane-body]').filter({ hasText: '물리 점유율' })).toHaveCount(4);
-  await expectResizeRetainsContent(page, layout, '[data-pane-body]', 4);
+  const area = page.locator('[data-board-window-area]');
+  await expect(area.locator('#platform-main, [data-side-screen]').filter({ hasText: '물리 점유율' })).toHaveCount(4);
+  await expectResizeRetainsContent(page, area, '#platform-main, [data-side-screen]', 4);
 });
 
 test('HW Time viewport resize retains workspace panes and their scroll positions', async ({ page }) => {

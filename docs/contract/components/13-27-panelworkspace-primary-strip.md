@@ -4,7 +4,7 @@ Decided. `PanelWorkspace` takes `primaryStrip?: { label: Text; height: number; r
 
 `height` is valid when it is finite and from 1 to 200 px; 200 is the least height of a row. With any other value there is no strip, nothing is observed and the scroll padding stays that of a plain workspace. Development logs one error.
 
-In the table, the cover is the height of the page's sticky chrome (none in a board pane), h the declared height, and the primary is the group that holds the primary panel, also while another tab is in front.
+In the table, the cover is the height of the page's sticky chrome (none in a side screen), h the declared height, and the primary is the group that holds the primary panel, also while another tab is in front.
 
 | State | Strip |
 | --- | --- |
@@ -12,7 +12,7 @@ In the table, the cover is the height of the page's sticky chrome (none in a boa
 | `아래로 쌓기`, the bottom of the primary is at or above the cover plus h | shown directly under the cover |
 | `아래로 쌓기`, the primary is entirely below the visible area | absent |
 | `아래로 쌓기`, the primary is scrolled out sideways in a wide row | absent, also when that row is above |
-| h is more than half of the visible height (the scroll container less the cover), as in a short board pane | absent; the scroll padding and the reveals are those of a plain workspace |
+| h is more than half of the visible height (the scroll container less the cover), as in a short side screen | absent; the scroll padding and the reveals are those of a plain workspace |
 | Panels are collapsed down and less than 90 px (the header of a peek and 48 px of its body) would stay between h and the bottom chips | absent, in the same way; it comes back when the last bottom chip goes or the pane grows |
 | A panel is maximized | absent |
 | `화면 맞춤`, compact or narrow | absent |

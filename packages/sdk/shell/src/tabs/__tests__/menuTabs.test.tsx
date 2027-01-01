@@ -210,11 +210,11 @@ describe('the tab strip (#4523)', () => {
     await waitFor(() => { expect(names()).toEqual(['*메뉴 a', '메뉴 b']); });
   });
 
-  it('shows no tab as selected on the board, and a click on one brings back both its screens', async () => {
+  it('shows no tab as selected on a route without a menu, and a click on one brings back both its screens', async () => {
     await start('/mars/a?v=1');
     await open('b');
     await act(async () => { main.setSide({ menuId: 'c', params: {}, query: '?v=1' }); });
-    await act(async () => { host.navigate('/board'); });
+    await act(async () => { host.navigate('/nowhere'); });
     await settle();
     expect(names()).toEqual(['메뉴 a', '메뉴 b메뉴 c']);
     await click(cards()[1]);
@@ -268,7 +268,7 @@ describe('the tab strip (#4523)', () => {
     await waitFor(() => { expect(names()).toEqual(['메뉴 a', '*메뉴 b']); });
   });
 
-  it('shows a tab where it was left, by a click, by Back and from the board, and leaves a move inside a tab to Kernel', async () => {
+  it('shows a tab where it was left, by a click, by Back and from a route without a menu, and leaves a move inside a tab to Kernel', async () => {
     const width = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 500, 700));
     onTestFinished(() => { width.mockRestore(); });
     await start('/mars/a?v=1');
@@ -288,7 +288,7 @@ describe('the tab strip (#4523)', () => {
     expect([title(), first()]).toEqual(['메뉴 b', 300]);
     await act(async () => { host.navigate('/mars/b?v=1&part=x', { replace: true }); });
     expect(first()).toBe(300);
-    await act(async () => { host.navigate('/board'); });
+    await act(async () => { host.navigate('/nowhere'); });
     down(0);
     await click(cards()[1]);
     expect([title(), first()]).toEqual(['메뉴 b', 300]);
@@ -296,17 +296,17 @@ describe('the tab strip (#4523)', () => {
     expect(tops()).toEqual([200, 200, 200]);
   });
 
-  it('is one Tab stop, also on the board visited from a tab that is closed by now', async () => {
+  it('is one Tab stop, also on a route without a menu visited from a tab that is closed by now', async () => {
     await start('/mars/a?v=1');
     await open('b');
-    await act(async () => { host.navigate('/board'); });
+    await act(async () => { host.navigate('/nowhere'); });
     await click(card('메뉴 a'));
     await open('c');
     await click(card('메뉴 b').parentElement!.querySelector<HTMLElement>('[data-tab-close]')!);
     const stops = () => cards().map(tab => tab.tabIndex);
     expect(stops()).toEqual([-1, 0]);
     await go(() => { window.history.go(-2); });
-    expect([window.location.pathname, names(), stops()]).toEqual(['/board', ['메뉴 a', '메뉴 c'], [0, -1]]);
+    expect([window.location.pathname, names(), stops()]).toEqual(['/nowhere', ['메뉴 a', '메뉴 c'], [0, -1]]);
   });
 
   it('has a menu named after its card', async () => {

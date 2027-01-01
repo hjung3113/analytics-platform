@@ -1,7 +1,7 @@
 import { Suspense } from 'react';
 import { useHostPlatformSelector, SideScreenProvider, useTabNote } from '@ap/kernel/host';
 import { LoadingBlock } from '@ap/components';
-import { CopySourceReporter, type RegisterCopySource } from '../board/boardCopySource';
+import { CopySourceReporter, type RegisterCopySource } from '../tabs/copySource';
 import { ScreenOutlet } from '../routing/RouteOutlet';
 
 function NoteUnapplied() {

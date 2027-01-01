@@ -69,8 +69,8 @@ it('clears the URL key only when an open expanded surface closes', () => {
   mount('/mars/home?v=1&focus=x&expand=1');
   fireEvent.click(screen.getByRole('button', { name: '상세 닫기' })); expect(key()).toBeNull();
 });
-it.each(['/board?sheet=s', '/mars/home?v=1'])('pane expansion stays in memory without a pane query or board store write (%s)', url => {
-  mount(url, true);
+it('pane expansion stays in memory without a pane query or board store write', () => {
+  mount('/mars/home?v=1', true);
   const storage = vi.spyOn(localStorage, 'setItem'); const before = location.href;
   fireEvent.click(screen.getByRole('button', { name: '크게 보기' }));
   expect(screen.getByRole('button', { name: '원래 크기로' })).toBeTruthy(); expect(location.href).toBe(before);
@@ -98,20 +98,6 @@ function BodyOpener() {
   const [open, setOpen] = useState(false);
   return <PlatformPage><button onClick={() => setOpen(true)}>본문 열기</button>{open && <DetailDrawer title="본문 상세" onClose={() => setOpen(false)} tabs={[{ id: 'one', label: '상세', content: <p>내용</p> }]} />}</PlatformPage>;
 }
-it('on the board the VOC drawer alone expands and collapses in memory, and closing it leaves no latent expansion for the next surface', async () => {
-  history.replaceState(null, '', '/board?sheet=s'); const before = location.href;
-  render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter({ session: () => session })} slots={slots}><AppShell><p>board</p></AppShell></PlatformProvider></I18nProvider>);
-  fireEvent.click(screen.getByRole('button', { name: /^VOC 등록/ }));
-  const ui = within(screen.getByRole('complementary', { name: 'VOC 등록' }));
-  const input = await ui.findByLabelText('VOC 입력');
-  fireEvent.click(ui.getByRole('button', { name: '크게 보기' }));
-  expect(ui.getByRole('button', { name: '원래 크기로' })).toBeTruthy(); expect(ui.getByLabelText('VOC 입력')).toBe(input);
-  fireEvent.click(ui.getByRole('button', { name: '원래 크기로' })); expect(ui.getByRole('button', { name: '크게 보기' })).toBeTruthy();
-  fireEvent.click(ui.getByRole('button', { name: '크게 보기' })); fireEvent.click(ui.getByRole('button', { name: '작성 취소' }));
-  fireEvent.click(screen.getByRole('button', { name: /^VOC 등록/ }));
-  expect(within(screen.getByRole('complementary', { name: 'VOC 등록' })).getByRole('button', { name: '크게 보기' })).toBeTruthy();
-  expect(location.href).toBe(before);
-});
 it('closing an expanded detail directly returns focus to its body opener once the body is usable again', async () => {
   // Let the previous test's dialog focus-return timers (they look up #platform-main in the live document) run before this mount.
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });

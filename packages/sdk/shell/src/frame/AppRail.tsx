@@ -1,14 +1,12 @@
 import { memo, useContext } from 'react';
-import { CircleHelp, House, LayoutGrid, LogOut, MessageSquarePlus, Search } from 'lucide-react';
+import { CircleHelp, House, LogOut, MessageSquarePlus, Search } from 'lucide-react';
 import { type MenuEntry, useI18n, useMessages } from '@ap/kernel';
-import { isImplementedMenu, placeableMenus, useHostPlatformSelector, useReadHostPlatform } from '@ap/kernel/host';
+import { isImplementedMenu, useHostPlatformSelector, useReadHostPlatform } from '@ap/kernel/host';
 import { cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger, Popover, PopoverContent, PopoverTrigger, shortcutLabel, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@ap/ui';
 import { SettingsMenuItem } from '../settings/SettingsMenuItem';
 import { SettingsWindowFallback } from '../settings/SettingsWindowHost';
 import { SystemSwitcher } from './SystemSwitcher';
 import { undeclaredOnlySections, UndeclaredBoundary } from './undeclared';
-import { useBoardPresentation } from '../board/boardPresentation';
-import { boardStartText } from '../board/start-text';
 import { SHELL_MESSAGES } from '../messages';
 import { NotificationsBell } from './NotificationsBell';
 import { ShellBoundary } from './ShellBoundary';
@@ -94,15 +92,9 @@ const AppRailBody = memo(function AppRailBody({ sidebar }: { sidebar?: RailSideb
 const RailTools = memo(function RailTools() {
   const voc = useContext(VocDrawerContext);
   const { setRailHost } = useMenuPick();
-  const { slots, user, setPaletteOpen, canOpen, registry } = useHostPlatformSelector(({ slots, user, setPaletteOpen, canOpen, registry }) => ({ slots, user, setPaletteOpen, canOpen, registry }), 'shallow');
-  const { t, tx, lang } = useI18n();
+  const { slots, user, setPaletteOpen, canOpen } = useHostPlatformSelector(({ slots, user, setPaletteOpen, canOpen }) => ({ slots, user, setPaletteOpen, canOpen }), 'shallow');
+  const { t, tx } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
-  // The board is offered only where something can be placed on it: the same menus the empty pane lists (docs/16 §4).
-  const showBoard = placeableMenus(registry, canOpen).length > 0;
-  const board = useBoardPresentation();
-  const boardCopy = boardStartText(lang);
-  // Three states told by words, not by colour: closed, open (this screen), minimized (a shape on the icon too).
-  const boardLabel = board.maximized ? boardCopy.railOpen : board.floating ? (board.windowFill ? boardCopy.railOpen : boardCopy.railFloating) : board.minimized ? boardCopy.railMinimized : boardCopy.railClosed;
   const vocLabel = m('railVoc');
   return <>
   <Tooltip><TooltipTrigger asChild>
@@ -110,15 +102,6 @@ const RailTools = memo(function RailTools() {
       className="grid size-8 shrink-0 place-items-center rounded-md text-text-muted hover:bg-surface-row-hover"><Search className="size-4" aria-hidden /></button>
   </TooltipTrigger><TooltipContent side="right">{t('searchPlaceholder')} · {shortcutLabel('K')}</TooltipContent></Tooltip>
   {setRailHost && <div ref={setRailHost} className="contents" />}
-  {showBoard && <Tooltip><TooltipTrigger asChild>
-    <button type="button" data-board-state={board.maximized ? 'open' : board.floating ? 'floating' : board.minimized ? 'minimized' : 'closed'} aria-label={boardLabel} aria-current={board.maximized ? 'page' : undefined}
-      onClick={() => { if (board.floating) board.focusWindow(); else if (board.minimized) board.restore(boardCopy.announceRestored); else if (!board.maximized) board.open(); }}
-      className={cn('relative grid size-8 shrink-0 place-items-center rounded-md text-text-muted hover:bg-surface-row-hover', board.maximized && 'bg-surface-row-selected text-accent-primary', (board.minimized || board.floating) && 'text-accent-primary')}>
-      <LayoutGrid className="size-4" aria-hidden />
-      {board.floating && <span data-board-floating-mark aria-hidden className="absolute bottom-0.5 right-0.5 size-2 rounded-xs bg-accent-primary" />}
-      {board.minimized && <span data-board-minimized-mark aria-hidden className="absolute bottom-0.5 right-0.5 size-2 rounded-xs border border-accent-primary bg-surface-sidebar" />}
-    </button>
-  </TooltipTrigger><TooltipContent side="right">{boardLabel}</TooltipContent></Tooltip>}
   {voc && <Tooltip><TooltipTrigger asChild>
     <button ref={voc.railButton} type="button" onClick={voc.toggle} aria-expanded={voc.visible} aria-controls={voc.panelId} aria-label={voc.draftHidden ? m('railVocDraft') : vocLabel}
       className={cn('relative grid size-8 shrink-0 place-items-center rounded-md text-text-muted hover:bg-surface-row-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring', voc.visible && 'bg-surface-row-selected text-accent-primary')}>

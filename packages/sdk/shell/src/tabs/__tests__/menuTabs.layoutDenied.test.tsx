@@ -45,7 +45,7 @@ it('reads «권한이 없는 화면» without a period in the row, its tooltip a
     { ...one('s2', '나란히', 'a', '13'), panes: [pane('p0', 'a', '13'), pane('p1', 'closed', '21')], tree: { type: 'branch', dir: 'row', sizes: [50, 50], children: [group('p0'), group('p1')] } },
   ]);
   const [denied, , beside] = rows();
-  expect([denied.getAttribute('aria-label'), denied.title, denied.textContent]).toEqual(['아침, 권한이 없는 화면, 새 탭에서 열기', '아침\n권한이 없는 화면', '아침새 탭에서 열기권한이 없는 화면']);
+  expect([denied.getAttribute('aria-label'), denied.title, denied.textContent]).toEqual(['아침, 권한이 없는 화면, 열 수 있는 화면 없음', '아침\n권한이 없는 화면', '아침열 수 있는 화면 없음권한이 없는 화면']);
   expect(within(panel()).getByRole('button', { name: '아침 (권한이 없는 화면) 배치 메뉴' })).toBeTruthy();
   expect(beside.title).toMatch(/^나란히\n메뉴 a \| 권한이 없는 화면 · 2026-09-13/);
   expect(panel().innerHTML).not.toMatch(/메뉴 closed|2026-09-(11|21)/);

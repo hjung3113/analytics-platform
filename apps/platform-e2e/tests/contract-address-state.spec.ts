@@ -109,12 +109,12 @@ test.describe('short state addresses', () => {
   });
 
   test('replaces a legacy address in place and keeps its fragment', async ({ page }, testInfo) => {
-    await page.goto('/board');
+    await page.goto('/home');
     await page.goto(LEGACY + '#results');
     await expect(page).toHaveURL(/\/mars\/hw-time\?s=[0-9A-Za-z]{16}#results$/);
     await evidence(page, testInfo, 'state-address-legacy-rewrite');
     await page.goBack();
-    await expect(page).toHaveURL(/\/board(?:\?|$)/);
+    await expect(page).toHaveURL(/\/home(?:\?|$)/);
   });
 
   test('copies the acknowledged short address and opens it in an isolated context of the same user', async ({ browser, context, page, baseURL }, testInfo) => {
@@ -168,7 +168,7 @@ test.describe('short state addresses', () => {
     try {
       const arrival = await recipient.newPage();
       await signInAs(arrival, 'engineer');
-      await arrival.goto('/board');
+      await arrival.goto('/home');
       const open = arrival.waitForResponse(response => {
         if (new URL(response.url()).pathname !== MOCK_ADDRESS_ENDPOINT) return false;
         const command = response.request().postDataJSON();
@@ -188,7 +188,7 @@ test.describe('short state addresses', () => {
       await verify();
       expect(new URL(arrival.url()).hash).toBe('#detail');
       await arrival.goBack();
-      await expect(arrival).toHaveURL(/\/board(?:\?|$)/);
+      await expect(arrival).toHaveURL(/\/home(?:\?|$)/);
     } finally {
       await recipient.close();
       expect(foreignRequests(seen, baseURL)).toEqual([]);

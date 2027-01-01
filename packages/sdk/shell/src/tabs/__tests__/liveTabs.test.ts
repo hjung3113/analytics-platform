@@ -1,7 +1,8 @@
 import { cellOf, type PaneScreen } from '@ap/kernel/host';
 import { describe, expect, it } from 'vitest';
 import { groupsOf } from '../../board/boardDockTree';
-import { layoutOf, renameSheet, setTree } from '../../board/boardModel';
+import { gridOf } from '../../board/boardGrid';
+import { renameSheet, setTree } from '../../board/boardModel';
 import { closeTab, MAX_CLOSED, MAX_LIVE_TABS, onTabs, screensOf, sheetFromTab, showTab, startTabs, type LiveTabs } from '../liveTabs';
 
 const screen = (menuId: string, query = ''): PaneScreen => ({ menuId, params: {}, query });
@@ -21,7 +22,7 @@ describe('the list follows the history entry (#4523)', () => {
   it('takes what the entry shows into its tab and leaves the others alone', () => {
     const before = tabs('a', 'b');
     const doc = showTab(before, { tab: 'a', screens: [screen('a', '?v=1'), carried] });
-    expect([doc.board.activeSheetId, screensOf(tabOf(doc, 'a')), layoutOf(tabOf(doc, 'a'))]).toEqual(['a', [screen('a', '?v=1'), carried], '1x2']);
+    expect([doc.board.activeSheetId, screensOf(tabOf(doc, 'a')), gridOf(tabOf(doc, 'a')).layout]).toEqual(['a', [screen('a', '?v=1'), carried], '1x2']);
     expect(tabOf(doc, 'b')).toBe(tabOf(before, 'b'));
   });
 

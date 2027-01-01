@@ -18,7 +18,7 @@
 ## archive/
 
 - [앱 전환기·시스템별 내비 패턴](archive/2026-10-18-app-switcher-patterns.md) — #423 입력. 결정은 [ADR-0042](../adr/0042-system-switcher-and-system-owned-rail.md).
-- [분석 보드 화면 패턴](archive/2026-10-19-analysis-board-patterns.md) — #421 입력. 결정은 [분석 보드 설계](../design/analysis-board.md)·[ADR-0051](../adr/0051-analysis-board-pane-header-signal-chips-numbered-selection.md).
+- [분석 보드 화면 패턴](archive/2026-10-19-analysis-board-patterns.md) — #421 입력. 결정은 [분석 보드 설계](../design/history/analysis-board.md)·[ADR-0051](../adr/0051-analysis-board-pane-header-signal-chips-numbered-selection.md).
 - [보드 다듬기 사례](archive/2026-10-20-board-polish-patterns.md) — #536의 패턴 근거.
 - [플랫폼의 가치 — 사용자·운영자 입장](archive/2026-10-19-platform-value-users-operators.md) — 소개 사이트 재구성(#468) 입력.
 - [차트 카탈로그 페이지 표현](archive/2026-10-21-chart-catalog-page-patterns.md) — 결정은 [ADR-0062](../adr/0062-chart-catalog-focus-layout.md).

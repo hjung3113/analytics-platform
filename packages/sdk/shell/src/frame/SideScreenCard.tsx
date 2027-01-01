@@ -4,7 +4,7 @@ import { useI18n, useMessages } from '@ap/kernel';
 import { useHostPlatformSelector, type PaneScreen } from '@ap/kernel/host';
 import { PlatformPageHeadCorner, PlatformPageMenuGroup, PlatformPageOneLineHead, PlatformPageTitleLead, StateMessage } from '@ap/components';
 import { IconButton, cn, TransientOverlayScope } from '@ap/ui';
-import { type RegisterCopySource } from '../board/boardCopySource';
+import { type RegisterCopySource } from '../tabs/copySource';
 import { admitPaneScreen } from '../board/boardMenus';
 import { SHELL_MESSAGES } from '../messages';
 import { PageScopeChip } from './AppSidebar';

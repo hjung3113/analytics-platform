@@ -1,8 +1,9 @@
 # 보드 시트의 칸(탭) 수 상한과 표시 그룹 수 상한을 나눈다
 
 상태: **Decided (2026-10-27)**
+상태 보충: 부분 대체 — 분석 보드 화면 UI와 격자 안내는 [ADR-0190](0190-tabs-reuse-board-model-with-two-lifetimes.md)(2026-12-27)으로 제거됐다. 저장 배치 문서의 상한(`MAX_TABS=8`, `MAX_GROUPS=4`)과 `v:2`/`v:3` 호환 형식은 탭 배치([§7](../contract/layout/07-tab-layouts.md))에서 유지한다.
 - 결정자: 코디네이터(이슈 #893 설계 보강 §6과 plan review P11), 되돌릴 수 있다.
-- Scope: [#893](https://github.com/hjung3113/analytics-platform/issues/893) 노드 893e. 관련: [ADR-0067](0067-dockview-layout-engine-board-v2.md)(저장 모델 V2·dock 렌더러). 계약 본문은 [docs/16](../design/analysis-board.md) §4·§7.
+- Scope: [#893](https://github.com/hjung3113/analytics-platform/issues/893) 노드 893e. 관련: [ADR-0067](0067-dockview-layout-engine-board-v2.md)(저장 모델 V2·dock 렌더러). 계약 본문은 [docs/16](../design/history/analysis-board.md) §4·§7.
 
 ## 맥락
 
@@ -14,7 +15,7 @@
 - 그룹 수는 트리에서 계산한다. 새 그룹을 만드는 모든 경로(칸 추가, 나누기, 끌기, 저장 검증, 닫기 되돌리기)를 막고, 그룹이 4개이면 칸은 기존 그룹의 탭으로 들어간다.
 - 저장은 같은 키에 값의 `v`만 올린다(칸이 4개를 넘는 시트가 있으면 `v:3`, 아니면 `v:2`). 위반은 손상(`corrupt-backup`)이다.
 - 5칸 이상 시트가 있는 보드는 `grid` 설정이어도 dock으로 열고 한 번 알린다. 격자는 5칸 이상에서 쓰이지 않는다.
-- 저장 버전·검증·`기본 배치`·묶음 `+`의 세부 규칙은 [analysis-board.md §7](../design/analysis-board.md)이 소유한다.
+- 저장 버전·검증·`기본 배치`·묶음 `+`의 세부 규칙은 [analysis-board.md §7](../design/history/analysis-board.md)이 소유한다.
 
 ## 대안
 
@@ -37,4 +38,4 @@
 
 ## 참고
 
-- 계약 원본: [analysis-board.md §4·§7](../design/analysis-board.md).
+- 계약 원본: [analysis-board.md §4·§7](../design/history/analysis-board.md).

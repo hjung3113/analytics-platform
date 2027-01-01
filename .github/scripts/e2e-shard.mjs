@@ -1,5 +1,5 @@
 // CI E2E shard job (#2182): prints the Playwright file-and-line filters one shard runs, balanced by recorded time instead of by test count.
-// Playwright's `--shard` cuts the sorted test list into equal-count slices; the slow specs (contract-board 7 s a test against ~2 s elsewhere)
+// Playwright's `--shard` cuts the sorted test list into equal-count slices; the slow specs (some take 7 s a test against ~2 s elsewhere)
 // then pile up in two or three shards (3.2 to 7.6 min). Here every test gets its spec file's weight from apps/platform-e2e/shard-weights.json
 // (seconds a test, measured from a merged CI report), and the tests go heaviest first to the lightest shard. Every shard lists the same
 // tests and computes the same partition, so the shards together cover every test exactly once. Node builtins only.

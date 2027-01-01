@@ -57,7 +57,7 @@ const table: Row[] = [
   { name: '«새 탭으로 열기» in a row’s menu', given: ab, when: async () => { act(() => { rowMenu('a').focus(); }); fireEvent.keyDown(rowMenu('a'), { key: 'Enter' }); await menuItem('새 탭으로 열기'); await settle(); }, at: 'title 메뉴 a', stay: 'control 메뉴 a 메뉴 동작', leave: 'title 메뉴 a' },
   { name: '«실행 취소» after closing the shown tab', given: async () => { await abc(); await click(closer('메뉴 b')); }, when: () => press(button('실행 취소')), at: 'card 1 메뉴 b', stay: 'main', leave: 'card 1 메뉴 b' },
   { name: '«실행 취소» after closing a hidden tab', given: async () => { await abc(); await click(closer('메뉴 a')); }, when: () => press(button('실행 취소')), at: 'card 1 메뉴 b' },
-  { name: 'a card with a side screen, from the board', given: async () => { await ab(); await beside(); await act(async () => { host.navigate('/board'); }); await settle(); }, when: () => press(cards()[1]), at: 'card 1 메뉴 b메뉴 c' },
+  { name: 'a card with a side screen, from a route without a menu', given: async () => { await ab(); await beside(); await act(async () => { host.navigate('/nowhere'); }); await settle(); }, when: () => press(cards()[1]), at: 'card 1 메뉴 b메뉴 c' },
 ];
 
 describe('focus after a way to another tab (#4523)', () => {

@@ -9,10 +9,9 @@ import { AppShell } from '../../frame/AppShell';
 import { RouteOutlet } from '../../routing/RouteOutlet';
 import { GlobalContextBar } from '../LazyGlobalContextBar';
 
-// #1876: a stale lazy shell chunk after a deploy (board host, sidebar hierarchy nav) rejects its import; the region shows a retry, not an empty root.
+// #1876: a stale lazy shell chunk after a deploy (sidebar hierarchy nav) rejects its import; the region shows a retry, not an empty root.
 const { chunkError } = vi.hoisted(() => ({ chunkError: () => new TypeError('Failed to fetch dynamically imported module: /assets/fixture-chunk.js') }));
 vi.mock('../../frame/SidebarHierarchyNav', () => { throw chunkError(); });
-vi.mock('../../board/BoardHost', () => { throw chunkError(); });
 
 const source: HierarchySource = { listChildren: async () => ({ nodes: [], nextCursor: null }), resolveAncestors: async () => [] } as unknown as HierarchySource;
 function Source({ children }: { children: (source: HierarchySource) => ReactNode }) { return children(source); }

@@ -3,7 +3,7 @@ import { memoryStorage } from '@ap/kernel/testing';
 import type { PaneScreen } from '@ap/kernel/host';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { freshBoard, moveSheet, renameSheet, setTree, type Board, type LayoutNode, type Sheet } from '../../board/boardModel';
-import { readBoardSession, resetBoardSessionsForTests, updateBoardSession, useBoardSession } from '../../board/boardSession';
+import { readBoardSession, resetBoardSessionsForTests, useBoardSession } from '../../board/boardSession';
 import { closeTab, linkOf, MAX_CLOSED, onTabs, projectionOf, screensOf, shareOf, sheetFromLayout, showTab, startTabs, withLink, withShare, type LiveTabs, type ShownTab } from '../liveTabs';
 import { liveTabsKey, resetLiveTabsForTests, useLiveTabs } from '../liveTabsSession';
 import { changeLayouts, layoutList, layoutOfTab, unusedName, type LayoutAction, type LayoutAnswer } from '../savedLayouts';
@@ -182,6 +182,140 @@ describe('saving, renaming and deleting a layout (#4523)', () => {
     expect(layoutList(stored(), null, hasMenu).map(({ name }) => name)).toEqual(['Mine']);
     ask(stateOf({ saved: 'x Daily a', tabs: '*b' }), { do: 'undo', step: answer.undo! });
     expect(savedText(stored(), [])).toBe('new Sheet-1 _');
+  });
+
+  it('replaces an empty sheet when saving a new layout at the limit, keeping all other sheets byte for byte', () => {
+    const fullWithEmpty: Board = {
+      v: 2,
+      activeSheetId: 's0',
+      sheets: [
+        sheetFrom('s0 Empty _'),
+        ...Array.from({ length: 19 }, (_, i) => sheetFrom(`s${i + 1} Name-${i + 1} a`)),
+      ],
+    };
+    const otherRaw = fullWithEmpty.sheets.slice(1).map(s => JSON.stringify(s));
+    localStorage.setItem(KEY, JSON.stringify(fullWithEmpty));
+    const state = stateOf({ saved: 'x Daily a', tabs: '*b' });
+    const answer = ask(state, { do: 'save-as', name: 'NewOne' });
+    expect(answer.answer).toBe('saved');
+    const after = stored();
+    const emptyId = fullWithEmpty.sheets[0].id;
+    expect(after.sheets).toHaveLength(20);
+    expect(after.sheets[0].id).not.toBe('s0');
+    expect(after.sheets[0].name).toBe('NewOne');
+    expect(after.sheets.slice(1).map(s => JSON.stringify(s))).toEqual(otherRaw);
+    expect(after.activeSheetId).toBe(after.sheets[0].id);
+
+    // Full without any empty sheet still refuses and leaves stored bytes untouched
+    const beforeRefuse = localStorage.getItem(KEY);
+    const refused = ask(state, { do: 'save-as', name: 'TooMany' });
+    expect(refused.answer).toBe('full');
+    expect(localStorage.getItem(KEY)).toBe(beforeRefuse);
+  });
+
+  it('C11: at the sheet limit, save-as replaces the empty sheet in place and Undo restores it and its selection', () => {
+    const emptySheet = sheetFrom('s0 Empty _');
+    const fullWithEmpty: Board = {
+      v: 2,
+      activeSheetId: 's0',
+      sheets: [
+        emptySheet,
+        ...Array.from({ length: 19 }, (_, i) => sheetFrom(`s${i + 1} Name-${i + 1} a`)),
+      ],
+    };
+    const emptyRaw = JSON.stringify(emptySheet);
+    localStorage.setItem(KEY, JSON.stringify(fullWithEmpty));
+    const state = stateOf({ saved: 'x Daily a', tabs: '*b' });
+    const saved = ask(state, { do: 'save-as', name: 'NewOne' });
+    expect(saved.answer).toBe('saved');
+    expect(saved.undo?.of).toBe('save');
+    const afterSave = stored();
+    const firstId = afterSave.sheets[0].id;
+    expect(firstId).not.toBe('s0');
+    expect(afterSave.sheets[0].name).toBe('NewOne');
+    expect(afterSave.activeSheetId).toBe(firstId);
+
+    // Undo restores the empty sheet in place, keeps activeSheetId = s0, and clears the tab link
+    const afterLink = landed(state, saved);
+    const undone = ask(afterLink, { do: 'undo', step: saved.undo! });
+    expect(undone.answer).toBe('saved');
+    const afterUndo = stored();
+    expect(afterUndo.sheets[0].id).toBe('s0');
+    expect(JSON.stringify(afterUndo.sheets[0])).toBe(emptyRaw);
+    expect(afterUndo.activeSheetId).toBe('s0');
+    expect(linkOf(landed(afterLink, undone).tabs!, 't1')).toBeUndefined();
+
+    // Undo after another sheet was selected keeps the newer selection; after another sheet was renamed still succeeds
+    const saved2 = ask(state, { do: 'save-as', name: 'Second' });
+    expect(saved2.answer).toBe('saved');
+    const edited = stored();
+    // A tab of another window linked to the first layout is not taken for the second one.
+    expect(edited.sheets[0].id).not.toBe(firstId);
+    const renamedId = edited.sheets[3].id;
+    localStorage.setItem(KEY, JSON.stringify({
+      ...edited,
+      activeSheetId: edited.sheets[5].id,
+      sheets: edited.sheets.map(s => (s.id === renamedId ? { ...s, name: 'Renamed' } : s)),
+    }));
+    const undone2 = ask(landed(state, saved2), { do: 'undo', step: saved2.undo! });
+    expect(undone2.answer).toBe('saved');
+    expect(stored().activeSheetId).toBe('s5');
+    expect(stored().sheets[0].name).toBe('Empty');
+    expect(stored().sheets[3].name).toBe('Renamed');
+
+    // Undo after the saved sheet itself was renamed is refused
+    const saved3 = ask(state, { do: 'save-as', name: 'Third' });
+    expect(saved3.answer).toBe('saved');
+    const renamed = renameSheet(stored(), stored().sheets[0].id, 'Changed');
+    localStorage.setItem(KEY, JSON.stringify(renamed));
+    expect(ask(landed(state, saved3), { do: 'undo', step: saved3.undo! }).answer).toBe('changed');
+  });
+
+  it.each(['full', 'not-full'] as const)('C10 (%s board): keeps an unrelated sheet with retired screen and retired previous byte for byte through save and Undo', kind => {
+    const legacySheet: Sheet = {
+      ...sheetFrom('legacy Legacy old-c'),
+      panes: [{ id: 'p0', screen: screenOf('old-c'), previous: screenOf('old-b') }],
+    };
+    const legacyId = legacySheet.id;
+    const legacyRaw = JSON.stringify(legacySheet);
+    const sheets: Sheet[] = kind === 'full'
+      ? [
+          sheetFrom('s0 Empty _'),
+          legacySheet,
+          ...Array.from({ length: 18 }, (_, i) => sheetFrom(`s${i + 2} Name-${i + 2} a`)),
+        ]
+      : [sheetFrom('s0 Daily a'), legacySheet];
+    const initial: Board = { v: 2, activeSheetId: 's0', sheets };
+    localStorage.setItem(KEY, JSON.stringify(initial));
+
+    const state = stateOf({ saved: 's0 Daily a', tabs: '*b' });
+    const saved = ask(state, { do: 'save-as', name: 'NewOne' });
+    expect(saved.answer).toBe('saved');
+    expect(JSON.stringify(stored().sheets.find(s => s.id === legacyId))).toBe(legacyRaw);
+
+    const undone = ask(landed(state, saved), { do: 'undo', step: saved.undo! });
+    expect(undone.answer).toBe('saved');
+    expect(JSON.stringify(stored().sheets.find(s => s.id === legacyId))).toBe(legacyRaw);
+
+    // Also verify save-over (overwrite), rename, and delete + Undo on the same board
+    if (kind === 'not-full') {
+      const linkedState = stateOf({ saved: 's0 Daily a', tabs: '*b=s0' });
+      const overwrote = ask(linkedState, { do: 'save' });
+      expect(overwrote.answer).toBe('saved');
+      expect(JSON.stringify(stored().sheets.find(s => s.id === legacyId))).toBe(legacyRaw);
+      const undoneOver = ask(landed(linkedState, overwrote), { do: 'undo', step: overwrote.undo! });
+      expect(undoneOver.answer).toBe('saved');
+      expect(JSON.stringify(stored().sheets.find(s => s.id === legacyId))).toBe(legacyRaw);
+
+      expect(ask(state, { do: 'rename', id: 's0', name: 'Renamed' }).answer).toBe('saved');
+      expect(JSON.stringify(stored().sheets.find(s => s.id === legacyId))).toBe(legacyRaw);
+
+      const deleted = ask(state, { do: 'delete', id: 's0' });
+      expect(deleted.answer).toBe('saved');
+      expect(JSON.stringify(stored().sheets.find(s => s.id === legacyId))).toBe(legacyRaw);
+      expect(ask(state, { do: 'undo', step: deleted.undo! }).answer).toBe('saved');
+      expect(JSON.stringify(stored().sheets.find(s => s.id === legacyId))).toBe(legacyRaw);
+    }
   });
 
   it('a window that opened on the Board of a newer build changes it neither in storage nor in memory', () => {
@@ -373,7 +507,7 @@ describe('the link over the life of a tab', () => {
     const shown = { tab: 'one', screens: [screenOf('a'), carried] };
     const state: TabsState = { tabs: null, shown, last: shown };
     const end = landed(state, ask(state, { do: 'save-as', name: 'Mine' }));
-    const loaded = (() => { resetBoardSessionsForTests(); return updateBoardSession(PERSON.userId, PERSON.prefix, doc => doc).board; })();
+    const loaded = (() => { resetBoardSessionsForTests(); return readBoardSession(PERSON.userId, PERSON.prefix).board; })();
     expect([tabsText(end, loaded, ['y']), JSON.stringify(loaded).includes('carried'), screensOf(end.tabs!.board.sheets[0])[1]]).toEqual(['*a+b.1=new', false, carried]);
   });
 });

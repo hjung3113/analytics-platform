@@ -11,7 +11,6 @@ import { createFakeSavedViewStore, memoryStorage, noContext, testAdapter, testSa
 import { contextBarVisible } from '../contextBarVisible';
 import { GlobalContextBar } from '../GlobalContextBar';
 import { QueryBar } from '../QueryBar';
-import { BoardContextBar } from '../../board/BoardContextBar';
 
 const registry = createRegistry({ spaces: [testSpace()], groups: [{ id: groupId('overview'), label: { ko: '개요', en: 'Overview' }, icon: House, space: spaceId('mars') }], menus: [{ id: 'home', group: groupId('overview'), primary: true, label: { ko: '홈', en: 'Home' }, description: { ko: '', en: '' }, path: '/', icon: House, permission: 'platform:view', requiresScope: true, context: { ...noContext, time: 'apply', roomNames: 'apply', condition: 'apply', selection: 'apply', prcGroup: 'apply' }, query: { mode: 'apply', required: { context: ['time', 'roomNames'] } }, pageKeys: ['grain'], pageType: 'analysis', features: { export: false, savedView: false, annotate: false, compare: false } }] });
 const endpoint = defineEndpoint<null, unknown>({ id: 'fixture.query', menuId: 'home', paramKeys: {}, permission: 'platform:view', requiresScope: true, context: { time: 'apply', roomNames: 'apply' }, requiredContext: ['time', 'roomNames'], kinds: ['collection'], mergeTimeDomain: false });
@@ -943,7 +942,7 @@ it('shows unavailable selections from a reporting panel in the main QueryBar', a
   expect(await within(await screen.findByRole('group', { name: '분석 선택' })).findByText('해당 없음')).toBeVisible();
 });
 
-it('shows the body’s reported selection between the folded board summary and actions', async () => {
+it('shows the body’s reported selection between the folded pane summary and actions', async () => {
   const pane = { menuId: 'home', params: {}, query: `?scopeId=MEM${APPLIED}&equipmentSet=E1` };
   const session = testSession(['platform:view']);
   const controls = { paneId: 'p1', screen: pane, onChange: () => {}, onLeave: () => {} };
@@ -951,10 +950,10 @@ it('shows the body’s reported selection between the folded board summary and a
     useAnalysisSelectionOutput('source', 'equipmentSet', { available: [] });
     return null;
   }
-  window.history.replaceState(null, '', '/board');
+  window.history.replaceState(null, '', '/');
   render(<I18nProvider><PlatformProvider registry={foldedSelectionRegistry()} adapter={testAdapter({ session: () => session })}>
     <PaneQueryDraftProvider screens={{ p1: pane }}>
-      <BoardContextBar {...controls} number={1} />
+      <PaneScreenProvider {...controls} countUsage={false}><GlobalContextBar /></PaneScreenProvider>
       <PaneScreenProvider {...controls}><SourcePanel /></PaneScreenProvider>
     </PaneQueryDraftProvider>
   </PlatformProvider></I18nProvider>);

@@ -53,11 +53,10 @@ describe('the slots hook the Host calls on every render (#1702b)', () => {
     expect('sidebarNotice' in renderHook(() => useAppSlots({ topBarTools: null })).result.current).toBe(false);
   });
 
-  it('leaves the Host defaults (contextBar, boardEntry, topBarTools) to startAppHost', () => {
+  it('leaves the Host defaults (contextBar, topBarTools) to startAppHost', () => {
     const view = renderHook(() => useAppSlots({ topBarTools: <p>tools</p> }));
     expect(view.result.current.topBarTools).toBeUndefined();
     expect(view.result.current.contextBar).toBeUndefined();
-    expect(view.result.current.boardEntry).toBeUndefined();
     expect(view.result.current.features).toBeDefined();
   });
 });

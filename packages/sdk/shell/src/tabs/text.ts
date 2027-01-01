@@ -1,4 +1,4 @@
-import type { Lang } from '@ap/kernel';
+import { RETURN_CONTEXT_LABELS, type Lang, type ReturnContextKey } from '@ap/kernel';
 
 /** Words of the tab strip, its list and the saved layouts. They travel with the strip, not with the start-up chunk. */
 const KO = {
@@ -24,6 +24,11 @@ const KO = {
   denied: '권한이 없는 화면',
   conditions: {
     apply: '이 조건을 모든 칸에 적용',
+    none: '조건을 받을 다른 칸이 없습니다',
+    unavailable: '이 칸의 화면을 열 수 없어 조건을 쓸 수 없습니다',
+    unreadable: '이 칸의 주소를 읽을 수 없어 조건을 쓸 수 없습니다',
+    notReady: '이 칸의 조건이 확인되지 않았습니다',
+    conditionName: (key: ReturnContextKey, cleared: boolean) => RETURN_CONTEXT_LABELS[key].ko + (cleared ? ' 비움' : ''),
     /** `targets`: the name of the one pane that received, or `others`. */
     applied: (source: string, targets: string, keys: string) => `${source} 조건(${keys})을 ${targets}에 적용했습니다`,
     others: (panes: number) => `다른 칸 ${panes}개`,
@@ -74,15 +79,14 @@ const KO = {
     renameSave: '이름 저장',
     cancel: '취소',
     remove: '삭제',
-    removeHelp: '열려 있는 탭은 남고, 분석 보드의 시트도 함께 사라집니다.',
+    removeHelp: '열려 있는 탭은 남습니다.',
     retry: '다시 시도',
     saved: (name: string) => `«${name}» 배치를 저장했습니다`,
     removed: (name: string) => `«${name}» 배치를 삭제했습니다. 열려 있는 탭은 그대로 남습니다.`,
     blank: '배치 이름을 입력하세요.',
     duplicate: '같은 이름의 배치가 있습니다. 다른 이름을 입력하세요.',
-    /** `emptySheets`: the board has sheets that the list does not show. */
-    full: (max: number, emptySheets: boolean) => `배치는 ${max}개까지 저장할 수 있습니다. 쓰지 않는 배치를 삭제한 뒤 다시 저장하세요.${emptySheets ? ' 분석 보드의 빈 시트도 이 수에 들어갑니다.' : ''}`,
-    conflict: '다른 창이나 분석 보드에서 이 배치를 변경했습니다. 새 배치로 저장하세요.',
+    full: (max: number) => `배치는 ${max}개까지 저장할 수 있습니다. 쓰지 않는 배치를 삭제한 뒤 다시 저장하세요.`,
+    conflict: '다른 창에서 이 배치를 변경했습니다. 새 배치로 저장하세요.',
     removedScreen: '이 배치에는 더는 열 수 없는 화면이 있습니다. 새 배치로 저장하세요.',
     needsName: '저장한 배치가 삭제되어 덮어쓸 수 없습니다. 이름을 정해 새로 저장하세요.',
     gone: '이미 삭제된 배치입니다.',
@@ -119,6 +123,11 @@ const EN: typeof KO = {
   denied: 'Screen without access',
   conditions: {
     apply: 'Apply these conditions to every pane',
+    none: 'No other pane to receive the conditions',
+    unavailable: "This pane's screen cannot be opened, so its conditions cannot be used",
+    unreadable: 'This pane’s address could not be read, so its conditions cannot be used',
+    notReady: "This pane's conditions are not verified",
+    conditionName: (key: ReturnContextKey, cleared: boolean) => RETURN_CONTEXT_LABELS[key].en + (cleared ? ' cleared' : ''),
     applied: (source, targets, keys) => `Applied conditions (${keys}) from ${source} to ${targets}`,
     others: panes => (panes === 1 ? '1 other pane' : `${panes} other panes`),
     same: 'There are no conditions to change in the other panes',
@@ -165,14 +174,14 @@ const EN: typeof KO = {
     renameSave: 'Save name',
     cancel: 'Cancel',
     remove: 'Delete',
-    removeHelp: 'Open tabs stay. The sheet on the analysis board is deleted too.',
+    removeHelp: 'Open tabs stay.',
     retry: 'Retry',
     saved: name => `Saved layout “${name}”`,
     removed: name => `Deleted layout “${name}”. Open tabs stay as they are.`,
     blank: 'Enter a layout name.',
     duplicate: 'A layout with this name exists. Enter another name.',
-    full: (max, emptySheets) => `You can save up to ${max} layouts. Delete one you do not need, then save again.${emptySheets ? ' Empty sheets of the analysis board count too.' : ''}`,
-    conflict: 'This layout was changed in another window or on the analysis board. Save as a new layout.',
+    full: max => `You can save up to ${max} layouts. Delete one you do not need, then save again.`,
+    conflict: 'This layout was changed in another window. Save as a new layout.',
     removedScreen: 'This layout has a screen that can no longer be opened. Save as a new layout.',
     needsName: 'The saved layout was deleted, so it cannot be saved over. Name it to save it again.',
     gone: 'This layout is already deleted.',

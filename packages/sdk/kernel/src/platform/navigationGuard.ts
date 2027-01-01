@@ -51,7 +51,7 @@ const sideIdOf = (screen: `side:${string}`): string => screen.slice('side:'.leng
 /** `tabChanged`: the move shows another live tab, whose screen is another instance even at an equal address, so every registrant is left, but for work that stays in its tab. */
 /** `loses`: whether the entry it shows of that tab lacks a screen whose unsaved work the tab keeps, so that work ends with the move. Asked again while the question is open (`recheck`). */
 /** `sides`: the side screens that change by id. Without an entry for its id, that side screen stays, whatever else moves. `opens`: a screen is opened there, so the one there is left also for the same menu at another address. */
-/** `keepsTabWork`: the destination keeps tab work (`'all'` for the board, `'main'` for an unread short address of the same menu). */
+/** `keepsTabWork`: the destination keeps tab work (`'all'` for a route without a menu, `'main'` for an unread short address of the same menu). */
 export type AddressChange = {
   from: string; to: string; hiddenKeys?: readonly string[]; tabChanged?: boolean; loses?: (place?: Place) => boolean; keepsTabWork?: 'all' | 'main'; sides?: readonly SideChange[];
   firstMove?: ReadonlyMap<Place, Place | null>;
@@ -88,7 +88,7 @@ export type LeaveReleaseSnapshot = { released: (view: LeaveRequest) => boolean }
 export function createNavigationGuard() {
   const entries = new Set<Entry>();
   let seq = 0;
-  let request: { view: LeaveRequest; change: AddressChange; blockers: Entry[]; onDropped?: () => void } | null = null;
+  let request: { view: LeaveRequest; change: AddressChange; blockers: Entry[]; onDropped?: () => void; onCancelled?: () => void } | null = null;
   const confirming = new Set<LeaveRequest>();
   const listeners = new Set<() => void>();
   const traversals = new Set<() => void>();
@@ -139,7 +139,8 @@ export function createNavigationGuard() {
     request = null;
     release(dropped.view);
     notify();
-    if (!stays) dropped.onDropped?.();
+    if (stays) dropped.onCancelled?.();
+    else dropped.onDropped?.();
   };
 
   return {
@@ -176,7 +177,7 @@ export function createNavigationGuard() {
     },
     pending: (): boolean => request !== null,
     /** Opens (or replaces) the pending request for `change`; `proceed` replays the move after the person confirmed. Once `isCurrent` says no, an answer discards nothing. Returns null when nobody blocks. */
-    request(info: { change: AddressChange; destination: Text | null; via: LeaveRequest['via']; amends?: boolean; isCurrent?: () => boolean; proceed: () => void; onDropped?: () => void }): LeaveRequest | null {
+    request(info: { change: AddressChange; destination: Text | null; via: LeaveRequest['via']; amends?: boolean; isCurrent?: () => boolean; proceed: () => void; onDropped?: () => void; onCancelled?: () => void }): LeaveRequest | null {
       const blockers = blockersFor(info.change);
       if (blockers.length === 0) return null;
       const options = blockers.map(blocker => blocker.read()).reverse();
@@ -206,7 +207,7 @@ export function createNavigationGuard() {
       };
       const dropped = request;
       if (dropped) release(dropped.view);
-      request = { view, change: info.change, blockers, onDropped: info.onDropped };
+      request = { view, change: info.change, blockers, onDropped: info.onDropped, onCancelled: info.onCancelled };
       for (const option of options) option.onRequest?.();
       notify();
       dropped?.onDropped?.();

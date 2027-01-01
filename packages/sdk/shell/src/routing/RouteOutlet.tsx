@@ -1,7 +1,7 @@
 import { Ban, FileQuestion, Link2Off, Loader2 } from 'lucide-react';
 import { Suspense, isValidElement, memo, useCallback, useRef, type ReactNode } from 'react';
-import { PlatformLink, contractErrorSentence, routeParamNames, useI18n, useMessages, type MenuEntry, type AccessRequestState } from '@ap/kernel';
-import { BoardFailureScope, createScreenModule, isImplementedMenu, menuAccess, screenModuleFor, ScreenContentLoading, useScreenModule, useArrivalFocus, useScreenPlace, useHostPlatform, useHostPlatformSelector, useShareArrival, useFirstScreenKey, type HostPlatform } from '@ap/kernel/host';
+import { isBoardPath, PlatformLink, contractErrorSentence, routeParamNames, useI18n, useMessages, type MenuEntry, type AccessRequestState } from '@ap/kernel';
+import { createScreenModule, isImplementedMenu, menuAccess, screenModuleFor, ScreenContentLoading, useScreenModule, useArrivalFocus, useScreenPlace, useHostPlatform, useHostPlatformSelector, useShareArrival, useFirstScreenKey, type HostPlatform } from '@ap/kernel/host';
 import { PlatformPageBodyBoundary, StateMessage, focusPageFallback, useAccessRequestState } from '@ap/components';
 import { Button, PermissionBlockedPanel, shortcutLabel } from '@ap/ui';
 import type { Permission } from '@ap/contracts';
@@ -10,10 +10,10 @@ import { ScreenLoading } from '../frame/ScreenLoading';
 import { screenPartFromModule, ScreenPartBody } from '../frame/screenPart';
 import { declareStartDownloads } from '../frame/startDownloads';
 import { contextBarModule, GlobalContextBar, loadContextBar, menuUsesContextBar } from '../context/LazyGlobalContextBar';
-import { RegionRetry, ShellBoundary } from '../frame/ShellBoundary';
+import { ShellBoundary } from '../frame/ShellBoundary';
 import { SHELL_MESSAGES } from '../messages';
-import { RouteErrorBoundary, RouteErrorView } from './RouteErrorBoundary';
-import { useBoardDisplay, useBoardPresentationSync } from '../board/boardPresentation';
+import { BoardRedirect } from './BoardRedirect';
+import { RouteErrorBoundary } from './RouteErrorBoundary';
 import { useSessionKey } from '../frame/sessionKey';
 
 // The page frame (module screens, planned menus) is one lazy chunk: only those routes draw it (#4380).
@@ -21,38 +21,14 @@ const pageFrameModule = createScreenModule(() => import('./ModuleScreen'));
 const ModuleScreen = screenPartFromModule(pageFrameModule, module => module.ModuleScreen);
 const PlannedPage = screenPartFromModule(pageFrameModule, module => module.PlannedPage);
 
-// The board is a lazy chunk: only `/board` needs it, and the start-up chunk stays without it (#821, `pnpm check:lazy-chunks`).
-const boardModule = createScreenModule(() => import('../board/BoardHost'));
-
 /**
- * The main screen's outlet: `ScreenOutlet` for the URL-bound screen, and the analysis board (a platform screen, docs/16) beside it. The board is mounted
- * from the first time it is opened and stays mounted — the same React instance — while an ordinary screen is shown (minimized): its container is only
- * `hidden` and `inert`, never re-keyed or moved, so sheet, selection, drafts and results are still there when the user comes back. Before the first
- * open nothing of the board is loaded (ADR-0087). The board's container is the child of `FloatingWindow` (ADR-0091): `off` while maximized or minimized,
- * `window` or `fill` while it is a window — the same React place in every display, so the mode changes the frame, never the board's instance.
+ * The main screen's outlet: `ScreenOutlet` for the URL-bound screen.
  */
 export function RouteOutlet() {
-  return <><BoardAddressSync /><RouteOutletBody /></>;
-}
-
-function BoardAddressSync() {
-  useBoardPresentationSync();
-  return null;
-}
-
-const RouteOutletBody = memo(function RouteOutletBody() {
-  const { mounted, maximized, floating } = useBoardDisplay();
   const tabKey = useFirstScreenKey();
-  // Own boundaries, so the outlet works without the shell's (tests, other hosts); the fallback matches the shell's page fallback. The ordinary screen
-  // has its own: a lazy screen that suspends under a shared boundary makes React hide the mounted board sibling and re-run its layout effects (ECharts disposed).
-  return <>
-    {!maximized && <Suspense fallback={<><ScreenLoading /><ScreenContentLoading /></>}><ScreenOutlet key={tabKey} /></Suspense>}
-    {/* A stale board chunk (or a board render throw) shows the trace number and a retry in place of the open or windowed board; only a really minimized board draws nothing. The rail and the screen stay (#1876). */}
-    {mounted && <BoardFailureScope value><ShellBoundary fallback={({ retry, correlationId }) => maximized ? <RouteErrorView correlationId={correlationId} onRetry={retry} /> : floating ? <RegionRetry correlationId={correlationId} onRetry={retry} /> : null}><Suspense fallback={maximized ? <ScreenLoading /> : null}><ScreenPartBody module={boardModule} pending={maximized ? <ScreenLoading /> : null}>
-      {({ BoardHost }) => <BoardHost Outlet={ScreenOutlet} display={maximized ? 'maximized' : floating ? 'window' : 'minimized'} />}
-    </ScreenPartBody></Suspense></ShellBoundary></BoardFailureScope>}
-  </>;
-});
+  // Own boundary, so the outlet works without the shell's (tests, other hosts); the fallback matches the shell's page fallback.
+  return <Suspense fallback={<><ScreenLoading /><ScreenContentLoading /></>}><ScreenOutlet key={tabKey} /></Suspense>;
+}
 
 declareStartDownloads(RouteOutlet, menu => [
   ...(menu === undefined || Boolean(menu.moduleScreen) || !isImplementedMenu(menu) ? [pageFrameModule.load(true)] : []),
@@ -60,22 +36,17 @@ declareStartDownloads(RouteOutlet, menu => [
 ]);
 
 /**
- * Renders whatever the nearest screen state points at — the matched menu page, or the kernel's not-found / contract-error /
- * permission / planned states (docs/06 §17, §19). Inside a board pane (`PaneScreenProvider`, ADR-0049) it runs the same gate
- * chain for that pane's menu, so a denied pane shows its own permission state. Every menu screen is mounted here, so here a failure becomes
- * that screen's, also inside the board (#4641).
+ * Renders the matched menu page or the kernel's not-found / contract-error / permission / planned states (docs/06 §17, §19).
+ * Inside a pane (`PaneScreenProvider`, ADR-0049) it runs the same gate chain for that pane's menu.
  */
 export function ScreenOutlet(): React.JSX.Element | null {
-  return <BoardFailureScope value={false}><ScreenOutletBody /></BoardFailureScope>;
-}
-
-const ScreenOutletBody = memo(function ScreenOutletBody() {
-  const { route, platformScreen, contractError, can, session, metricInit, currentSpace, slots } = useHostPlatformSelector(({ route, platformScreen, contractError, can, session, metricInit, currentSpace, slots }) => ({ route, platformScreen, contractError, can, session, metricInit, currentSpace, slots }), 'shallow');
+  const { pathname, route, platformScreen, contractError, can, session, metricInit, currentSpace, slots } = useHostPlatformSelector(({ pathname, route, platformScreen, contractError, can, session, metricInit, currentSpace, slots }) => ({ pathname, route, platformScreen, contractError, can, session, metricInit, currentSpace, slots }), 'shallow');
   const place = useScreenPlace();
   const sessionKey = useSessionKey();
   const { t, tx } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
   if (platformScreen === 'share') return <ShareArrivalScreen />;
+  if (place === 'main' && isBoardPath(pathname)) return <BoardRedirect />;
   if (!route) return <UnmatchedAddress />;
   // An alias address is replaced by the canonical one right after this render (ADR-0093): the screen waits, so nothing queries on the legacy path.
   if (route.viaAlias) return null;
@@ -112,7 +83,7 @@ const ScreenOutletBody = memo(function ScreenOutletBody() {
   const instanceKey = `${route.menu.id}${JSON.stringify(route.params)}|${sessionKey}`;
   if (!isImplementedMenu(route.menu)) return <PlannedPage />;
   return <AdmittedScreen instanceKey={instanceKey} entry={route.menu} params={route.params} waitsForBar={waitsForBar} />;
-});
+}
 
 function UnmatchedAddress() {
   const url = useHostPlatformSelector(platform => platform.url);
@@ -207,7 +178,7 @@ function KernelStatePage({ title, children }: { title: string; children: React.R
   const place = useScreenPlace();
   const heading = useRef<HTMLHeadingElement>(null);
   const Heading = place === 'side' ? 'h2' : 'h1';
-  // Explicit arrival only, including delayed dialog release; the board owns a pane's heading and automatic arrival focus (ADR-0049).
+  // Explicit arrival only, including delayed dialog release; a pane host owns its own heading and arrival focus (ADR-0049).
   useArrivalFocus(() => heading.current?.focus({ preventScroll: true }), { enabled: place === 'main' });
   return <div data-platform-page className="flex min-h-full flex-col">
     {place !== 'pane' && <header data-canvas-band className="flex h-[50px] shrink-0 items-center border-b border-border-chrome bg-surface-band px-4">

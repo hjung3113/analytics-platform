@@ -1,6 +1,6 @@
 ### PanelWorkspace edge collapse, peek and float
 
-Decided. Every `PanelWorkspace` enables left and top edges and in-workspace floating groups by default. BoardDock is unchanged. Nothing starts collapsed. Panel `⋯` offers «왼쪽으로 접기», «위로 접기», «띄우기»; the primary panel can never collapse or float. `collapse?: false | { summary?: Text }` removes collapse actions or supplies the summary; `float?: false` removes floating; workspace `edges?: PanelEdge[]` takes any of `left`, `top`, `right` and `bottom`, defaults to `['left', 'top']` and limits collapse destinations. `workspace()`, `declaredWorkspace()` and `DeclaredWorkspace` take the same `edges`.
+Decided. Every `PanelWorkspace` enables left and top edges and in-workspace floating groups by default. Nothing starts collapsed. Panel `⋯` offers «왼쪽으로 접기», «위로 접기», «띄우기»; the primary panel can never collapse or float. `collapse?: false | { summary?: Text }` removes collapse actions or supplies the summary; `float?: false` removes floating; workspace `edges?: PanelEdge[]` takes any of `left`, `top`, `right` and `bottom`, defaults to `['left', 'top']` and limits collapse destinations. `workspace()`, `declaredWorkspace()` and `DeclaredWorkspace` take the same `edges`.
 
 The menu has one item per enabled edge in the order left, top, right, bottom; the last two are «오른쪽으로 접기» and «아래로 접기». One set of rules holds for all four edges; the sections below name the side only where the place differs. The deprecated `minimize.summary` is a fallback for `collapse.summary`; there is no minimize button.
 

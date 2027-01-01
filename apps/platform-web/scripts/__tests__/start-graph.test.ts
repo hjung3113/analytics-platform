@@ -89,7 +89,6 @@ describe('findStartOffenders (#4380)', () => {
     ['saved views', '/repo/packages/sdk/shell/src/saved-view/text.ts'],
     ['saved views', '/repo/packages/sdk/components/src/saved-view/text.ts'],
     ['module screen frame', '/repo/packages/sdk/shell/src/routing/moduleText.ts'],
-    ['board destination dialog', '/repo/packages/sdk/shell/src/board/OpenInBoardDialog.tsx'],
     ['board text', '/repo/packages/sdk/shell/src/board/text.ts'],
     ['board storage', '/repo/packages/sdk/shell/src/board/boardModel.ts'],
     ['board storage', '/repo/packages/sdk/shell/src/board/boardSession.ts'],

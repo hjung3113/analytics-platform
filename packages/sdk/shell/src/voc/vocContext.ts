@@ -10,8 +10,8 @@ export type VocFreezeInput = Pick<HostPlatform, 'route' | 'platformScreen' | 'gl
 };
 
 const TEXT = {
-  ko: { trace: '추적 번호', errorMenu: '메뉴', screen: '화면', board: '분석 보드', granularity: '집계 단위', focus: '상세', none: '없음', more: (n: number) => `외 ${n}개` },
-  en: { trace: 'Trace ID', errorMenu: 'Menu', screen: 'Screen', board: 'Analysis board', granularity: 'Granularity', focus: 'Detail', none: 'None', more: (n: number) => `+${n} more` },
+  ko: { trace: '추적 번호', errorMenu: '메뉴', screen: '화면', granularity: '집계 단위', focus: '상세', none: '없음', more: (n: number) => `외 ${n}개` },
+  en: { trace: 'Trace ID', errorMenu: 'Menu', screen: 'Screen', granularity: 'Granularity', focus: 'Detail', none: 'None', more: (n: number) => `+${n} more` },
 } as const;
 const MAX_VALUES = 5;
 
@@ -44,10 +44,8 @@ export function freezeVocContext(input: VocFreezeInput, removed: ReadonlySet<str
     traceId: error === undefined || removed.has('trace') ? null : error.traceId,
     errorMenuId,
   };
-  if (input.platformScreen === 'board' || route === null) {
-    const showBoardChip = input.platformScreen === 'board' && !removed.has('menu');
-    const items = showBoardChip ? [{ id: 'menu', label: text.screen, value: text.board }, ...errorItems] : errorItems;
-    return { items, href: null, spaceId: null, menuId: null, carried: {}, ...errorIds };
+  if (route === null) {
+    return { items: errorItems, href: null, spaceId: null, menuId: null, carried: {}, ...errorIds };
   }
   // `returnTo` is navigation state (the way back), not screen Context: it is neither a chip nor part of the attached address (#760).
   const page = withoutReturnTo(input.page);

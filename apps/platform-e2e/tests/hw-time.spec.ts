@@ -1,5 +1,6 @@
 import { type Locator, type Page } from '@playwright/test';
 import { expect, test } from './origin-guard';
+import { savedSheet, seedSavedSheets, sheetScreen } from './saved-sheet-helpers';
 import { queryEditor, shareQueryConditions, evidence, expectScopeValid, expandQueryBar, forceEndpointOutcome, query, queryBar, signInAs, waitForFiniteAnimations } from './support';
 
 const SCREEN = '/mars/hw-time?v=1&scopeId=MEM';
@@ -919,28 +920,19 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
     expect(await page.evaluate(() => performance.getEntriesByName('platform:mock-menu-query').length)).toBe(0);
   });
 
-  test('saved legacy board tile restores the new step and keeps its board identity', async ({ page }) => {
-    await page.addInitScript(() => {
-      const marker = 'hw-time-legacy-seeded';
-      if (sessionStorage.getItem(marker)) return;
-      localStorage.setItem('platform:board-layout-engine', 'dock');
-      localStorage.setItem('platform:board:engineer', JSON.stringify({ v: 1, activeSheetId: 'hw-legacy', sheets: [{
-        id: 'hw-legacy', name: 'HW legacy', layout: '1x1', selected: 0, panes: [{ menuId: 'hw-time-steps', params: {},
-          query: '?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-09-24T00%3A00%3A00&to=2026-09-26T00%3A00%3A00&view=steps&moduleType=PM&drillMotion=Chuck&drillModule=PM1&row=PHOTO0103%20%C2%B7%20PM1' }],
-      }] }));
-      sessionStorage.setItem(marker, '1');
-    });
+  test('saved legacy board tile redirects to the successor menu and keeps the stored sheet intact', async ({ page }) => {
+    const { key, value } = await seedSavedSheets(page, [savedSheet('hw-legacy', 'HW legacy', [
+      sheetScreen('hw-time-steps', 'v=1&scopeId=MEM&roomNames=PHOTO&from=2026-09-24T00%3A00%3A00&to=2026-09-26T00%3A00%3A00&view=steps&moduleType=PM&drillMotion=Chuck&drillModule=PM1&row=PHOTO0103%20%C2%B7%20PM1'),
+    ])], { signIn: false });
     await page.goto('/board?sheet=hw-legacy');
     await expect(panel(page, 'tree')).toBeVisible();
     await showSplit(page);
     await expect(trendGrid(page)).toBeVisible();
-    expect(new URL(page.url()).pathname).toBe('/board');
+    expect(new URL(page.url()).pathname).toBe('/mars/hw-time');
     await page.reload();
     await showSplit(page);
     await expect(trendGrid(page)).toBeVisible();
-    const saved = await page.evaluate(() => localStorage.getItem('platform:board:v2:engineer') ?? '');
-    expect(saved).toContain('"menuId":"hw-time"');
-    expect(saved).not.toContain('hw-time-steps');
+    expect(await page.evaluate(storageKey => localStorage.getItem(storageKey), key)).toBe(value);
   });
 
   for (const id of ['steps', 'compare', 'overview', 'table']) {

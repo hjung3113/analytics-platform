@@ -1100,24 +1100,24 @@ describe('platform sidebar (ADR-0070)', () => {
     expect(within(nav).getByRole('link', { name: '알림' })).toBeTruthy();
   });
 
-  it('keeps the business sidebar on a space screen and draws neither sidebar on the board', () => {
+  it('keeps the business sidebar on a space screen and draws neither sidebar on an unmatched share screen', () => {
     window.history.replaceState(null, '', '/equipment?v=1');
     mount(PLATFORM_PERMISSIONS, true, platformSidebarRegistry());
     expect(screen.getByRole('navigation', { name: '주 메뉴' })).toBeTruthy();
     expect(screen.queryByRole('navigation', { name: '플랫폼 메뉴' })).toBeNull();
     cleanup();
-    window.history.replaceState(null, '', '/board');
+    window.history.replaceState(null, '', '/share/abc');
     mount(PLATFORM_PERMISSIONS, true, platformSidebarRegistry());
     expect(screen.queryByRole('navigation', { name: '주 메뉴' })).toBeNull();
     expect(screen.queryByRole('navigation', { name: '플랫폼 메뉴' })).toBeNull();
   });
 
-  it('offers 메뉴로 건너뛰기 only where a sidebar renders; the board keeps just 본문으로 건너뛰기 (#1942)', () => {
+  it('offers 메뉴로 건너뛰기 only where a sidebar renders; a share screen keeps just 본문으로 건너뛰기 (#1942)', () => {
     window.history.replaceState(null, '', '/equipment?v=1');
     mount(PLATFORM_PERMISSIONS, true, platformSidebarRegistry());
     expect(screen.getByRole('link', { name: '메뉴로 건너뛰기' })).toBeTruthy();
     cleanup();
-    window.history.replaceState(null, '', '/board');
+    window.history.replaceState(null, '', '/share/abc');
     mount(PLATFORM_PERMISSIONS, true, platformSidebarRegistry());
     expect(screen.getByRole('link', { name: '본문으로 건너뛰기' })).toBeTruthy();
     expect(screen.queryByRole('link', { name: '메뉴로 건너뛰기' })).toBeNull();

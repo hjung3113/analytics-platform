@@ -1,6 +1,7 @@
 import { type Locator, type Page } from '@playwright/test';
 import { expect, test } from './origin-guard';
 import { PERIOD, PRODUCTIVITY, railSection, headerMore, liveContextEditor, periodPreset, queryBarCollapsedKey } from './contract-helpers';
+import { savedSheet, seedSavedSheets, sheetScreen, tabPane } from './saved-sheet-helpers';
 import { expectAppliedChip, expectQueryCompleted, queryEditor, pickTargetRoom, expandQueryBar, contextBar, evidence, expandPageHead, expectScopeValid, firstRowByColumn, lotColumn, mainHeading, query, queryResultSurface, rowMapsByColumn, setScenario, showSlowExecutions, signInAs, switchScope, tableStatusLine } from './support';
 
 /**
@@ -886,21 +887,22 @@ test.describe('일괄 적용 조회 바 (06 §11·§19, ADR-0061)', () => {
     await expect(queryEditor(page, bar).getByRole('button', { name: '적용', exact: true })).toBeDisabled();
   });
   test('선택 칸 전환은 각 초안을 보존하고 편집 패널을 닫는다', async ({ page }) => {
-    await signInAs(page, 'engineer');
-    // `칸 N 선택` is the grid pane head's button; the dock selects by its tabs.
-    await page.addInitScript(() => { localStorage.setItem('platform:board-layout-engine', 'grid'); });
-    await page.addInitScript(period => {
-      const screen = { menuId: 'cycle-time', params: {}, query: `?scopeId=MEM&roomNames=PHOTO&${period}` };
-      localStorage.setItem('platform:board:engineer', JSON.stringify({ v: 1, activeSheetId: 'drafts', sheets: [{ id: 'drafts', name: '초안', layout: '1x2', selected: 0, panes: [screen, screen] }] }));
-    }, PERIOD);
+    const screen = sheetScreen('cycle-time', `scopeId=MEM&roomNames=PHOTO&${PERIOD}`);
+    await seedSavedSheets(page, [savedSheet('drafts', '초안', [screen, screen])]);
     await page.goto('/board?sheet=drafts');
-    await page.getByRole('region', { name: '칸 1 · 분석 Context' }).getByRole('button', { name: '조회 조건 펼치기' }).click();
-    await page.getByRole('button', { name: '최근 7일', exact: true }).click();
-    await page.getByRole('button', { name: '닫기', exact: true }).click();
-    await page.getByRole('button', { name: '칸 2 선택' }).click();
-    await expect(page.getByRole('region', { name: '칸 2 · 분석 Context' })).not.toContainText('미적용 변경');
-    await page.getByRole('button', { name: '칸 1 선택' }).click();
-    await expect(page.getByRole('region', { name: '칸 1 · 분석 Context' })).toContainText('미적용 변경 1개 · 공유에서 제외');
+    const first = tabPane(page, 0);
+    const second = tabPane(page, 1);
+    const firstBar = first.getByRole('region', { name: '조회 조건', exact: true }).and(first.locator('[data-query-bar]'));
+    const secondBar = second.getByRole('region', { name: '조회 조건', exact: true }).and(second.locator('[data-query-bar]'));
+    await expandQueryBar(page, firstBar);
+    await queryEditor(page, firstBar).getByRole('button', { name: '최근 7일', exact: true }).click();
+    await expect(queryEditor(page, firstBar)).toContainText('미적용 변경 1개 · 공유에서 제외');
+    await expandQueryBar(page, secondBar);
+    await expect(firstBar.getByRole('button', { name: '조회 조건 펼치기' })).toBeVisible();
+    await expect(queryEditor(page, secondBar)).not.toContainText('미적용 변경');
+    await secondBar.getByRole('button', { name: '조회 조건 접기', exact: true }).click();
+    await expandQueryBar(page, firstBar);
+    await expect(queryEditor(page, firstBar)).toContainText('미적용 변경 1개 · 공유에서 제외');
   });
   test('최근 조건은 bare 재방문과 수동 선택에서 초안만 복원하고 적용 때 분석 요청을 한 번 보낸다', async ({ page }, testInfo) => {
     await signInAs(page, 'engineer');
@@ -1137,23 +1139,18 @@ test.describe('조건 묶음 (06 §6.4·§11, ADR-0083)', () => {
     await expect(editor.getByRole('button', { name: /^대상 .*설비사: TEL(?: ·|$)/ })).toBeVisible();
     await expect(switcher(editor)).toHaveCount(0);
   });
-  test('보드 칸의 조회 조건에도 전환기가 있고 그 칸만 바뀐다', async ({ page }) => {
-    await signInAs(page, 'engineer');
-    await page.addInitScript(() => { localStorage.setItem('platform:board-layout-engine', 'grid'); });
-    await page.addInitScript(([period, group]) => {
-      const screen = { menuId: 'cycle-time', params: {}, query: `?scopeId=MEM&roomNames=PHOTO&${period}&equipmentGroup=${group}` };
-      localStorage.setItem('platform:board:engineer', JSON.stringify({ v: 1, activeSheetId: 'sets', sheets: [{ id: 'sets', name: '묶음', layout: '1x2', selected: 0, panes: [screen, screen] }] }));
-    }, [PERIOD, BOTH]);
+  test('옆 화면의 조회 조건에도 전환기가 있고 그 칸만 바뀐다', async ({ page }) => {
+    const screen = sheetScreen('cycle-time', `scopeId=MEM&roomNames=PHOTO&${PERIOD}&equipmentGroup=${BOTH}`);
+    await seedSavedSheets(page, [savedSheet('sets', '묶음', [screen, screen])]);
     await page.goto('/board?sheet=sets');
-    const first = page.getByRole('region', { name: '칸 1 · 분석 Context' });
-    await first.getByRole('button', { name: '조회 조건 펼치기' }).click();
+    const first = tabPane(page, 0).getByRole('region', { name: '조회 조건', exact: true }).and(tabPane(page, 0).locator('[data-query-bar]'));
+    const second = tabPane(page, 1).getByRole('region', { name: '조회 조건', exact: true }).and(tabPane(page, 1).locator('[data-query-bar]'));
+    await expandQueryBar(page, first);
     await switcher(page).getByRole('radio', { name: '조직 기준' }).click();
     await expect(switcher(page).getByRole('radio', { name: '조직 기준' })).toBeChecked();
-    // Close pane 1's popover first: it overlays the board and would take the next click.
     await page.keyboard.press('Escape');
     await expect(switcher(page)).toHaveCount(0);
-    await page.getByRole('button', { name: '칸 2 선택' }).click();
-    await page.getByRole('region', { name: '칸 2 · 분석 Context' }).getByRole('button', { name: '조회 조건 펼치기' }).click();
+    await expandQueryBar(page, second);
     await expect(switcher(page).getByRole('radio', { name: '설비 기준' })).toBeChecked();
   });
 });
