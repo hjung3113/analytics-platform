@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { PERIOD } from './contract-helpers';
-import { savedSheet, seedSavedSheets, sheetScreen, twoByTwoTree } from './saved-sheet-helpers';
+import { openSavedSheet, savedSheet, seedSavedSheets, sheetScreen, twoByTwoTree } from './saved-sheet-helpers';
 import { expect, test } from './origin-guard';
 import { nextFrames } from './support';
 
@@ -82,9 +82,10 @@ test('tab dock viewport resize retains all four panes and their scroll positions
   await seedSavedSheets(page, [savedSheet('resize', '크기', ['PHOTO', 'ETCH', 'CVD', 'DIFF'].map(room =>
     sheetScreen('productivity-overview', `v=1&scopeId=MEM&${PERIOD}&roomNames=${room}`),
   ), { tree: twoByTwoTree() })]);
-  await page.goto('/board?sheet=resize');
   const area = page.locator('[data-board-window-area]');
-  await expect(area.locator('#platform-main, [data-side-screen]').filter({ hasText: '물리 점유율' })).toHaveCount(4);
+  const loaded = area.locator('#platform-main, [data-side-screen]').filter({ hasText: '물리 점유율' });
+  await openSavedSheet(page, 'resize', loaded.nth(3));
+  await expect(loaded).toHaveCount(4);
   await expectResizeRetainsContent(page, area, '#platform-main, [data-side-screen]', 4);
 });
 

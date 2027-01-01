@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { PERIOD } from './contract-helpers';
-import { savedSheet, seedSavedSheets, sheetScreen, tabPane, twoByTwoTree } from './saved-sheet-helpers';
+import { openSavedSheet, savedSheet, seedSavedSheets, sheetScreen, tabPane, twoByTwoTree } from './saved-sheet-helpers';
 import { expect, test } from './origin-guard';
 import { evidence, fitWorkspace, nextFrames } from './support';
 
@@ -241,13 +241,12 @@ test('moving a tab pane keeps the nested workspace content in its own slot', asy
     sheetScreen('productivity-overview', `v=1&scopeId=MEM&${PERIOD}&roomNames=CVD`),
     sheetScreen('productivity-overview', `v=1&scopeId=MEM&${PERIOD}&roomNames=DIFF`),
   ], { selectedPaneId: 'p1', tree: twoByTwoTree() })]);
-  await page.goto('/board?sheet=retention');
   const outerDock = page.locator('[data-pane-dock]');
   const tab = (id: string) => outerDock.locator(`[role="tab"][data-tab-panel-id="${id}"]`);
   const group = (id: string) => outerDock.locator('.dv-groupview').filter({ has: page.locator(`[role="tab"][data-tab-panel-id="${id}"]`) });
   const slot = (id: string) => group(id).locator(':scope > [data-dock-slot]');
   const nested = tabPane(page, 1).getByRole('region', { name: '사이클타임 분석 영역', exact: true });
-  await expect(nested.getByRole('img', { name: /^사이클타임 추세/ })).toBeVisible();
+  await openSavedSheet(page, 'retention', nested.getByRole('img', { name: /^사이클타임 추세/ }));
   const body = nested.locator('[data-dock-panel="trend"] > [data-dock-panel-content]');
   const probe = await contentProbe(body);
   await drop(tab('p1'), slot('p0'), 'left');
