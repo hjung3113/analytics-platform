@@ -12,7 +12,8 @@ test('MCC restores its highlight and undo after a live tab round trip', async ({
   await page.getByRole('option', { name: /^LL1(?:\s|$)/ }).click();
   await expect(highlight).toHaveAccessibleName('강조 1');
 
-  await page.getByRole('navigation', { name: '주 메뉴' }).getByRole('link', { name: 'HW Time', exact: true }).click();
+  // The sidebar lists only the menus of this section, so go through the section button of the rail.
+  await page.getByRole('navigation', { name: '시스템 레일', exact: true }).getByRole('button', { name: '동작시간분석', exact: true }).click();
   const tabs = page.getByRole('tablist', { name: '열린 탭', exact: true });
   await expect(tabs.getByRole('tab', { selected: true })).toHaveAccessibleName(/^HW Time/);
   await tabs.getByRole('tab', { name: /^MCC/ }).click();
