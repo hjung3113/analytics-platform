@@ -198,7 +198,7 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
   };
   const layouts = useSavedLayouts({ tabs, held: named, shown, last, onList: update });
   const openLayout = (id: string) => {
-    const board = layouts.boardWith(id);
+    const board = layouts.docWithSheet(id);
     if (board) act({ do: 'layout', board, id, newId: newSheet('', new Set()).id });
   };
   const openBoard = (request: BoardRedirectRequest) => {

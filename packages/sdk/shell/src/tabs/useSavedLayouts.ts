@@ -122,7 +122,7 @@ export function useSavedLayouts({ tabs, held, shown, last, onList }: {
       return { board: read.board, notice: storageNoticeText(read.unreadable, read.storageNotice, hasRows) };
     },
     /** The saved tab layouts as stored now, for opening `id`. Null, and the person is told, when another window deleted it. */
-    boardWith: (id: string): TabLayoutDoc | null => {
+    docWithSheet: (id: string): TabLayoutDoc | null => {
       reload();
       const now = readSavedBoard(userId, prefix, registry);
       if (now.sheets.some(sheet => sheet.id === id)) return now;
