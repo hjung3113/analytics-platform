@@ -81,6 +81,7 @@ noticeHost.notify.mockImplementation((notice) => {
 beforeAll(registerNoticeHost);
 
 import { VOC_TRIAGE_PUBLIC_UPDATE_COPY } from '../../../../../lib/copy/voc';
+import { TriagePublicUpdateDialog, useTriagePublicUpdate } from '../TriagePublicUpdateDialog';
 import { VocTriageScreen, type VocTriageScreenProps } from '../VocTriageScreen';
 import { jsonResponse } from '../../../../../test/json-response';
 
@@ -147,9 +148,30 @@ function makeDetail(
   };
 }
 
+/** Mounts the sibling public update owner beside `VocTriageScreen`, matching `TriageScreen`. */
+function WithPublicUpdate(props: VocTriageScreenProps) {
+  const confirmedMe = props.confirmedMe ?? props.me ?? null;
+  const publicUpdate = useTriagePublicUpdate({ confirmedMe });
+  return (
+    <>
+      <VocTriageScreen
+        {...props}
+        onConfirmSuccess={publicUpdate.open}
+        onUndoConfirm={publicUpdate.dismiss}
+        onPublicUpdateHoldChange={publicUpdate.setHeld}
+      />
+      <TriagePublicUpdateDialog
+        controller={publicUpdate}
+        {...(props.me !== undefined ? { me: props.me } : {})}
+        confirmedMe={confirmedMe}
+      />
+    </>
+  );
+}
+
 /** `TriageScreen` hands the workbench the answer of the shared session read, so what that read loses, the workbench loses. */
 function WithSessionRead(props: VocTriageScreenProps) {
-  return <VocTriageScreen {...props} me={useMeBridge().data ?? null} />;
+  return <WithPublicUpdate {...props} me={useMeBridge().data ?? null} />;
 }
 
 let undoRenderer: ((id: string | number) => ReactNode) | null = null;
@@ -160,7 +182,7 @@ function setup({
   actorRole = 'developer',
   items: suppliedItems,
   seededDetail,
-  Screen = VocTriageScreen,
+  Screen = WithPublicUpdate,
 }: {
   status?: VocListItem['reporter_facing_status'];
   detailStatus?: VocDetailEnvelope['reporter_facing_status'];

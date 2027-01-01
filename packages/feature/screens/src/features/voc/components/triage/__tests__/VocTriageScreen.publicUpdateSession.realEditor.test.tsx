@@ -29,6 +29,7 @@ vi.mock('../../../../../lib/api/voc-owner-candidates', () => ({
 }));
 vi.mock('../ClusterSectionReadOnly', () => ({ ClusterSectionReadOnly: () => null }));
 
+import { TriagePublicUpdateDialog, useTriagePublicUpdate } from '../TriagePublicUpdateDialog';
 import { VocTriageScreen } from '../VocTriageScreen';
 
 const VOC_1_ID = '10000000-0000-4000-8000-000000004801';
@@ -247,27 +248,39 @@ function setupRealEditorTriage({
 
   function Harness({ me = ME }: { me?: MeResponse }) {
     const [selectedId, setSelectedId] = React.useState<string | null>(initialSelectedId);
+    const publicUpdate = useTriagePublicUpdate({ confirmedMe: me });
     return (
-      <QueryClientProvider client={client}>
-        <FormSurfaceHost lang="ko" Guard={CaptureGuard}>
-          <VocTriageScreen
-            items={items}
-            selectedId={selectedId}
-            activeTab="untriaged"
-            me={me}
-            onSelectVoc={setSelectedId}
-            onAdvanceVoc={setSelectedId}
-            onTabChange={vi.fn()}
-          />
-        </FormSurfaceHost>
-      </QueryClientProvider>
+      <FormSurfaceHost lang="ko" Guard={CaptureGuard}>
+        <VocTriageScreen
+          items={items}
+          selectedId={selectedId}
+          activeTab="untriaged"
+          me={me}
+          onSelectVoc={setSelectedId}
+          onAdvanceVoc={setSelectedId}
+          onTabChange={vi.fn()}
+          onConfirmSuccess={publicUpdate.open}
+          onUndoConfirm={publicUpdate.dismiss}
+          onPublicUpdateHoldChange={publicUpdate.setHeld}
+        />
+        <TriagePublicUpdateDialog controller={publicUpdate} me={me} confirmedMe={me} />
+      </FormSurfaceHost>
     );
   }
 
-  const rendered = render(<Harness />);
+  const rendered = render(
+    <QueryClientProvider client={client}>
+      <Harness />
+    </QueryClientProvider>,
+  );
   return {
     ...rendered,
-    rerenderMe: (me: MeResponse) => rendered.rerender(<Harness me={me} />),
+    rerenderMe: (me: MeResponse) =>
+      rendered.rerender(
+        <QueryClientProvider client={client}>
+          <Harness me={me} />
+        </QueryClientProvider>,
+      ),
     client,
     heldPosts,
     statusByVoc,

@@ -67,6 +67,7 @@ import {
   makePublicUpdateReceipt,
   makeReporterReplyReceipt,
 } from '../detail/__tests__/_fixtures';
+import { TriagePublicUpdateDialog, useTriagePublicUpdate } from '../triage/TriagePublicUpdateDialog';
 import { VocTriageScreen } from '../triage/VocTriageScreen';
 import type { MeResponse } from '../../../../lib/api/me';
 
@@ -657,18 +658,27 @@ describe('7. VocTriageScreen with PublicUpdateComposer (#4801)', () => {
       return baseFetch(input, init);
     }) as typeof globalThis.fetch;
 
-    wrap(
-      <FormSurfaceHost lang="ko" Guard={CaptureGuard}>
-        <VocTriageScreen
-          items={[TRIAGE_VOC]}
-          selectedId={VOC_UUID}
-          activeTab="untriaged"
-          me={ME_ADMIN}
-          onSelectVoc={vi.fn()}
-          onTabChange={vi.fn()}
-        />
-      </FormSurfaceHost>,
-    );
+    function TriageHarness() {
+      const publicUpdate = useTriagePublicUpdate({ confirmedMe: ME_ADMIN });
+      return (
+        <FormSurfaceHost lang="ko" Guard={CaptureGuard}>
+          <VocTriageScreen
+            items={[TRIAGE_VOC]}
+            selectedId={VOC_UUID}
+            activeTab="untriaged"
+            me={ME_ADMIN}
+            onSelectVoc={vi.fn()}
+            onTabChange={vi.fn()}
+            onConfirmSuccess={publicUpdate.open}
+            onUndoConfirm={publicUpdate.dismiss}
+            onPublicUpdateHoldChange={publicUpdate.setHeld}
+          />
+          <TriagePublicUpdateDialog controller={publicUpdate} me={ME_ADMIN} confirmedMe={ME_ADMIN} />
+        </FormSurfaceHost>
+      );
+    }
+
+    wrap(<TriageHarness />);
 
     return { dirtyGuards };
   }

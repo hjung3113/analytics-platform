@@ -44,6 +44,10 @@ import { useTriagePanelDrafts } from '../../hooks/useTriagePanelState';
 import { VOC_LIST_LOAD_ERROR_LABELS } from '../../../../lib/copy/voc';
 import { VOC_TRIAGE_GATE_ERROR_TITLES, VOC_TRIAGE_PAGING_COPY } from '../../../../lib/copy/voc-views';
 import { validateVocSearch } from '../../routes/voc-search';
+import {
+  TriagePublicUpdateDialog,
+  useTriagePublicUpdate,
+} from './TriagePublicUpdateDialog';
 import { type TriageTab, VocTriageScreen } from './VocTriageScreen';
 
 // ── URL state shape ───────────────────────────────────────────────────────────
@@ -132,6 +136,17 @@ export function TriageScreen(): React.ReactElement {
   // Which reads gate the screen, and which only feed it: see `useTriageGate`.
   const gate = useTriageGate(search.managedSystem);
   const { allowed: isApproved, check: capCheck, me, confirmedMe } = gate;
+  const publicUpdate = useTriagePublicUpdate({ confirmedMe });
+  const { reset: resetPublicUpdate } = publicUpdate;
+  const actorId = confirmedMe?.actor.id ?? me?.actor.id ?? null;
+  const [seenActorId, setSeenActorId] = useState<string | null>(actorId);
+  if (actorId !== null && actorId !== seenActorId) {
+    setSeenActorId(actorId);
+    if (seenActorId !== null) {
+      resetPublicUpdate();
+      dropAllDrafts();
+    }
+  }
   const navCountsQuery = useQuery({
     queryKey: [...NAV_COUNTS_QUERY_KEY, search.managedSystem] as const,
     queryFn: ({ signal }) =>
@@ -181,6 +196,14 @@ export function TriageScreen(): React.ReactElement {
     managedSystemId: search.managedSystem,
   });
   const isBlocked = gate.state === 'blocked' || queueDenied;
+  const checkRefused =
+    gate.check.isError &&
+    !isCancelledError(gate.check.error) &&
+    withdrawsRecord(gate.check.error);
+  const publicUpdateAccessLost =
+    (gate.state === 'blocked' || checkRefused) &&
+    (search.managedSystem === undefined ||
+      publicUpdate.session?.managedSystemId === search.managedSystem);
   useEffect(() => {
     if (isBlocked) dropAllDrafts();
   }, [isBlocked, dropAllDrafts]);
@@ -244,18 +267,17 @@ export function TriageScreen(): React.ReactElement {
     void refetch();
   }
 
-  // ── Loading state ────────────────────────────────────────────────────────────
+  // ── Body (queue or gate notice) ─────────────────────────────────────────────
 
+  let body: React.ReactElement;
   if (gate.state === 'loading') {
-    return (
+    body = (
       <div className="flex items-center justify-center h-full">
         <span className="text-sm text-text-muted">불러오는 중…</span>
       </div>
     );
-  }
-
-  // A queue denial gates cached rows while the triage pre-check admits the queue.
-  if (gate.state === 'blocked' || queueDenied) {
+  } else if (gate.state === 'blocked' || queueDenied) {
+    // A queue denial gates cached rows while the triage pre-check admits the queue.
     const check = queueDenied ? hintedCheck : capCheck;
     const checkStatus = queueDenied && queueRequest === undefined ? 'success' : permissionCheckStatus({
       isPending: check.isPending, isError: check.isError,
@@ -279,7 +301,7 @@ export function TriageScreen(): React.ReactElement {
     if (readNeedsSystemSelection) reason = PERMISSION_BLOCKED_REASONS.vocTriageMissingRead;
     else if (missingRead) reason = PERMISSION_BLOCKED_REASONS.vocTriageMissingReadManagedSystem;
     else if (search.managedSystem !== undefined) reason = PERMISSION_BLOCKED_REASONS.vocTriageManagedSystem;
-    return (
+    body = (
       <ListDenialFocus className="flex flex-col items-center justify-center h-full gap-4 p-6" label="분류">
         <div className="flex items-center gap-2">
           {canLink('/vocs?action=create') && (
@@ -322,12 +344,10 @@ export function TriageScreen(): React.ReactElement {
         {readNeedsSystemSelection && <p className="text-sm text-text-muted">{PERMISSION_BLOCKED_REASONS.vocTriageMissingReadSelectSystem}</p>}
       </ListDenialFocus>
     );
-  }
-
-  // No answer yet is not a verdict: say what could not be read. The button stays mounted through every retry.
-  if (gate.state === 'failed') {
+  } else if (gate.state === 'failed') {
+    // No answer yet is not a verdict: say what could not be read. The button stays mounted through every retry.
     const { about, count, retrying, retry } = gate.failure;
-    return (
+    body = (
       <div role="alert" className="flex items-center justify-center h-full">
         <ListStateMessage
           variant="error"
@@ -356,61 +376,76 @@ export function TriageScreen(): React.ReactElement {
         />
       </div>
     );
+  } else {
+    // #922: a pending tab refetch must not swap the whole screen for a loading
+    // state — that unmounts the tablist and drops focus. The pending state is
+    // handed to the screen and rendered inside the queue column instead; the
+    // route-level loading state above stays only for the first answers of the gate.
+    const queueReading = fetchStatus !== 'idle';
+    body = (
+      <VocTriageScreen
+        panelDrafts={panelDrafts}
+        ownWrites={ownWrites}
+        items={items}
+        hasMore={hasMore}
+        queueFooter={hasMore || pageError ? (
+          <>
+            {pageError && <p role="alert">{VOC_TRIAGE_PAGING_COPY.error}</p>}
+            <Button
+              ref={moreButtonRef}
+              variant="secondary"
+              size="sm"
+              aria-disabled={queueReading}
+              // eslint-disable-next-line shadcn/no-restyle -- keeps the variant's own resting fill while busy: the button must stay a pointer target so a second press keeps focus (#4819)
+              className="aria-disabled:opacity-50 aria-disabled:hover:bg-surface-raised aria-disabled:on-canvas-band:hover:bg-transparent"
+              onClick={() => {
+                if (queueReading) return;
+                if (pageError) retryPage();
+                else loadMore();
+              }}
+            >
+              {isFetchingNextPage ? VOC_TRIAGE_PAGING_COPY.loading : pageError ? VOC_TRIAGE_PAGING_COPY.retry : VOC_TRIAGE_PAGING_COPY.more}
+            </Button>
+          </>
+        ) : null}
+        selectedId={search.selected ?? null}
+        {...(selectionRead !== undefined ? { selectionRead } : {})}
+        activeTab={activeTab}
+        queueRead={{ unanswered, reading: queueReading, failed: isError }}
+        queueAnswered={data !== undefined}
+        onRetryQueue={handleRetryQueue}
+        queueContext={queueContext}
+        {...(search.managedSystem !== undefined ? { managedSystemId: search.managedSystem } : {})}
+        {...(area !== undefined ? { areaFilter: area } : {})}
+        onAreaChange={handleAreaChange}
+        queueSettled={isSuccess && !markedStale && !queueReading}
+        {...(queueTotal !== undefined ? { queueTotal } : {})}
+        {...(queueTotal === undefined ? { queueTotalUnavailableState } : {})}
+        {...(tabCounts !== undefined ? { tabCounts } : {})}
+        processedCount={processedCount}
+        onProcessed={handleProcessed}
+        {...(me !== undefined ? { me } : {})}
+        confirmedMe={confirmedMe}
+        onAdvanceVoc={handleAdvanceVoc}
+        onSelectVoc={handleSelectVoc}
+        onTabChange={handleTabChange}
+        onConfirmSuccess={publicUpdate.open}
+        onUndoConfirm={publicUpdate.dismiss}
+        onPublicUpdateHoldChange={publicUpdate.setHeld}
+      />
+    );
   }
 
-  // #922: a pending tab refetch must not swap the whole screen for a loading
-  // state — that unmounts the tablist and drops focus. The pending state is
-  // handed to the screen and rendered inside the queue column instead; the
-  // route-level loading state above stays only for the first answers of the gate.
-  const queueReading = fetchStatus !== 'idle';
   return (
-    <VocTriageScreen
-      panelDrafts={panelDrafts}
-      ownWrites={ownWrites}
-      items={items}
-      hasMore={hasMore}
-      queueFooter={hasMore || pageError ? (
-        <>
-          {pageError && <p role="alert">{VOC_TRIAGE_PAGING_COPY.error}</p>}
-          <Button
-            ref={moreButtonRef}
-            variant="secondary"
-            size="sm"
-            aria-disabled={queueReading}
-            // eslint-disable-next-line shadcn/no-restyle -- keeps the variant's own resting fill while busy: the button must stay a pointer target so a second press keeps focus (#4819)
-            className="aria-disabled:opacity-50 aria-disabled:hover:bg-surface-raised aria-disabled:on-canvas-band:hover:bg-transparent"
-            onClick={() => {
-              if (queueReading) return;
-              if (pageError) retryPage();
-              else loadMore();
-            }}
-          >
-            {isFetchingNextPage ? VOC_TRIAGE_PAGING_COPY.loading : pageError ? VOC_TRIAGE_PAGING_COPY.retry : VOC_TRIAGE_PAGING_COPY.more}
-          </Button>
-        </>
-      ) : null}
-      selectedId={search.selected ?? null}
-      {...(selectionRead !== undefined ? { selectionRead } : {})}
-      activeTab={activeTab}
-      queueRead={{ unanswered, reading: queueReading, failed: isError }}
-      queueAnswered={data !== undefined}
-      onRetryQueue={handleRetryQueue}
-      queueContext={queueContext}
-      {...(search.managedSystem !== undefined ? { managedSystemId: search.managedSystem } : {})}
-      {...(area !== undefined ? { areaFilter: area } : {})}
-      onAreaChange={handleAreaChange}
-      queueSettled={isSuccess && !markedStale && !queueReading}
-      {...(queueTotal !== undefined ? { queueTotal } : {})}
-      {...(queueTotal === undefined ? { queueTotalUnavailableState } : {})}
-      {...(tabCounts !== undefined ? { tabCounts } : {})}
-      processedCount={processedCount}
-      onProcessed={handleProcessed}
-      {...(me !== undefined ? { me } : {})}
-      confirmedMe={confirmedMe}
-      onAdvanceVoc={handleAdvanceVoc}
-      onSelectVoc={handleSelectVoc}
-      onTabChange={handleTabChange}
-    />
+    <>
+      {body}
+      <TriagePublicUpdateDialog
+        controller={publicUpdate}
+        {...(me !== undefined ? { me } : {})}
+        confirmedMe={confirmedMe}
+        accessLost={publicUpdateAccessLost}
+      />
+    </>
   );
 }
 

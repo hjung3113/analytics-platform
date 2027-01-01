@@ -783,6 +783,22 @@ describe('triage panel keeps picked values per VOC across queue changes', () => 
     expect(within(panelAgain).getByRole('button', { name: '심각' })).toHaveAttribute('aria-pressed', 'false');
   });
 
+  it('drops picked values when another person is signed in on the open screen', async () => {
+    installTransport({});
+    mountTriage({ view: 'triage', tab: 'untriaged', managedSystem: MS_A, selected: VOC_1 });
+    const panel = await screen.findByTestId('triage-panel-column');
+    await screen.findByText('첫 번째 VOC 본문');
+    fireEvent.click(within(panel).getByRole('button', { name: '심각' }));
+    expect(within(panel).getByRole('button', { name: '심각' })).toHaveAttribute('aria-pressed', 'true');
+
+    act(() => {
+      client.setQueryData(['me'], { ...SESSION, actor: { ...SESSION.actor, id: OWNER_B } });
+    });
+
+    await waitFor(() =>
+      expect(within(screen.getByTestId('triage-panel-column')).getByRole('button', { name: '중간' })).toHaveAttribute('aria-pressed', 'true'));
+  });
+
   it('restores picked values on singleton postpone 409 in the unassigned tab', async () => {
     const voc1 = listRow(VOC_1, '첫 번째 VOC', { severity: 'medium' });
 
