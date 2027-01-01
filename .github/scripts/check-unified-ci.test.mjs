@@ -818,7 +818,7 @@ test('PR job graph stays within the CI runner slot budget', () => {
     { code: '', server: '', e2e: '' }, // The entire changes job failed and only YAML fallbacks are available.
     // #3471, #4032: a large selection splits into up to eight shards; non-server PRs run three at once, server PRs share 2 + 2.
     ...['true', 'false'].map((server) =>
-      wired({ code: 'true', server }, { e2e: 'contract-board.spec.ts contract-shell.spec.ts', total: 8 })),
+      wired({ code: 'true', server }, { e2e: 'contract-workspace.spec.ts contract-shell.spec.ts', total: 8 })),
   ];
   for (const outputs of scenarios) assertPrBudget(jobs, budget.maxParallelPrJobs, outputs);
   // #3100, #3471, #4032, #4451: E2E alone runs up to 3 shards; integration has 2; a server PR with a 1-shard E2E runs 2 + 1;

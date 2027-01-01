@@ -18,9 +18,9 @@
 //   a test file the main config collects but cannot be named (nested, `.test.*`), or a spec file name outside [A-Za-z0-9_.-]
 //     (it would become a regex filter)                    → all
 //   packages/sdk/components/src/{chart,dock,drawer}/ source → also contract-chart, log-lifecycle and menu-depths (#4044)
-//   packages/sdk/components/src/dock/ and packages/sdk/shell/src/board/ source → also contract-board
+//   packages/sdk/components/src/dock/ and packages/sdk/shell/src/{board,tabs}/ source → also contract-live-tabs, contract-side-pane-surfaces and contract-board-redirect (#4523)
 //   packages/sdk/components/src/{workspace,dock}/ and menus/mars/hw-time/src/ source → also hw-time-motion-range, hw-time-scroll-line and 4493-baseline-hwtime-geometry (#4493, #4753)
-//   packages/sdk/components/src/workspace/ source → also contract-board and 4493-baseline-hosts (#3660)
+//   packages/sdk/components/src/{workspace,dock}/ source → also contract-workspace; workspace also 4493-baseline-hosts (#3660)
 //   platform/improvement-items/src/ source → also contract-improvement-items and contract-improvement-analysis-entry (#4903)
 //   held-surface fixtures and their SDK source/export owners → also the corresponding geometry specs
 //   packages/sdk/components/src/drawer/ source and the held-surfaces fixture → also drawer-focus (#4819)
@@ -73,13 +73,14 @@ const COLD_OPEN_TEST_ONLY = /\/src\/(?:test-(?:setup|support)\.[cm]?[jt]sx?$|dev
 const heldGeometryOwners = '(?:components|ui|kernel|contracts)';
 const WATCHED = [
   { path: sdkSource('components/src/(?:chart|dock|drawer)'), specs: ['contract-chart.spec.ts', 'log-lifecycle.spec.ts', 'menu-depths.spec.ts'] },
-  // The longest spec by far, so only for the code it exercises: the board and the dock it is drawn with (and the workspace, below).
-  { path: sdkSource('components/src/dock|shell/src/board'), specs: ['contract-board.spec.ts'] },
+  // #4523: screens side by side in a tab, drawn by the dock from saved layouts, and the old `/board` addresses that open them.
+  { path: sdkSource('components/src/dock|shell/src/(?:board|tabs)'), specs: ['contract-live-tabs.spec.ts', 'contract-side-pane-surfaces.spec.ts', 'contract-board-redirect.spec.ts'] },
+  { path: sdkSource('components/src/(?:workspace|dock)'), specs: ['contract-workspace.spec.ts'] },
   { path: /^packages\/sdk\/components\/src\/visibleArea\.ts$/, specs: ['hw-time-scroll-line.spec.ts'] },
   // #4493, #4753: workspace, dock and HW Time menu code can each break the HW Time workspace screen alone, so each runs the specs that open it.
   { path: source('packages/sdk/components/src/(?:workspace|dock)|menus/mars/hw-time/src'), specs: ['hw-time-motion-range.spec.ts', 'hw-time-scroll-line.spec.ts', '4493-baseline-hwtime-geometry.spec.ts'] },
-  // #3660: a workspace PR that ran only those left four tests in these two specs failing on main. They check saved layouts and row heights on other menus.
-  { path: sdkSource('components/src/workspace'), specs: ['contract-board.spec.ts', '4493-baseline-hosts.spec.ts'] },
+  // #3660: a workspace PR that ran only those left four tests failing on main, here and in contract-workspace. They check saved layouts and row heights on other menus.
+  { path: sdkSource('components/src/workspace'), specs: ['4493-baseline-hosts.spec.ts'] },
   // #4903: the only platform/ screen here, because all of its screen code is in its own package. If a screen package change fails E2E on main, decide again whether to add that screen.
   { path: source('platform/improvement-items/src'), specs: ['contract-improvement-items.spec.ts', 'contract-improvement-analysis-entry.spec.ts'] },
   { path: new RegExp(`^${HELD_TABLE_FIXTURE}/`), specs: [HELD_TABLE_SPEC] },
@@ -271,7 +272,7 @@ function selfTest() {
     const ok = JSON.stringify(got) === JSON.stringify(want);
     if (!ok) { bad += 1; console.error(`FAIL ${name}: got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`); } else console.log(`ok   ${name}`);
   };
-  const present = new Set(['base-path.spec.ts', 'contract-board.spec.ts', 'contract-shell.spec.ts', 'hw-time.spec.ts', 'eqv.spec.ts',
+  const present = new Set(['base-path.spec.ts', 'contract-workspace.spec.ts', 'contract-shell.spec.ts', 'hw-time.spec.ts', 'eqv.spec.ts',
     '4493-baseline-hwtime-geometry.spec.ts', 'hw-time-motion-range.spec.ts', 'hw-time-scroll-line.spec.ts']);
   const exists = (n) => present.has(n);
   const T = 'apps/platform-e2e/tests/';
@@ -294,7 +295,8 @@ function selfTest() {
   check('none: PR code + helper + docs', pr(['packages/sdk/ui/src/a.tsx', `${T}support.ts`, 'a.md']), NONEV);
   // SDK chart, dock, drawer and board code (#4044): the specs that broke main after such merges also run on the PR.
   const BASE_SPECS = 'contract-chart.spec.ts log-lifecycle.spec.ts menu-depths.spec.ts';
-  const DOCK_SPECS = '4493-baseline-hwtime-geometry.spec.ts contract-board.spec.ts contract-chart.spec.ts hw-time-motion-range.spec.ts hw-time-scroll-line.spec.ts log-lifecycle.spec.ts menu-depths.spec.ts';
+  const TAB_SPECS = 'contract-board-redirect.spec.ts contract-live-tabs.spec.ts contract-side-pane-surfaces.spec.ts';
+  const DOCK_SPECS = '4493-baseline-hwtime-geometry.spec.ts contract-board-redirect.spec.ts contract-chart.spec.ts contract-live-tabs.spec.ts contract-side-pane-surfaces.spec.ts contract-workspace.spec.ts hw-time-motion-range.spec.ts hw-time-scroll-line.spec.ts log-lifecycle.spec.ts menu-depths.spec.ts';
   const C = 'packages/sdk/components/src/';
   const B = 'packages/sdk/shell/src/board/';
   const all = { exists: () => true };
@@ -351,13 +353,13 @@ function selfTest() {
     sub(`dialog-focus.spec.ts screen-focus.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
   for (const f of ['QueryBar.tsx', 'GlobalContextBar.tsx']) check(`watch: PR shell ${f} → conditions line focus`, pr([`packages/sdk/shell/src/context/${f}`], all),
     sub('conditions-line-focus.spec.ts', 'true'));
-  check('watch: PR shell TabStrip.tsx → screen focus',
+  check('watch: PR shell TabStrip.tsx → tab specs and screen focus',
     [existsSync(join(repo, 'packages/sdk/shell/src/tabs/TabStrip.tsx')), pr(['packages/sdk/shell/src/tabs/TabStrip.tsx'], all)],
-    [true, sub('screen-focus.spec.ts', 'true')]);
+    [true, sub(`${TAB_SPECS} screen-focus.spec.ts`, 'true')]);
   for (const f of [`${C}dock/DockEngine.tsx`, `${C}dock/dock.css`]) check(`watch: PR ${f}`, pr([f], all), sub(`${DOCK_SPECS} ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
-  for (const f of [`${B}BoardDock.tsx`, `${B}boardModel.ts`]) check(`watch: board PR ${f} → board spec and base-path`, pr([f], all), sub('contract-board.spec.ts', 'true'));
+  for (const f of [`${B}boardModel.ts`, 'packages/sdk/shell/src/tabs/savedLayouts.ts']) check(`watch: PR ${f} → tab specs and base-path`, pr([f], all), sub(TAB_SPECS, 'true'));
   for (const f of [`${C}chart/__tests__/EChartImpl.redraw.test.tsx`, `${C}chart/__tests__/helpers.ts`, `${C}chart/__fixtures__/baselineInput.ts`,
-    `${C}chart/__fixtures__/valueAxisTall.json`, `${C}dock/a.test.tsx`, `${C}chart/AGENTS.md`, `${B}__tests__/BoardDock.test.tsx`, `${B}__fixtures__/a.ts`,
+    `${C}chart/__fixtures__/valueAxisTall.json`, `${C}dock/a.test.tsx`, `${C}chart/AGENTS.md`, `${B}__tests__/boardModel.test.ts`, `${B}__fixtures__/a.ts`,
     `${C}table/__tests__/TableBody.test.tsx`, 'packages/sdk/ui/src/chart/__tests__/a.ts']) {
     check(`watch: none for PR ${f}`, pr([f], all), NONEV);
   }
@@ -366,9 +368,9 @@ function selfTest() {
   const HW_TIME_SPECS = '4493-baseline-hwtime-geometry.spec.ts hw-time-motion-range.spec.ts hw-time-scroll-line.spec.ts';
   check('watch: the horizontal reveal owner selects the scroll-line spec', pr([`${C}visibleArea.ts`], all),
     sub(`hw-time-scroll-line.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
-  // #3660: workspace code also runs the board and baseline-host specs.
+  // #3660: workspace code also runs the workspace and baseline-host specs.
   for (const f of [`${W}PanelWorkspace.tsx`, `${W}state/placement.ts`]) check(`watch: PR ${f}`, pr([f], all),
-    sub(`4493-baseline-hosts.spec.ts 4493-baseline-hwtime-geometry.spec.ts contract-board.spec.ts hw-time-motion-range.spec.ts hw-time-scroll-line.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
+    sub(`4493-baseline-hosts.spec.ts 4493-baseline-hwtime-geometry.spec.ts contract-workspace.spec.ts hw-time-motion-range.spec.ts hw-time-scroll-line.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
   for (const f of [`${W}__tests__/workspacePreferenceSeed.ts`, `${W}state/__tests__/main-drop.fixtures.json`, `${W}PanelWorkspace.test.tsx`, `${W}AGENTS.md`]) {
     check(`watch: none for PR ${f}`, pr([f], all), NONEV);
   }
@@ -393,10 +395,10 @@ function selfTest() {
   check('watch: HW Time + chart → union', pr([`${H}src/HwTimePage.tsx`, `${C}chart/EChartImpl.tsx`], all),
     sub(`4493-baseline-hwtime-geometry.spec.ts contract-chart.spec.ts hw-time-motion-range.spec.ts hw-time-scroll-line.spec.ts log-lifecycle.spec.ts menu-depths.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
   check('watch: workspace + dock → union', pr([`${W}state/placement.ts`, `${C}dock/DockEngine.tsx`], all),
-    sub(`4493-baseline-hosts.spec.ts 4493-baseline-hwtime-geometry.spec.ts contract-board.spec.ts contract-chart.spec.ts hw-time-motion-range.spec.ts hw-time-scroll-line.spec.ts log-lifecycle.spec.ts menu-depths.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
+    sub(`4493-baseline-hosts.spec.ts ${DOCK_SPECS} ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
   check('watch: with a changed spec → union, sorted, deduplicated', pr([`${C}dock/DockEngine.tsx`, `${C}chart/EChartImpl.tsx`, `${T}hw-time.spec.ts`, `${T}menu-depths.spec.ts`], all),
-    sub(`4493-baseline-hwtime-geometry.spec.ts contract-board.spec.ts contract-chart.spec.ts hw-time-motion-range.spec.ts hw-time-scroll-line.spec.ts hw-time.spec.ts log-lifecycle.spec.ts menu-depths.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
-  check('watch: a watched spec missing from the checkout is not named', pr([`${C}dock/DockEngine.tsx`]), sub('4493-baseline-hwtime-geometry.spec.ts contract-board.spec.ts hw-time-motion-range.spec.ts hw-time-scroll-line.spec.ts'));
+    sub(`${DOCK_SPECS.replace('hw-time-scroll-line.spec.ts', 'hw-time-scroll-line.spec.ts hw-time.spec.ts')} ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
+  check('watch: a watched spec missing from the checkout is not named', pr([`${C}dock/DockEngine.tsx`]), sub('4493-baseline-hwtime-geometry.spec.ts contract-workspace.spec.ts hw-time-motion-range.spec.ts hw-time-scroll-line.spec.ts'));
   check('watch: every watched spec exists in this repository',
     WATCHED.flatMap((rule) => rule.specs).filter((n) => !existsSync(fileURLToPath(new URL(`../../${SPEC_DIR}/${n}`, import.meta.url)))), []);
   // #4443: code that decides what a cold open downloads runs the base-path run, and no main-config spec for that reason.
@@ -428,7 +430,7 @@ function selfTest() {
   // Spec changes: only the changed specs, on as many shards as their estimated test time needs (one for a small selection).
   check('spec: one existing spec', pr([`${T}hw-time.spec.ts`]), sub('hw-time.spec.ts'));
   check('spec: with product code', pr(['menus/mars/hw-time/src/a.ts', `${T}hw-time.spec.ts`]), sub('4493-baseline-hwtime-geometry.spec.ts hw-time-motion-range.spec.ts hw-time-scroll-line.spec.ts hw-time.spec.ts'));
-  check('spec: several, sorted, deduplicated', pr([`${T}hw-time.spec.ts`, `${T}contract-board.spec.ts`, `${T}hw-time.spec.ts`]), sub('contract-board.spec.ts hw-time.spec.ts'));
+  check('spec: several, sorted, deduplicated', pr([`${T}hw-time.spec.ts`, `${T}contract-workspace.spec.ts`, `${T}hw-time.spec.ts`]), sub('contract-workspace.spec.ts hw-time.spec.ts'));
   check('spec: spec + helper', pr([`${T}support.ts`, `${T}eqv.spec.ts`]), sub('eqv.spec.ts'));
   check('spec: deleted spec only → none', pr([`${T}gone.spec.ts`]), NONEV);
   check('spec: deleted spec + existing spec → the existing one', pr([`${T}gone.spec.ts`, `${T}eqv.spec.ts`]), sub('eqv.spec.ts'));

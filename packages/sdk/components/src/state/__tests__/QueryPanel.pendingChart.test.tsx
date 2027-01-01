@@ -40,7 +40,7 @@ function Pane({ first, second }: { first: QueryStatus; second?: QueryStatus }) {
 const merged = () => within(screen.getByTestId('dock-toolbar')).queryByRole('button', { name: '확대' }) !== null;
 
 // The board pane head joined the first chart to answer while a second was still loading, then split again when it drew: the head was rebuilt
-// under the user's focus (main red, contract-board «칸 머리의 버튼을 거쳐»). A chart panel that has not drawn yet already counts as a chart.
+// under the user's focus (main red). A chart panel that has not drawn yet already counts as a chart.
 it('keeps the first drawn chart out of the pane head while another chart panel is still loading', async () => {
   const view = render(<Pane first="done" second="loading" />);
   await screen.findAllByRole('img', { name: 'plot' });
