@@ -129,7 +129,8 @@ function inferMovedId(
   let bestDelta = 0;
   let tied: string[] = [];
   for (let i = 0; i < next.length; i++) {
-    const id = next[i]!;
+    const id = next[i];
+    if (id === undefined) continue;
     const from = prev.indexOf(id);
     const delta = Math.abs(i - from);
     if (delta === 0) continue;

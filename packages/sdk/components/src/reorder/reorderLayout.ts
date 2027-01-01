@@ -28,9 +28,12 @@ export function computeReorderDragLayout(
     return { targetIndex: -1, offsets };
   }
 
-  const dragged = rows[startIndex]!;
-  const first = rows[0]!;
-  const last = rows[rows.length - 1]!;
+  const dragged = rows[startIndex];
+  const first = rows[0];
+  const last = rows[rows.length - 1];
+  if (!dragged || !first || !last) {
+    return { targetIndex: -1, offsets };
+  }
   const listTop = first.top;
   const listBottom = last.top + last.height;
   const minOffset = listTop - dragged.top;
@@ -42,15 +45,16 @@ export function computeReorderDragLayout(
   // Original inter-slot gaps between consecutive rows.
   const gaps: number[] = [];
   for (let i = 0; i + 1 < rows.length; i++) {
-    const current = rows[i]!;
-    const next = rows[i + 1]!;
-    gaps.push(next.top - (current.top + current.height));
+    const current = rows[i];
+    const next = rows[i + 1];
+    if (current && next) gaps.push(next.top - (current.top + current.height));
   }
 
   // Non-dragged rows in their starting order.
   const others: ReorderRowGeometry[] = [];
   for (let i = 0; i < rows.length; i++) {
-    if (i !== startIndex) others.push(rows[i]!);
+    const row = rows[i];
+    if (i !== startIndex && row) others.push(row);
   }
 
   // Choose the slot whose resting top is closest to the dragged row's visual top
@@ -73,7 +77,8 @@ export function computeReorderDragLayout(
   committed.splice(targetIndex, 0, dragged);
   let cursor = listTop;
   for (let k = 0; k < committed.length; k++) {
-    const item = committed[k]!;
+    const item = committed[k];
+    if (!item) continue;
     if (item.id === draggedId) {
       offsets.set(item.id, draggedOffset);
     } else {
