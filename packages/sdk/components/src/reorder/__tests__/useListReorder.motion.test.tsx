@@ -13,6 +13,7 @@ type TransitionState = {
   active: boolean;
   rawTransform: string;
   rawTransition: string;
+  dirty: boolean;
 };
 
 function parseTransformPx(value: string): number {
@@ -37,6 +38,10 @@ class LayoutFake {
   clientHeight = 400;
   listNode: HTMLElement | null = null;
   scrollerNode: HTMLElement | null = null;
+  offsetTopReads = 0;
+  offsetHeightReads = 0;
+  computedStyleReads = 0;
+  styleWrites = 0;
   private states = new Map<HTMLElement, TransitionState>();
   private attached = new WeakSet<HTMLElement>();
   private idByNode = new Map<HTMLElement, string>();
@@ -58,6 +63,8 @@ class LayoutFake {
       return new Proxy(base, {
         get(target, prop) {
           if (prop === 'transform') {
+            self.computedStyleReads += 1;
+            self.flushStyles();
             const y = self.visualOfState(state);
             return Math.abs(y) < 1e-6 ? 'none' : `matrix(1, 0, 0, 1, 0, ${y})`;
           }
@@ -90,6 +97,33 @@ class LayoutFake {
 
   private visualOfState(s: TransitionState): number {
     return s.active ? s.from + (s.to - s.from) * s.progress : s.to;
+  }
+
+  resetCounters() {
+    this.offsetTopReads = 0;
+    this.offsetHeightReads = 0;
+    this.computedStyleReads = 0;
+    this.styleWrites = 0;
+  }
+
+  flushStyles() {
+    for (const state of this.states.values()) {
+      if (!state.dirty) continue;
+      state.dirty = false;
+      const next = parseTransformPx(state.rawTransform);
+      const now = this.visualOfState(state);
+      if (state.rawTransition.startsWith('transform ') && Math.abs(next - now) > 1e-6) {
+        state.from = now;
+        state.to = next;
+        state.progress = 0;
+        state.active = true;
+      } else {
+        state.from = next;
+        state.to = next;
+        state.progress = 1;
+        state.active = false;
+      }
+    }
   }
 
   attachList = (node: HTMLElement | null) => {
@@ -144,6 +178,7 @@ class LayoutFake {
       active: false,
       rawTransform: '',
       rawTransition: '',
+      dirty: false,
     };
     this.states.set(node, state);
 
@@ -153,13 +188,22 @@ class LayoutFake {
     });
     Object.defineProperty(node, 'offsetHeight', {
       configurable: true,
-      get: () => self.heights.get(self.idByNode.get(node) ?? '') ?? 32,
+      get: () => {
+        self.offsetHeightReads += 1;
+        self.flushStyles();
+        return self.heights.get(self.idByNode.get(node) ?? '') ?? 32;
+      },
     });
     Object.defineProperty(node, 'offsetTop', {
       configurable: true,
-      get: () => self.computeOffsetTop(node),
+      get: () => {
+        self.offsetTopReads += 1;
+        self.flushStyles();
+        return self.computeOffsetTop(node);
+      },
     });
     node.getBoundingClientRect = () => {
+      self.flushStyles();
       const top = self.ownerTop - self.scrollTop + self.computeOffsetTop(node) + self.visualOfState(state);
       const height = self.heights.get(self.idByNode.get(node) ?? '') ?? 32;
       return { top, bottom: top + height, left: 0, right: 280, width: 280, height, x: 0, y: top, toJSON: () => ({}) };
@@ -169,32 +213,18 @@ class LayoutFake {
       configurable: true,
       get: () => state.rawTransform,
       set: (val: string) => {
-        const next = parseTransformPx(val);
-        const now = self.visualOfState(state);
+        self.styleWrites += 1;
         state.rawTransform = val;
-        if (state.rawTransition.startsWith('transform ') && Math.abs(next - now) > 1e-6) {
-          state.from = now;
-          state.to = next;
-          state.progress = 0;
-          state.active = true;
-        } else {
-          state.from = next;
-          state.to = next;
-          state.progress = 1;
-          state.active = false;
-        }
+        state.dirty = true;
       },
     });
     Object.defineProperty(node.style, 'transition', {
       configurable: true,
       get: () => state.rawTransition,
       set: (val: string) => {
+        self.styleWrites += 1;
         state.rawTransition = val;
-        if (val === 'none' || val === '') {
-          state.from = state.to;
-          state.progress = 1;
-          state.active = false;
-        }
+        state.dirty = true;
       },
     });
   }
@@ -238,20 +268,24 @@ class LayoutFake {
   }
 
   stateOf(node: HTMLElement): TransitionState {
+    this.flushStyles();
     return this.states.get(node)!;
   }
 
   visualOffset(node: HTMLElement): number {
+    this.flushStyles();
     const s = this.states.get(node);
     return s ? this.visualOfState(s) : 0;
   }
 
   targetOffset(node: HTMLElement): number {
+    this.flushStyles();
     return this.states.get(node)?.to ?? 0;
   }
 
   seenLocalTop(node: HTMLElement): number {
-    return node.offsetTop + this.visualOffset(node);
+    this.flushStyles();
+    return this.computeOffsetTop(node) + this.visualOffset(node);
   }
 
   seenViewportTop(node: HTMLElement): number {
@@ -259,6 +293,7 @@ class LayoutFake {
   }
 
   advance(progress: number) {
+    this.flushStyles();
     for (const s of this.states.values()) {
       if (!s.active) continue;
       if (progress >= 1) {
@@ -295,6 +330,7 @@ type HarnessApi = {
   move: (id: string, toIndex: number) => void;
   cancel: () => void;
   setExternalIds: (ids: string[]) => void;
+  forceRender: () => void;
   renderCount: () => number;
 };
 
@@ -312,6 +348,7 @@ function MotionHarness({
   apiRef?: { current: HarnessApi | null };
 }) {
   const [ids, setIds] = useState(initial);
+  const [, setTick] = useState(0);
   const renders = useRef(0);
   renders.current += 1;
 
@@ -334,6 +371,7 @@ function MotionHarness({
       move: reorder.move,
       cancel: reorder.cancel,
       setExternalIds: setIds,
+      forceRender: () => setTick(n => n + 1),
       renderCount: () => renders.current,
     };
   }
@@ -454,6 +492,162 @@ describe('useListReorder (animate: true) — single place() rule', () => {
     expect(rowA.style.zIndex).toBe('10');
     expect(fake.stateOf(rowB).active).toBe(false);
     expect(fake.stateOf(rowC).active).toBe(false);
+  });
+
+  it('C9: quick flick and release without an intervening frame commits last placed slot and settles from last placed position', () => {
+    fake.heights = new Map([['a', 32], ['b', 32], ['c', 32], ['d', 32]]);
+    const onMove = vi.fn();
+    render(<MotionHarness fake={fake} initial={['a', 'b', 'c', 'd']} onMoveSpy={onMove} />);
+
+    // Press and release with no frame between them changes nothing
+    fireEvent.pointerDown(screen.getByTestId('handle-a'), pointer(10));
+    fireEvent.pointerMove(window, pointer(100));
+    fireEvent.pointerUp(window, pointer(100));
+    expect(onMove).not.toHaveBeenCalled();
+
+    // Start drag, place one frame at +10px (slot 0), then flick to +90px and release BEFORE next frame
+    const rowA = screen.getByTestId('row-a');
+    fireEvent.pointerDown(screen.getByTestId('handle-a'), pointer(10));
+    fireEvent.pointerMove(window, pointer(20));
+    flushFrame();
+    expect(fake.seenLocalTop(rowA)).toBe(10);
+
+    fireEvent.pointerMove(window, pointer(100));
+    fireEvent.pointerUp(window, pointer(100));
+    expect(onMove).not.toHaveBeenCalled();
+    expect(fake.stateOf(rowA).from).toBe(10);
+    expect(fake.stateOf(rowA).to).toBe(0);
+  });
+
+  it('C2: holding a grabbed settling row stops its settle at press position while siblings finish, then drags from there', () => {
+    fake.heights = new Map([['a', 32], ['b', 32], ['c', 32], ['d', 32]]);
+    render(<MotionHarness fake={fake} initial={['a', 'b', 'c', 'd']} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'top d' }));
+    const rowD = screen.getByTestId('row-d');
+    const rowA = screen.getByTestId('row-a');
+    fake.advance(0.5);
+    expect(fake.seenLocalTop(rowD)).toBe(48);
+
+    // Grab 'd' at 58 (10px below 48), hold across a frame while settle time elapses
+    fireEvent.pointerDown(screen.getByTestId('handle-d'), pointer(58));
+    flushFrame();
+    expect(rowD).toHaveAttribute('data-dragging', 'false');
+    fake.advance(1);
+    // 'd' stayed held at 48 while sibling 'a' finished settling to natural top 32
+    expect(fake.seenLocalTop(rowD)).toBe(48);
+    expect(fake.seenLocalTop(rowA)).toBe(32);
+
+    // Now move +10px past threshold -> follows smoothly from 48 to 58
+    fireEvent.pointerMove(window, pointer(68));
+    flushFrame();
+    expect(rowD).toHaveAttribute('data-dragging', 'true');
+    expect(fake.seenLocalTop(rowD)).toBe(58);
+    fireEvent.pointerUp(window, pointer(68));
+  });
+
+  it('C1: list growing into overflow while pointer stays still at the edge starts edge scrolling', () => {
+    fake.heights = new Map([['a', 32], ['b', 32], ['c', 32]]);
+    fake.clientHeight = 100;
+    render(<MotionHarness fake={fake} initial={['a', 'b', 'c']} scrollable />);
+
+    fireEvent.pointerDown(screen.getByTestId('handle-a'), pointer(10));
+    fireEvent.pointerMove(window, pointer(95));
+    flushFrame();
+    expect(fake.scrollTop).toBe(0);
+
+    // Row 'c' grows so total height (134) exceeds clientHeight (100) with NO further pointer move
+    fake.heights.set('c', 70);
+    flushFrame();
+    flushFrame();
+    expect(fake.scrollTop).toBeGreaterThan(0);
+
+    fireEvent.pointerUp(window, pointer(95));
+  });
+
+  it('frame order: each drag frame edge-scrolls before reading geometry and placing, so the dragged row never lags behind scroll', () => {
+    fake.heights = new Map([['a', 40], ['b', 40], ['c', 40], ['d', 40], ['e', 40]]);
+    fake.clientHeight = 100;
+    render(<MotionHarness fake={fake} initial={['a', 'b', 'c', 'd', 'e']} scrollable />);
+
+    const rowA = screen.getByTestId('row-a');
+    // Cross threshold first (away from edge), then move into lower edge zone
+    fireEvent.pointerDown(screen.getByTestId('handle-a'), pointer(10));
+    fireEvent.pointerMove(window, pointer(50));
+    flushFrame();
+    expect(fake.scrollTop).toBe(0);
+
+    fireEvent.pointerMove(window, pointer(95));
+    flushFrame();
+    expect(fake.scrollTop).toBeGreaterThan(0);
+    // Because scroll ran BEFORE reading originY and placing (with no React commit), rowA's viewport top equals 95 - 10 = 85 on that very frame
+    expect(fake.seenViewportTop(rowA)).toBe(85);
+    fireEvent.pointerUp(window, pointer(95));
+  });
+
+  it('C5: owner commit between frames uses last frame pointer Y, and pre-threshold release settles smoothly', () => {
+    fake.heights = new Map([['a', 32], ['b', 32], ['c', 32], ['d', 32]]);
+    const apiRef = { current: null as HarnessApi | null };
+    render(<MotionHarness fake={fake} initial={['a', 'b', 'c', 'd']} apiRef={apiRef} />);
+
+    // 1. Mid-drag commit between frames uses last placed Y (20), not unplaced latest Y (100)
+    const rowA = screen.getByTestId('row-a');
+    fireEvent.pointerDown(screen.getByTestId('handle-a'), pointer(10));
+    fireEvent.pointerMove(window, pointer(20));
+    flushFrame();
+    expect(fake.seenLocalTop(rowA)).toBe(10);
+
+    fireEvent.pointerMove(window, pointer(100)); // recorded only; no frame yet
+    act(() => apiRef.current!.forceRender());
+    expect(fake.seenLocalTop(rowA)).toBe(10);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    fake.advance(1);
+
+    // 2. Press during settle, hold across a frame, release before threshold -> settles smoothly from held position
+    fireEvent.click(screen.getByRole('button', { name: 'top d' }));
+    const rowD = screen.getByTestId('row-d');
+    fake.advance(0.5);
+    expect(fake.seenLocalTop(rowD)).toBe(48);
+
+    fireEvent.pointerDown(screen.getByTestId('handle-d'), pointer(58));
+    flushFrame();
+    fake.advance(1);
+    expect(fake.seenLocalTop(rowD)).toBe(48);
+
+    fireEvent.pointerUp(window, pointer(58));
+    expect(fake.stateOf(rowD).active).toBe(true);
+    expect(fake.stateOf(rowD).from).toBe(48);
+    expect(fake.stateOf(rowD).to).toBe(0);
+  });
+
+  it('C6: one drag frame with 50 rows does one geometry pass, and an unchanged frame writes nothing', () => {
+    const fifty = Array.from({ length: 50 }, (_, i) => `r${i}`);
+    fake.heights = new Map(fifty.map(id => [id, 32]));
+    fake.clientHeight = 200;
+    render(<MotionHarness fake={fake} initial={fifty} scrollable />);
+
+    // Start drag and move into edge scroll zone so scroll + geometry + place run in one frame
+    fireEvent.pointerDown(screen.getByTestId('handle-r0'), pointer(10));
+    fireEvent.pointerMove(window, pointer(195));
+    flushFrame();
+
+    // Next frame in edge zone: count geometry reads -> 1 pass (50 offsetTop, <= 51 offsetHeight)
+    fake.resetCounters();
+    flushFrame();
+    expect(fake.offsetTopReads).toBe(50);
+    expect(fake.offsetHeightReads).toBeLessThanOrEqual(51);
+
+    // Move away from edge zone, stabilize one frame, then verify an unchanged frame writes nothing
+    fireEvent.pointerMove(window, pointer(100));
+    flushFrame();
+    fake.resetCounters();
+    flushFrame();
+    expect(fake.offsetTopReads).toBe(50);
+    expect(fake.offsetHeightReads).toBe(50);
+    expect(fake.computedStyleReads).toBe(0);
+    expect(fake.styleWrites).toBe(0);
+
+    fireEvent.pointerUp(window, pointer(100));
   });
 
   it('C1: adapts live to row height change, owner movement, and nonzero/wheel scroll during a drag', () => {
@@ -718,7 +912,7 @@ describe('useListReorder (animate: true) — single place() rule', () => {
         render(<MotionHarness fake={fake} initial={['r0', 'r1', 'r2', 'r3']} scrollable apiRef={apiRef} />);
 
         let nextId = 4;
-        let drag: { id: string; startY: number; clientY: number; grabOffset: number; started: boolean } | null = null;
+        let drag: { id: string; startY: number; latestY: number; placedY: number; grabOffset: number; started: boolean; framePlaced: boolean } | null = null;
 
         const currentIds = () => fake.liveRows().map(r => r.id);
         const snapshotSeen = () => {
@@ -746,28 +940,40 @@ describe('useListReorder (animate: true) — single place() rule', () => {
             const grabOffset = Math.round(h * action.grabRatio);
             const clientY = fake.seenViewportTop(row) + grabOffset;
             fireEvent.pointerDown(screen.getByTestId(`handle-${id}`), pointer(clientY));
-            drag = { id, startY: clientY, clientY, grabOffset, started: false };
+            drag = { id, startY: clientY, latestY: clientY, placedY: clientY, grabOffset, started: false, framePlaced: false };
           } else if (action.kind === 'move' && drag) {
-            const nextY = drag.clientY + action.deltaY;
-            drag.clientY = nextY;
-            if (!drag.started && Math.abs(nextY - drag.startY) > 4) drag.started = true;
+            const nextY = drag.latestY + action.deltaY;
+            drag.latestY = nextY;
             fireEvent.pointerMove(window, pointer(nextY));
             flushFrame();
+            if (!drag.started && Math.abs(nextY - drag.startY) > 4) drag.started = true;
+            drag.placedY = nextY;
+            drag.framePlaced = true;
           } else if (action.kind === 'scroll') {
             const scroller = screen.getByTestId('scroller');
             scroller.scrollTop = action.scrollTop;
             fireEvent.scroll(scroller);
             flushFrame();
+            if (drag) {
+              if (!drag.started && Math.abs(drag.latestY - drag.startY) > 4) drag.started = true;
+              drag.placedY = drag.latestY;
+              drag.framePlaced = true;
+            }
           } else if (action.kind === 'resize' && ids.length > 0) {
             const id = ids[action.index % ids.length]!;
             fake.heights.set(id, action.height);
             act(() => fake.triggerResize());
             flushFrame();
+            if (drag) {
+              if (!drag.started && Math.abs(drag.latestY - drag.startY) > 4) drag.started = true;
+              drag.placedY = drag.latestY;
+              drag.framePlaced = true;
+            }
           } else if (action.kind === 'escape' && drag) {
             fireEvent.keyDown(window, { key: 'Escape' });
             drag = null;
           } else if (action.kind === 'drop' && drag) {
-            fireEvent.pointerUp(window, pointer(drag.clientY));
+            fireEvent.pointerUp(window, pointer(drag.latestY));
             drag = null;
           } else if (action.kind === 'explicitMove' && !drag && ids.length >= 2) {
             const from = action.from % ids.length;
@@ -800,11 +1006,19 @@ describe('useListReorder (animate: true) — single place() rule', () => {
             const draggedRow = liveRows.find(r => r.id === drag!.id);
             expect(draggedRow).toBeDefined();
             const originY = fake.ownerTop - fake.scrollTop;
-            const pointerOffset = (drag.clientY - originY - drag.grabOffset) - draggedRow!.top;
+            const pointerOffset = (drag.placedY - originY - drag.grabOffset) - draggedRow!.top;
             const expected = computeReorderDragLayout(liveRows, drag.id, pointerOffset);
             for (const r of liveRows) {
               const node = screen.getByTestId(`row-${r.id}`);
               expect(fake.targetOffset(node)).toBeCloseTo(expected.offsets.get(r.id) ?? 0, 1);
+            }
+          } else if (drag?.framePlaced) {
+            const heldRow = liveRows.find(r => r.id === drag!.id);
+            const originY = fake.ownerTop - fake.scrollTop;
+            const heldOffset = heldRow ? (drag.startY - originY - drag.grabOffset) - heldRow.top : 0;
+            for (const r of liveRows) {
+              const node = screen.getByTestId(`row-${r.id}`);
+              expect(fake.targetOffset(node)).toBeCloseTo(r.id === drag.id ? heldOffset : 0, 1);
             }
           } else {
             for (const r of liveRows) {
@@ -813,10 +1027,10 @@ describe('useListReorder (animate: true) — single place() rule', () => {
             }
           }
 
-          // No surviving non-dragged row jumps on the frame of a change
-          if (action.kind !== 'resize') {
+          // No surviving non-dragged row jumps on the frame of a change (including resize during drag)
+          if (action.kind !== 'resize' || drag) {
             for (const r of liveRows) {
-              if (drag?.started && r.id === drag.id) continue;
+              if (drag && r.id === drag.id) continue;
               const prev = beforeSeen.get(r.id);
               if (prev === undefined) continue;
               const node = screen.getByTestId(`row-${r.id}`);
