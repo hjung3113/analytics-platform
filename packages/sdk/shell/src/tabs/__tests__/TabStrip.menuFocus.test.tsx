@@ -95,4 +95,79 @@ describe('TabStrip context menu focus (#5024)', () => {
 
     expect(document.activeElement === card('메뉴 b(2)')).toBe(true);
   });
+
+  it('keeps the roving tab stop on the arrow-focused inactive card on both sides and returns it to the selected card on exit (#4694 C4)', async () => {
+    const user = userEvent.setup();
+    await start('/mars/a?v=1');
+    await open('b');
+    await open('c');
+    const selected = card('메뉴 b');
+    await clickTab(selected);
+    expect(selected).toHaveAttribute('aria-selected', 'true');
+
+    // Inactive card before the selected card (a)
+    act(() => selected.focus());
+    await user.keyboard('{ArrowLeft}');
+    const before = card('메뉴 a');
+    const beforeMenu = screen.getByRole('button', { name: /^메뉴 a .* 탭 메뉴$/ });
+    expect(before).toHaveFocus();
+    expect(before).toHaveAttribute('tabindex', '0');
+    expect(selected).toHaveAttribute('tabindex', '-1');
+    await user.tab();
+    expect(beforeMenu).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(before).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(before).toHaveAttribute('tabindex', '0');
+
+    // Inactive card after the selected card (c)
+    await user.keyboard('{ArrowRight}{ArrowRight}');
+    const after = card('메뉴 c');
+    const afterMenu = screen.getByRole('button', { name: /^메뉴 c .* 탭 메뉴$/ });
+    expect(after).toHaveFocus();
+    expect(after).toHaveAttribute('tabindex', '0');
+    expect(selected).toHaveAttribute('tabindex', '-1');
+    await user.tab();
+    expect(afterMenu).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(after).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(after).toHaveAttribute('tabindex', '0');
+
+    // Leaving the strip returns the stop to the selected card.
+    const input = screen.getByRole('textbox', { name: 'b note' });
+    act(() => input.focus());
+    await waitFor(() => {
+      expect(selected).toHaveAttribute('tabindex', '0');
+      expect(before).toHaveAttribute('tabindex', '-1');
+      expect(after).toHaveAttribute('tabindex', '-1');
+    });
+  });
+
+  it('reorders tabs when a dragged tab is dropped on the ellipsis or close button of another card (#4694 C5)', async () => {
+    await start('/mars/a?v=1');
+    await open('b');
+    const from = card('메뉴 a');
+    const targetCard = card('메뉴 b').closest('[data-tab-card]')!;
+    const ellipsis = screen.getByRole('button', { name: /^메뉴 b .* 탭 메뉴$/ });
+    const closeBtn = targetCard.querySelector<HTMLElement>('[data-tab-close]')!;
+    const transfer = { effectAllowed: 'move', setData: () => {}, getData: () => '' };
+
+    fireEvent.dragStart(from, { dataTransfer: transfer });
+    fireEvent.dragOver(ellipsis, { dataTransfer: transfer });
+    fireEvent.drop(ellipsis, { dataTransfer: transfer });
+    await waitFor(() => { expect(cards().map(tab => tab.textContent)).toEqual(['메뉴 b', '메뉴 a']); });
+
+    fireEvent.dragStart(card('메뉴 b'), { dataTransfer: transfer });
+    const aClose = card('메뉴 a').closest('[data-tab-card]')!.querySelector<HTMLElement>('[data-tab-close]')!;
+    fireEvent.dragOver(aClose, { dataTransfer: transfer });
+    fireEvent.drop(aClose, { dataTransfer: transfer });
+    await waitFor(() => { expect(cards().map(tab => tab.textContent)).toEqual(['메뉴 a', '메뉴 b']); });
+    expect(closeBtn).toBeTruthy();
+  });
 });
+
+async function clickTab(tab: HTMLElement) {
+  fireEvent.click(tab);
+  await settle();
+}

@@ -63,16 +63,30 @@ export function useMenuTabs({ hidden, copySources }: { hidden: boolean; copySour
   const fromList = told?.owner === owner ? told.arranged : null;
   const hasList = fromList !== null;
   const tab = main?.tab ?? null;
-  const recipientProjection = JSON.stringify([tab, main?.sides.map(side => [side.id, side.screen.menuId, side.screen.query, side.screen.params]) ?? []]);
+  const sides = main?.sides;
   const recipientVersion = useRef(0);
   const recipientListeners = useRef(new Set<() => void>());
-  const previousRecipientProjection = useRef(recipientProjection);
+  const previousRecipients = useRef<{ tab: string | null; sides: typeof sides }>({ tab, sides });
   useEffect(() => {
-    if (previousRecipientProjection.current === recipientProjection) return;
-    previousRecipientProjection.current = recipientProjection;
+    const prev = previousRecipients.current;
+    const sameParams = (a: Readonly<Record<string, string>>, b: Readonly<Record<string, string>>) => {
+      const keysA = Object.keys(a);
+      return keysA.length === Object.keys(b).length && keysA.every(key => a[key] === b[key]);
+    };
+    const sameSides = (a: typeof sides, b: typeof sides) => {
+      const listA = a ?? [];
+      const listB = b ?? [];
+      return listA.length === listB.length && listA.every((side, i) => {
+        const other = listB[i];
+        return other !== undefined && side.id === other.id && side.screen.menuId === other.screen.menuId
+          && side.screen.query === other.screen.query && sameParams(side.screen.params, other.screen.params);
+      });
+    };
+    if (prev.tab === tab && sameSides(prev.sides, sides)) return;
+    previousRecipients.current = { tab, sides };
     recipientVersion.current += 1;
     recipientListeners.current.forEach(listener => listener());
-  }, [recipientProjection]);
+  }, [tab, sides]);
   const conditionSources = useMemo(() => ({
     subscribe(listener: () => void) {
       recipientListeners.current.add(listener);

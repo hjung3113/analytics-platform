@@ -756,3 +756,30 @@ it('finds and displays a menu by its registry description', () => {
   fireEvent.change(screen.getByRole('combobox'), { target: { value: 'percentiles' } });
   expect(screen.getByRole('option', { name: /기간 상세.*분포의 백분위/ })).toHaveAttribute('data-selected');
 });
+
+it('ranks a title hit in a later system above a description hit in an earlier system (#4694 C3)', () => {
+  const crossRegistry = createRegistry({
+    spaces: [
+      { id: spaceId('alpha'), label: { ko: '알파', en: 'Alpha' }, description: { ko: '알파 시스템', en: 'Alpha system' }, permission: 'platform:view', homeMenuId: 'period-detail' },
+      { id: spaceId('beta'), label: { ko: '베타', en: 'Beta' }, description: { ko: '베타 시스템', en: 'Beta system' }, permission: 'platform:view', homeMenuId: 'percentiles' },
+    ],
+    groups: [
+      { id: groupId('g-alpha'), label: { ko: '기간', en: 'Period' }, icon: House, space: spaceId('alpha') },
+      { id: groupId('g-beta'), label: { ko: '통계', en: 'Stats' }, icon: House, space: spaceId('beta') },
+    ],
+    menus: [
+      menu('period-detail', groupId('g-alpha'), '/alpha/period-detail', { ko: '기간 상세', en: 'Period detail' }, {
+        primary: true, component: page, description: { ko: '분포의 백분위', en: 'Distribution percentiles' },
+      }),
+      menu('percentiles', groupId('g-beta'), '/beta/percentiles', { ko: '백분위', en: 'Percentiles' }, {
+        primary: true, component: page,
+      }),
+    ],
+  });
+  mount(undefined, crossRegistry);
+  const input = screen.getByRole('combobox', { name: '메뉴 검색' });
+  fireEvent.change(input, { target: { value: 'percentiles' } });
+  expect(screen.getAllByRole('option').map(option => option.id)).toEqual(['palette-percentiles', 'palette-period-detail']);
+  expect(input).toHaveAttribute('aria-activedescendant', 'palette-percentiles');
+  expect(document.getElementById('palette-percentiles')).toHaveAttribute('data-selected');
+});

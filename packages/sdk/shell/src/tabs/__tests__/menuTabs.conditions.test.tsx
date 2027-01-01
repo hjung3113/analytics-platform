@@ -317,9 +317,72 @@ describe('apply conditions across tab panes with real PlatformProvider (#4523)',
 
     await openSide('b', `?v=1&${T1}`);
     await waitFor(() => { expect(offOf(MAIN_PANE)).toBeNull(); });
-    applyFrom(MAIN_PANE);
+    await act(async () => { fireEvent.click(within(screen.getByRole('main')).getByRole('button', { name: '더보기' })); });
+    const sameRow = await screen.findByRole('button', { name: '이 조건을 모든 칸에 적용' });
+    await waitFor(() => { expect(sameRow).not.toHaveAttribute('aria-disabled', 'true'); });
+    expect(sameRow).not.toHaveTextContent('09-01');
+    fireEvent.click(sameRow);
     await settle();
     expect(document.querySelector('[data-toast-item]')).toHaveTextContent('다른 칸에 바꿀 조건이 없습니다');
+  });
+
+  it('omits dates from the preview when only another field changes (#4694 C7)', async () => {
+    await startAt(`/mars/a?v=1&${T1}&lotIds=L1`);
+    await openSide('b', `?v=1&${T1}&lotIds=L2`);
+    await waitFor(() => { expect(offOf(MAIN_PANE)).toBeNull(); });
+    await act(async () => { fireEvent.click(within(screen.getByRole('main')).getByRole('button', { name: '더보기' })); });
+    const row = await screen.findByRole('button', { name: '이 조건을 모든 칸에 적용' });
+    await waitFor(() => { expect(row).not.toHaveAttribute('aria-disabled', 'true'); });
+    expect(row).not.toHaveTextContent('09-01');
+  });
+
+  it('invalidates an open preview row when side-only Back removes the only eligible recipient (#4694 C6)', async () => {
+    await startAt(`/mars/a?v=1&${T1}`);
+    await openSide('plain', `?v=1&${T2}`);
+    await waitFor(() => { expect(offOf(MAIN_PANE)).toBe('조건을 받을 다른 칸이 없습니다'); });
+    await act(async () => { main.setSide({ menuId: 'scoped', params: {}, query: `?v=1&${T2}` }); });
+    await waitFor(() => { expect(main.sides.map(one => one.screen.menuId)).toEqual(['scoped']); });
+    await waitFor(() => { expect(offOf(MAIN_PANE)).toBeNull(); });
+    await act(async () => { fireEvent.click(within(screen.getByRole('main')).getByRole('button', { name: '더보기' })); });
+    const row = await screen.findByRole('button', { name: '이 조건을 모든 칸에 적용' });
+    await waitFor(() => { expect(row).toHaveTextContent('09-01 → 09-01'); });
+    await act(async () => {
+      const popped = new Promise(resolve => { window.addEventListener('popstate', resolve, { once: true }); });
+      window.history.back();
+      await popped;
+    });
+    await waitFor(() => { expect(main.sides.map(one => one.screen.menuId)).toEqual(['plain']); });
+    await waitFor(() => { expect(row).not.toHaveTextContent('09-01 → 09-01'); });
+    expect(row).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('keeps seconds in visible and accessible previews for distinct second-aligned periods (#4694 C8)', async () => {
+    const first = await startAt('/mars/a?v=1&from=2026-09-01T09:00:01&to=2026-09-01T09:00:31');
+    await openSide('b', `?v=1&${T2}`);
+    await waitFor(() => { expect(offOf(MAIN_PANE)).toBeNull(); });
+    await act(async () => { fireEvent.click(within(screen.getByRole('main')).getByRole('button', { name: '더보기' })); });
+    const row1 = await screen.findByRole('button', { name: '이 조건을 모든 칸에 적용' });
+    await waitFor(() => { expect(row1).toHaveTextContent('09-01 09:00:01~09:00:31'); });
+    expect(row1).toHaveAccessibleDescription('2026-09-01 09:00:01~09:00:31');
+    const text1 = row1.textContent;
+    const desc1 = row1.getAttribute('aria-describedby')
+      ? document.getElementById(row1.getAttribute('aria-describedby')!)?.textContent
+      : null;
+    first.unmount();
+    resetLiveTabsForTests();
+
+    await startAt('/mars/a?v=1&from=2026-09-01T09:00:21&to=2026-09-01T09:00:51');
+    await openSide('b', `?v=1&${T2}`);
+    await waitFor(() => { expect(offOf(MAIN_PANE)).toBeNull(); });
+    await act(async () => { fireEvent.click(within(screen.getByRole('main')).getByRole('button', { name: '더보기' })); });
+    const row2 = await screen.findByRole('button', { name: '이 조건을 모든 칸에 적용' });
+    await waitFor(() => { expect(row2).toHaveTextContent('09-01 09:00:21~09:00:51'); });
+    expect(row2).toHaveAccessibleDescription('2026-09-01 09:00:21~09:00:51');
+    expect(row2.textContent).not.toBe(text1);
+    const desc2 = row2.getAttribute('aria-describedby')
+      ? document.getElementById(row2.getAttribute('aria-describedby')!)?.textContent
+      : null;
+    expect(desc2).not.toBe(desc1);
   });
 
   it('names a cleared Lot and keeps the recipient period when the source has none', async () => {

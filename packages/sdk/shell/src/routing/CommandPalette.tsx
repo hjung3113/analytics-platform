@@ -75,31 +75,29 @@ export function CommandPalette() {
     const build = (pick: (m: MenuEntry, target: PaletteTarget) => number | null) => {
       // Rank by match and recency within each section.
       const sort = (menus: readonly MenuEntry[], names: readonly string[]) => menus.filter(m => !m.navHidden)
-        .flatMap(m => { const rank = pick(m, targetOf(m, names)); return rank === null ? [] : [{ m, rank }]; })
+        .flatMap(m => { const rank = pick(m, targetOf(m, names)); return rank === null ? [] : [{ menu: m, rank }]; })
         .sort((a, b) => a.rank - b.rank
-          || recentRank(a.m.id) - recentRank(b.m.id))
-        .map(entry => entry.m);
-      const bundles: { key: string; label: Text; items: MenuEntry[] }[] = [];
+          || recentRank(a.menu.id) - recentRank(b.menu.id));
+      const bundles: { key: string; label: Text; entries: { menu: MenuEntry; rank: number }[] }[] = [];
       for (const space of accessibleSpaces) {
-        const items = sort(menusInSpace(space.id), [space.label.ko, space.label.en]);
-        if (items.length) bundles.push({ key: space.id, label: space.label, items });
+        const entries = sort(menusInSpace(space.id), [space.label.ko, space.label.en]);
+        if (entries.length) bundles.push({ key: space.id, label: space.label, entries });
       }
       const globals = sort(platformMenus, [platformLabel.ko, platformLabel.en]);
-      if (globals.length) bundles.push({ key: 'platform', label: platformLabel, items: globals });
-      const planned = bundles.flatMap(bundle => bundle.items.filter(menu => !isImplementedMenu(menu)));
-      const implemented = bundles.map(bundle => ({ ...bundle, items: bundle.items.filter(isImplementedMenu) })).filter(bundle => bundle.items.length);
-      if (planned.length) implemented.push({ key: '@planned', label: plannedLabel, items: planned });
+      if (globals.length) bundles.push({ key: 'platform', label: platformLabel, entries: globals });
+      const planned = bundles.flatMap(bundle => bundle.entries.filter(({ menu }) => !isImplementedMenu(menu)));
+      const implemented = bundles.map(bundle => ({ ...bundle, entries: bundle.entries.filter(({ menu }) => isImplementedMenu(menu)) })).filter(bundle => bundle.entries.length);
+      if (planned.length) implemented.push({ key: '@planned', label: plannedLabel, entries: planned });
       return implemented;
     };
+    const toSections = (bundles: ReturnType<typeof build>) => bundles.map(({ key, label, entries }) => ({ key, label, items: entries.map(({ menu }) => menu) }));
     const found = build((_m, target) => searching ? matchRank(words, target) : MATCH_NAME);
     if (found.length || !searching) {
-      if (!searching) return { sections: found, suggested: false };
-      const ranked = found.flatMap(section => section.items.map(menu => ({ menu, section, rank: matchRank(words, targetOf(menu, section.key === 'platform'
-        ? [platformLabel.ko, platformLabel.en]
-        : [section.label.ko, section.label.en])) ?? MATCH_NAME })));
-      ranked.sort((a, b) => a.rank - b.rank || recentRank(a.menu.id) - recentRank(b.menu.id));
-      const implemented = ranked.filter(({ menu }) => isImplementedMenu(menu)).map(({ menu }) => menu);
-      const planned = ranked.filter(({ menu }) => !isImplementedMenu(menu)).map(({ menu }) => menu);
+      if (!searching) return { sections: toSections(found), suggested: false };
+      const byRank = (a: { menu: MenuEntry; rank: number }, b: { menu: MenuEntry; rank: number }) =>
+        a.rank - b.rank || recentRank(a.menu.id) - recentRank(b.menu.id);
+      const implemented = found.filter(bundle => bundle.key !== '@planned').flatMap(bundle => bundle.entries).sort(byRank).map(({ menu }) => menu);
+      const planned = (found.find(bundle => bundle.key === '@planned')?.entries ?? []).sort(byRank).map(({ menu }) => menu);
       const sections = [
         ...(implemented.length ? [{ key: 'search-results', label: platformLabel, items: implemented }] : []),
         ...(planned.length ? [{ key: '@planned', label: plannedLabel, items: planned }] : []),
@@ -108,7 +106,7 @@ export function CommandPalette() {
     }
     // Nothing matched: offer menus one letter away from the query.
     const near = build((_m, target) => isNearMiss(q, target) ? MATCH_NAME : null);
-    return { sections: near, suggested: near.length > 0 };
+    return { sections: toSections(near), suggested: near.length > 0 };
   }, [accessibleSpaces, menusInSpace, platformMenus, recent, q, registry, platformLabel, plannedLabel]);
 
   const items = sections.flatMap(section => section.items);

@@ -92,10 +92,20 @@ export function previewTabConditions(shown: ShownTab, fromPaneId: string, env: T
       : { place: `side:${source.paneIds[i]}`, screen: shown.screens[i] });
   }
   const planned = planConditionsTargets(targets, source.patch, registry, canOpen);
-  if (planned.some(result => result.kind === 'edit')) {
+  const targetByPlace = new Map(targets.map(target => [target.place, target]));
+  const changesPeriod = planned.some(result => {
+    if (result.kind !== 'edit') return false;
+    const target = targetByPlace.get(result.place);
+    if (!target || !registry.has(result.menuId)) return false;
+    const menu = registry.menuById(result.menuId);
+    const beforeQuery = target.place === 'main' ? target.query : target.screen.query;
+    const before = parseQuery(beforeQuery, menu.pageKeys, { repeated: menu.repeatedPageKeys }).global;
+    return before.from !== result.applied.global.from || before.to !== result.applied.global.to;
+  });
+  if (changesPeriod) {
     const { from, to } = source.patch;
     if (!from || !to) return {};
-    const hasSeconds = from.slice(-2) !== '00' || to.slice(-2) !== '00';
+    const hasSeconds = from.length >= 19 && to.length >= 19 && (from.slice(-2) !== '00' || to.slice(-2) !== '00');
     const full = hasSeconds ? formatExactPeriod(from, to, lang, { precision: 'second' }) : formatPeriod(from, to, lang);
     const short = hasSeconds ? formatExactPeriod(from, to, lang, { short: true, precision: 'second' }) : formatPeriod(from, to, lang, { short: true });
     return { period: { label: from.slice(0, 4) === to.slice(0, 4) ? short : full, full } };
@@ -105,7 +115,7 @@ export function previewTabConditions(shown: ShownTab, fromPaneId: string, env: T
       ? text.denied
       : item.menuId ? menuLabel(registry, canOpen, tx, text, item.menuId) : text.unknown;
   const conflicts = planned.filter((result): result is Extract<SkippedConditionTarget, { kind: 'conflict' }> => result.kind === 'conflict');
-  if (planned.some(result => result.kind === 'same') && !planned.some(result => result.kind === 'edit')) return {};
+  if (planned.some(result => result.kind === 'edit' || result.kind === 'same')) return {};
   if (conflicts.length > 0) {
     const clashNames = conflicts.map(labelOf);
     const otherSkippedNames = planned

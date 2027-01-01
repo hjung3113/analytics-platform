@@ -282,6 +282,26 @@ describe('page header width (#194 FIX2)', () => {
     expect(view.container.querySelector('header')).toContainElement(screen.getByText('조회 전용'));
   });
 
+  it('ignores rich-text legacy descriptions and misleading sentences unless readOnly is declared (#4694 C2)', async () => {
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    const view = render(<I18nProvider><PlatformProvider adapter={adapterWith(async () => ({ status: 'valid', grantedRooms: [] }))} registry={registry}>
+      <PlatformPage description={<span>Read-only</span>}><p>rich</p></PlatformPage>
+    </PlatformProvider></I18nProvider>);
+    await screen.findByText('rich');
+    expect(screen.queryByText(/조회 전용|read-only/i)).toBeNull();
+    view.rerender(<I18nProvider><PlatformProvider adapter={adapterWith(async () => ({ status: 'valid', grantedRooms: [] }))} registry={registry}>
+      <PlatformPage description="Edit access to read-only reports"><p>editable</p></PlatformPage>
+    </PlatformProvider></I18nProvider>);
+    await screen.findByText('editable');
+    expect(screen.queryByText(/조회 전용|read-only/i)).toBeNull();
+    view.rerender(<I18nProvider><PlatformProvider adapter={adapterWith(async () => ({ status: 'valid', grantedRooms: [] }))} registry={registry}>
+      <PlatformPage readOnly description={<span>Ignored rich text</span>}><p>declared</p></PlatformPage>
+    </PlatformProvider></I18nProvider>);
+    await screen.findByText('declared');
+    expect(view.container.querySelector('header')).toContainElement(screen.getByText('조회 전용'));
+    expect(screen.queryByText('Ignored rich text')).toBeNull();
+  });
+
   it('keeps the actual parent link shrinkable and exposes its full label', async () => {
     const detailRegistry = createRegistry({ spaces: registry.spaces, groups: registry.groups, menus: [
       ...registry.menus, { ...itemAt(registry.menus, 0), id: 'detail', path: '/detail', aliases: undefined, primary: false, navHidden: true, parent: 'home' },
