@@ -40,7 +40,11 @@ const query = (drill: string) => `?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-12-
 type Pane = 1 | 2;
 const pane = (number: Pane) => document.querySelector<HTMLElement>(`[data-pane-id="pane-${number}"]`)!;
 const workspace = (number: Pane) => pane(number).querySelector<HTMLElement>('[data-panel-workspace]');
-const ready = (number: Pane) => waitFor(() => { expect(workspace(number)?.querySelector(`[data-tab-panel-id="${number === 1 ? 'current' : 'motion-equipment'}"], [data-dock-floating]`)).toBeTruthy(); }, { timeout: 10_000 });
+const ready = (number: Pane) => waitFor(() => {
+  expect(workspace(number)?.querySelector(`[data-tab-panel-id="${number === 1 ? 'current' : 'motion-equipment'}"], [data-dock-floating]`)).toBeTruthy();
+  // A chart that arrives while a menu is open takes the menu's commands into its own «더보기».
+  expect(workspace(number)?.querySelector('[aria-busy="true"]')).toBeNull();
+}, { timeout: 10_000 });
 const tab = (number: Pane, id: string) => workspace(number)!.querySelector<HTMLElement>(`[data-tab-panel-id="${id}"]`);
 const separators = (number: Pane) => [...workspace(number)!.querySelectorAll<HTMLElement>('[role="separator"]')];
 const groups = (number: Pane) => [...workspace(number)!.querySelectorAll('[role="tablist"]')]
