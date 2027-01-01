@@ -71,7 +71,17 @@ export type VocAvailability = 'available' | 'denied' | 'off';
  */
 export type VocComposeSlot = { Compose: ComponentType<VocComposeProps>; availability?: (target: { spaceId: SpaceId | null; menuId: string | null }) => VocAvailability };
 /** The home `내 할 일` section (ADR-0070 decision 8, 15 §3.2): a component the app fills from another menu package, so one menu never imports another. It renders nothing when it has nothing to show. Absent slot → no section. The only slot a menu reads (`MenuPlatform.homeTodo`); the shell never reads it. */
-export type HomeTodoSlot = { Todo: ComponentType };
+export type HomeTodoSlot = {
+  Todo: ComponentType<{
+    render?: (sections: readonly {
+      /** Keyed list items. The home owns the enclosing list and status presentation. */
+      rows: readonly ReactNode[];
+      pending: boolean;
+      refused: boolean;
+      failure: { messages: readonly string[]; retry: () => void } | null;
+    }[]) => ReactNode;
+  }>;
+};
 /**
  * Slots the app fills at composition time (shell slots, plus `homeTodo`, which the home menu reads through `MenuPlatform`), so platform components never import the shell.
  * contextBar: rendered by PlatformPage above page content. topBarTools: extra controls at the bottom of the app rail (today the mock dev tools).

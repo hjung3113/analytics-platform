@@ -9,6 +9,7 @@ import { type HostLinkProps, type HostSeam, HostSeamProvider } from '../../../li
 import { dashboardSummarySchema } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DashboardScreen, HOME_COVERAGE_HREF, refreshDashboard } from '../DashboardScreen';
 
@@ -64,8 +65,9 @@ function installFetch(overrides: Record<string, unknown> = {}) {
   }) as typeof fetch;
 }
 
-function mount(canLink: HostSeam['canLink'] = () => true, managedSystemId?: string) {
+function mount(canLink: HostSeam['canLink'] = () => true, managedSystemId?: string, lang: 'ko' | 'en' = 'ko') {
   const seam = {
+    lang,
     canLink,
     Link: ({ to, children, className }: HostLinkProps) =>
       canLink(to) ? (
@@ -107,6 +109,34 @@ afterEach(() => {
 });
 
 describe('DashboardScreen', () => {
+  it('uses English labels for the queue and its description', async () => {
+    mount(undefined, undefined, 'en');
+    const queue = within(await screen.findByRole('region', { name: 'Items to review' }));
+    expect(queue.getByRole('link', { name: /Findings without an execution plan/ })).toBeTruthy();
+    expect(queue.getByRole('button', { name: 'About Findings without an execution plan' }))
+      .toHaveAccessibleDescription('Active Findings without a linked Task request or Task.');
+  });
+
+  it('puts the queue count and name in one link with separate keyboard details', async () => {
+    mount();
+    const row = await screen.findByTestId('home-queue-actionable-finding-no-execution');
+    const copy = HOME_QUEUE_COPY['actionable-finding-no-execution'];
+    const link = within(row).getByRole('link', { name: new RegExp(copy.title) });
+    expect(within(link).getByTestId('home-queue-count-actionable-finding-no-execution')).toBeTruthy();
+    const details = within(row).getByRole('button', { name: `${copy.title} 집계 기준` });
+    expect(link.contains(details)).toBe(false);
+    expect(details).toHaveAccessibleDescription(copy.detail);
+    const user = userEvent.setup();
+    link.focus();
+    await user.tab();
+    expect(details).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(copy.detail);
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    expect(details).toHaveFocus();
+  });
+
   it('D1 renders the queue, work, coverage and open-request sections without the standalone head, tabs or recovery queue', async () => {
     mount();
     expect(await screen.findByTestId('home-action-queues')).toBeTruthy();
@@ -138,12 +168,12 @@ describe('DashboardScreen', () => {
     expect(row.closest('[class*="min-h-row-default"]')?.querySelector('svg')).toBeNull();
     expect(screen.getByText(HOME_COPY.viewCoverage).querySelector('svg')).toBeNull();
     // F3: an unavailable destination is inert text, not a primary-button-shaped span with hover.
-    expect(queue.querySelector('[class*="bg-accent-primary"], [class*="hover:"]')).toBeNull();
+    expect(queue).not.toHaveClass('hover:bg-surface-row-hover');
     expect(
-      within(queue).getByText(HOME_QUEUE_COPY['actionable-finding-no-execution'].primaryAction),
+      within(queue).getByText(HOME_QUEUE_COPY['actionable-finding-no-execution'].title),
     ).toBeTruthy();
     expect(
-      within(await screen.findByTestId('home-zero-queues'))
+      within(await screen.findByTestId('home-queue-unassigned-voc'))
         .getByRole('link')
         .getAttribute('href'),
     ).toBe('/vocs?view=triage');

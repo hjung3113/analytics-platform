@@ -1,6 +1,6 @@
 // HomeTodoPanel — the platform home's `내 할 일` section (platform ADR-0070 decision 8, #657): one count line for
 // accessible permission-review and VOC-triage queues, plus surveys to answer, my VOC updates, and my permission
-// requests. Existing groups hide when empty; the card hides when it has no visible work and no queue errors.
+// requests. The host combines its rows and read states with the other home task sources.
 //
 // Bridge-safe: no router, no `../../../lib/api` barrel, no `lib/auth`, no `sonner`; links go through the host seam.
 
@@ -13,11 +13,11 @@ import { fetchPermissionRequestsMine, permissionRequestsMineAllKey } from '../..
 import { fetchPermissionRequestsAllViaClient, type PermissionCheckResponse } from '../../../lib/api/permission-reads';
 import { permissionRequestsReviewKey } from '../../admin/permissions/useDecidePermissionRequest';
 import { getCapabilityDisplayLabel } from '../../../lib/copy/capabilities';
-import { permissionRequestStatusLabel } from '../../../lib/copy/enum-labels';
-import { HOME_TODO_COPY as COPY } from '../../../lib/copy/home-todo';
+import { permissionRequestStatusText } from '../../../lib/copy/enum-labels';
+import { useHomeTodoCopy } from '../../../lib/copy/home-todo';
 import { readErrorMessage } from '../../../lib/copy/rate-limit';
 import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
-import { HostLink, useHostSeam } from '../../../lib/host/host-seam';
+import { HostLink, useHostLang, useHostSeam } from '../../../lib/host/host-seam';
 import { adminSessionQuery, readAdminList, useWorkspaceAdmin, workspaceAdminApproved } from '../../../lib/api/admin-read-denial';
 import { NAV_COUNTS_QUERY_KEY } from '../../../lib/query/navCounts';
 import {
@@ -28,6 +28,7 @@ import {
 } from '@ap/feature-shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, SkeletonRows } from '@ap/ui';
+import { ChevronRight } from 'lucide-react';
 import * as React from 'react';
 import { HomeTodoLoadingCard } from './HomeTodoLoadingCard';
 import {
@@ -54,7 +55,6 @@ const TRIAGE_QUEUE_TO = '/vocs?view=triage&tab=unassigned';
 const PERMISSION_REVIEW_QUEUE_TO = '/admin/permissions/requests';
 
 type Row = { key: string; to: string; title: string; meta: React.ReactNode };
-type QueueCount = { id: string; label: string; to: string; count: number };
 type Group = {
   id: string;
   title: string;
@@ -64,6 +64,8 @@ type Group = {
 };
 
 function useSurveyGroup(): Group {
+  const COPY = useHomeTodoCopy();
+  const lang = useHostLang();
   const query = useAnswerableSurveysFirstPage();
   const page = query.data;
   const items = page?.items ?? [];
@@ -71,7 +73,7 @@ function useSurveyGroup(): Group {
     key: survey.survey_id,
     to: `/surveys/${encodeURIComponent(survey.survey_id)}/respond`,
     title: survey.title,
-    meta: survey.display_id,
+    meta: `${COPY.surveys} · ${survey.display_id}`,
   }));
   const refused = isPermissionDenied(query.error);
   const source = describeWorkSource<Row>({
@@ -80,7 +82,7 @@ function useSurveyGroup(): Group {
     pending: query.isPending,
     failed: query.isError && !refused,
     refused,
-    errorMessage: readErrorMessage(query.error, COPY.loadError),
+    errorMessage: readErrorMessage(query.error, COPY.loadError, lang),
     retry: () => void query.refetch(),
   });
   return {
@@ -118,6 +120,8 @@ function vocRows(items: readonly NotificationDto[]): Row[] {
 }
 
 function useVocGroup(): Group {
+  const COPY = useHomeTodoCopy();
+  const lang = useHostLang();
   const query = useQuery({
     queryKey: [...notificationsQueryKey, 'home-todo'] as const,
     queryFn: ({ signal, meta }) => fetchNotifications({ unread: true, limit: 100, signal, meta }),
@@ -132,7 +136,7 @@ function useVocGroup(): Group {
     pending: query.isPending,
     failed: query.isError && !refused,
     refused,
-    errorMessage: readErrorMessage(query.error, COPY.loadError),
+    errorMessage: readErrorMessage(query.error, COPY.loadError, lang),
     retry: () => void query.refetch(),
   });
   return {
@@ -144,7 +148,7 @@ function useVocGroup(): Group {
   };
 }
 
-function permissionRows(requests: readonly MinePermissionRequestRow[], now: number): Row[] {
+function permissionRows(requests: readonly MinePermissionRequestRow[], now: number, lang: 'ko' | 'en'): Row[] {
   const visible = requests.filter(
     (row) =>
       OPEN_PERMISSION_REQUEST_STATUSES.has(row.status) ||
@@ -158,8 +162,8 @@ function permissionRows(requests: readonly MinePermissionRequestRow[], now: numb
     .map((row) => ({
       key: row.id,
       to: PERMISSION_REQUESTS_ALL,
-      title: getCapabilityDisplayLabel(row.requested_capability),
-      meta: permissionRequestStatusLabel[row.status],
+      title: getCapabilityDisplayLabel(row.requested_capability, [], lang),
+      meta: permissionRequestStatusText[row.status][lang],
     }));
 }
 
@@ -168,12 +172,14 @@ function isVisibleCount(count: number | undefined): count is number {
 }
 
 function usePermissionGroup(): Group {
+  const COPY = useHomeTodoCopy();
+  const lang = useHostLang();
   const query = useQuery({
     queryKey: permissionRequestsMineAllKey,
     queryFn: ({ signal }) => fetchPermissionRequestsMine({ status: 'all', signal }),
     retry: false,
   });
-  const rows = query.data ? permissionRows(query.data.requests, Date.now()) : [];
+  const rows = query.data ? permissionRows(query.data.requests, Date.now(), lang) : [];
   const refused = isPermissionDenied(query.error);
   const source = describeWorkSource<Row>({
     id: 'permission-requests',
@@ -181,7 +187,7 @@ function usePermissionGroup(): Group {
     pending: query.isPending,
     failed: query.isError && !refused,
     refused,
-    errorMessage: readErrorMessage(query.error, COPY.loadError),
+    errorMessage: readErrorMessage(query.error, COPY.loadError, lang),
     retry: () => void query.refetch(),
   });
   return {
@@ -192,47 +198,38 @@ function usePermissionGroup(): Group {
   };
 }
 
-function TodoGroup({ group }: { group: Group }): React.ReactElement {
-  const { source } = group;
-  return (
-    <div className="min-w-0" data-testid={`home-todo-${group.id}`}>
-      <h3 className="mb-2 text-xs font-semibold text-text-muted">{group.title}</h3>
-      {source.rows.length > 0 && (
-        <ul className="divide-y divide-border-subtle">
-          {source.rows.map((row) => (
-            <li key={row.key}>
-              <HostLink
-                to={row.to}
-                className="flex items-baseline justify-between gap-3 py-2 text-sm font-medium text-text-primary hover:text-accent-primary hover:underline"
-              >
-                <span className="min-w-0 truncate" title={row.title}>
-                  {row.title}
-                </span>
-                <span className="shrink-0 text-xs text-text-muted">{row.meta}</span>
-              </HostLink>
-            </li>
-          ))}
-        </ul>
-      )}
-      {group.moreTo !== null && (
-        <HostLink
-          to={group.moreTo}
-          className="mt-1 inline-block text-xs text-text-secondary hover:text-text-primary"
-        >
-          {COPY.viewAll}
-        </HostLink>
-      )}
-    </div>
-  );
+function TodoRow({ row }: { row: Row }) {
+  return <li data-list-row>
+    <HostLink
+      to={row.to}
+      className="flex min-h-11 w-full items-center gap-3 px-4 py-2 text-sm hover:bg-surface-row-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring"
+    >
+      <span className="min-w-0 flex-1 break-keep wrap-anywhere font-medium text-text-primary">{row.title}</span>
+      <span className="min-w-0 break-keep wrap-anywhere text-right text-xs tabular-nums row-meta">{row.meta}</span>
+      <ChevronRight className="size-4 shrink-0 text-text-muted" aria-hidden />
+    </HostLink>
+  </li>;
 }
+
+type TodoSection = {
+  rows: readonly React.ReactNode[];
+  pending: boolean;
+  refused: boolean;
+  failure: { messages: readonly string[]; retry: () => void } | null;
+};
 
 export function HomeTodoPanel({
   canAccessFeatures = false,
   canReviewPermissionRequests = false,
+  render,
 }: {
   canAccessFeatures?: boolean;
   canReviewPermissionRequests?: boolean;
-} = {}): React.ReactElement | null {
+  render?: (sections: readonly TodoSection[]) => React.ReactNode;
+} = {}): React.ReactNode {
+  const COPY = useHomeTodoCopy();
+  const lang = useHostLang();
+  const countText = (count: number) => lang === 'ko' ? `${count}건` : `${count} ${count === 1 ? 'item' : 'items'}`;
   const headingId = React.useId();
   const { canLink } = useHostSeam();
   const canLinkTriage = canAccessFeatures && canLink(TRIAGE_QUEUE_TO);
@@ -269,121 +266,92 @@ export function HomeTodoPanel({
     failed: admin.failed,
     refused: !admin.pending && !admin.failed && !admin.allowed,
     approved: adminWasApproved,
-    errorMessage: readErrorMessage(admin.error, COPY.loadError),
+    errorMessage: readErrorMessage(admin.error, COPY.loadError, lang),
     retry: () => void admin.refetch(),
   };
-  const permissionReviewSource = describeWorkSource<QueueCount>({
+  const permissionReviewSource = describeWorkSource<Row>({
     id: 'permission-review',
     rows: pendingReviewCount > 0
       ? [{
-          id: 'permission-requests',
-          label: COPY.reviewPermissionRequests,
+          key: 'permission-review',
+          title: COPY.reviewPermissionRequests,
           to: PERMISSION_REVIEW_QUEUE_TO,
-          count: pendingReviewCount,
+          meta: countText(pendingReviewCount),
         }]
       : [],
     pending: admin.listEnabled && reviewRequestsQuery.isPending,
     // While the check does not let the list be read, only the check is asked again.
     failed: admin.listEnabled && reviewRequestsQuery.isError && !reviewRefused,
     refused: reviewRefused,
-    errorMessage: readErrorMessage(reviewRequestsQuery.error, COPY.reviewPermissionRequestsLoadError),
+    errorMessage: readErrorMessage(reviewRequestsQuery.error, COPY.reviewPermissionRequestsLoadError, lang),
     retry: () => void reviewRequestsQuery.refetch(),
     prerequisite: adminPrereq,
   });
 
   const triageCount = navCountsQuery.data?.counts['voc.tab.unassigned'];
-  const triageRefused = isPermissionDenied(navCountsQuery.error);
-  const triageSource = describeWorkSource<QueueCount>({
+  // The nav endpoint omits this key when the caller cannot read that queue.
+  const triageRefused = isPermissionDenied(navCountsQuery.error) ||
+    (navCountsQuery.isSuccess && triageCount === undefined);
+  const triageSource = describeWorkSource<Row>({
     id: 'triage',
     rows: isVisibleCount(triageCount) && triageCount > 0
       ? [{
-          id: 'vocs',
-          label: COPY.triageVocs,
+          key: 'triage',
+          title: COPY.triageVocs,
           to: TRIAGE_QUEUE_TO,
-          count: triageCount,
+          meta: countText(triageCount),
         }]
       : [],
     pending: navCountsQuery.isPending,
     failed: navCountsQuery.isError && !triageRefused,
     refused: triageRefused,
     errorMessage: isRateLimited(navCountsQuery.error)
-      ? `${COPY.triageVocs} · ${readErrorMessage(navCountsQuery.error, '')}`
-      : readErrorMessage(navCountsQuery.error, COPY.loadError),
+      ? `${COPY.triageVocs} · ${readErrorMessage(navCountsQuery.error, '', lang)}`
+      : readErrorMessage(navCountsQuery.error, COPY.loadError, lang),
     retry: () => void navCountsQuery.refetch(),
   });
 
-  const queueSources: WorkSource<QueueCount>[] = [
-    ...(canLinkPermissionReview ? [permissionReviewSource] : []),
+  const queueSources = [
+    ...(canLinkPermissionReview && !adminPrereq.refused ? [permissionReviewSource] : []),
     ...(canLinkTriage ? [triageSource] : []),
   ];
-  const queueRows = queueSources.flatMap((source) => source.rows);
-
   const groups = [useSurveyGroup(), useVocGroup(), usePermissionGroup()];
-  const panel = joinWorkSources<unknown>([...queueSources, ...groups.map((group) => group.source)]);
-  const shown = groups.filter(
-    (group) =>
-      group.source.rows.length > 0 ||
-      group.hasOverflow === true ||
-      (group.source.outcome === 'failed' && group.moreTo !== null),
-  );
-  if (panel.rows.length === 0 && panel.failure === null && shown.length === 0) {
+  const sources = [...queueSources, ...groups.map((group) => group.source)];
+  const panel = joinWorkSources(sources);
+  const rows = [
+    ...queueSources.flatMap(source => source.rows.map(row => <TodoRow key={row.key} row={row} />)),
+    ...groups.flatMap(group => {
+      const groupRows = group.source.rows.map(row => <TodoRow key={`${group.id}-${row.key}`} row={row} />);
+      if (group.moreTo !== null && (groupRows.length > 0 || group.hasOverflow || group.source.outcome === 'failed')) {
+        groupRows.push(<TodoRow key={`${group.id}-more`} row={{ key: 'more', to: group.moreTo, title: COPY.viewAll, meta: group.title }} />);
+      }
+      return groupRows;
+    }),
+  ];
+  if (render) return render([{
+    rows,
+    pending: panel.pending,
+    refused: sources.some(source => source.outcome === 'refused'),
+    failure: panel.failure,
+  }]);
+  if (rows.length === 0 && panel.failure === null) {
     return panel.loading ? <HomeTodoLoadingCard /> : null;
   }
   return (
-    <section
-      aria-labelledby={headingId}
-      aria-busy={panel.pending || undefined}
-      className="rounded-lg border border-border-subtle bg-surface-card elevation-panel p-4"
-      data-testid="home-todo"
-    >
-      <h2
-        id={headingId}
-        className={`${queueRows.length > 0 ? 'mb-2' : 'mb-3'} text-base font-semibold text-text-primary`}
-      >
-        {COPY.title}
-      </h2>
-      {queueRows.length > 0 && (
-        <p
-          className="mb-3 flex flex-wrap items-center gap-x-2 text-sm text-text-secondary"
-          data-testid="home-todo-queue-counts"
-        >
-          {queueRows.map((item, index) => (
-            <React.Fragment key={item.id}>
-              {index > 0 && <span aria-hidden="true"> · </span>}
-              <HostLink
-                to={item.to}
-                className="font-medium text-accent-primary hover:underline"
-              >
-                {item.label} {item.count}
-              </HostLink>
-            </React.Fragment>
-          ))}
-        </p>
-      )}
+    <section aria-labelledby={headingId} aria-busy={panel.pending || undefined} data-testid="home-todo">
+      <h2 id={headingId} className="text-sm font-semibold text-text-primary">{COPY.title}</h2>
+      {rows.length > 0 && <ul className="divide-y divide-border-subtle">{rows}</ul>}
       {panel.failure !== null && (
-        <div role="alert" className="mb-3 flex flex-wrap items-center gap-2">
-          <div className="space-y-1">
-            {panel.failure.messages.map((message) => (
-              <p key={message} className="text-sm text-text-muted">
-                {message}
-              </p>
-            ))}
+        <div role="alert" className="flex flex-wrap items-center gap-2 px-4 py-3">
+          <div className="space-y-1 text-sm text-text-secondary">
+            {panel.failure.messages.map(message => <p key={message}>{message}</p>)}
           </div>
-          <Button type="button" size="sm" variant="secondary" onClick={panel.failure.retry}>
-            다시 시도
-          </Button>
+          <Button type="button" size="sm" variant="secondary" onClick={panel.failure.retry}>{COPY.retry}</Button>
         </div>
       )}
       {panel.loading && (
-        <div className="mb-3 space-y-2" data-testid="home-todo-loading">
+        <div className="space-y-2 px-4 py-3" data-testid="home-todo-loading">
           <SkeletonRows count={2} size="compact" />
-        </div>
-      )}
-      {shown.length > 0 && (
-        <div className="grid grid-cols-[repeat(auto-fit,minmax(16rem,1fr))] gap-4">
-          {shown.map((group) => (
-            <TodoGroup key={group.id} group={group} />
-          ))}
         </div>
       )}
     </section>

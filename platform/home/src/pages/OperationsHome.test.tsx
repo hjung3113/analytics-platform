@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { Suspense } from 'react';
+import { Suspense, useState } from 'react';
 import { createHomeComponent } from '../launcher';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -146,7 +146,60 @@ describe('platform home recent links (#3507)', () => {
 });
 
 describe('platform home launcher', () => {
+  it('shows the single empty message after the task sources have answered', async () => {
+    mount(BOTH, '/?v=1&scopeId=MEM', {
+      homeTodo: { Todo: ({ render }) => render?.([{ rows: [], pending: false, refused: false, failure: null }]) },
+    });
+    const todo = await screen.findByRole('region', { name: '내 할 일' });
+    expect(within(todo).getByText('할 일이 없습니다')).toBeTruthy();
+  });
+
+  it('keeps combined task rows and one retry visible while other reads are pending or refused', async () => {
+    const retryAssignments = vi.fn();
+    const retryFeatures = vi.fn();
+    mount(BOTH, '/?v=1&scopeId=MEM', {
+      homeTodo: { Todo: ({ render }) => render?.([
+        { rows: [<li key="assigned"><a href="/tasks">담당 작업 1건</a></li>], pending: true, refused: false, failure: { messages: ['담당 건수 조회 실패'], retry: retryAssignments } },
+        { rows: [], pending: false, refused: true, failure: { messages: ['설문 조회 실패'], retry: retryFeatures } },
+      ]) },
+    });
+
+    const todo = within(await screen.findByRole('region', { name: '내 할 일' }));
+    expect(todo.getByRole('link', { name: '담당 작업 1건' }).getAttribute('href')).toBe('/tasks');
+    expect(todo.getByRole('status', { name: '내 할 일 불러오는 중' })).toBeTruthy();
+    expect(todo.getByText('일부 할 일 목록을 볼 권한이 없습니다.')).toBeTruthy();
+    expect(todo.queryByText('할 일이 없습니다')).toBeNull();
+    const alert = within(todo.getByRole('alert'));
+    expect(alert.getByText('담당 건수 조회 실패')).toBeTruthy();
+    expect(alert.getByText('설문 조회 실패')).toBeTruthy();
+    fireEvent.click(todo.getByRole('button', { name: '다시 시도' }));
+    expect(retryAssignments).toHaveBeenCalledOnce();
+    expect(retryFeatures).toHaveBeenCalledOnce();
+  });
+
+  it('returns focus to My tasks when its retry button disappears', async () => {
+    const Todo: NonNullable<PlatformSlots['homeTodo']>['Todo'] = ({ render }) => {
+      const [failed, setFailed] = useState(true);
+      const failure = failed ? { messages: ['할 일을 불러오지 못했습니다.'], retry: () => setFailed(false) } : null;
+      return render?.([{ rows: [], pending: false, refused: false, failure }]);
+    };
+    mount(BOTH, '/?v=1&scopeId=MEM', { homeTodo: { Todo } });
+    const panel = await screen.findByRole('region', { name: '내 할 일' });
+    const retry = within(panel).getByRole('button', { name: '다시 시도' });
+    retry.focus();
+    fireEvent.click(retry);
+    expect(within(panel).getByText('할 일이 없습니다')).toBeTruthy();
+    await waitFor(() => expect(document.activeElement === panel).toBe(true));
+  });
+
+  it('omits the favorites card when there are no accessible favorites', async () => {
+    mount(BOTH);
+    await settled();
+    expect(screen.queryByRole('heading', { name: '즐겨찾기' })).toBeNull();
+  });
+
   it('puts assignments and recent visits together before favorites and systems (#1998)', async () => {
+    persisted.setItem('platform:favorites:u1', JSON.stringify(['catalog']));
     persisted.setItem('platform:recent:u1', JSON.stringify([{ menuId: 'catalog', url: '/metrics?page=1', at: 6 }]));
     mount(BOTH, '/?v=1&scopeId=MEM', { homeTodo: { Todo: () => <section aria-label="내 담당 개선 아이템">내 담당 3건</section> } });
     await settled();
@@ -154,9 +207,11 @@ describe('platform home launcher', () => {
     const todo = screen.getByRole('region', { name: '내 담당 개선 아이템' });
     const recent = screen.getByRole('heading', { name: '최근 방문' }).closest('section')!;
     const favorites = screen.getByRole('heading', { name: '즐겨찾기' }).closest('section')!;
-    const firstRow = recent.parentElement!;
+    const personal = recent.parentElement!;
+    const firstRow = personal.parentElement!;
     expect(firstRow.contains(todo)).toBe(true);
-    expect(firstRow.classList.contains('@xl:grid-cols-2')).toBe(true);
+    expect(personal.contains(favorites)).toBe(true);
+    expect(firstRow.className).toContain('@xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]');
     expect(todo.compareDocumentPosition(recent) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(recent.compareDocumentPosition(favorites) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(favorites.compareDocumentPosition(systems) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -168,7 +223,7 @@ describe('platform home launcher', () => {
     await settled();
     expect(screen.queryByRole('region', { name: '내 담당 개선 아이템' })).toBeNull();
     const recentNoSlot = screen.getByRole('heading', { name: '최근 방문' }).closest('section')!;
-    expect(recentNoSlot.parentElement!.classList.contains('@xl:grid-cols-2')).toBe(false);
+    expect(recentNoSlot.closest('[data-home-personal]')?.previousElementSibling).toBeNull();
 
     cleanup();
     let setShowTodo!: (show: boolean) => void;
@@ -181,36 +236,30 @@ describe('platform home launcher', () => {
     mount(BOTH, '/?v=1&scopeId=MEM', { homeTodo: { Todo: ToggleTodo } });
     await settled();
     const recentNullSlot = screen.getByRole('heading', { name: '최근 방문' }).closest('section')!;
-    const firstRow = recentNullSlot.parentElement!;
+    const firstRow = recentNullSlot.closest('[data-home-personal]')!.parentElement!;
     expect(screen.queryByRole('region', { name: '내 담당 개선 아이템' })).toBeNull();
-    expect(firstRow.classList.contains('@xl:grid-cols-2')).toBe(false);
-    expect(firstRow.firstElementChild?.classList.contains('hidden')).toBe(true);
+    expect(firstRow.firstElementChild?.childElementCount).toBe(0);
     expect(firstRow.firstElementChild?.classList.contains('empty:hidden')).toBe(true);
 
     act(() => { setShowTodo(true); });
     const todo = await screen.findByRole('region', { name: '내 담당 개선 아이템' });
-    await waitFor(() => expect(firstRow.classList.contains('@xl:grid-cols-2')).toBe(true));
-    expect(firstRow.firstElementChild?.classList.contains('hidden')).toBe(false);
+    expect(firstRow.firstElementChild?.contains(todo)).toBe(true);
     expect(todo.compareDocumentPosition(recentNullSlot) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it('keeps the recent-visits empty message beside assignments so the first row has no blank half (#1998)', async () => {
+  it('omits the recent-visits card when only tasks have content', async () => {
     mount(BOTH, '/?v=1&scopeId=MEM', { homeTodo: { Todo: () => <section aria-label="내 담당 개선 아이템">내 담당 3건</section> } });
     await settled();
     const todo = screen.getByRole('region', { name: '내 담당 개선 아이템' });
-    const recent = screen.getByRole('heading', { name: '최근 방문' }).closest('section')!;
-    const firstRow = todo.parentElement!.parentElement!;
-    expect(within(recent).getByText('최근 방문한 화면이 없습니다.')).toBeTruthy();
-    expect(firstRow.classList.contains('@xl:grid-cols-2')).toBe(true);
-    expect(firstRow.contains(recent)).toBe(true);
+    expect(todo.closest('[data-home-work]')?.nextElementSibling).toBeNull();
+    expect(screen.queryByRole('heading', { name: '최근 방문' })).toBeNull();
   });
 
-  it('keeps the recent-visits empty message across the row when both slots are empty (#1998)', async () => {
+  it('omits the recent-visits card without visited screens or tasks', async () => {
     mount(BOTH);
     await settled();
-    const recent = screen.getByRole('heading', { name: '최근 방문' }).closest('section')!;
-    expect(within(recent).getByText('최근 방문한 화면이 없습니다.')).toBeTruthy();
-    expect(recent.parentElement!.classList.contains('@xl:grid-cols-2')).toBe(false);
+    expect(screen.queryByRole('heading', { name: '최근 방문' })).toBeNull();
+    expect(screen.queryByRole('region', { name: '내 할 일' })).toBeNull();
   });
 
   it('renders dense system rows with the declared screen name beside the system', async () => {
@@ -415,7 +464,9 @@ describe('platform home launcher', () => {
     ['en', 'Favorites', 'Recent', "Opens the screen's default view with your current filters.", 'Opens previously visited screens with your current filters. Access is checked again.', 'Platform home'],
   ])('describes favorites and recent as actions (%s)', async (lang, favoritesHeading, recentHeading, favoritesCopy, recentCopy, pageHeading) => {
     if (lang === 'en') persisted.setItem('platform:lang', 'en');
-    mount(['platform:view']);
+    persisted.setItem('platform:favorites:u1', JSON.stringify(['catalog']));
+    persisted.setItem('platform:recent:u1', JSON.stringify([{ menuId: 'catalog', url: '/metrics?page=1', at: 6 }]));
+    mount(['platform:view', 'metrics:view']);
     await screen.findByRole('heading', { name: pageHeading });
     expect(within(screen.getByRole('heading', { name: favoritesHeading }).closest('section')!).getByRole('button', { description: favoritesCopy })).toBeTruthy();
     expect(within(screen.getByRole('heading', { name: recentHeading }).closest('section')!).getByRole('button', { description: recentCopy })).toBeTruthy();
@@ -472,7 +523,7 @@ describe('favorites removal focus (#398)', () => {
     expect(document.activeElement).toBe(first);
   });
 
-  it('focuses the empty-state paragraph after removing the last remaining favorite', async () => {
+  it('focuses Work systems after removing the last remaining favorite', async () => {
     persisted.setItem('platform:favorites:u1', JSON.stringify(['catalog']));
     mount(['platform:view', 'metrics:view']);
     await settled();
@@ -480,16 +531,13 @@ describe('favorites removal focus (#398)', () => {
     const [remove] = within(favorites).getAllByRole('button', { name: '즐겨찾기에서 제거' });
     remove.focus();
     fireEvent.click(remove);
-    const empty = await within(favorites).findByText('즐겨찾기가 없습니다. 화면 제목 옆 ☆로 추가하세요.');
-    expect(empty.getAttribute('tabindex')).toBe('-1');
-    expect(empty.classList.contains('bg-surface-sunken')).toBe(false);
-    expect(empty.classList.contains('p-3')).toBe(false);
-    expect(empty.classList.contains('focus-visible:ring-2')).toBe(true);
-    expect(empty.classList.contains('focus-visible:ring-focus-ring')).toBe(true);
-    await waitFor(() => expect(document.activeElement).toBe(empty));
+    expect(screen.queryByRole('heading', { name: '즐겨찾기' })).toBeNull();
+    const systems = screen.getByRole('region', { name: '업무 시스템' });
+    expect(systems.getAttribute('tabindex')).toBe('-1');
+    await waitFor(() => expect(document.activeElement).toBe(systems));
   });
 
-  it('leaves focus where the user moved it before the empty-state frame runs', async () => {
+  it('leaves focus where the user moved it before the Work systems focus frame runs', async () => {
     const frames: FrameRequestCallback[] = [];
     const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => frames.push(callback));
     try {
@@ -500,13 +548,14 @@ describe('favorites removal focus (#398)', () => {
       const [remove] = within(favorites).getAllByRole('button', { name: '즐겨찾기에서 제거' });
       remove.focus();
       fireEvent.click(remove);
-      const empty = await within(favorites).findByText('즐겨찾기가 없습니다. 화면 제목 옆 ☆로 추가하세요.');
+      expect(screen.queryByRole('heading', { name: '즐겨찾기' })).toBeNull();
+      const systems = screen.getByRole('region', { name: '업무 시스템' });
       const elsewhere = screen.getByRole('heading', { name: '플랫폼 홈' });
       elsewhere.focus();
       expect(document.activeElement).toBe(elsewhere);
       act(() => { frames.splice(0).forEach(callback => callback(0)); });
       expect(document.activeElement).toBe(elsewhere);
-      expect(document.activeElement).not.toBe(empty);
+      expect(document.activeElement).not.toBe(systems);
     } finally {
       raf.mockRestore();
     }

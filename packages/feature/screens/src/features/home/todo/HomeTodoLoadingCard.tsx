@@ -1,11 +1,12 @@
 import { SkeletonRows } from '@ap/ui';
 import type * as React from 'react';
 
-import { HOME_TODO_COPY as COPY } from '../../../lib/copy/home-todo';
+import { useHomeTodoCopy } from '../../../lib/copy/home-todo';
 
 // Shared by the bridge Suspense fallback and `HomeTodoPanel` while reads are pending, so the loading card
 // stays one component in the same language as the Korean panel that follows (#4694 C5).
 export function HomeTodoLoadingCard(): React.ReactElement {
+  const COPY = useHomeTodoCopy();
   return (
     <section
       aria-label={COPY.loading}

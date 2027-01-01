@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, type ComponentProps } from 'react';
 import type { HomeTodoSlot } from '@ap/kernel';
 import { HomeTodoLoadingCard } from '@ap/feature-screens/global-screens/core';
 import { useFeatureSession } from './feature/session';
@@ -7,13 +7,18 @@ import { useFeatureSession } from './feature/session';
 const HomeTodo = lazy(() => import('./pages/HomeTodo'));
 
 /**
- * Renders nothing unless the feature session is `ready`: on mock, while pending and after the session is lost the home shows no `내 할 일` and no `실서버 필요`,
- * and the page chunk is never requested (ADR-0070 decision 5, 8). The gate unmounts the page in the same commit the session leaves `ready`.
+ * Only a ready feature session mounts the page (ADR-0070 decisions 5 and 8).
+ * In a composed list, an unresolved or retired session still accounts for the missing feature results.
  */
-function Todo() {
+function Todo({ render }: ComponentProps<HomeTodoSlot['Todo']>) {
   const session = useFeatureSession();
-  if (session.status !== 'ready') return null;
-  return <Suspense fallback={<HomeTodoLoadingCard />}><HomeTodo /></Suspense>;
+  const loading = [{ rows: [], pending: true, refused: false, failure: null }];
+  if (session.status === 'no-api') return render?.([]) ?? null;
+  if (session.status === 'pending') return render?.(loading) ?? null;
+  if (session.status === 'retired') return render?.([{ rows: [], pending: false, refused: true, failure: null }]) ?? null;
+  return <Suspense fallback={render ? render(loading) : <HomeTodoLoadingCard />}>
+    <HomeTodo {...(render ? { render } : {})} />
+  </Suspense>;
 }
 
 /** The home `내 할 일` section (ADR-0070 decision 8, #657). Only `apps/platform-web/src/main.tsx` imports this. */

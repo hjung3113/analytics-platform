@@ -1,12 +1,12 @@
-import { useMessages, type MenuEntry, type PageProps, PlatformLink, useI18n, useMenuQuery, usePlatform, useRecentLinks } from '@ap/kernel';
+import { useMessages, type HomeTodoSlot, type MenuEntry, type PageProps, PlatformLink, useI18n, useMenuQuery, usePlatform, useRecentLinks } from '@ap/kernel';
 import { HOME_MESSAGES } from '../messages';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { type ComponentProps, useId, useRef } from 'react';
 import { Clock3, Megaphone, Star, X } from 'lucide-react';
 import { groupHomeSpaces, type HomeLauncherGroup, type HomeLauncherSpaceNames } from '../launcher-groups';
 import { noticesEndpoint } from '../endpoints';
 import { dismissNotice, useDismissedNotices } from './dismissed-notices';
 import { Panel, PlatformPage, QueryView } from '@ap/components';
-import { Button, cn, InfoTip, useRowRemoval } from '@ap/ui';
+import { Button, cn, InfoTip, SkeletonRows, useRowRemoval } from '@ap/ui';
 
 /** Platform home (ADR-0102, 15 §3.1): personal work, system rows and notices. */
 const NO_LAUNCHER_GROUPS: readonly HomeLauncherGroup[] = [];
@@ -22,7 +22,7 @@ export default function OperationsHome({ launcherGroups = NO_LAUNCHER_GROUPS, sp
   const { t, tx } = useI18n();
 
   const dismissed = useDismissedNotices();
-  const noFavoritesRef = useRef<HTMLParagraphElement>(null);
+  const systemsRef = useRef<HTMLElement>(null);
   const notices = useMenuQuery(noticesEndpoint, { targetScopeId: global.scopeId });
   const voc = resolveLink('voc');
   const noticesLink = resolveLink('notices');
@@ -45,36 +45,11 @@ export default function OperationsHome({ launcherGroups = NO_LAUNCHER_GROUPS, sp
   };
 
   // 06 §26 (#398): only a remove button that had the focus hands it over; the header star removes rows without disappearing itself.
-  const removal = useRowRemoval(noFavoritesRef);
+  const removal = useRowRemoval(systemsRef);
 
   const launcherSections = groupHomeSpaces(launcherGroups, accessibleSpaces);
-  const todoRef = useRef<HTMLDivElement>(null);
-  const [hasTodoContent, setHasTodoContent] = useState(false);
-
-  // Collapse an empty/null-rendering homeTodo slot so Recent visits fills the first row (and vice versa).
-  useLayoutEffect(() => {
-    const el = todoRef.current;
-    if (!homeTodo || !el) {
-      setHasTodoContent(false);
-      return;
-    }
-    const sync = () => {
-      const next = el.children.length > 0 || (el.textContent?.trim().length ?? 0) > 0;
-      setHasTodoContent(prev => (prev === next ? prev : next));
-    };
-    sync();
-    const observer = new MutationObserver(sync);
-    observer.observe(el, { childList: true, subtree: true, characterData: true });
-    return () => {
-      observer.disconnect();
-      setHasTodoContent(false);
-    };
-  }, [homeTodo]);
-
   const noticeRows = notices.response?.outcome === 'ok' ? notices.response.data : undefined;
   if (noticeRows === null) throw new Error('Successful home notice list requires data');
-
-  const showTodo = !!homeTodo && hasTodoContent;
 
   const compactEntry = (space: typeof accessibleSpaces[number]) => {
     const entry = spaceEntry(space.id);
@@ -101,46 +76,47 @@ export default function OperationsHome({ launcherGroups = NO_LAUNCHER_GROUPS, sp
   return <PlatformPage secondaryActions={voc.allowed ? <PlatformLink href={voc.href} className="text-xs font-medium text-accent-primary hover:underline">{m('operationsHomeVOC')}</PlatformLink> : undefined}>
     {/* The first row follows body width, including when a detail slot narrows it. */}
     <div className="@container space-y-3">
-      <div className={cn('grid items-start gap-3', showTodo && '@xl:grid-cols-2 @xl:grid-rows-[auto_1fr]')}>
-        {homeTodo && <div ref={todoRef} className={showTodo ? 'min-w-0 space-y-3 empty:hidden' : 'hidden empty:hidden'}><homeTodo.Todo /></div>}
-        <Panel
-          title={<span className="inline-flex items-center gap-2"><Clock3 className="size-4 text-text-secondary" aria-hidden />{t('recent')}</span>}
-          actions={<InfoTip className="-my-0.5" label={m('operationsHomeRecentHelp')}>{m('operationsHomeRecentCurrentFilters')}</InfoTip>}
-          className={cn('min-w-0', showTodo && '@xl:col-start-2 @xl:row-span-2')}
-          bodyClassName="px-3 pb-3"
-        >
-          {recentRows.length === 0 ? <p className="px-1 text-xs text-text-secondary">{t('noRecent')}</p> :
+      <div className="grid items-stretch gap-3 has-[>[data-home-work]:not(:empty)]:has-[>[data-home-personal]]:@xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        {homeTodo && <div data-home-work className="min-w-0 empty:hidden">
+          <homeTodo.Todo render={sections => <HomeWork sections={sections} />} />
+        </div>}
+        {(recentRows.length > 0 || favoriteMenus.length > 0) && <div data-home-personal className="flex min-w-0 flex-col gap-3">
+          {recentRows.length > 0 && <Panel
+            title={<span className="inline-flex items-center gap-2"><Clock3 className="size-4 text-text-secondary" aria-hidden />{t('recent')}</span>}
+            actions={<InfoTip className="-my-0.5" label={m('operationsHomeRecentHelp')}>{m('operationsHomeRecentCurrentFilters')}</InfoTip>}
+            className={cn('min-w-0', favoriteMenus.length === 0 && 'flex-1')}
+            bodyClassName="px-3 pb-3"
+          >
             <ul>{recentRows.map(row => <li key={row.menu.id} data-list-row className={personalRow}>
-              <PlatformLink href={row.href} className={personalLink}>
-                <row.menu.icon className="size-4 shrink-0 row-meta" aria-hidden />
-                <span className="break-keep wrap-anywhere">{tx(row.menu.label)}</span>
-              </PlatformLink>
-              <span className="shrink-99 truncate text-xs row-meta">{affiliation(row.menu)}</span>
-              <span className="ml-auto shrink-0 pr-1 text-xs tabular-nums row-meta">{ago(row.at)}</span>
-            </li>)}</ul>}
-        </Panel>
+                <PlatformLink href={row.href} className={personalLink}>
+                  <row.menu.icon className="size-4 shrink-0 row-meta" aria-hidden />
+                  <span className="break-keep wrap-anywhere">{tx(row.menu.label)}</span>
+                </PlatformLink>
+                <span className="shrink-99 truncate text-xs row-meta">{affiliation(row.menu)}</span>
+                <span className="ml-auto shrink-0 pr-1 text-xs tabular-nums row-meta">{ago(row.at)}</span>
+              </li>)}</ul>
+          </Panel>}
 
-        <Panel
-          title={<span className="inline-flex items-center gap-2"><Star className="size-4 text-accent-warn" aria-hidden />{t('favorites')}</span>}
-          actions={<InfoTip className="-my-0.5" label={m('operationsHomeFavoritesHelp')}>{m('operationsHomeOpensTheScreenSDefaultViewWithYour')}</InfoTip>}
-          className="min-w-0"
-          bodyClassName="px-3 pb-3"
-        >
-          {favoriteMenus.length === 0 ? <p ref={noFavoritesRef} tabIndex={-1}
-            className="rounded-sm px-1 text-xs text-text-secondary outline-none focus-visible:ring-2 focus-visible:ring-focus-ring">{t('noFavorites')}</p> :
+          {favoriteMenus.length > 0 && <Panel
+            title={<span className="inline-flex items-center gap-2"><Star className="size-4 text-accent-warn" aria-hidden />{t('favorites')}</span>}
+            actions={<InfoTip className="-my-0.5" label={m('operationsHomeFavoritesHelp')}>{m('operationsHomeOpensTheScreenSDefaultViewWithYour')}</InfoTip>}
+            className="min-w-0"
+            bodyClassName="px-3 pb-3"
+          >
             <ul>{favoriteMenus.map(menu => <li key={menu.id} data-list-row className={personalRow}>
-              <PlatformLink href={linkTo(menu.id, { page: Object.fromEntries((registry.carrySetOf(menu)?.pageKeys ?? []).map(key => [key, null])) })} className={personalLink}>
-                <menu.icon className="size-4 shrink-0 row-meta" aria-hidden />
-                <span className="break-keep wrap-anywhere">{tx(menu.label)}</span>
-              </PlatformLink>
-              <span className="shrink-99 truncate text-xs row-meta">{affiliation(menu)}</span>
-              <Button type="button" variant="ghost" size="icon-sm" className="ml-auto shrink-0" aria-label={t('removeFavorite')} title={t('removeFavorite')}
-                ref={removal.control(menu.id)} onClick={() => toggleFavorite(menu.id)}><X className="size-3.5" aria-hidden /></Button>
-            </li>)}</ul>}
-        </Panel>
+                <PlatformLink href={linkTo(menu.id, { page: Object.fromEntries((registry.carrySetOf(menu)?.pageKeys ?? []).map(key => [key, null])) })} className={personalLink}>
+                  <menu.icon className="size-4 shrink-0 row-meta" aria-hidden />
+                  <span className="break-keep wrap-anywhere">{tx(menu.label)}</span>
+                </PlatformLink>
+                <span className="shrink-99 truncate text-xs row-meta">{affiliation(menu)}</span>
+                <Button type="button" variant="ghost" size="icon-sm" className="ml-auto shrink-0" aria-label={t('removeFavorite')} title={t('removeFavorite')}
+                  ref={removal.control(menu.id)} onClick={() => toggleFavorite(menu.id)}><X className="size-3.5" aria-hidden /></Button>
+              </li>)}</ul>
+          </Panel>}
+        </div>}
       </div>
 
-      <section aria-label={m('operationsHomeWorkSystems')}>
+      <section ref={systemsRef} tabIndex={-1} aria-label={m('operationsHomeWorkSystems')} className="rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring">
         {accessibleSpaces.length === 0
           ? <div className="rounded-lg border border-border-subtle bg-surface-card elevation-panel p-4">
               <h2 className="t-section-title">{m('operationsHomeNoWorkSystemsAreAvailable')}</h2>
@@ -173,4 +149,35 @@ export default function OperationsHome({ launcherGroups = NO_LAUNCHER_GROUPS, sp
       </section>
     </div>
   </PlatformPage>;
+}
+
+type HomeWorkSections = Parameters<NonNullable<ComponentProps<HomeTodoSlot['Todo']>['render']>>[0];
+
+function HomeWork({ sections }: { sections: HomeWorkSections }) {
+  const m = useMessages(HOME_MESSAGES);
+  const titleId = useId();
+  const panelRef = useRef<HTMLElement>(null);
+  const removal = useRowRemoval(panelRef);
+  if (sections.length === 0) return null;
+
+  const rows = sections.flatMap(section => section.rows);
+  const pending = sections.some(section => section.pending);
+  const refused = sections.some(section => section.refused);
+  const failures = sections.flatMap(section => section.failure === null ? [] : [section.failure]);
+  const messages = [...new Set(failures.flatMap(failure => failure.messages))];
+  return <Panel id={titleId} ref={panelRef} tabIndex={-1} title={m('operationsHomeTodo')}
+    className="h-full min-w-0 overflow-hidden" bodyClassName="p-0">
+    {rows.length > 0 && <ul className="divide-y divide-border-subtle">{rows}</ul>}
+    {pending && <div role="status" aria-label={m('operationsHomeTodoLoading')} className="space-y-2 px-4 py-3">
+      <SkeletonRows count={2} size="compact" />
+    </div>}
+    {failures.length > 0 && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+      <div className="space-y-1 text-sm text-text-secondary">{messages.map(message => <p key={message}>{message}</p>)}</div>
+      <Button type="button" size="sm" variant="secondary" ref={removal.control('retry')}
+        onClick={() => failures.forEach(failure => failure.retry())}>{m('operationsHomeTodoRetry')}</Button>
+    </div>}
+    {refused && <p className="px-4 py-3 text-sm text-text-secondary">{m('operationsHomeTodoRefused')}</p>}
+    {rows.length === 0 && !pending && !refused && failures.length === 0 &&
+      <p className="px-4 py-3 text-sm text-text-secondary">{m('operationsHomeTodoEmpty')}</p>}
+  </Panel>;
 }

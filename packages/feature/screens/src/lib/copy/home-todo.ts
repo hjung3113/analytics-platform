@@ -1,15 +1,34 @@
-// The platform home `내 할 일` panel (`features/home/todo`). Its own module: `home.ts` is reached by the eager bridge
-// entry (`global-screens/core`), and this panel's copy belongs to its lazy chunk.
-// The platform home `내 할 일` section (platform ADR-0070 decision 8): bridge-only, no feature route.
-export const HOME_TODO_COPY = {
-  title: '내 할 일',
-  reviewPermissionRequests: '검토할 권한 요청',
-  reviewPermissionRequestsLoadError: '검토할 권한 요청을 불러오지 못했습니다.',
-  triageVocs: '분류할 VOC',
-  surveys: '응답할 설문',
-  vocs: '내 VOC',
-  permissionRequests: '권한 요청',
-  viewAll: '모두 보기',
-  loading: '내 할 일 불러오는 중',
-  loadError: '불러오지 못했습니다',
+import { useHostLang } from '../host/host-seam';
+
+const HOME_TODO_COPY = {
+  ko: {
+    title: '내 할 일',
+    reviewPermissionRequests: '검토할 권한 요청',
+    reviewPermissionRequestsLoadError: '검토할 권한 요청을 불러오지 못했습니다.',
+    triageVocs: '분류할 VOC',
+    surveys: '응답할 설문',
+    vocs: '내 VOC',
+    permissionRequests: '권한 요청',
+    viewAll: '모두 보기',
+    loading: '내 할 일 불러오는 중',
+    loadError: '불러오지 못했습니다',
+    retry: '다시 시도',
+  },
+  en: {
+    title: 'My tasks',
+    reviewPermissionRequests: 'Permission requests to review',
+    reviewPermissionRequestsLoadError: 'Could not load permission requests for review.',
+    triageVocs: 'VOC to triage',
+    surveys: 'Surveys to answer',
+    vocs: 'My VOC',
+    permissionRequests: 'Permission requests',
+    viewAll: 'View all',
+    loading: 'Loading your tasks',
+    loadError: 'Could not load tasks.',
+    retry: 'Retry',
+  },
 } as const;
+
+export function useHomeTodoCopy() {
+  return HOME_TODO_COPY[useHostLang()];
+}

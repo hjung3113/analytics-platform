@@ -12,6 +12,7 @@ import { savedViewsSlot } from '@ap/feature-bridge/saved-views';
 import { scopeControlSlot } from '@ap/feature-bridge/scope-control';
 import { vocComposeSlot } from '@ap/feature-bridge/voc-compose-slot';
 import { registerLentPanel } from '@ap/kernel/host';
+import type { HomeTodoSlot } from '@ap/kernel';
 import { lentTrendPanel } from '@ap/menu-hw-time/lent-panels';
 import { improvementAnalysisActions } from '@ap/menu-improvement-items/analysis-actions';
 import { improvementHomeTodoSlot } from '@ap/menu-improvement-items/home-todo-slot';
@@ -39,7 +40,12 @@ import { StartupFrame } from './startup-frame';
 // mounts it — a `redirect` (login) or a replacement screen (server unavailable) instead of the app, or the app itself
 // under PlatformProvider; a rejected start renders the fixed failure screen.
 // Consumer contributions share the existing Kernel slot; the home menu knows neither package.
-const homeTodo = { Todo: () => <><improvementHomeTodoSlot.Todo /><homeTodoSlot.Todo /></> };
+const homeTodo: HomeTodoSlot = {
+  Todo: ({ render }) => render
+    ? <improvementHomeTodoSlot.Todo render={assignments =>
+      <homeTodoSlot.Todo render={features => render([...assignments, ...features])} />} />
+    : <><improvementHomeTodoSlot.Todo /><homeTodoSlot.Todo /></>,
+};
 // One slot object for the page's lifetime: its `Compose` component must keep its identity so a held draft does not remount.
 const vocCompose = vocComposeSlot(managedSystemFor, useComposeDefaultStatus);
 const useAppSlots = makeAppSlots({ notifications: notificationsSlot, vocCompose, homeTodo, scopeControl: scopeControlSlot, navCounts: navCountsSlot, spaceNavSection: savedViewsSlot, analysisActions: improvementAnalysisActions, accessRequest: accessRequestSlot, undeclaredMenus: undeclaredMenusSlot });

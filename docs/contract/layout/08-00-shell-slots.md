@@ -80,7 +80,7 @@ Kernel 세션이 바뀌거나 `vocCompose` 슬롯이 사라지면 고정 Context
 `homeTodo`(`{ Todo }` — 홈 `내 할 일` 구역.
 홈 메뉴가 `usePlatform().homeTodo`로만 읽고(`MenuPlatform`으로 올린 필드, [ADR-0076](../../adr/0076-kernel-host-entry-narrow-menu-platform.md)) 셸은 읽지 않는다.
 메뉴끼리 import하지 않으려는 슬롯이다.
-`Todo`는 보일 것이 없으면 아무것도 그리지 않고, 넘기지 않으면 구역이 없다, [ADR-0070](../../adr/0070-global-features-platform-menu-and-voc-drawer.md) 결정 8).
+`Todo`의 선택적 `render` 함수는 공급원별 목록 항목과 읽기 상태를 받는다. 해당 공급원이 적용될 때만 상태를 넘기며 모든 상태가 성공한 빈 목록일 때 홈이 공통 빈 상태를 표시한다([홈 배치](../../design/multi-workspace-ui.md#31-셸-배치-decided-2026-10-09)). 슬롯을 넘기지 않으면 구역이 없다([ADR-0070](../../adr/0070-global-features-platform-menu-and-voc-drawer.md) 결정 8).
 앱이 `features`를 넘기지 않으면 블록과 전체 링크가 없고, `overall`이 `null`이면 사용자 메뉴의 전체 링크만 없다.
 `plannedSpaces`는 아직 들어갈 수 없는 업무 시스템을 알리는 표시용이라 Registry에 넣지 않는다(공간·메뉴·권한이 없고 이동하지 않는다).
 앱이 넘기지 않으면 전환기는 `준비 중` 영역을 그리지 않는다([ADR-0042](../../adr/0042-system-switcher-and-system-owned-rail.md), 15 §3.2).
