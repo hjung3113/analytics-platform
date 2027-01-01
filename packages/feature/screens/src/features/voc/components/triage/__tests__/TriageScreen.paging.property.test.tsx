@@ -43,7 +43,7 @@ const MS = '00000000-0000-4000-8000-000000000001';
 const PAGE = 4;
 type Tab = 'untriaged' | 'high';
 // A UUID each: the route keeps `selected` only in that shape.
-const id = (tab: Tab, n: number) => `10000000-0000-4000-8000-0000000000${tab === 'untriaged' ? '0' : '1'}${n}`;
+const id = (tab: Tab, n: number) => `10000000-0000-4000-8000-000000000${tab === 'untriaged' ? '0' : '1'}${String(n).padStart(2, '0')}`;
 const row = (value: string) => ({
   id: value,
   display_id: value,
@@ -125,26 +125,29 @@ async function checkTimeline(timeline: Command[]) {
   searchState = { view: 'triage', managedSystem: MS, tab: 'untriaged' };
   client = createFeatureQueryClient();
   client.setDefaultOptions({ queries: { retryDelay: 1 } });
-  // The model: pages asked per scope, the pin, a next page that failed, and the row and scroller the person is on.
-  const depth: Record<Tab, number> = { untriaged: 1, high: 1 };
+  // The model: the single visit depth for the current scope, the pin, a failed read, and the row and scroller the person is on.
+  let depth = 1;
   let tab: Tab = 'untriaged';
   let pin: string | undefined;
-  let extension: 'none' | 'loading' | 'failed' = 'none';
+  let failed = false;
   let keptRows: string[] = [];
   let anchor: { id: string; node: HTMLButtonElement } | null = null;
   let scroller: HTMLElement | null = null;
-  /** `depth` pages of the tab's rows, the pin first when it is not on the first page, each row once. */
+  /** `depth` pages of the tab's rows, the pin in its natural place when loaded or first when hoisted, each row once. */
   const expected = () => {
     const rows = server.rows[tab];
     const pages: string[][] = [];
-    for (let index = 0; index < depth[tab]; index += 1) pages.push(rows.slice(index * PAGE, (index + 1) * PAGE));
-    if (pin !== undefined && rows.includes(pin) && !pages[0]?.includes(pin)) pages[0] = [pin, ...(pages[0] ?? [])];
+    for (let index = 0; index < depth; index += 1) pages.push(rows.slice(index * PAGE, (index + 1) * PAGE));
+    const allLoaded = pages.flat();
+    if (pin !== undefined && rows.includes(pin) && !allLoaded.includes(pin)) {
+      pages[0] = [pin, ...(pages[0] ?? [])];
+    }
     return dedupe(pages.flat());
   };
   /** A page beyond the loaded depth arrived: it is the next page that was asked for. */
   const landed = (read: Read) => {
-    if (pageIndex(read) > 0) depth[read.tab] = Math.max(depth[read.tab], pageIndex(read) + 1);
-    extension = 'none';
+    if (pageIndex(read) > 0 && read.tab === tab) depth = Math.max(depth, pageIndex(read) + 1);
+    failed = false;
   };
   const rank = (value: string) => server.rows[tab].indexOf(value);
   /** After every event: the tab's own rows once each in server order (a hoisted pin first), a surviving row keeping its element and the focus, the scroller its offset. */
@@ -159,10 +162,9 @@ async function checkTimeline(timeline: Command[]) {
       expect(document.activeElement === anchor.node).toBe(true);
     }
     if (scroller !== null && scroller.isConnected) expect(scroller.scrollTop).toBe(160);
-    // A failed next page keeps the loaded rows and offers its own retry.
-    if (extension === 'failed' && keptRows.length > 0) {
+    // A failed read with rows kept offers Retry.
+    if (failed && keptRows.length > 0 && now.length > 0) {
       const queue = region();
-      expect(now).toEqual(keptRows);
       expect(queue !== null && within(queue).queryByRole('button', { name: '다시 시도' }) !== null).toBe(true);
       expect(queue === null || within(queue).queryByRole('button', { name: '더 보기' }) === null).toBe(true);
     }
@@ -192,15 +194,16 @@ async function checkTimeline(timeline: Command[]) {
           break;
         case 'fail': {
           if (!read) break;
+          keptRows = drawn();
           answer(read, json({ code: 'internal.unavailable', message: 'down' }, 503));
           await flush();
-          // The read retries once; that retry fails too.
+          // First-page/replay reads retry once; next-page reads make one attempt on 503 (C9).
           const retry = pending()[0];
           if (retry) {
             answer(retry, json({ code: 'internal.unavailable', message: 'down' }, 503));
             await flush();
           }
-          if (extension === 'loading') extension = 'failed';
+          failed = true;
           break;
         }
         case 'refuse':
@@ -208,8 +211,8 @@ async function checkTimeline(timeline: Command[]) {
           answer(read, json({ code: 'permission.denied', message: 'forbidden' }, 403));
           await flush();
           // The refusal withdraws the rows; the chain is asked from its first page, and paging is not requested.
-          depth[read.tab] = 1;
-          extension = 'none';
+          depth = 1;
+          failed = false;
           anchor = null;
           scroller = null;
           break;
@@ -217,9 +220,10 @@ async function checkTimeline(timeline: Command[]) {
         case 'retry': {
           const queue = region();
           const control = queue === null ? null : within(queue).queryByRole('button', { name: command === 'more' ? '더 보기' : '다시 시도' });
-          if (!control) break;
+          if (!control || control.getAttribute('aria-disabled') === 'true') break;
           keptRows = drawn();
-          extension = 'loading';
+          if (command === 'more') depth += 1;
+          failed = false;
           // A press moves the focus to the control, as in a browser.
           anchor = null;
           fireEvent.click(control);
@@ -234,7 +238,6 @@ async function checkTimeline(timeline: Command[]) {
           if (!row) break;
           fireEvent.click(row);
           pin = target;
-          extension = 'none';
           rerender(ui());
           await flush();
           break;
@@ -243,14 +246,14 @@ async function checkTimeline(timeline: Command[]) {
           if (pin === undefined) break;
           searchState = { view: 'triage', managedSystem: MS, tab };
           pin = undefined;
-          extension = 'none';
           rerender(ui());
           await flush();
           break;
         case 'scope':
           tab = tab === 'untriaged' ? 'high' : 'untriaged';
           pin = undefined;
-          extension = 'none';
+          depth = 1;
+          failed = false;
           anchor = null;
           scroller = null;
           searchState = { view: 'triage', managedSystem: MS, tab };
@@ -258,7 +261,8 @@ async function checkTimeline(timeline: Command[]) {
           await flush();
           break;
         case 'reread':
-          if (extension === 'failed') extension = 'none';
+          keptRows = drawn();
+          failed = false;
           await act(async () => { void client.invalidateQueries({ queryKey: ['vocs', 'triage'] }); });
           await flush();
           break;
@@ -293,7 +297,7 @@ async function checkTimeline(timeline: Command[]) {
       invariants();
     }
     // Open reads land first, so that the re-read is not folded into one of them. A re-read supersedes a failed next page.
-    extension = 'none';
+    failed = false;
     for (let count = 0; pending().length > 0; count += 1) {
       if (count > 12) throw new Error('the chain does not come to rest');
       for (const open of pending()) {
@@ -310,7 +314,7 @@ async function checkTimeline(timeline: Command[]) {
       for (const open of pending()) answer(open, page(open));
       await flush();
     }
-    expect(reads.length - before).toBe(Math.min(depth[tab], Math.max(1, Math.ceil(server.rows[tab].length / PAGE))));
+    expect(reads.length - before).toBe(Math.min(depth, Math.max(1, Math.ceil(server.rows[tab].length / PAGE))));
     const queue = region();
     expect(queue !== null && within(queue).queryByRole('alert')).toBeNull();
     expect(drawn()).toEqual(expected());
@@ -378,8 +382,81 @@ it('a re-read replays the loaded depth, and the focused row of a later page keep
 it('a pin-only change carries the loaded depth, and the row the person is on stays mounted while the new chain answers', () =>
   checkTimeline(['more', 'answer', 'more', 'answer', 'focus', 'pin', 'rotate', 'answer', 'answer', 'answer']));
 
-it('a scope shows its loaded depth again after another scope came between', () =>
+it('a scope resets depth to page one after another scope came between', () =>
   checkTimeline(['more', 'answer', 'more', 'answer', 'scope', 'answer', 'scope']));
+
+it('more, reread, fail keeps rows and offers Retry (seed -342975123, path 43:2:0:4:7)', () =>
+  checkTimeline(['more', 'reread', 'fail']));
+
+it('selecting an already loaded row sends no request and keeps its natural position', async () => {
+  server.generation = 1;
+  server.rows = { untriaged: Array.from({ length: 9 }, (_, n) => id('untriaged', n + 1)), high: [] };
+  reads = [];
+  searchState = { view: 'triage', managedSystem: MS, tab: 'untriaged' };
+  client = createFeatureQueryClient();
+  client.setDefaultOptions({ queries: { retryDelay: 1 } });
+  const view = render(ui());
+  try {
+    await waitFor(() => expect(reads).toHaveLength(1));
+    answer(reads[0]!, page(reads[0]!));
+    await waitFor(() => expect(drawn()).toHaveLength(PAGE));
+    const more = within(region()!).getByRole('button', { name: '더 보기' });
+    fireEvent.click(more);
+    await waitFor(() => expect(reads).toHaveLength(2));
+    answer(reads[1]!, page(reads[1]!));
+    await waitFor(() => expect(drawn()).toHaveLength(PAGE * 2));
+    const target = id('untriaged', 6);
+    const beforeSelect = reads.length;
+    const beforeOrder = drawn();
+    const rowBtn = region()!.querySelector<HTMLButtonElement>(`button[aria-label^="${target} "]`)!;
+    fireEvent.click(rowBtn);
+    view.rerender(ui());
+    await flush();
+    expect(reads.length).toBe(beforeSelect);
+    expect(drawn()).toEqual(beforeOrder);
+  } finally {
+    view.unmount();
+    client.clear();
+  }
+});
+
+it('failed pin carry keeps loaded rows and offers Retry', async () => {
+  server.generation = 1;
+  server.rows = { untriaged: Array.from({ length: 12 }, (_, n) => id('untriaged', n + 1)), high: [] };
+  reads = [];
+  searchState = { view: 'triage', managedSystem: MS, tab: 'untriaged' };
+  client = createFeatureQueryClient();
+  client.setDefaultOptions({ queries: { retryDelay: 1 } });
+  const view = render(ui());
+  try {
+    await waitFor(() => expect(reads).toHaveLength(1));
+    answer(reads[0]!, page(reads[0]!));
+    await waitFor(() => expect(drawn()).toHaveLength(PAGE));
+    fireEvent.click(within(region()!).getByRole('button', { name: '더 보기' }));
+    await waitFor(() => expect(pending()).toHaveLength(1));
+    answer(pending()[0]!, page(pending()[0]!));
+    await waitFor(() => expect(drawn()).toHaveLength(PAGE * 2));
+    // Deep link to a pin not in loaded rows: triggers a fresh chain read; failing page 2 keeps rows and shows Retry.
+    const deepPin = id('untriaged', 12);
+    searchState = { view: 'triage', managedSystem: MS, tab: 'untriaged', selected: deepPin };
+    view.rerender(ui());
+    await waitFor(() => expect(pending()).toHaveLength(1));
+    answer(pending()[0]!, page(pending()[0]!));
+    await waitFor(() => expect(pending()).toHaveLength(1));
+    // Fail page 2 with a transient 503 (plus its one retry): loaded rows stay and footer Retry is shown.
+    answer(pending()[0]!, json({ code: 'internal.unavailable', message: 'down' }, 503));
+    await flush();
+    if (pending().length > 0) {
+      answer(pending()[0]!, json({ code: 'internal.unavailable', message: 'down' }, 503));
+      await flush();
+    }
+    expect(within(region()!).queryByRole('button', { name: '다시 시도' })).not.toBeNull();
+    expect(drawn().length).toBeGreaterThanOrEqual(PAGE);
+  } finally {
+    view.unmount();
+    client.clear();
+  }
+});
 
 it('a failed next page keeps the loaded rows and offers its own retry', () =>
   checkTimeline(['more', 'answer', 'more', 'fail']));

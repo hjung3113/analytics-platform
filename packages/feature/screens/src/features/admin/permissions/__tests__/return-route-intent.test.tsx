@@ -32,7 +32,6 @@ vi.mock('@tanstack/react-router', () => ({
   Link: ({ children, to }: { children: ReactNode; to: string }) => <a href={to}>{children}</a>,
 }));
 
-vi.mock('../../../voc/hooks/useVocList', () => ({ useVocList: useVocListMock }));
 vi.mock('../../../voc/hooks/useVocListPages', () => ({ useVocListPages: useVocListMock }));
 vi.mock('../../../voc/components/list/VocList', () => ({ VocList: () => null }));
 

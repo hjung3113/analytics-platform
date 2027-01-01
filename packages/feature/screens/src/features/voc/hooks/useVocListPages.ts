@@ -6,7 +6,7 @@ import { hashKey, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/r
 import { useState } from 'react';
 import { isVocListAnswerAfterRemoval, useVocListRemovalRevision } from '../../../lib/cross-system/vocListRemoval';
 import { vocListPagesKey } from '../lib/voc-list-pages-cache';
-import { type UseVocListParams, type VocListPage, fetchVocListPage } from './useVocList';
+import { type UseVocListParams, type VocListPage, fetchVocListPage } from './vocListTransport';
 import { isVocListAnswerAfterRefusal, readVocList, useVocListRefusalEpoch } from './withdrawVocLists';
 
 export const VOC_PAGE_SIZE = 50;

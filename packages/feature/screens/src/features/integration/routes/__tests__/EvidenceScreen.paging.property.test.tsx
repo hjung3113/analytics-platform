@@ -55,6 +55,7 @@ const json = (body: unknown, status = 200) =>
 /** The server: the rows it lists, the cursor generation (a cursor is `generation:page`, and stays valid), and the list reads still open. `short` leaves it the first page only. */
 const server = { generation: 1, rows: items.map((_, n) => n + 1) };
 let reads: Read[];
+let detailGets: number;
 let client: QueryClient;
 let history: Address[];
 let index: number;
@@ -127,6 +128,7 @@ async function checkTimeline(timeline: Command[]) {
   server.generation = 1;
   server.rows = items.map((_, n) => n + 1);
   reads = [];
+  detailGets = 0;
   writes = [];
   history = [{ source: 'note' }];
   index = 0;
@@ -275,6 +277,7 @@ beforeEach(() => {
         });
       }
       if (url.pathname.startsWith('/evidence-highlights/')) {
+        detailGets += 1;
         return Promise.resolve(json(items.find((item) => item.id === url.pathname.split('/').at(-1)) ?? items[0]));
       }
       throw new Error(`Unexpected request ${url}`);
@@ -309,3 +312,119 @@ it('a failed next page keeps the drawn pages and its own retry, and the address 
 
 it('Back to the first page draws it from the start, and 더 보기 asks the page after it again', () =>
   checkTimeline(['more', 'answer', 'back', 'more', 'answer']));
+
+it('More, Refresh, rotated first-page answer continues with the fresh continuation', async () => {
+  server.generation = 1;
+  server.rows = items.map((_, n) => n + 1);
+  reads = [];
+  detailGets = 0;
+  writes = [];
+  history = [{ source: 'note' }];
+  index = 0;
+  client = createFeatureQueryClient();
+  client.setDefaultOptions({ queries: { retryDelay: 1 } });
+  const view = render(screenEl());
+  try {
+    await waitFor(() => expect(reads).toHaveLength(1));
+    answer(reads[0]!, json(pageOf(reads[0]!).body));
+    await waitFor(() => expect(drawn()).toEqual([1, 2, 3]));
+    fireEvent.click(screen.getByRole('button', { name: /^더 보기$/ }));
+    await waitFor(() => expect(pending()).toHaveLength(1));
+    fireEvent.click(screen.getByRole('button', { name: /^새로고침$/ }));
+    await waitFor(() => expect(pending()).toHaveLength(1));
+    server.generation += 1;
+    answer(pending()[0]!, json(pageOf(pending()[0]!).body));
+    await waitFor(() => expect(pending()).toHaveLength(1));
+    expect(pending()[0]?.cursor).toBe('2:1');
+    answer(pending()[0]!, json(pageOf(pending()[0]!).body));
+    await waitFor(() => expect(drawn()).toEqual([1, 2, 3, 4, 5, 6]));
+    await waitFor(() => expect(current().cursor).toBe('2:1'));
+  } finally {
+    view.unmount();
+    client.clear();
+  }
+});
+
+it('pages 2 and 3, Back to 2, Refresh with rotated cursors keeps page 2 cursor and rows', async () => {
+  server.generation = 1;
+  server.rows = items.map((_, n) => n + 1);
+  reads = [];
+  detailGets = 0;
+  writes = [];
+  history = [{ source: 'note' }];
+  index = 0;
+  client = createFeatureQueryClient();
+  client.setDefaultOptions({ queries: { retryDelay: 1 } });
+  const view = render(screenEl());
+  try {
+    await waitFor(() => expect(reads).toHaveLength(1));
+    answer(reads[0]!, json(pageOf(reads[0]!).body));
+    await waitFor(() => expect(drawn()).toEqual([1, 2, 3]));
+    fireEvent.click(screen.getByRole('button', { name: /^더 보기$/ }));
+    await waitFor(() => expect(pending()).toHaveLength(1));
+    answer(pending()[0]!, json(pageOf(pending()[0]!).body));
+    await waitFor(() => expect(drawn()).toEqual([1, 2, 3, 4, 5, 6]));
+    fireEvent.click(screen.getByRole('button', { name: /^더 보기$/ }));
+    await waitFor(() => expect(pending()).toHaveLength(1));
+    answer(pending()[0]!, json(pageOf(pending()[0]!).body));
+    await waitFor(() => expect(drawn()).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]));
+    // Back to page 2.
+    act(() => {
+      index -= 1;
+      for (const listener of listeners) listener();
+    });
+    await waitFor(() => expect(drawn()).toEqual([1, 2, 3, 4, 5, 6]));
+    // Refresh with rotated cursors.
+    fireEvent.click(screen.getByRole('button', { name: /^새로고침$/ }));
+    server.generation += 1;
+    for (let step = 0; step < 6; step += 1) {
+      await flush();
+      const open = pending();
+      if (open.length === 0) break;
+      for (const read of open) answer(read, json(pageOf(read).body));
+    }
+    await waitFor(() => expect(current().cursor).toBe('2:1'));
+    expect(drawn()).toEqual([1, 2, 3, 4, 5, 6]);
+  } finally {
+    view.unmount();
+    client.clear();
+  }
+});
+
+it('refreshing after rotated cursor replacement issues exactly one detail GET', async () => {
+  server.generation = 1;
+  server.rows = items.map((_, n) => n + 1);
+  reads = [];
+  detailGets = 0;
+  writes = [];
+  history = [{ source: 'note' }];
+  index = 0;
+  client = createFeatureQueryClient();
+  client.setDefaultOptions({ queries: { retryDelay: 1 } });
+  const view = render(screenEl());
+  try {
+    await waitFor(() => expect(reads).toHaveLength(1));
+    answer(reads[0]!, json(pageOf(reads[0]!).body));
+    await waitFor(() => expect(drawn()).toEqual([1, 2, 3]));
+    fireEvent.click(screen.getByRole('button', { name: /^더 보기$/ }));
+    await waitFor(() => expect(pending()).toHaveLength(1));
+    answer(pending()[0]!, json(pageOf(pending()[0]!).body));
+    await waitFor(() => expect(drawn()).toEqual([1, 2, 3, 4, 5, 6]));
+    fireEvent.click(screen.getByRole('button', { name: /행 1\b/ }));
+    await waitFor(() => expect(detailGets).toBe(1));
+    const beforeRefresh = detailGets;
+    fireEvent.click(screen.getByRole('button', { name: /^새로고침$/ }));
+    server.generation += 1;
+    for (let step = 0; step < 6; step += 1) {
+      await flush();
+      const open = pending();
+      if (open.length === 0) break;
+      for (const read of open) answer(read, json(pageOf(read).body));
+    }
+    await waitFor(() => expect(current().cursor).toBe('2:1'));
+    expect(detailGets - beforeRefresh).toBe(1);
+  } finally {
+    view.unmount();
+    client.clear();
+  }
+});

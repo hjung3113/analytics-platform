@@ -176,7 +176,7 @@ it('skips stale cached tab refresh motion, then preserves motion and scroll for 
   await screen.findByRole('heading', { name: 'Queue item 2' });
   await waitFor(() => expect(client.isFetching()).toBe(0));
   client.setQueryData(
-    ['vocs', 'triage', 'pages', { managedSystemId: undefined, tab: 'high', filters: undefined, pinVocId: undefined }],
+    ['vocs', 'triage', 'pages', { managedSystemId: undefined, tab: 'high', filters: undefined }],
     { pages: [{ items: rows, page: { has_more: false } }], pageParams: [undefined] },
     { updatedAt: Date.now() - 60_000 },
   );

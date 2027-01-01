@@ -118,7 +118,12 @@ function EvidenceSession({
 }) {
   const [draft, setDraft] = useState(search.q ?? '');
   const [manualRefresh, setManualRefresh] = useState(false);
-  const [paging, setPaging] = useState({ root: search.cursor, cursor: search.cursor });
+  const [paging, setPaging] = useState(() => ({
+    root: search.cursor,
+    cursor: search.cursor,
+    depth: 1,
+    depths: new Map<string | undefined, number>([[search.cursor, 1]]),
+  }));
   const [withdrawn, setWithdrawn] = useState(
     new Map<string, { item: EvidenceInventoryItem | 'gone'; updatedAt: number }>(),
   );
@@ -147,31 +152,58 @@ function EvidenceSession({
     gcTime: 0,
     staleTime: 0,
   });
+  const loadedPages = list.data?.pages.length ?? 0;
   const pageIndex = list.data?.pageParams.indexOf(search.cursor) ?? -1;
   const nextCursor = list.data?.pages.at(-1)?.page.cursor;
-  const advancing = pageIndex < 0 && nextCursor !== undefined && search.cursor === nextCursor;
-  const listFailed = list.isError && (!list.isFetchNextPageError || advancing);
   if (paging.cursor !== search.cursor) {
-    setPaging({
-      cursor: search.cursor,
-      root: pageIndex >= 0 || advancing ? paging.root : search.cursor,
-    });
+    const knownDepth = paging.depths.get(search.cursor);
+    if (search.cursor === undefined && paging.root === undefined) {
+      setPaging({ ...paging, cursor: undefined, depth: 1 });
+    } else if (knownDepth !== undefined) {
+      setPaging({ ...paging, cursor: search.cursor, depth: knownDepth });
+    } else if (pageIndex >= 0) {
+      const nextDepths = new Map(paging.depths);
+      nextDepths.set(search.cursor, pageIndex + 1);
+      setPaging({ ...paging, cursor: search.cursor, depth: pageIndex + 1, depths: nextDepths });
+    } else if (nextCursor !== undefined && search.cursor === nextCursor) {
+      const nextDepth = loadedPages + 1;
+      const nextDepths = new Map(paging.depths);
+      nextDepths.set(search.cursor, nextDepth);
+      setPaging({ ...paging, cursor: search.cursor, depth: nextDepth, depths: nextDepths });
+    } else {
+      setPaging({
+        root: search.cursor,
+        cursor: search.cursor,
+        depth: 1,
+        depths: new Map([[search.cursor, 1]]),
+      });
+    }
   }
+  const activeDepth = paging.cursor === search.cursor ? paging.depth : (paging.depths.get(search.cursor) ?? (pageIndex >= 0 ? pageIndex + 1 : 1));
+  const needsMore = loadedPages > 0 && loadedPages < activeDepth && list.hasNextPage;
+  const listFailed = list.isError && (!list.isFetchNextPageError || needsMore);
+  const visiblePages = list.data?.pages.slice(0, activeDepth) ?? [];
+  const targetCursorRaw = list.data?.pageParams[visiblePages.length - 1];
+  const targetCursor = typeof targetCursorRaw === 'string' ? targetCursorRaw : undefined;
   const { fetchNextPage } = list;
-  const lastPageParam = list.data?.pageParams.at(-1);
   useEffect(() => {
-    if (advancing) {
-      // The address asks for the page after the last one: it is read now, and again once a re-read that interrupted it has answered.
-      // A failed one waits for its own retry.
-      if (!list.isFetchNextPageError) void fetchNextPage({ cancelRefetch: false });
+    if (needsMore) {
+      // The entry asks for more pages than loaded: continue with the fresh continuation while no read is running or failed.
+      if (!list.isFetching && !list.isError) void fetchNextPage({ cancelRefetch: false });
       return;
     }
-    // A re-read may name its pages by new cursors. Once it has answered, the address takes the last page drawn, in place, so a reload
-    // with it asks that page and no history step is added.
-    if (list.isSuccess && !list.isFetching && pageIndex < 0) {
-      write((previous) => ({ ...previous, cursor: typeof lastPageParam === 'string' ? lastPageParam : undefined }), { replace: true });
+    // After a re-read names pages by new cursors (or ends sooner), replace the address in place with this position's cursor.
+    if (list.isSuccess && !list.isFetching && visiblePages.length > 0 && search.cursor !== targetCursor) {
+      const pos = visiblePages.length;
+      setPaging((prev) => {
+        if (prev.depths.get(targetCursor) === pos) return prev;
+        const nextDepths = new Map(prev.depths);
+        nextDepths.set(targetCursor, pos);
+        return { ...prev, depths: nextDepths };
+      });
+      write((previous) => ({ ...previous, cursor: targetCursor }), { replace: true });
     }
-  }, [advancing, list.isFetchNextPageError, list.isSuccess, list.isFetching, pageIndex, lastPageParam, fetchNextPage, write]);
+  }, [needsMore, list.isFetching, list.isError, list.isSuccess, visiblePages.length, search.cursor, targetCursor, fetchNextPage, write]);
   const detail = useQuery({
     queryKey: [
       ...evidenceInventoryQueryKey(),
@@ -180,7 +212,6 @@ function EvidenceSession({
       search.managedSystem,
       search.source,
       search.q,
-      search.cursor,
       search.selected,
     ],
     queryFn: ({ signal }) => fetchEvidenceDetail(search.selected as string, signal),
@@ -257,7 +288,6 @@ function EvidenceSession({
     rows.current.clear();
     origin.current = null;
   }, [blocked]);
-  const visiblePages = list.data?.pages.slice(0, pageIndex < 0 ? undefined : pageIndex + 1) ?? [];
   const lastPage = visiblePages.at(-1)?.page;
   const items = blocked ? [] : [
     ...new Map(visiblePages.flatMap(page => page.items.flatMap(item => {
@@ -266,7 +296,7 @@ function EvidenceSession({
     })).map(item => [item.id, item])).values(),
   ];
   const retryList = () => {
-    if (list.isFetchNextPageError && advancing) void fetchNextPage();
+    if (list.isFetchNextPageError && needsMore) void fetchNextPage();
     else void list.refetch();
   };
   const filtered = Boolean(search.source || search.q);
@@ -487,7 +517,16 @@ function EvidenceSession({
                   variant="subtle"
                   size="sm"
                   disabled={list.isFetching}
-                  onClick={() => write((previous) => ({ ...previous, cursor: lastPage?.cursor }))}
+                  onClick={() => {
+                    const nextDepth = visiblePages.length + 1;
+                    const nextCursorValue = lastPage?.cursor;
+                    setPaging((prev) => {
+                      const nextDepths = new Map(prev.depths);
+                      nextDepths.set(nextCursorValue, nextDepth);
+                      return { ...prev, depths: nextDepths };
+                    });
+                    write((previous) => ({ ...previous, cursor: nextCursorValue }));
+                  }}
                 >
                   {COPY.more}
                 </Button>

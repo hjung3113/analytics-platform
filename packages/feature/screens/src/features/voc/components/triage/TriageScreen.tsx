@@ -150,7 +150,7 @@ export function TriageScreen(): React.ReactElement {
   // target as `selected`. Already-triaged VOCs are excluded by the queue
   // predicate, so the target must be pinned explicitly or the queue cannot show
   // it. Out-of-scope / unknown ids are dropped server-side.
-  const { data, isSuccess, isFetching, fetchStatus, isPlaceholderData, isError, error, refetch, markedStale, hasMore, isFetchingNextPage, isFetchNextPageError, loadMore } =
+  const { data, isSuccess, isFetching, fetchStatus, isPlaceholderData, isError, error, refetch, markedStale, hasMore, pageError, isFetchingNextPage, loadMore, retryPage } =
     useTriagePages({
       view: 'triage',
       ...(search.managedSystem !== undefined ? { managedSystemId: search.managedSystem } : {}),
@@ -375,10 +375,10 @@ export function TriageScreen(): React.ReactElement {
       ownWrites={ownWrites}
       items={items}
       hasMore={hasMore}
-      queueFooter={hasMore && !queuePending ? (
+      queueFooter={(hasMore || pageError) && !queuePending && !queueError ? (
         <div className="p-3 text-xs text-text-muted">
-          <p>{VOC_TRIAGE_PAGING_COPY.partial(items.length)}</p>
-          {isFetchNextPageError && <p role="alert">{VOC_TRIAGE_PAGING_COPY.error}</p>}
+          {hasMore && <p>{VOC_TRIAGE_PAGING_COPY.partial(items.length)}</p>}
+          {pageError && <p role="alert">{VOC_TRIAGE_PAGING_COPY.error}</p>}
           <Button
             ref={moreButtonRef}
             variant="secondary"
@@ -387,10 +387,12 @@ export function TriageScreen(): React.ReactElement {
             // eslint-disable-next-line shadcn/no-restyle -- keeps the variant's own resting fill while busy: the button must stay a pointer target so a second press keeps focus (#4819)
             className="aria-disabled:opacity-50 aria-disabled:hover:bg-surface-raised aria-disabled:on-canvas-band:hover:bg-transparent"
             onClick={() => {
-              if (!(isFetchingNextPage || isFetching)) loadMore();
+              if (isFetchingNextPage || isFetching) return;
+              if (pageError) retryPage();
+              else loadMore();
             }}
           >
-            {isFetchingNextPage ? VOC_TRIAGE_PAGING_COPY.loading : isFetchNextPageError ? VOC_TRIAGE_PAGING_COPY.retry : VOC_TRIAGE_PAGING_COPY.more}
+            {isFetchingNextPage ? VOC_TRIAGE_PAGING_COPY.loading : pageError ? VOC_TRIAGE_PAGING_COPY.retry : VOC_TRIAGE_PAGING_COPY.more}
           </Button>
         </div>
       ) : null}

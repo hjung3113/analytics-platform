@@ -3,7 +3,6 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import type * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useTriagePages } from '../useTriagePages';
-import { useVocList } from '../useVocList';
 import { useVocListPages } from '../useVocListPages';
 
 interface PendingCall {
@@ -111,10 +110,10 @@ afterEach(() => {
   client.clear();
 });
 
-describe('triage list refusal (useVocList)', () => {
+describe('triage list refusal (useTriagePages)', () => {
   async function overlap() {
     onlineManager.setOnline(false);
-    const hook = renderHook(({ tab }: { tab: string }) => useVocList({ view: 'triage', tab }), {
+    const hook = renderHook(({ tab }: { tab: string }) => useTriagePages({ view: 'triage', tab }), {
       wrapper,
       initialProps: { tab: 'a' },
     });
@@ -289,8 +288,8 @@ describe('refused later triage page (useTriagePages)', () => {
 
 describe('bounded requests for two visible lists of one family', () => {
   it('two visible triage lists that both answer 403 stop after one extra request each', async () => {
-    const hA = renderHook(() => useVocList({ view: 'triage', managedSystemId: MS_A, tab: 'unassigned' }), { wrapper });
-    const hB = renderHook(() => useVocList({ view: 'triage', managedSystemId: MS_B, tab: 'unassigned' }), { wrapper });
+    const hA = renderHook(() => useTriagePages({ view: 'triage', managedSystemId: MS_A, tab: 'unassigned' }), { wrapper });
+    const hB = renderHook(() => useTriagePages({ view: 'triage', managedSystemId: MS_B, tab: 'unassigned' }), { wrapper });
     await waitFor(() => expect(calls).toHaveLength(2));
 
     // A answers 403 first -> B is cleared and asked once.
@@ -329,8 +328,8 @@ describe('bounded requests for two visible lists of one family', () => {
 
 describe('offline-paused reads cleared on refusal', () => {
   it('shows no rows from before the refusal after reconnect', async () => {
-    renderHook(() => useVocList({ view: 'triage', managedSystemId: MS_A, tab: 'unassigned' }), { wrapper });
-    const hB = renderHook(() => useVocList({ view: 'triage', managedSystemId: MS_B, tab: 'unassigned' }), { wrapper });
+    renderHook(() => useTriagePages({ view: 'triage', managedSystemId: MS_A, tab: 'unassigned' }), { wrapper });
+    const hB = renderHook(() => useTriagePages({ view: 'triage', managedSystemId: MS_B, tab: 'unassigned' }), { wrapper });
     await waitFor(() => expect(calls).toHaveLength(2));
     await respond(calls.find((c) => c.managedSystemId === MS_A), pageOf(['a1'], { ms: MS_A }), 10);
     await respond(calls.find((c) => c.managedSystemId === MS_B), pageOf(['b1'], { ms: MS_B }), 20);
@@ -338,13 +337,18 @@ describe('offline-paused reads cleared on refusal', () => {
 
     // Go offline and start a refetch on A (in-flight) and B (paused offline).
     const beforePause = calls.length;
-    void client.refetchQueries({ queryKey: ['vocs', 'triage', MS_A] });
+    const keyFor = (ms: string) => ({
+      queryKey: ['vocs', 'triage', 'pages'] as const,
+      predicate: (query: { queryKey: readonly unknown[] }) =>
+        (query.queryKey[3] as { managedSystemId?: string } | undefined)?.managedSystemId === ms,
+    });
+    void client.refetchQueries(keyFor(MS_A));
     await waitFor(() => expect(calls.length).toBe(beforePause + 1));
 
     act(() => onlineManager.setOnline(false));
-    void client.refetchQueries({ queryKey: ['vocs', 'triage', MS_B] });
+    void client.refetchQueries(keyFor(MS_B));
     await settle(20);
-    expect(client.getQueryCache().findAll({ queryKey: ['vocs', 'triage', MS_B], fetchStatus: 'paused' })).toHaveLength(1);
+    expect(client.getQueryCache().findAll({ ...keyFor(MS_B), fetchStatus: 'paused' })).toHaveLength(1);
 
     // A's running read answers 403 while B is paused offline.
     await respond(calls.at(-1), forbidden(MS_A), 30);
@@ -368,21 +372,21 @@ describe('placeholderData and keepPreviousData do not restore rows after refusal
   it('clears placeholder rows on an inbox list when a sibling read returns 403', async () => {
     const hA = renderHook(
       ({ q }: { q?: string }) =>
-        useVocList({ view: 'inbox', managedSystemId: MS_A, tab: 'untriaged', ...(q !== undefined ? { q } : {}) }),
+        useVocListPages({ view: 'inbox', managedSystemId: MS_A, tab: 'untriaged', ...(q !== undefined ? { q } : {}) }),
       { wrapper, initialProps: { q: 'first' } },
     );
     await waitFor(() => expect(calls).toHaveLength(1));
     await respond(calls[0], pageOf(['row-1'], { ms: MS_A }), 20);
-    expect(hA.result.current.data?.items.map((i) => i.id)).toEqual(['row-1']);
+    expect(hA.result.current.data?.pages.flatMap((p) => p.items).map((i) => i.id)).toEqual(['row-1']);
 
     // Change q -> shows row-1 as placeholderData while fetching q=second.
     hA.rerender({ q: 'second' });
     await waitFor(() => expect(calls).toHaveLength(2));
     expect(hA.result.current.isPlaceholderData).toBe(true);
-    expect(hA.result.current.data?.items.map((i) => i.id)).toEqual(['row-1']);
+    expect(hA.result.current.data?.pages.flatMap((p) => p.items).map((i) => i.id)).toEqual(['row-1']);
 
     // A sibling inbox list returns 403 -> placeholder rows must disappear immediately.
-    const hB = renderHook(() => useVocList({ view: 'inbox', managedSystemId: MS_B, tab: 'untriaged' }), { wrapper });
+    const hB = renderHook(() => useVocListPages({ view: 'inbox', managedSystemId: MS_B, tab: 'untriaged' }), { wrapper });
     await waitFor(() => expect(calls).toHaveLength(3));
     await respond(calls[2], forbidden(MS_B), 30);
     expect(hA.result.current.data).toBeUndefined();
@@ -400,8 +404,8 @@ describe('non-403 failures and my view stay isolated', () => {
     ['400', () => json({ code: 'validation.failed', message: 'bad' }, 400)],
     ['422', () => json({ code: 'validation.failed', message: 'bad' }, 422)],
   ])('%s on one triage list touches no other triage list', async (_label, makeFailure) => {
-    const hA = renderHook(() => useVocList({ view: 'triage', managedSystemId: MS_A, tab: 'unassigned' }), { wrapper });
-    const hB = renderHook(() => useVocList({ view: 'triage', managedSystemId: MS_B, tab: 'unassigned' }), { wrapper });
+    const hA = renderHook(() => useTriagePages({ view: 'triage', managedSystemId: MS_A, tab: 'unassigned' }), { wrapper });
+    const hB = renderHook(() => useTriagePages({ view: 'triage', managedSystemId: MS_B, tab: 'unassigned' }), { wrapper });
     await waitFor(() => expect(calls).toHaveLength(2));
     await respond(calls.find((c) => c.managedSystemId === MS_B), pageOf(['b1'], { ms: MS_B }), 20);
     expect(hB.result.current.data?.items.map((i) => i.id)).toEqual(['b1']);
@@ -435,12 +439,12 @@ describe('non-403 failures and my view stay isolated', () => {
 
 describe('[guard] C8: disabled list asks for itself once enabled', () => {
   it('[guard] C8: a disabled triage list receives no foreign error on sibling 403 and fetches once enabled', async () => {
-    const hA = renderHook(() => useVocList({ view: 'triage', managedSystemId: MS_A, tab: 'unassigned', enabled: true }), {
+    const hA = renderHook(() => useTriagePages({ view: 'triage', managedSystemId: MS_A, tab: 'unassigned', enabled: true }), {
       wrapper,
     });
     const hB = renderHook(
       ({ enabled }: { enabled: boolean }) =>
-        useVocList({ view: 'triage', managedSystemId: MS_B, tab: 'unassigned', enabled }),
+        useTriagePages({ view: 'triage', managedSystemId: MS_B, tab: 'unassigned', enabled }),
       { wrapper, initialProps: { enabled: false } },
     );
     await waitFor(() => expect(calls).toHaveLength(1));
@@ -531,12 +535,12 @@ describe('placeholder continuity across ordinary GC and refusal', () => {
     }
   });
 
-  it('triage keeps pin-only placeholder rows after ordinary GC when no refusal occurred', async () => {
+  it('triage keeps loaded rows across pin-only changes without splitting the cache when no refusal occurred', async () => {
     const { shortClient, wrapper: shortWrapper } = shortGcWrapper();
     try {
       const hook = renderHook(
         ({ pinVocId }: { pinVocId: string }) =>
-          useVocList({ view: 'triage', managedSystemId: MS_A, tab: 'unassigned', pinVocId }),
+          useTriagePages({ view: 'triage', managedSystemId: MS_A, tab: 'unassigned', pinVocId }),
         { wrapper: shortWrapper, initialProps: { pinVocId: 'pin-1' } },
       );
       await waitFor(() => expect(calls).toHaveLength(1));
@@ -545,38 +549,25 @@ describe('placeholder continuity across ordinary GC and refusal', () => {
 
       hook.rerender({ pinVocId: 'pin-2' });
       await waitFor(() => expect(calls).toHaveLength(2));
-      await waitFor(() =>
-        expect(shortClient.getQueryCache().findAll({ queryKey: ['vocs', 'triage'] })).toHaveLength(1),
-      );
-
-      hook.rerender({ pinVocId: 'pin-3' });
-      await waitFor(() => expect(calls).toHaveLength(3));
-      expect(hook.result.current.isPlaceholderData).toBe(true);
       expect(hook.result.current.data?.items.map((i) => i.id)).toEqual(['t1']);
     } finally {
       shortClient.clear();
     }
   });
 
-  it('triage drops pin-only placeholder rows from a GC-evicted source after a family refusal', async () => {
+  it('triage drops rows across pin changes after a family refusal', async () => {
     const { shortClient, wrapper: shortWrapper } = shortGcWrapper();
     try {
       const hook = renderHook(
         ({ pinVocId }: { pinVocId: string }) =>
-          useVocList({ view: 'triage', managedSystemId: MS_A, tab: 'unassigned', pinVocId }),
+          useTriagePages({ view: 'triage', managedSystemId: MS_A, tab: 'unassigned', pinVocId }),
         { wrapper: shortWrapper, initialProps: { pinVocId: 'pin-1' } },
       );
       await waitFor(() => expect(calls).toHaveLength(1));
       await respond(calls[0], pageOf(['t1'], { ms: MS_A }), 20);
 
-      hook.rerender({ pinVocId: 'pin-2' });
-      await waitFor(() => expect(calls).toHaveLength(2));
-      await waitFor(() =>
-        expect(shortClient.getQueryCache().findAll({ queryKey: ['vocs', 'triage'] })).toHaveLength(1),
-      );
-
       const sibling = renderHook(
-        () => useVocList({ view: 'triage', managedSystemId: MS_B, tab: 'unassigned' }),
+        () => useTriagePages({ view: 'triage', managedSystemId: MS_B, tab: 'unassigned' }),
         { wrapper: shortWrapper },
       );
       await waitFor(() => expect(calls.filter((c) => c.managedSystemId === MS_B)).toHaveLength(1));
@@ -585,7 +576,6 @@ describe('placeholder continuity across ordinary GC and refusal', () => {
       hook.rerender({ pinVocId: 'pin-3' });
       await settle(20);
       expect(hook.result.current.data).toBeUndefined();
-      expect(hook.result.current.isPlaceholderData).toBe(false);
       sibling.unmount();
     } finally {
       shortClient.clear();
@@ -704,7 +694,7 @@ describe('leaving a list while its refusal settles', () => {
   ] as const)('triage first page after a passing failure, and the person %s: no rows from before', async (when) => {
     const params = { view: 'triage', managedSystemId: MS_A, tab: 'unassigned' } as const;
     const down = () => json({ code: 'service.unavailable', message: 'down' }, 503);
-    const hook = renderHook(() => useVocList(params), { wrapper });
+    const hook = renderHook(() => useTriagePages(params), { wrapper });
     await waitFor(() => expect(calls).toHaveLength(1));
     await respond(calls[0], pageOf(['old'], { ms: MS_A }), 20);
     act(() => void hook.result.current.refetch());
@@ -719,18 +709,18 @@ describe('leaving a list while its refusal settles', () => {
     act(() => void hook.result.current.refetch());
     await waitFor(() => expect(calls).toHaveLength(4));
     const setState = query.setState.bind(query);
-    let back: { result: { current: ReturnType<typeof useVocList> } } | undefined;
+    let back: { result: { current: ReturnType<typeof useTriagePages> } } | undefined;
     let left = false;
     vi.spyOn(query, 'setState').mockImplementation((state, options) => {
       setState(state, options);
       if (left) return;
       left = true;
       hook.unmount();
-      if (when === 'returns in the same step') back = renderHook(() => useVocList(params), { wrapper });
+      if (when === 'returns in the same step') back = renderHook(() => useTriagePages(params), { wrapper });
     });
     await respond(calls[3], forbidden(MS_A), 30);
     expect(left).toBe(true);
-    back ??= renderHook(() => useVocList(params), { wrapper });
+    back ??= renderHook(() => useTriagePages(params), { wrapper });
     await waitFor(() => expect(calls).toHaveLength(5));
     expect(back.result.current.data).toBeUndefined();
     await respond(calls[4], pageOf(['new'], { ms: MS_A }), 30);
@@ -744,7 +734,7 @@ describe('one refusal is one refusal', () => {
     const hook = renderHook(
       () => {
         const list = view === 'triage'
-          ? useVocList({ view, managedSystemId: MS_A, tab: 'unassigned' })
+          ? useTriagePages({ view, managedSystemId: MS_A, tab: 'unassigned' })
           : useVocListPages({ view, managedSystemId: MS_A, tab: view === 'my' ? 'all' : 'untriaged' });
         if (seen.at(-1) !== list.status) seen.push(list.status);
         return list;

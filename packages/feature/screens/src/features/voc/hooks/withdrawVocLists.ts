@@ -91,7 +91,14 @@ function withdrawVocLists(
 
   for (const query of queries) {
     if (query === refusedQuery) {
-      if (family[1] === 'triage' && refusedWhileExtending) toClearAndAsk.push(query);
+      if (
+        family[1] === 'triage' &&
+        refusedWhileExtending &&
+        query.getObserversCount() > 0 &&
+        !query.isDisabled()
+      ) {
+        toClearAndAsk.push(query);
+      }
       continue;
     }
     if (query.getObserversCount() === 0 || query.isDisabled()) {
