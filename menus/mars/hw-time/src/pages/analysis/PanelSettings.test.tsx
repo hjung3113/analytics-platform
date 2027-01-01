@@ -194,7 +194,7 @@ const c2Connection = { key: MOTION_EQUIPMENT_KEY, from: `${c2Publisher.id}.${MOT
 const c2First: PanelInstance = { id: 'table', source: { kind: 'declared', panel: 'table' }, outputs: [],
   inputs: [{ ...c2Connection, mode: 'hold', use: 'highlight', value: { shape: 'set', values: [c2Equipment] } }] };
 const c2Second: PanelInstance = { ...c2First, id: 'table-2', inputs: [] };
-const c2Saved = { page: [['drillModule', 'PM1'], ['drillMotion', 'Pump'], ['moduleType', 'PM'], ['pins', 'table']] as typeof page,
+const c2Saved = { page: [['drillModule', 'PM1'], ['drillMotion', 'Pump'], ['moduleType', 'PM'], [MOTION_EQUIPMENT_KEY, c2Equipment], ['pins', 'table']] as typeof page,
   instances: [c2Publisher, c2First, { ...c2Second, inputs: [{ ...c2Connection, mode: 'follow' as const }] }] };
 
 // Split (main-fix, #3128): each saved-view open remounts the dock; one test opening many views passed the 15 s CI limit.

@@ -71,7 +71,7 @@ describe('fake store and restore isolation', () => {
     const store = createFakeSavedViewStore([view]);
     expect(await store.list({ userId: 'u1', menuId: null })).toEqual([]);
     expect(await store.list({ userId: 'u1', menuId: null, kind: 'custom-group' })).toHaveLength(1);
-    expect(restoreSavedView({ view, support: { menuId: 'm', menuSchemaVersion: 1, contextKeys: [], pageKeys: [] }, current: { global: emptyGlobal, page: [] }, extras: [], pathname: '/m', anchor: null, source: 'selected' })).toEqual({ ok: false, reason: 'wrong-menu' });
+    expect(restoreSavedView({ view, support: { menuId: 'm', menuSchemaVersion: 1, contextKeys: [], pageKeys: [] }, current: { global: emptyGlobal, page: [] }, extras: [], pathname: '/m', anchor: null, source: 'selected', menu: null })).toEqual({ ok: false, reason: 'wrong-menu' });
   });
   it('refuses defaults, people visibility and official operations', async () => {
     const store = createFakeSavedViewStore([view]);

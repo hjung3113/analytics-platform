@@ -31,6 +31,7 @@ import { DistributionPanel } from './DistributionPanel';
 import { EquipmentComparisonPanel, type EquipmentComparisonTab } from './EquipmentComparisonPanel';
 import { MOTION_ANSWER_PANELS, MotionAnswer, type MotionAnswerId, type MotionDaysQuery } from './MotionRangePanels';
 import { NoticedBody, SelectionNotice, SelectionSummary, type NoticeReason } from './SelectionSummary';
+import { isConclusivePopulation } from './equipmentNotice';
 import { arriveAtRuns, NO_RUNS, runsScreenId, type RunsRequest } from './runsArrival';
 import { RunSourceTable } from './RunSourceTable';
 import { createMotionRangeSelection, motionRangeDrillPatch, NO_INPUTS, useMotionRangeSelection, useTrendBrush, useTrendRangeDates, type MotionDrillPath, type MotionRangeLink } from './motionRangeSelection';
@@ -73,7 +74,7 @@ function SelectionDistribution({ link, inputs, query, equipment, color, onOpen, 
 }) {
   const { range } = useMotionRangeSelection(link);
   if (!link || (!equipment && !range && !link.brush)) return fallback;
-  return <NoticedBody notice={!link.distributionLinked && <SelectionNotice reason="detached" link={link} equipment={equipment} requestedRange={!!link.brush} />}>
+  return <NoticedBody notice={!link.distributionLinked && <SelectionNotice reason="detached" equipment={equipment} requestedRange={!!link.brush} />}>
     <MotionAnswer id="motion-distribution" panel={panelDeclarations.distribution.id} link={link} inputs={inputs}
       query={query} color={color} focus={null} onOpen={onOpen} />
   </NoticedBody>;
@@ -503,6 +504,14 @@ function ancestorDrillRow(current: MotionDrillPath, next: MotionDrillPath, row: 
 }
 
 export function AnalysisWorkspace() {
+  const [equipmentStatus, setEquipmentStatus] = useState('');
+  return <>
+    <p role="status" className="sr-only">{equipmentStatus}</p>
+    <AnalysisWorkspaceBody onEquipmentStatus={setEquipmentStatus} />
+  </>;
+}
+
+function AnalysisWorkspaceBody({ onEquipmentStatus }: { onEquipmentStatus: (text: string) => void }) {
   const { invalid: invalidDrill } = useDrill();
   const syntaxFilter = useHwTimeFilterKeys();
   const { t, lang } = useI18n();
@@ -521,6 +530,17 @@ export function AnalysisWorkspace() {
   const dayPanel = step === 3 && pageParam(MOTION_BASIS_KEY) === DAY_BASIS_ID ? panelDeclarations.equipmentDays : null;
   const owner = JSON.stringify([session.user.id, revision, context.scopeId]);
   const workspaceOwner = JSON.stringify([owner, context]);
+  const selectedEquipment = pageParams(MOTION_EQUIPMENT_KEY);
+  // The last opening by the person took the picked equipment away (#4764). What the line says stays true whatever else changes, so only a new pick,
+  // another opening or another session ends it: there is no address to compare.
+  const sessionOwner = JSON.stringify([session.user.id, revision]);
+  const [clearedIn, setClearedIn] = useState<string | null>(null);
+  useSavedViewOpened(({ before, after }) => {
+    const picked = (pairs: typeof after.page) => pairs.some(([key]) => key === MOTION_EQUIPMENT_KEY);
+    setClearedIn(picked(before.page) && !picked(after.page) ? sessionOwner : null);
+  }, { when: 'accepted' });
+  const equipmentCleared = clearedIn === sessionOwner && selectedEquipment.length === 0;
+  if (clearedIn !== null && !equipmentCleared) setClearedIn(null);
   const mounted = useRef<Mounted | null>(null);
   const register = useCallback((options: Mounted['options'], closed: Mounted['closed']) => {
     const registration = { owner: workspaceOwner, options, closed };
@@ -577,11 +597,23 @@ export function AnalysisWorkspace() {
       return data.find(type => type.id === typeId)?.modules.includes(module ?? '') === true;
     } },
   ] : []);
-  if (syntaxFilter.invalid) return <PageKeyWarning sentences={syntaxFilter.invalid} onRecover={syntaxFilter.recover} />;
+  // Only a conclusive empty hierarchy may explain equipment non-match; pending, refused, failed and caused-empty reads keep their own status (COM-05, #4764).
+  const hierarchyEmpty = !hierarchy.showingPrevious && hierarchy.status !== 'loading' && hierarchy.status !== 'refreshing'
+    && isConclusivePopulation(reply)
+    && (empty || (reply?.outcome === 'ok' && data !== undefined && data.length === 0));
+  const fallbackSummary = (
+    <SelectionSummary
+      equipment={selectedEquipment}
+      missingEquipment={hierarchyEmpty && selectedEquipment.length > 0}
+      clearedEquipment={equipmentCleared}
+      onStatusChange={onEquipmentStatus}
+    />
+  );
+  if (syntaxFilter.invalid) return <>{fallbackSummary}<PageKeyWarning sentences={syntaxFilter.invalid} onRecover={syntaxFilter.recover} /></>;
   if (keys.invalid) {
     const sentences = keys.sentences.map((sentence, index) => selectionRejected && keys.badKeys[index] === MOTION_EQUIPMENT_KEY
       ? m('selectionInvalid', { limit: ANALYSIS_SELECTION_MAX_VALUES }) : sentence);
-    return <PageKeyWarning sentences={sentences} onRecover={keys.recover} />;
+    return <>{fallbackSummary}<PageKeyWarning sentences={sentences} onRecover={keys.recover} /></>;
   }
   const markNotice = overLimit && <StateMessage compact tone="warning"
     icon={<TriangleAlert className="size-4" aria-hidden />} title={formatText(N.markLimit, lang, { limit: ANALYSIS_SELECTION_MAX_VALUES })} />;
@@ -592,12 +624,12 @@ export function AnalysisWorkspace() {
     const guidance = t('stateIdleSeeQueryBar');
     const missingDetail = types && focus !== null && <TableRowDetailDrawer key={JSON.stringify([workspaceOwner, focus])}
       focus={focus} level={0} detail={{ kind: 'missing' }} onClose={closeFocus} />;
-    if (reply?.outcome === 'ok' && types) return <>{markNotice}{warning}<StateMessage icon={<Inbox className="size-4" aria-hidden />} title={t('stateEmpty')} body={guidance} />{missingDetail}</>;
+    if (reply?.outcome === 'ok' && types) return <>{markNotice}{warning}{fallbackSummary}<StateMessage icon={<Inbox className="size-4" aria-hidden />} title={t('stateEmpty')} body={guidance} />{missingDetail}</>;
     const query = reply?.outcome === 'ok' ? { ...hierarchy, response: { ...reply, outcome: 'error' as const, data: null,
       message: 'contract_violation: invalid HW Time hierarchy' } } : hierarchy;
-    return <>{markNotice}{warning}<QueryView fill query={query} emptyAction={<p>{guidance}</p>}>{() => null}</QueryView>{missingDetail}</>;
+    return <>{markNotice}{warning}{fallbackSummary}<QueryView fill query={query} emptyAction={<p>{guidance}</p>}>{() => null}</QueryView>{missingDetail}</>;
   }
-  if (warning) return <>{markNotice}{warning}</>;
+  if (warning) return <>{markNotice}{warning}{fallbackSummary}</>;
   const typeIds = types.map(type => type.id);
   const firstType = typeIds[0];
   const required = step <= 2 ? typeIds : typeId === null ? [] : [typeId];
@@ -617,9 +649,10 @@ export function AnalysisWorkspace() {
   };
   return <HwTimeFilterContext value={filter}><AnalysisSelectionInstances instances={panels.selection.instances} publishers={panels.selection.publishers}>
     {markNotice}
+    {(invalidDrill || firstType === undefined) && fallbackSummary}
     <DrillLayout fill stepOptions={stepOptions} recentScreens={screen => describeRecentScreen(screen, lang, types, hierarchy.status === 'done')}>
       {!invalidDrill && firstType !== undefined && <DetailOpenContext value={detailOpened}>
-        <MatrixSource type={firstType} types={typeIds} required={requiredMatrices}>{queries => <Workspace {...{ workspaceOwner, step, queries, filter, typeId, motionId, moduleId, options, trend, panels, catalog, dayPanel, marks, comparisonTargets, register }} values={state.values} onChange={state.setValues} />}</MatrixSource>
+        <MatrixSource type={firstType} types={typeIds} required={requiredMatrices}>{queries => <Workspace {...{ workspaceOwner, step, queries, filter, typeId, motionId, moduleId, options, trend, panels, catalog, dayPanel, marks, comparisonTargets, equipmentCleared, onEquipmentStatus, register }} values={state.values} onChange={state.setValues} />}</MatrixSource>
       </DetailOpenContext>}
     </DrillLayout>
   </AnalysisSelectionInstances>
@@ -712,6 +745,8 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
   catalog: readonly CatalogItem[]; dayPanel: DayPanel;
   marks: ReadonlyMap<string, readonly string[]>;
   comparisonTargets: readonly EquipmentComparisonTarget[];
+  equipmentCleared: boolean;
+  onEquipmentStatus: (text: string) => void;
   register: (options: Mounted['options'], closed: Mounted['closed']) => () => void;
 }) {
   const { workspaceOwner, step, queries, filter, typeId, motionId, moduleId, trend, panels, catalog, dayPanel, marks } = props;
@@ -1036,7 +1071,7 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
     return <p role="status" className="text-sm text-text-secondary">{filter.empty ? common('filterNoneSelected') : N.equipmentDaysUnavailable[lang]}</p>;
   };
   const selectionNote = (reason: NoticeReason) => <SelectionNotice
-    reason={reason} link={motionLink} equipment={!!equipment} requestedRange={!!brushRange} />;
+    reason={reason} equipment={!!equipment} requestedRange={!!brushRange} />;
   /** Goes to a page and then runs `arrived`, also when the address already holds every value: that writes no history step. */
   const goTo = (patch: Record<string, string | string[] | null>, arrived: () => void) => {
     const held = Object.entries(patch).every(([key, value]) => {
@@ -1074,7 +1109,7 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
   const targetMatrix = resolved ? queries[resolved.type.id] : typeId ? queries[typeId] : undefined;
   const populationMatrices = targetMatrix ? [targetMatrix] : Object.values(queries);
   const equipmentMissing = equipment !== undefined && populationMatrices.length > 0
-    && populationMatrices.every(query => query.status === 'done' && query.response && isAnswered(query.response.outcome))
+    && populationMatrices.every(query => !query.showingPrevious && query.status === 'done' && isConclusivePopulation(query.response))
     && equipment.some(id => !populationMatrices.some(query => {
       const matrix = query.response?.data;
       return resolved ? matrix?.cells.some(cell => cell.equipmentId === id && cell.moduleId === resolved.moduleId
@@ -1342,8 +1377,8 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
     {filter.empty && <p role="status" className="text-sm text-text-secondary">{common('filterNoneSelected')}</p>}
     {panels.notice && <StateMessage compact tone="warning" icon={<TriangleAlert className="size-4" aria-hidden />} title={tx(panels.notice)} />}
     <SelectionSummary equipment={selectedEquipment} link={motionLink} query={motionQuery} date={date ?? undefined}
-      changedTarget={rangeDropped} missingEquipment={equipmentMissing} requestedRange={!!brushRange} targetExcluded={targetExcluded}
-      onOpen={openRuns} />
+      changedTarget={rangeDropped} missingEquipment={equipmentMissing} clearedEquipment={props.equipmentCleared} requestedRange={!!brushRange} targetExcluded={targetExcluded}
+      onOpen={openRuns} onStatusChange={props.onEquipmentStatus} />
     <div className={activeComparison ? 'min-h-0 flex-1 overflow-y-auto has-[[data-workspace-mode=stack]]:max-h-[50dvh]' : 'contents'}>
       <FilterNoticeScope filter={filter}><DeclaredWorkspace {...declaration} /></FilterNoticeScope>
     </div>

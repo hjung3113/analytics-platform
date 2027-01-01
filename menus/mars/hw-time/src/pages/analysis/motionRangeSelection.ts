@@ -108,18 +108,20 @@ export function usePanelMotionLink(panelId: string, link?: MotionRangeLink, inpu
   return !link.brush || requestedFilters.includes(TREND_RANGE_OUTPUT.key) ? link : { ...link, brush: null };
 }
 
+/** `range` is what the answers draw, the preview of a gesture included. `settled` is the range the address holds: what a line says about the selection reads this one. */
 export function useMotionRangeSelection(link?: MotionRangeLink) {
   const { preview, projected } = useSyncExternalStore(link?.store.subscribe ?? fallbackSubscribe, link?.store.read ?? fallbackRead, fallbackRead);
   const dragUpdate = preview ?? undefined;
-  if (!link?.brush) return { range: preview, dragUpdate, waiting: false, failure: null };
+  if (!link?.brush) return { range: preview, settled: null, dragUpdate, waiting: false, failure: null };
   const { brush, trendDates: dates } = link;
-  if (dates.kind === 'failed') return { range: null, dragUpdate: undefined, waiting: false, failure: dates };
-  if (preview) return { range: preview, dragUpdate, waiting: false, failure: null };
-  if (dates.kind !== 'ready') return { range: null, dragUpdate: undefined, waiting: dates.kind === 'pending', failure: null };
-  const projectedLabels = projected?.source === dates.source ? projected.labels : undefined;
-  const from = projectedLabels?.get(brush.from) ?? dates.labels.get(brush.from);
-  const to = projectedLabels?.get(brush.to) ?? dates.labels.get(brush.to);
-  return { range: from && to && from <= to ? { from, to } : null, dragUpdate: undefined, waiting: false, failure: null };
+  if (dates.kind === 'failed') return { range: null, settled: null, dragUpdate: undefined, waiting: false, failure: dates };
+  const labels = dates.kind === 'ready' ? dates.labels : undefined;
+  const projectedLabels = dates.kind === 'ready' && projected?.source === dates.source ? projected.labels : undefined;
+  const from = projectedLabels?.get(brush.from) ?? labels?.get(brush.from);
+  const to = projectedLabels?.get(brush.to) ?? labels?.get(brush.to);
+  const settled = from && to && from <= to ? { from, to } : null;
+  if (preview) return { range: preview, settled, dragUpdate, waiting: false, failure: null };
+  return { range: settled, settled, dragUpdate: undefined, waiting: dates.kind === 'pending', failure: null };
 }
 
 const fallbackSubscribe = () => () => {};
