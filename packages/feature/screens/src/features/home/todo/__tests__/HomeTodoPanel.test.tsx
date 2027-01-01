@@ -173,7 +173,7 @@ function installQueueFetch(data: {
   }) as typeof fetch;
 }
 
-function mountQueuePanel(access: { canAccessFeatures: boolean; canReviewPermissionRequests: boolean }, sibling?: React.ReactNode) {
+function mountQueuePanel(access: { canAccessFeatures: boolean; canReviewPermissionRequests: boolean }, sibling?: React.ReactNode, visited?: QueryClient) {
   const seam = {
     canLink: () => true,
     Link: ({ to, children }: HostLinkProps) => <a href={to}>{children}</a>,
@@ -181,9 +181,9 @@ function mountQueuePanel(access: { canAccessFeatures: boolean; canReviewPermissi
     notifyError: vi.fn(),
     notifySuccess: vi.fn(),
   } satisfies HostSeam;
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const client = visited ?? new QueryClient({ defaultOptions: { queries: { retry: false } } });
   // The feature client registers the notification watcher (#3407); this no-retry test client does the same.
-  registerNotificationAdminRecheck(client);
+  if (!visited) registerNotificationAdminRecheck(client);
   const view = render(
     <QueryClientProvider client={client}>
       <HostSeamProvider value={seam}>
@@ -996,13 +996,13 @@ describe('HomeTodoPanel joined rendering and closed-gate retry (#4694 C8, C10)',
       reviewRequests: { requests: [reviewRequest(1, 'pending')], count: 1 },
     };
     installQueueFetch(response);
-    const { client } = mountQueuePanel({ canAccessFeatures: false, canReviewPermissionRequests: true });
+    const { client, view } = mountQueuePanel({ canAccessFeatures: false, canReviewPermissionRequests: true });
     await screen.findByRole('link', { name: '검토할 권한 요청 1' });
     const reread = async (key: readonly unknown[]) => {
       await act(() => client.refetchQueries({ queryKey: key }));
       await settleQueries(client);
     };
-    return { response, client, reread, reviewKey: [...permissionRequestsReviewKey, 'pending'] };
+    return { response, client, view, reread, reviewKey: [...permissionRequestsReviewKey, 'pending'] };
   };
   const held = () => {
     let resolve!: (value: unknown) => void;
@@ -1088,6 +1088,44 @@ describe('HomeTodoPanel joined rendering and closed-gate retry (#4694 C8, C10)',
     await settleQueries(client);
     await settleQueries(client);
     expect(calls(LIST)).toBe(lists + 1);
+  });
+
+  it('leaving during the retry keeps no claim: the next visit recovers from its own refusal (#4694 C16)', async () => {
+    const { response, client, view, reviewKey } = await openReview();
+    response.permissionCheck = 'fail';
+    response.reviewRequests = 'forbidden';
+    await act(() => client.refetchQueries({ queryKey: reviewKey }));
+    await settleQueries(client);
+
+    const answering = globalThis.fetch;
+    const leaving = held();
+    let holding = true;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const answer = await answering(input, init);
+      if (holding && String(input).includes(LIST)) await leaving.promise;
+      return answer;
+    });
+    const lists = calls(LIST);
+    response.permissionCheck = { state: 'approved', decision: { allow: true } };
+    fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(calls(LIST)).toBe(lists + 1));
+    view.unmount();
+    holding = false;
+    leaving.resolve(undefined);
+    await act(async () => { await Promise.resolve(); });
+
+    const check = held();
+    response.permissionCheck = check.promise;
+    const checks = calls(CHECK);
+    mountQueuePanel({ canAccessFeatures: false, canReviewPermissionRequests: true }, undefined, client);
+    await waitFor(() => expect(calls(CHECK)).toBeGreaterThan(checks));
+    await waitFor(() => expect(calls(LIST)).toBe(lists + 2));
+    response.reviewRequests = { requests: [reviewRequest(1, 'pending')], count: 1 };
+    response.permissionCheck = { state: 'approved', decision: { allow: true } };
+    check.resolve({ state: 'approved', decision: { allow: true } });
+    expect(await screen.findByRole('link', { name: '검토할 권한 요청 1' })).toBeInTheDocument();
+    await settleQueries(client);
+    expect(calls(LIST)).toBe(lists + 3);
   });
 
   it('the notification link does not hide loading beside a failure (#4694 C13)', async () => {

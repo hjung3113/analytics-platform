@@ -25,7 +25,8 @@ export function canReadAdminLists(client: QueryClient): boolean {
 // The feature client is cleared on a session change. This marker follows that
 // lifetime and outlives ordinary garbage collection of the permission check.
 const adminSessionKey = ['workspace-admin-session'] as const;
-type ListRecovery = 'idle' | 'refused' | 'retrying';
+/** `refused`: one more read is owed once a check approves. The read that starts next takes it, so nothing outlives that read. */
+type ListRecovery = 'idle' | 'refused';
 export type AdminSession = {
   boundary: object;
   lastDecision: 'unchecked' | 'approved' | 'denied';
@@ -95,7 +96,6 @@ function retryAdminLists(client: QueryClient, session: AdminSession) {
     const retry = () => {
       if (session.boundary !== boundary || session.lists.get(query) !== 'refused') return;
       if (!canReadAdminLists(client) || !query.isActive()) return;
-      session.lists.set(query, 'retrying');
       void client.refetchQueries({ predicate: candidate => candidate === query }, { cancelRefetch: false });
     };
     void Promise.resolve(query.promise).then(retry, retry);
