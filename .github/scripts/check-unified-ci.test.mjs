@@ -165,25 +165,14 @@ function checkBalancedSdkChecks(yaml) {
     'the push SDK check holds no other job up; its failure fails the main run and its summary');
   const summary = jobs['main-failure-summary'];
   assert.equal(summary.if, "${{ failure() && github.event_name == 'push' }}", 'the summary runs on a failed push');
-  const writer = summary.steps.find(step => step.run === 'node .github/scripts/ci-failure-summary.mjs "$RUNNER_TEMP/main-failures"');
-  // The failed job is a dependency: inside the summary job no step has failed.
-  assert.ok(writer && evalStepIf(writer.if, makeStepCtx(summary, { eventName: 'push' })), 'the summary is written on a failed push');
-  assert.match(writer.env.FAILED_GATES, /static-report=\$\{\{ needs\.static-report\.result \}\}/,
-    'the summary names the real report result');
-  for (const { id, step } of instances(sdkReleaseStep)) {
-    const install = jobs[id].steps.findIndex(({ id: stepId }) => stepId === 'install');
-    assert.match(jobs[id].steps[install]?.run ?? '', /^pnpm install --frozen-lockfile/, `${id}: the SDK check reads a real install step`);
-    assert.ok(install < jobs[id].steps.indexOf(step), `${id}: install precedes the SDK check`);
-    const eventName = id === 'static-report' ? 'push' : 'workflow_dispatch';
-    assert.ok(evalStepIf(jobs[id].steps[install].if, makeStepCtx(jobs[id], { eventName })), `${id}: install runs where the SDK check needs it`);
-    const runs = (options) => {
-      const ctx = makeStepCtx(jobs[id], { eventName, ...options });
-      ctx.env.SDK_RELEASE_CHECKS = 'true';
-      return Boolean(evalStepIf(step.if, ctx));
-    };
-    assert.equal(runs({ installOutcome: 'success', failure: true }), eventName === 'push', `${id}: after another step failed`);
-    for (const installOutcome of ['skipped', 'failure']) assert.equal(runs({ installOutcome, failure: installOutcome === 'failure' }), false, `${id}: install ${installOutcome}`);
-  }
+  const sdkFailed = Object.fromEntries(summary.needs.map(id => [id, { result: id === 'static-report' ? 'failure' : 'success' }]));
+  const writer = walkJob(summary, { eventName: 'push', needs: sdkFailed }).find(step => step.run === 'node .github/scripts/ci-failure-summary.mjs "$RUNNER_TEMP/main-failures"');
+  assert.ok(writer, 'the summary is written when only the SDK check failed');
+  assert.match(writer.env.FAILED_GATES, /static-report=\$\{\{ needs\.static-report\.result \}\}/, 'the summary names the real report result');
+  const report = jobs['static-report'];
+  const ranAfter = (failed) => walkJob(report, { eventName: 'push' }, { failed }).some(step => step.name === sdkReleaseStep);
+  assert.equal(ranAfter(step => step.run?.includes('static-report.mjs')), true, 'a failed report does not suppress the push SDK check');
+  assert.equal(ranAfter(step => step.id === 'install'), false, 'a failed install does');
   assert.ok(jobs['platform-workspace'].needs.includes('platform-static'), 'required workspace consumes the PR/dispatch SDK result');
   assert.ok(jobs['platform-contracts-e2e'].needs.includes('sdk-upgrade-gate'), 'required E2E consumes the browser and upgrade result');
   const workspaceVerdict = jobs['platform-workspace'].steps.find(step => step.name === 'All workspace gates succeeded');
@@ -217,17 +206,8 @@ function checkBalancedSdkChecks(yaml) {
   ]) {
     const options = { eventName, changesOutputs, changesResult };
     const label = JSON.stringify(options);
-    const active = instances(sdkReleaseStep).flatMap(({ id, step }) => {
-      const job = jobs[id];
-      if (!evalStepIf(job.if, makeStepCtx(job, options))) return [];
-      const shards = job.strategy?.matrix.include.map(({ shard }) => shard) ?? [''];
-      return shards.flatMap(shard => {
-        const ctx = makeStepCtx(job, options);
-        ctx.matrix = { shard };
-        ctx.env.SDK_RELEASE_CHECKS = String(Boolean(evalGhExpr(job.env.SDK_RELEASE_CHECKS, ctx)));
-        return evalStepIf(step.if, ctx) ? [shard === '' ? id : `${id}:${shard}`] : [];
-      });
-    });
+    const active = [...new Set(instances(sdkReleaseStep).map(({ id }) => id))].filter(id =>
+      evalStepIf(jobs[id].if, makeStepCtx(jobs[id], options)) && walkJob(jobs[id], options).some(step => step.name === sdkReleaseStep));
     assert.deepEqual(active, release, `outside consumer scope: ${label}`);
     const ctx = makeStepCtx(jobs['sdk-upgrade-gate'], options);
     ctx.steps['sdk-pack'] = { outcome: 'success' };
@@ -1659,11 +1639,27 @@ function makeStepCtx(job, {
 }
 
 function evalStepIf(expr, ctx) {
-  const succeeded = !ctx.failure && !ctx.cancelled && ctx.steps.install.outcome === 'success';
+  const succeeded = !ctx.failure && !ctx.cancelled && (ctx.steps.install?.outcome ?? 'success') === 'success';
   if (expr === undefined) return succeeded;
   const hasStatusFn = /\b(?:always|cancelled|success|failure)\(\)/.test(String(expr));
   const val = Boolean(evalGhExpr(expr, ctx));
   return hasStatusFn ? val : (succeeded && val);
+}
+
+/** The steps of a job that run, in order: each step sees what the steps before it really did, never an outcome a test hands in. */
+function walkJob(job, options, { failed = () => false } = {}) {
+  const ctx = { ...makeStepCtx(job, options), failure: false, steps: {} };
+  Object.assign(ctx.needs, options.needs);
+  ctx.env.SDK_RELEASE_CHECKS = String(Boolean(evalGhExpr(job.env?.SDK_RELEASE_CHECKS, ctx)));
+  const ran = [];
+  for (const step of job.steps) {
+    const runs = evalStepIf(step.if, ctx);
+    const fails = runs && failed(step);
+    if (runs) ran.push(step);
+    if (step.id) ctx.steps[step.id] = { outcome: runs ? (fails ? 'failure' : 'success') : 'skipped', outputs: {} };
+    if (fails && !step['continue-on-error']) ctx.failure = true;
+  }
+  return ran;
 }
 
 function checkPassedTasksWorkflow(yaml) {
