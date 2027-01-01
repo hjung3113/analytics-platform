@@ -22,15 +22,15 @@ const makeView = (id: string, over: Partial<Parameters<typeof testSavedView>[0]>
 let views: SavedViews;
 function Controls() {
   views = useSavedViews();
-  const { setPage, setGlobal, pageParams } = usePlatform();
+  const { setPage, setGlobal } = usePlatform();
   return <>
-    <output data-testid="module-checks">{pageParams('module').join()}</output>
     <output data-testid="saved-view">{`${views.status}:${views.selected?.view.id ?? ''}:${views.state.modified}`}</output>
     <button onClick={() => setPage({ [MOTION_EQUIPMENT_KEY]: ['PHOTO0105'] })}>Pick PHOTO0105</button>
     <button onClick={() => setPage({ [MOTION_EQUIPMENT_KEY]: ['PHOTO0103'] })}>Pick PHOTO0103</button>
     <button onClick={() => setPage({ [MOTION_EQUIPMENT_KEY]: ['FDRY0101'] })}>Pick FDRY0101</button>
     <button onClick={() => setGlobal({ from: '2026-09-20T09:00:00' })}>Change period</button>
-    <button onClick={() => setGlobal({ from: '2026-09-19T09:00:00' })}>Restore period</button>
+    <button onClick={() => setPage({ page: '1' }, { replace: true })}>Correct page</button>
+    <button onClick={() => setPage({ [MOTION_EQUIPMENT_KEY]: null })}>Unpick</button>
     <button onClick={() => setGlobal({ scopeId: 'FDRY', roomNames: ['PHOTO'] })}>Switch to FDRY</button>
     <button onClick={() => setPage({ module: ['~none'] }, { replace: true })}>Uncheck modules</button>
     <button onClick={() => setPage({ module: null }, { replace: true })}>Check all modules</button>
@@ -83,7 +83,7 @@ it('saves picked equipment in a menu view and restores it when opened', async ()
   expect(views.state.modified).toBe(false);
 });
 
-it('old view without equipment clears the pick, shows the notice, and clears the notice on subsequent actions', async () => {
+it('old view without equipment clears the pick, shows the notice, and a new pick or another opening ends it', async () => {
   const store = createFakeSavedViewStore([makeView('oldA'), makeView('oldB')]);
   await renderOverview(`${step}&${MOTION_EQUIPMENT_KEY}=PHOTO0105`, answer, { savedViews: store, children: <Controls /> });
   await waitReady();
@@ -102,24 +102,6 @@ it('old view without equipment clears the pick, shows the notice, and clears the
   await waitFor(() => expect(pickedEquipment()).toEqual([]));
   expect(summary().textContent).toContain(CLEARED_NOTICE);
   await openView('oldB');
-  expect(summary().textContent).not.toContain(CLEARED_NOTICE);
-
-  // Changing conditions clears the notice.
-  fireEvent.click(screen.getByRole('button', { name: 'Pick PHOTO0105' }));
-  await waitFor(() => expect(pickedEquipment()).toEqual(['PHOTO0105']));
-  await openView('oldA');
-  expect(summary().textContent).toContain(CLEARED_NOTICE);
-  fireEvent.click(screen.getByRole('button', { name: 'Change period' }));
-  await settle();
-  expect(summary().textContent).not.toContain(CLEARED_NOTICE);
-
-  // Drill step clears the notice.
-  fireEvent.click(screen.getByRole('button', { name: 'Pick PHOTO0105' }));
-  await waitFor(() => expect(pickedEquipment()).toEqual(['PHOTO0105']));
-  await openView('oldA');
-  expect(summary().textContent).toContain(CLEARED_NOTICE);
-  fireEvent.click(screen.getByRole('button', { name: 'Motion: Chuck' }));
-  await settle();
   expect(summary().textContent).not.toContain(CLEARED_NOTICE);
 });
 
@@ -385,7 +367,7 @@ it('C3: invalid drill still shows the equipment clear notice', async () => {
   await waitFor(() => expect(summary().textContent).toContain(CLEARED_NOTICE));
 });
 
-it('C2: saved Condition with reversed axis order still shows the clear notice, and a change and change back does not resurrect it', async () => {
+it('C2: saved Condition with reversed axis order still shows the clear notice', async () => {
   const reversedConditionView = makeView('old-reversed-condition', {
     context: { ...baseContext, condition: { team: ['T1'], stgroup: ['SG1'] } },
   });
@@ -399,15 +381,6 @@ it('C2: saved Condition with reversed axis order still shows the clear notice, a
   await openView('old-reversed-condition');
   await waitFor(() => expect(pickedEquipment()).toEqual([]));
   await waitFor(() => expect(summary().textContent).toContain(CLEARED_NOTICE));
-
-  // Real change retires the notice; changing back does not resurrect it.
-  fireEvent.click(screen.getByRole('button', { name: 'Change period' }));
-  await settle();
-  expect(summary().textContent).not.toContain(CLEARED_NOTICE);
-
-  fireEvent.click(screen.getByRole('button', { name: 'Restore period' }));
-  await settle();
-  expect(summary().textContent).not.toContain(CLEARED_NOTICE);
 });
 
 it('C2: guarded opening of a view with a retired pin confirms selection and keeps the clear notice across pin normalization', async () => {
@@ -520,31 +493,23 @@ it('C7: empty matrix and motionDays with a confirmed cause do not report equipme
 
 const told = () => [summary().textContent?.includes(CLEARED_NOTICE), screen.getAllByRole('status').some(node => node.textContent === CLEARED_NOTICE)];
 
-it('a check in the hierarchy ends the clear notice for good, seen and announced', async () => {
+it('the clear notice stays, seen and announced, whatever else changes, until equipment is picked', async () => {
   await renderOverview(`${step}&${MOTION_EQUIPMENT_KEY}=PHOTO0105`, answer, { savedViews: createFakeSavedViewStore([makeView('old')]), children: <Controls /> });
   await waitReady();
   await openView('old');
   await waitFor(() => expect(told()).toEqual([true, true]));
-  for (const name of ['Uncheck modules', 'Check all modules']) {
+  // What the line says is still true after each: the drill, conditions, checks, and a page number the table corrects by itself.
+  for (const name of ['Motion: Chuck', 'Change period', 'Uncheck modules', 'Check all modules', 'Correct page']) {
     fireEvent.click(screen.getByRole('button', { name }));
-    await waitFor(() => expect(told()).toEqual([false, false]));
+    await settle();
+    await waitFor(() => expect(told()).toEqual([true, true]));
   }
-});
-
-it('the clear notice does not follow the person back to an entry where nothing was cleared', async () => {
-  await renderOverview(step, answer, { savedViews: createFakeSavedViewStore([makeView('old')]), children: <Controls /> });
-  await waitReady();
-  const checks = () => screen.getByTestId('module-checks').textContent;
-  fireEvent.click(screen.getByRole('button', { name: 'Uncheck modules' }));
-  await waitFor(() => expect(checks()).toBe('~none'));
-  fireEvent.click(screen.getByRole('button', { name: 'Pick PHOTO0105' }));
-  await waitFor(() => expect(pickedEquipment()).toEqual(['PHOTO0105']));
-  await openView('old');
-  await waitFor(() => expect(told()).toEqual([true, true]));
-  expect(checks()).toBe('');
-  act(() => window.history.go(-2));
-  await waitFor(() => expect(checks()).toBe('~none'));
-  await waitFor(() => expect(told()).toEqual([false, false]));
+  for (const [name, equipment] of [['Pick PHOTO0103', ['PHOTO0103']], ['Unpick', []]] as const) {
+    fireEvent.click(screen.getByRole('button', { name }));
+    await waitFor(() => expect(pickedEquipment()).toEqual(equipment));
+    await settle();
+    expect(told()).toEqual([false, false]);
+  }
 });
 
 // The other population read fails, so the line rests on this one alone. With nothing missing the line shows: the control that the case is real.
@@ -558,13 +523,17 @@ it.each([
     if (request.endpoint !== 'hwTime.matrix' && request.endpoint !== 'hwTime.motionDays') return answer(request);
     if (request.endpoint !== endpoint) return { outcome: 'timeout', data: null, assessments: [], trust: null, correlationId: 'other' };
     const reply = answer(request);
-    return { ...reply, assessments: reply.assessments.map(finding => finding.kind === 'coverage'
-      ? { kind: 'coverage', state, statusSource: 'upstream-routing', observedAt: '2026-09-26T09:00:00Z' } : finding) };
+    return { ...reply, assessments: reply.assessments.map(finding => ({ ...finding, statusSource: 'upstream-routing', observedAt: '2026-09-26T09:00:00Z',
+      ...(finding.kind === 'coverage' && { state }) })) };
   };
   await renderOverview(`${step}&${MOTION_EQUIPMENT_KEY}=ETCH0101`, respond, { savedViews: createFakeSavedViewStore([]), waitForData: false, children: <Controls /> });
   await waitReady();
   await waitFor(() => expect([...answered]).toEqual(expect.arrayContaining(['hwTime.matrix', 'hwTime.motionDays'])));
-  await settle();
+  // Both answers are on the screen: nothing is loading, and the summary has its run count or the reason there is none.
+  await waitFor(() => {
+    expect(document.querySelectorAll('[aria-busy="true"]')).toHaveLength(0);
+    expect(summary().textContent).toMatch(endpoint === 'hwTime.matrix' ? /회차 수를 불러올 수 없습니다/ : /0회차/);
+  });
   await waitFor(() => expect(screen.queryAllByText('선택한 설비 중 현재 조건에 해당하지 않는 설비가 있습니다.').length > 0).toBe(tells));
   expect(pickedEquipment()).toEqual(['ETCH0101']);
 });

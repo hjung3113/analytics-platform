@@ -31,7 +31,7 @@ import { DistributionPanel } from './DistributionPanel';
 import { EquipmentComparisonPanel, type EquipmentComparisonTab } from './EquipmentComparisonPanel';
 import { MOTION_ANSWER_PANELS, MotionAnswer, type MotionAnswerId, type MotionDaysQuery } from './MotionRangePanels';
 import { NoticedBody, SelectionNotice, SelectionSummary, type NoticeReason } from './SelectionSummary';
-import { equipmentClearHolds, equipmentClearOpening, isConclusivePopulation, PINS_KEY, type EquipmentClearOpening } from './equipmentNotice';
+import { isConclusivePopulation } from './equipmentNotice';
 import { arriveAtRuns, NO_RUNS, runsScreenId, type RunsRequest } from './runsArrival';
 import { RunSourceTable } from './RunSourceTable';
 import { createMotionRangeSelection, motionRangeDrillPatch, NO_INPUTS, useMotionRangeSelection, useTrendBrush, useTrendRangeDates, type MotionDrillPath, type MotionRangeLink } from './motionRangeSelection';
@@ -438,7 +438,7 @@ const markFor = (key: string) => ({ marks: { key } });
 /** Which panels are open and what each one keeps through a drill, a query change, a pin and a save (#4493). */
 const PANELS = panelSlots({
   source: { panel: panelDeclarations.moduleMotions.id, role: { id: 'current', depth: 4 }, reserved: 'held-source' },
-  keep: { depth: 'held', query: 'pinned' }, pins: PINS_KEY, toleratedPins: TOLERATED_FUTURE_PINS, layoutPerView: true,
+  keep: { depth: 'held', query: 'pinned' }, pins: 'pins', toleratedPins: TOLERATED_FUTURE_PINS, layoutPerView: true,
   // D6, open with the owner: a panel only its pin opened has no «삭제». Delete this line if it should.
   closePinned: false,
   // D7, open with the owner: a chart a hold took its values from cannot go. Delete this line if it can.
@@ -516,8 +516,6 @@ function AnalysisWorkspaceBody({ onEquipmentStatus }: { onEquipmentStatus: (text
   const syntaxFilter = useHwTimeFilterKeys();
   const { t, lang } = useI18n();
   const m = useMessages(S);
-  const global = usePlatformSelector(platform => platform.global);
-  const page = usePlatformSelector(platform => platform.page);
   const pageParam = usePlatformSelector(platform => platform.pageParam);
   const pageParams = usePlatformSelector(platform => platform.pageParams);
   const setPage = usePlatformSelector(platform => platform.setPage);
@@ -533,17 +531,16 @@ function AnalysisWorkspaceBody({ onEquipmentStatus }: { onEquipmentStatus: (text
   const owner = JSON.stringify([session.user.id, revision, context.scopeId]);
   const workspaceOwner = JSON.stringify([owner, context]);
   const selectedEquipment = pageParams(MOTION_EQUIPMENT_KEY);
-  // The last opening by the person took a picked equipment away, and the screen is still where that opening put it (#4764).
+  // The last opening by the person took the picked equipment away (#4764). What the line says stays true whatever else changes, so only a new pick,
+  // another opening or another session ends it: there is no address to compare.
   const sessionOwner = JSON.stringify([session.user.id, revision]);
-  const [clearedOpening, setClearedOpening] = useState<EquipmentClearOpening | null>(null);
+  const [clearedIn, setClearedIn] = useState<string | null>(null);
   useSavedViewOpened(({ before, after }) => {
     const picked = (pairs: typeof after.page) => pairs.some(([key]) => key === MOTION_EQUIPMENT_KEY);
-    setClearedOpening(picked(before.page) && !picked(after.page) ? equipmentClearOpening(sessionOwner, after) : null);
+    setClearedIn(picked(before.page) && !picked(after.page) ? sessionOwner : null);
   }, { when: 'accepted' });
-  const equipmentCleared = equipmentClearHolds(clearedOpening, sessionOwner, global, page);
-  useEffect(() => {
-    if (clearedOpening !== null && !equipmentCleared) setClearedOpening(null);
-  }, [clearedOpening, equipmentCleared]);
+  const equipmentCleared = clearedIn === sessionOwner && selectedEquipment.length === 0;
+  if (clearedIn !== null && !equipmentCleared) setClearedIn(null);
   const mounted = useRef<Mounted | null>(null);
   const register = useCallback((options: Mounted['options'], closed: Mounted['closed']) => {
     const registration = { owner: workspaceOwner, options, closed };
@@ -552,7 +549,7 @@ function AnalysisWorkspaceBody({ onEquipmentStatus }: { onEquipmentStatus: (text
   }, [workspaceOwner]);
   const options = useMemo(() => workspaceOptions(step), [step]);
   const state = usePanelOptions(options);
-  const pinKey = usePinnedPanels(PINS_KEY, CATALOG_IDS);
+  const pinKey = usePinnedPanels('pins', CATALOG_IDS);
   const trend = pageParam('trend');
   const trendBrush = useTrendBrush();
   const catalog = useMemo(() => panelCatalog({ step, typeId, motionId, moduleId, trend }), [step, typeId, motionId, moduleId, trend]);
