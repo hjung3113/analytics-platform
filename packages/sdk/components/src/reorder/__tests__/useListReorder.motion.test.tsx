@@ -130,6 +130,19 @@ class LayoutFake {
     this.listNode = node;
     if (!node) return;
     const self = this;
+    // A browser ends the running transition of a node that is taken out and put back, as React does to change the order.
+    for (const method of ['insertBefore', 'appendChild'] as const) {
+      const original = Node.prototype[method] as (...args: unknown[]) => Node;
+      Object.defineProperty(node, method, {
+        configurable: true,
+        value: (...args: unknown[]) => {
+          self.flushStyles();
+          const state = self.states.get(args[0] as HTMLElement);
+          if (state?.active) Object.assign(state, { from: state.to, progress: 1, active: false });
+          return original.apply(node, args);
+        },
+      });
+    }
     node.getBoundingClientRect = () => {
       const top = self.ownerTop - self.scrollTop;
       const height = self.totalHeight();
@@ -945,6 +958,34 @@ describe('useListReorder (animate: true) — single place() rule', () => {
     expect(fake.seenLocalTop(held)).toBe(52);
   });
 
+  it('O2: rows that React puts back into the list continue from where they were seen', () => {
+    fake.heights = new Map([['a', 32], ['b', 32], ['c', 32]]);
+    render(<MotionHarness fake={fake} initial={['a', 'b', 'c']} />);
+    const a = screen.getByTestId('row-a');
+
+    // Two steps down in a row: the second one starts in the middle of the first.
+    fireEvent.keyDown(a, { key: 'ArrowDown', altKey: true });
+    fake.advance(0.5);
+    expect(fake.seenLocalTop(a)).toBe(16);
+    fireEvent.keyDown(a, { key: 'ArrowDown', altKey: true });
+    expect(fake.seenLocalTop(a)).toBe(16);
+    fake.advance(1);
+    expect(fake.seenLocalTop(a)).toBe(64);
+
+    // Dropped while the neighbours are still making room.
+    fireEvent.pointerDown(screen.getByTestId('handle-a'), pointer(74));
+    fireEvent.pointerMove(window, pointer(10));
+    flushFrame();
+    fake.advance(0.5);
+    const others = ['b', 'c'].map(id => screen.getByTestId(`row-${id}`));
+    const seen = others.map(node => fake.seenLocalTop(node));
+    expect(seen).toEqual([16, 48]);
+    fireEvent.pointerUp(window, pointer(10));
+    expect(others.map(node => fake.seenLocalTop(node))).toEqual(seen);
+    fake.advance(1);
+    expect(others.map(node => fake.seenLocalTop(node))).toEqual([32, 64]);
+  });
+
   it('C9: same-id commit with changed height after last frame keeps the shown non-original slot for drop', () => {
     fake.heights = new Map([['a', 32], ['b', 32], ['c', 32], ['d', 32]]);
     const apiRef = { current: null as HarnessApi | null };
@@ -1110,6 +1151,7 @@ describe('useListReorder (animate: true) — single place() rule', () => {
         for (const action of actions) {
           const ids = currentIds();
           const beforeSeen = snapshotSeen();
+          const sliding = new Set(fake.liveRows().map(r => r.id).filter(id => fake.stateOf(screen.getByTestId(`row-${id}`)).active));
 
           if (action.kind === 'advance') {
             fake.advance(action.progress);
@@ -1212,10 +1254,12 @@ describe('useListReorder (animate: true) — single place() rule', () => {
           if (action.kind !== 'resize' || drag) {
             for (const r of liveRows) {
               if (drag && r.id === drag.id) continue;
+              // An order changed from outside gives no moment before the DOM changes: a row still sliding ends its slide there.
+              if (action.kind === 'externalShuffle' && sliding.has(r.id)) continue;
               const prev = beforeSeen.get(r.id);
               if (prev === undefined) continue;
               const node = screen.getByTestId(`row-${r.id}`);
-              expect(fake.seenLocalTop(node)).toBeCloseTo(prev, 0);
+              expect(Math.abs(fake.seenLocalTop(node) - prev)).toBeLessThanOrEqual(0.5);
             }
           }
         }

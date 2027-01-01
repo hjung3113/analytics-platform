@@ -640,7 +640,6 @@ export function HighlightWindow(props: HighlightWindowProps) {
 
             return <li key={item.id} data-rule={displayLabel} data-rule-id={item.id} tabIndex={0}
               aria-label={`${displayLabel}${line.off ? ` · ${m('highlightOff')}` : ''}`}
-              {...row.rowProps}
               ref={node => {
                 row.rowProps.ref(node);
                 const cleanup = rowTargetRef(node);

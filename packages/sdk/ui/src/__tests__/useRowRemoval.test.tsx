@@ -928,6 +928,7 @@ it('target(id) hands focus to a neighbour row separate from its delete control, 
           <li key={row.name} tabIndex={0} aria-label={`row-${row.name}`} ref={registered.target(row.name)}>
             <button type="button" aria-label={`del-${row.name}`} ref={registered.control(row.name)}
               onClick={() => setRows(prev => prev.filter(r => r !== row))} />
+            <button type="button" aria-label={`step-${row.name}`} />
           </li>
         ))}
       </ul>
@@ -948,6 +949,10 @@ it('target(id) hands focus to a neighbour row separate from its delete control, 
   expect(focus()).toBe('row-c');
   expect(key('Enter', true)).toBe(false);
   expect(key(' ', true)).toBe(false);
+
+  // The other controls of the row keep their own repeat
+  at('step-c').focus();
+  expect(key('Enter', true)).toBe(true);
 
   // Removing the last row focuses fallback ('search'), blocks repeat Enter, keeps typing Space native
   at('del-c').focus();

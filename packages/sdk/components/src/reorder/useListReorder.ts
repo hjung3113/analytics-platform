@@ -96,6 +96,9 @@ function parseTranslateY(transform: string | undefined): number {
   return Number.isFinite(ty) ? ty : 0;
 }
 
+const seenTransformY = (node: HTMLElement) =>
+  parseTranslateY(node.ownerDocument.defaultView?.getComputedStyle(node).transform);
+
 const formatTranslateY = (offset: number) =>
   Math.abs(offset) < 0.01 ? '' : `translate3d(0, ${offset}px, 0)`;
 
@@ -171,6 +174,8 @@ export function useListReorder({ ids, onMove, animate = false }: ListReorderOpti
   const activeDragRef = useRef<DragGesture | null>(null);
   const raisedIdRef = useRef<string | null>(null);
   const expectedMoveRef = useRef<{ id: string; before: readonly string[] } | null>(null);
+  /** Where the rows were seen just before a move was asked for: putting a row back into the DOM ends its running transition. */
+  const seenTopsRef = useRef<Map<string, number> | null>(null);
   const lastTopsRef = useRef(new Map<string, number>());
   const lastTargetsRef = useRef(new Map<string, number>());
   const timingRef = useRef<{ durationMs: number; easing: string } | null>(null);
@@ -227,9 +232,10 @@ export function useListReorder({ ids, onMove, animate = false }: ListReorderOpti
       const prevTarget = lastTargetsRef.current.get(row.id) ?? 0;
       if (prevTop === undefined || (Math.abs(prevTop - row.top) <= 0.5 && Math.abs(prevTarget - target) <= 0.5)) continue;
       const node = rowNodes.current.get(row.id);
-      const currentTransform = node ? parseTranslateY(node.ownerDocument.defaultView?.getComputedStyle(node).transform) : 0;
-      seenOffsets.set(row.id, prevTop + currentTransform - row.top);
+      seenOffsets.set(row.id, (seenTopsRef.current?.get(row.id) ?? prevTop + (node ? seenTransformY(node) : 0)) - row.top);
     }
+
+    seenTopsRef.current = null;
 
     // 4. Write only what changed; stage transitioning rows at their seen offset.
     const toTransition: { node: HTMLElement; target: number }[] = [];
@@ -345,7 +351,10 @@ export function useListReorder({ ids, onMove, animate = false }: ListReorderOpti
     const from = current.indexOf(id);
     const to = Math.max(0, Math.min(current.length - 1, toIndex));
     if (from >= 0 && to !== from) {
-      if (animate) expectedMoveRef.current = { id, before: current };
+      if (animate) {
+        expectedMoveRef.current = { id, before: current };
+        seenTopsRef.current = new Map([...rowNodes.current].map(([rowId, node]) => [rowId, node.offsetTop + seenTransformY(node)]));
+      }
       onMoveRef.current(id, to);
     }
   }, [animate]);
@@ -520,7 +529,7 @@ export function useListReorder({ ids, onMove, animate = false }: ListReorderOpti
       activeDragIds.current = idsRef.current.slice();
       if (animate) {
         const rowNode = rowNodes.current.get(id) ?? handle;
-        const startTransform = parseTranslateY(ownerWindow.getComputedStyle(rowNode).transform);
+        const startTransform = seenTransformY(rowNode);
         const grabOffset = (startY - parentOriginY(rowNode)) - (rowNode.offsetTop + startTransform);
         activeDragRef.current = {
           id, slot: startIndex, poseY: startY, grabOffset, startX, startY, latestX: startX, latestY: startY, started: false,

@@ -162,10 +162,12 @@ function createRowRemoval() {
     const row = rows.get(id) ?? { control: null, confirmation: null, target: null, order: [] };
     rows.set(id, row);
     row.target = element;
-    element.addEventListener('keydown', blockRepeatsExceptTyping, true);
+    // Only a key held on the target itself: the other controls inside it keep their own repeat.
+    const onKey = (event: KeyboardEvent) => { if (event.target === element) blockRepeatsExceptTyping(event); };
+    element.addEventListener('keydown', onKey, true);
     scheduleSettle();
     return () => {
-      element.removeEventListener('keydown', blockRepeatsExceptTyping, true);
+      element.removeEventListener('keydown', onKey, true);
       const focused = mounted && element.contains(element.ownerDocument.activeElement);
       if (mounted && (row === owner || focused) && !row.order.length) recordOrder();
       if (focused) detached = { row, element };
