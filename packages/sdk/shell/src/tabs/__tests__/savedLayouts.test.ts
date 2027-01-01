@@ -201,10 +201,10 @@ describe('saving, renaming and deleting a layout (#4523)', () => {
     const after = stored();
     const emptyId = fullWithEmpty.sheets[0].id;
     expect(after.sheets).toHaveLength(20);
-    expect(after.sheets[0].id).toBe(emptyId);
+    expect(after.sheets[0].id).not.toBe('s0');
     expect(after.sheets[0].name).toBe('NewOne');
     expect(after.sheets.slice(1).map(s => JSON.stringify(s))).toEqual(otherRaw);
-    expect(after.activeSheetId).toBe(emptyId);
+    expect(after.activeSheetId).toBe(after.sheets[0].id);
 
     // Full without any empty sheet still refuses and leaves stored bytes untouched
     const beforeRefuse = localStorage.getItem(KEY);
@@ -230,9 +230,10 @@ describe('saving, renaming and deleting a layout (#4523)', () => {
     expect(saved.answer).toBe('saved');
     expect(saved.undo?.of).toBe('save');
     const afterSave = stored();
-    expect(afterSave.sheets[0].id).toBe('s0');
+    const firstId = afterSave.sheets[0].id;
+    expect(firstId).not.toBe('s0');
     expect(afterSave.sheets[0].name).toBe('NewOne');
-    expect(afterSave.activeSheetId).toBe('s0');
+    expect(afterSave.activeSheetId).toBe(firstId);
 
     // Undo restores the empty sheet in place, keeps activeSheetId = s0, and clears the tab link
     const afterLink = landed(state, saved);
@@ -248,6 +249,8 @@ describe('saving, renaming and deleting a layout (#4523)', () => {
     const saved2 = ask(state, { do: 'save-as', name: 'Second' });
     expect(saved2.answer).toBe('saved');
     const edited = stored();
+    // A tab of another window linked to the first layout is not taken for the second one.
+    expect(edited.sheets[0].id).not.toBe(firstId);
     const renamedId = edited.sheets[3].id;
     localStorage.setItem(KEY, JSON.stringify({
       ...edited,
@@ -263,7 +266,7 @@ describe('saving, renaming and deleting a layout (#4523)', () => {
     // Undo after the saved sheet itself was renamed is refused
     const saved3 = ask(state, { do: 'save-as', name: 'Third' });
     expect(saved3.answer).toBe('saved');
-    const renamed = renameSheet(stored(), 's0', 'Changed');
+    const renamed = renameSheet(stored(), stored().sheets[0].id, 'Changed');
     localStorage.setItem(KEY, JSON.stringify(renamed));
     expect(ask(landed(state, saved3), { do: 'undo', step: saved3.undo! }).answer).toBe('changed');
   });

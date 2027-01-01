@@ -41,9 +41,10 @@ const isStill = (board: Board, after: Sheet) => {
   const now = sheetIn(board, after.id);
   return now !== undefined && sameSheet(selectedAs(now, after), after) && now.panes.every((pane, i) => samePane(pane.previous, after.panes[i].previous));
 };
-const replaced = (board: Board, next: Sheet): Board => {
-  const sheets = board.sheets.map(sheet => (sheet.id === next.id ? next : sheet));
-  return { ...board, v: boardVersionFor(sheets), sheets };
+/** `next` in the place of sheet `id`, selected if that one was. */
+const replaced = (board: Board, next: Sheet, id = next.id): Board => {
+  const sheets = board.sheets.map(sheet => (sheet.id === id ? next : sheet));
+  return { ...board, v: boardVersionFor(sheets), activeSheetId: board.activeSheetId === id ? next.id : board.activeSheetId, sheets };
 };
 
 /** The layout of an open tab; null without a link and when the sheet is gone. `elsewhere`: it is neither what the tab saw nor what the tab shows. */
@@ -120,13 +121,13 @@ function planSave(board: Board, state: TabsState, name: string | null, hasMenu: 
   }
   if (name.trim() === '') return 'blank';
   if (named(board.sheets, name).length > 0) return 'duplicate';
+  // Always a new id: another window may still have a tab linked to a layout that stood here before.
+  const after = sheetFromTab(shown, newSheet('', new Set(board.sheets.map(({ id }) => id))).id, name.trim());
   if (board.sheets.length >= MAX_SHEETS) {
     const empty = board.sheets.find(sheet => sheet.panes.every(({ screen }) => screen === null));
     if (!empty) return 'full';
-    const after = sheetFromTab(shown, empty.id, name.trim());
-    return { board: replaced(board, after), list: linked(after.id), undo: { of: 'save', tab, link: link ?? null, before: empty, after } };
+    return { board: replaced(board, after, empty.id), list: linked(after.id), undo: { of: 'save', tab, link: link ?? null, before: empty, after } };
   }
-  const after = sheetFromTab(shown, newSheet('', new Set(board.sheets.map(({ id }) => id))).id, name.trim());
   const sheets = [...board.sheets, after];
   return { board: { ...board, v: boardVersionFor(sheets), sheets }, list: linked(after.id), undo: { of: 'save-as', tab, link: link ?? null, after } };
 }
@@ -145,7 +146,7 @@ function planUndo(board: Board, step: LayoutUndo, prefix: string): Change | Refu
   const list: LayoutAnswer['list'] = held => (held && linkOf(held, tab)?.sheet === after.id ? withLink(held, tab, link) : held);
   if (step.of === 'save') {
     const now = sheetIn(board, after.id);
-    return { board: replaced(board, now ? selectedAs(step.before, now) : step.before), list };
+    return { board: replaced(board, now ? selectedAs(step.before, now) : step.before, after.id), list };
   }
   const without = removeSheet(board, after.id, prefix);
   return without ? { board: without.board, list } : 'changed';
