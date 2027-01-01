@@ -201,6 +201,13 @@ function setInputValue(input: HTMLInputElement, value: string) {
   });
 }
 
+async function addNames(names: string) {
+  setInputValue(searchInput()!, names);
+  const selectAll = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(el => el.textContent?.includes('검색 결과'));
+  await wait(() => expect(selectAll()).toBeTruthy());
+  act(() => { selectAll()?.click(); });
+}
+
 async function openStandard(overrides?: (req: Parameters<PlatformAdapter['menuQuery']>[0]) => Promise<MenuQueryResponse<unknown>> | MenuQueryResponse<unknown> | undefined) {
   load(async req => {
     const custom = await overrides?.(req);
@@ -226,7 +233,13 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     expect(floatingWindow()?.textContent).toContain('강조');
     expect(document.activeElement).toBe(searchInput());
 
-    // Close by Escape -> focus returns to trigger
+    // First Escape closes the open picker list; second Escape closes the window and returns focus to trigger
+    act(() => {
+      document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    expect(document.querySelector('[role="listbox"]')).toBeNull();
+    expect(floatingWindow()).toBeTruthy();
+    expect(document.activeElement).toBe(searchInput());
     act(() => {
       document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     });
@@ -278,19 +291,20 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
 
     // Multi-name entry with comma + unknown + ambiguous W03 (appears twice in defaultVisits)
     setInputValue(input, 'VTM1, Transfer, NOPE99, W03');
-    act(() => {
-      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-    });
-    await wait(() => expect(ruleRows()).toHaveLength(2));
     // Unknown name stays with alert
-    expect(floatingWindow()?.querySelector('[role="alert"]')?.textContent).toContain('찾을 수 없음: NOPE99');
-    // Ambiguous W03 asks which wafer
-    const several = floatingWindow()?.querySelector('[data-several]');
-    expect(several).toBeTruthy();
-    expect(several?.textContent).toContain('L398');
-    expect(several?.textContent).toContain('L399');
+    await wait(() => expect(floatingWindow()?.querySelector('[role="alert"]')?.textContent).toContain('찾을 수 없음: NOPE99'));
+    // Both W03 visits are listed directly with distinguishing Lots (L398 and L399)
+    const lbText = document.querySelector('[role="listbox"]')?.textContent ?? '';
+    expect(lbText).toContain('L398');
+    expect(lbText).toContain('L399');
+    // Clicking «검색 결과 4개» adds VTM1, Transfer, and both W03 visits in ONE undo step
+    const selectAll = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(el => el.textContent?.includes('검색 결과 4개'));
+    expect(selectAll).toBeTruthy();
+    act(() => { selectAll?.click(); });
+    await wait(() => expect(ruleRows()).toHaveLength(4));
 
-    // One Ctrl+Z removes BOTH VTM1 and Transfer in one step (input is untouched after submit)
+    // One Ctrl+Z removes ALL 4 lines in one step (after clearing search text so window undo triggers)
+    setInputValue(input, '');
     act(() => {
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', code: 'KeyZ', ctrlKey: true, bubbles: true, cancelable: true }));
     });
@@ -353,11 +367,9 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     act(() => highlightTrigger()?.click());
     await wait(() => expect(searchInput()).toBeTruthy());
     // Add Purge (0 matches -> 이 조회에 없음), VTM1 (2 bars), Transfer (2 bars, below VTM1 so 1 bar covered by Module VTM1), L398 (wafer links pending -> 읽는 중)
-    setInputValue(searchInput()!, 'Purge, VTM1, Transfer, L398');
-    act(() => {
-      searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-    });
+    await addNames('Purge, VTM1, Transfer, L398');
     await wait(() => expect(ruleRows()).toHaveLength(4));
+    setInputValue(searchInput()!, '');
 
     // Empty match shows «이 조회에 없음»
     const purgeRow = ruleRows().find(r => r.textContent?.includes('Motion Purge'));
@@ -423,10 +435,7 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     act(() => highlightTrigger()?.click());
     await wait(() => expect(searchInput()).toBeTruthy());
     const names50 = Array.from({ length: 50 }, (_, i) => `PM${i + 1}`).join(', ');
-    setInputValue(searchInput()!, names50);
-    act(() => {
-      searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-    });
+    await addNames(names50);
     await wait(() => expect(ruleRows()).toHaveLength(50));
 
     setInputValue(searchInput()!, 'PM51');
@@ -441,10 +450,7 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     await openStandard();
     act(() => highlightTrigger()?.click());
     await wait(() => expect(searchInput()).toBeTruthy());
-    setInputValue(searchInput()!, 'VTM1, Transfer');
-    act(() => {
-      searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-    });
+    await addNames('VTM1, Transfer');
     await wait(() => expect(ruleRows()).toHaveLength(2));
     expect(ruleRows().map(r => r.dataset.rule)).toEqual(['Module VTM1', 'Motion Transfer']);
 
@@ -498,10 +504,7 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     await openStandard();
     act(() => highlightTrigger()?.click());
     await wait(() => expect(searchInput()).toBeTruthy());
-    setInputValue(searchInput()!, 'VTM1, Transfer');
-    act(() => {
-      searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-    });
+    await addNames('VTM1, Transfer');
     await wait(() => expect(ruleRows()).toHaveLength(2));
 
     // Point 6: colour popover
@@ -558,10 +561,7 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
 
     act(() => highlightTrigger()?.click());
     await wait(() => expect(searchInput()).toBeTruthy());
-    setInputValue(searchInput()!, 'VTM1, Transfer');
-    act(() => {
-      searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-    });
+    await addNames('VTM1, Transfer');
     await wait(() => expect(ruleRows()).toHaveLength(2));
 
     // Ctrl+Z in search field with typed text does NOT undo the highlight list
@@ -639,8 +639,7 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     });
     act(() => highlightTrigger()?.click());
     await wait(() => expect(searchInput()).toBeTruthy());
-    setInputValue(searchInput()!, 'VTM1, L398');
-    act(() => { searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+    await addNames('VTM1, L398');
     await wait(() => expect(ruleRows()).toHaveLength(2));
 
     // Reorder L398 while links are pending -> live region announces it
@@ -730,9 +729,9 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     reportResize(900, 560);
     await wait(() => expect(floatingWindow()?.dataset.floatingMode).toBe('window'));
 
-    // Body section under title must be scrollable so same-name chooser + list + footer remain reachable at min size
+    // Lines list below the non-scrolling search surface must be scrollable at min size (Rule 1).
     const bodySection = floatingWindow()?.querySelector('section[aria-label="강조 줄"]');
-    expect(bodySection?.className).toContain('overflow-y-auto');
+    expect(bodySection?.querySelector('.overflow-y-auto')).toBeTruthy();
   });
 
   it('C6: keeps search draft and picked same-name selections across a staggered refresh without stealing focus', async () => {
@@ -750,13 +749,12 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
 
     act(() => highlightTrigger()?.click());
     await wait(() => expect(searchInput()).toBeTruthy());
-    // Trigger ambiguous W03 and check one checkbox
+    // Search W03 and check the first wafer option
     setInputValue(searchInput()!, 'W03');
-    act(() => { searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
-    await wait(() => expect(floatingWindow()?.querySelector('[data-several]')).toBeTruthy());
-    const firstCheckbox = floatingWindow()?.querySelector<HTMLButtonElement>('[data-several] [role="checkbox"]');
-    act(() => firstCheckbox?.click());
-    expect(firstCheckbox?.getAttribute('data-state')).toBe('checked');
+    await wait(() => expect([...document.querySelectorAll('[role="option"]')].some(o => o.textContent?.includes('L398'))).toBe(true));
+    const firstWaferOpt = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(o => o.textContent?.includes('L398'));
+    act(() => firstWaferOpt?.click());
+    await wait(() => expect(ruleRows()).toHaveLength(1));
 
     // Move focus to plot before refresh so we verify focus is NOT stolen back to search
     act(() => plot()?.focus());
@@ -770,10 +768,9 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     await act(async () => releaseV2Bars?.());
     await wait(() => expect(drawn() && Boolean(floatingWindow())).toBe(true));
 
-    // Draft text and picked checkbox must survive!
+    // Draft text and checked highlight line must survive!
     expect(searchInput()?.value).toBe('W03');
-    const restoredCheckbox = floatingWindow()?.querySelector<HTMLButtonElement>('[data-several] [role="checkbox"]');
-    expect(restoredCheckbox?.getAttribute('data-state')).toBe('checked');
+    expect(ruleRows()).toHaveLength(1);
     // Focus was not stolen to searchInput
     expect(document.activeElement).not.toBe(searchInput());
   });
@@ -790,17 +787,16 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     await wait(() => expect(searchInput()).toBeTruthy());
     const input = searchInput()!;
 
-    // Press ArrowDown twice to open suggestions and highlight the first Module (VTM1)
+    // Picker opens automatically when empty; ArrowDown highlights the first Module (VTM1)
     act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })); });
-    act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })); });
-    const activeBefore = document.querySelector('[role="option"][aria-selected="true"]');
+    const activeBefore = document.querySelector('[role="option"][data-active="true"]');
     expect(activeBefore?.textContent).toContain('VTM1');
 
-    // Visits arrive and prepend Lots/wafers ahead of Modules
+    // Visits arrive and populate Lots/wafers
     await act(async () => resolveVisits?.(good(packVisits())));
-    await wait(() => expect(document.querySelector('[role="listbox"]')?.textContent).toContain('L398'));
+    await wait(() => expect(document.querySelector('[role="radiogroup"]')?.textContent).toContain('Lot2'));
 
-    // Enter must add Module VTM1, NOT the prepended Lot L398!
+    // Enter must still toggle Module VTM1 (identified by target ID, not position)!
     act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
     await wait(() => expect(ruleRows()).toHaveLength(1));
     expect(ruleRows()[0]?.dataset.rule).toBe('Module VTM1');
@@ -819,20 +815,21 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     await wait(() => expect(floatingWindow()?.textContent).not.toContain('방문 목록 읽는 중'));
     const input = searchInput()!;
 
-    // Add L398 first so links are requested and pending, then open suggestions and highlight Lot L399
+    // Add L398 first so links are requested and pending, then highlight Lot L399 in the Lot tab
     setInputValue(input, 'L398');
     act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
     await wait(() => expect(ruleRows()).toHaveLength(1));
 
+    setInputValue(input, 'L399');
     act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })); });
     act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })); });
-    const activeLot = document.querySelector('[role="option"][aria-selected="true"]');
-    expect(activeLot?.textContent).toContain('L398');
+    const activeLot = document.querySelector('[role="option"][data-active="true"]');
+    expect(activeLot?.textContent).toContain('L399');
 
     // Refusal removes all Lot/wafer candidates -> nothing is active and Enter adds nothing!
     await act(async () => refuseLinks?.());
     await wait(() => expect(floatingWindow()?.textContent).toContain('볼 권한 없음'));
-    expect(document.querySelector('[role="option"][aria-selected="true"]')).toBeNull();
+    expect(document.querySelector('[role="option"][data-active="true"]')).toBeNull();
     act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
     expect(ruleRows()).toHaveLength(1);
   });
@@ -892,8 +889,7 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     });
     act(() => highlightTrigger()?.click());
     await wait(() => expect(searchInput()).toBeTruthy());
-    setInputValue(searchInput()!, 'VTM1, L398');
-    act(() => { searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+    await addNames('VTM1, L398');
     await wait(() => expect(ruleRows()).toHaveLength(2));
 
     // Reorder L398 to top -> live region announces it
@@ -926,11 +922,15 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     expect(live?.textContent ?? '').toBe('');
   });
 
-  it('N1 probe: replacing a checked same-name choice on refresh disables Add and shows 0 selected', async () => {
+  it('replacing a checked same-name choice on refresh leaves the replacement candidate unchecked', async () => {
     let visitsList: MccWaferVisitRow[] = defaultVisits;
     let version = 'v1';
+    let v2VisitsServed = false;
     load(async req => {
-      if (req.endpoint === 'mcc.waferVisits') return good(packVisits(visitsList));
+      if (req.endpoint === 'mcc.waferVisits') {
+        if (version === 'v2') v2VisitsServed = true;
+        return good(packVisits(visitsList));
+      }
       if (req.endpoint === 'mcc.waferLinks') return good(packLinks((req.params as MccBarsParams).from));
       return baseFixture(req, version);
     }, { reload: true });
@@ -939,19 +939,14 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     act(() => highlightTrigger()?.click());
     await wait(() => expect(searchInput()).toBeTruthy());
     setInputValue(searchInput()!, 'W03');
-    act(() => { searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
-    await wait(() => expect(floatingWindow()?.querySelector('[data-several]')).toBeTruthy());
+    await wait(() => expect([...document.querySelectorAll('[role="option"]')].some(o => o.textContent?.includes('L398'))).toBe(true));
 
     // Check the first W03 choice (v2, L398)
-    const checkboxesBefore = [...(floatingWindow()?.querySelectorAll<HTMLButtonElement>('[data-several] [role="checkbox"]') ?? [])];
-    expect(checkboxesBefore).toHaveLength(2);
-    act(() => checkboxesBefore[0]?.click());
-    const addSelectedBtn = () => [...(floatingWindow()?.querySelectorAll('button') ?? [])]
-      .find(b => b.textContent?.includes('선택한')) as HTMLButtonElement | undefined;
-    expect(addSelectedBtn()?.disabled).toBe(false);
-    expect(addSelectedBtn()?.textContent).toContain('1');
+    const l398Opt = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(o => o.textContent?.includes('L398'))!;
+    act(() => l398Opt.click());
+    await wait(() => expect(ruleRows()).toHaveLength(1));
 
-    // Refresh replaces v2 (L398) with v4 (L400), keeping two W03 choices
+    // Refresh replaces v2 (L398) with v4 (L400), keeping two W03 choices in the picker
     visitsList = [
       defaultVisits[0]!,
       { visitId: 'v4', waferName: 'W03', lotId: 'L400', enteredAt: wallClockEpochMs('2026-09-25T09:03:00'), enteredState: 'known', leftAt: null, leftState: 'outside' },
@@ -960,12 +955,13 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     version = 'v2';
     const reloadBtn = [...host.querySelectorAll('button')].find(b => b.textContent === 'Refresh fixture summary');
     act(() => reloadBtn?.click());
-    await wait(() => expect(floatingWindow()?.querySelector('[data-several]')?.textContent).toContain('L400'));
+    await wait(() => expect(v2VisitsServed && drawn() && Boolean(searchInput())).toBe(true));
+    act(() => { searchInput()?.click(); });
+    await wait(() => expect([...document.querySelectorAll('[role="option"]')].some(o => o.textContent?.includes('L400'))).toBe(true));
 
-    const checkboxesAfter = [...(floatingWindow()?.querySelectorAll<HTMLButtonElement>('[data-several] [role="checkbox"]') ?? [])];
-    expect(checkboxesAfter.every(cb => cb.getAttribute('data-state') !== 'checked')).toBe(true);
-    expect(addSelectedBtn()?.disabled).toBe(true);
-    expect(addSelectedBtn()?.textContent).toContain('0');
+    const waferOptsAfter = [...document.querySelectorAll<HTMLElement>('[role="option"]')].filter(o => o.textContent?.includes('W03'));
+    expect(waferOptsAfter).toHaveLength(2);
+    expect(waferOptsAfter.every(opt => opt.getAttribute('aria-selected') === 'false')).toBe(true);
   });
 
   it('C8 probe: off wafer line with only half of link chunks read shows partial count without reading or retry', async () => {
@@ -1046,8 +1042,7 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
 
     act(() => highlightTrigger()?.click());
     await wait(() => expect(searchInput()).toBeTruthy());
-    setInputValue(searchInput()!, 'VTM1, W01, W02');
-    act(() => { searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+    await addNames('VTM1, W01, W02');
     await wait(() => expect(ruleRows()).toHaveLength(3));
     const [namedId, firstWaferId, secondWaferId] = ruleRows().map(r => r.dataset.ruleId);
 
@@ -1111,8 +1106,7 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
 
     act(() => highlightTrigger()?.click());
     await wait(() => expect(searchInput()).toBeTruthy());
-    setInputValue(searchInput()!, 'W01, W02');
-    act(() => { searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+    await addNames('W01, W02');
     await wait(() => expect(ruleRows()).toHaveLength(2));
     await wait(() => expect(Boolean(refuseSecond)).toBe(true));
 
@@ -1151,8 +1145,7 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
 
     act(() => highlightTrigger()?.click());
     await wait(() => expect(searchInput()).toBeTruthy());
-    setInputValue(searchInput()!, 'W01, W02');
-    act(() => { searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+    await addNames('W01, W02');
     await wait(() => expect(ruleRows()).toHaveLength(2));
     await wait(() => expect(Boolean(refuseSecond)).toBe(true));
 
@@ -1277,8 +1270,7 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     await openStandard(() => undefined);
     act(() => highlightTrigger()?.click());
     await wait(() => expect(searchInput()).toBeTruthy());
-    setInputValue(searchInput()!, 'VTM1, Transfer');
-    act(() => { searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+    await addNames('VTM1, Transfer');
     await wait(() => expect(ruleRows()).toHaveLength(2));
     const removeBtn = ruleRows()[0]?.querySelector<HTMLButtonElement>('button[aria-label*="지우기"]');
     expect(removeBtn).toBeTruthy();
@@ -1485,25 +1477,25 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     act(() => { searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
   };
 
-  it('O1: says a name is not checked yet while the visit list is read, and found once it is there', async () => {
+  it('O1: says a name is not checked yet while the visit list is read, and lists it once it is there', async () => {
     let answerVisits: (() => void) | undefined;
     await openStandard(req => req.endpoint === 'mcc.waferVisits'
       ? new Promise(resolve => { answerVisits = () => resolve(good(packVisits())); }) : undefined);
     act(() => highlightTrigger()?.click());
     await wait(() => expect(searchInput()).toBeTruthy());
     await wait(() => expect(Boolean(answerVisits)).toBe(true));
-    typeAndEnter('W01, NOPE99');
+    setInputValue(searchInput()!, 'W01, NOPE99');
     expect(floatingWindow()?.textContent).toContain('확인하지 못함: W01, NOPE99');
     expect(floatingWindow()?.textContent).not.toContain('찾을 수 없음');
     await act(async () => answerVisits?.());
-    await wait(() => expect(floatingWindow()?.textContent).toContain('찾음: W01'));
-    expect(floatingWindow()?.textContent).toContain('찾을 수 없음: NOPE99');
+    await wait(() => expect(floatingWindow()?.textContent).toContain('찾을 수 없음: NOPE99'));
     expect(floatingWindow()?.textContent).not.toContain('확인하지 못함');
     expect(ruleRows()).toHaveLength(0);
-    act(() => [...floatingWindow()!.querySelectorAll('button')].find(button => button.textContent === '추가')?.click());
+    const w01Opt = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(el => el.textContent?.includes('W01'));
+    expect(w01Opt).toBeTruthy();
+    act(() => w01Opt?.click());
     await wait(() => expect(ruleRows()).toHaveLength(1));
     expect(ruleRows()[0]?.textContent).toContain('wafer W01');
-    expect(floatingWindow()?.textContent).not.toContain('찾음:');
   });
 
   it.each([
@@ -1515,8 +1507,8 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     act(() => highlightTrigger()?.click());
     await wait(() => expect(searchInput()).toBeTruthy());
     await wait(() => expect(floatingWindow()?.textContent).toContain(text));
-    typeAndEnter('W01');
-    expect(floatingWindow()?.textContent).toContain('확인하지 못함: W01');
+    setInputValue(searchInput()!, 'W01, NOPE99');
+    expect(floatingWindow()?.textContent).toContain('확인하지 못함: W01, NOPE99');
     expect(floatingWindow()?.textContent).not.toContain('찾을 수 없음');
   });
 
@@ -1527,42 +1519,30 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     act(() => highlightTrigger()?.click());
     await wait(() => expect(searchInput()).toBeTruthy());
     setInputValue(searchInput()!, 'W01');
-    await wait(() => expect(document.querySelector('[role="option"]')?.textContent).toContain('09-24 23:53:58 들어옴'));
-    typeAndEnter('W01');
+    const waferOpt = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(el => el.textContent?.includes('W01'));
+    await wait(() => expect(waferOpt()?.textContent).toContain('09-24 23:53'));
+    act(() => waferOpt()?.click());
     await wait(() => expect(ruleRows()).toHaveLength(1));
     expect(ruleRows()[0]?.textContent).toContain('09-24 23:53:58 들어옴');
     expect(ruleRows()[0]?.textContent).not.toContain('09:04:00');
   });
 
-  it('P1: names over the limit stay in the field, and are not called found', async () => {
+  it('P1: hides select-all above 50 results and alerts when trying to add a 51st line', async () => {
     const all = Array.from({ length: 51 }, (_, i): MccWaferVisitRow =>
       ({ ...defaultVisits[0]!, visitId: `v${i}`, waferName: `X${i}`, lotId: 'LX' }));
     await openStandard(req => req.endpoint === 'mcc.waferVisits' ? good(packVisits(all)) : undefined);
     act(() => highlightTrigger()?.click());
     await wait(() => expect(searchInput()).toBeTruthy());
-    setInputValue(searchInput()!, 'X50');
+    setInputValue(searchInput()!, all.map(visit => visit.waferName).join(', '));
     await wait(() => expect(document.querySelector('[role="option"]')).toBeTruthy());
-    typeAndEnter(all.map(visit => visit.waferName).join(', '));
-    await wait(() => expect(ruleRows()).toHaveLength(50));
-    expect(searchInput()?.value).toBe('X50');
-    expect(floatingWindow()?.textContent).toContain('최대 50개까지');
-    expect(floatingWindow()?.textContent).not.toContain('찾음');
-  });
+    expect([...document.querySelectorAll('[role="option"]')].some(el => el.textContent?.includes('검색 결과'))).toBe(false);
 
-  it('a suggestion over the limit leaves its own name in the field, not what was typed', async () => {
-    const all = Array.from({ length: 51 }, (_, i): MccWaferVisitRow =>
-      ({ ...defaultVisits[0]!, visitId: `v${i}`, waferName: `X${i}`, lotId: 'LX' }));
-    await openStandard(req => req.endpoint === 'mcc.waferVisits' ? good(packVisits(all)) : undefined);
-    act(() => highlightTrigger()?.click());
-    await wait(() => expect(searchInput()).toBeTruthy());
-    setInputValue(searchInput()!, 'X50');
-    await wait(() => expect(document.querySelector('[role="option"]')).toBeTruthy());
-    typeAndEnter(all.slice(0, 50).map(visit => visit.waferName).join(', '));
+    await addNames(all.slice(0, 50).map(visit => visit.waferName).join(', '));
     await wait(() => expect(ruleRows()).toHaveLength(50));
-    expect(searchInput()?.value).toBe('');
-    setInputValue(searchInput()!, '50');
-    await wait(() => expect(document.querySelector('[role="option"]')?.textContent).toContain('X50'));
-    act(() => document.querySelector<HTMLElement>('[role="option"]')?.click());
+    setInputValue(searchInput()!, 'X50');
+    const opt50 = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(el => el.textContent?.includes('X50'));
+    await wait(() => expect(opt50()).toBeTruthy());
+    act(() => opt50()?.click());
     expect(ruleRows()).toHaveLength(50);
     expect(floatingWindow()?.textContent).toContain('최대 50개까지');
     expect(searchInput()?.value).toBe('X50');
@@ -1581,7 +1561,7 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     expect(outside.filter(node => node.textContent === '일부 시간의 데이터가 바뀌었습니다.')).toHaveLength(1);
   });
 
-  it('P3: Escape clears a typed name without opening the list of all names, and the next one closes the window', async () => {
+  it('P3: first Escape closes the list keeping text and focus, and the second closes the window even with text', async () => {
     await openStandard();
     act(() => highlightTrigger()?.click());
     await wait(() => expect(searchInput()).toBeTruthy());
@@ -1590,9 +1570,8 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     const escape = () => act(() => { searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
     escape();
     expect(document.querySelector('[role="option"]')).toBeNull();
-    escape();
-    expect(searchInput()?.value).toBe('');
-    expect(document.querySelector('[role="option"]')).toBeNull();
+    expect(searchInput()?.value).toBe('W0');
+    expect(document.activeElement).toBe(searchInput());
     escape();
     expect(floatingWindow()).toBeFalsy();
   });

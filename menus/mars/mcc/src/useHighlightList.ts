@@ -15,6 +15,7 @@ import {
   moveHighlight,
   recolorHighlight,
   removeHighlight,
+  removeHighlights,
   setHighlightGrey,
   setHighlightOff,
   type AddHighlightResult,
@@ -87,12 +88,17 @@ export function useHighlightList(view: TimelineView) {
     return commit(before, removeHighlight(before, id));
   }, [commit]);
 
+  const removeMany = useCallback((ids: readonly string[]) => {
+    const before = currentRef.current;
+    return commit(before, removeHighlights(before, ids));
+  }, [commit]);
+
   const setGrey = useCallback((grey: boolean) => {
     const before = currentRef.current;
     return commit(before, setHighlightGrey(before, grey));
   }, [commit]);
 
-  return { list, add, addMany, move, recolor, setOff, remove, setGrey };
+  return { list, add, addMany, move, recolor, setOff, remove, removeMany, setGrey };
 }
 
 export function useHighlightMatcher(

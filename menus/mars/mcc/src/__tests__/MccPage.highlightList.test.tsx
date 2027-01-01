@@ -180,11 +180,15 @@ const pressMcc = (name: string) => {
   act(() => button?.click());
 };
 
+const openBarHighlightMenu = () => {
+  act(() => {
+    plot()?.focus();
+    plot()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', code: 'F10', shiftKey: true, bubbles: true, cancelable: true }));
+  });
+};
+
 const chooseHighlight = (label: string) => {
-  const button = [...host.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="menu"]')]
-    .find(el => el.textContent?.trim() === '강조');
-  expect(Boolean(button)).toBe(true);
-  act(() => button?.click());
+  openBarHighlightMenu();
   const item = menuItem(label);
   expect(Boolean(item)).toBe(true);
   act(() => item?.click());
@@ -378,10 +382,7 @@ it.each([
   key('Enter');
 
   chooseHighlight('Module VTM1 강조');
-  const barMenuButton = [...host.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="menu"]')]
-    .find(el => el.textContent?.trim() === '강조');
-  expect(Boolean(barMenuButton)).toBe(true);
-  act(() => barMenuButton?.click());
+  openBarHighlightMenu();
   await wait(() => expect(Boolean(menuItem(`${label} 강조`))).toBe(true));
   act(() => menuItem(`${label} 강조`)?.click());
   await wait(() => expect(Boolean(refuseSecond)).toBe(true));
@@ -751,18 +752,17 @@ it('C12: disables new targets with limit reason in bar menu at 50 lines while ke
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
   const names50 = [...Array.from({ length: 49 }, (_, i) => `PM${i + 1}`), 'Work'].join(', ');
   act(() => { setter?.call(input, names50); input.dispatchEvent(new Event('input', { bubbles: true })); });
-  act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+  await wait(() => expect([...document.querySelectorAll('[role="option"]')].some(el => el.textContent?.includes('검색 결과 50개'))).toBe(true));
+  act(() => { [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(el => el.textContent?.includes('검색 결과 50개'))?.click(); });
   await wait(() => expect(host.querySelectorAll('li[data-rule-id]')).toHaveLength(50));
   const workRow = [...host.querySelectorAll<HTMLElement>('li[data-rule-id]')].find(r => r.textContent?.includes('Motion Work'));
   act(() => workRow?.querySelector<HTMLButtonElement>('button[aria-label*="끄기"]')?.click());
 
-  // Select the bar (module PM51, motion Work) and open bar highlight menu
+  // Select the bar (module PM51, motion Work) and open bar highlight menu via Shift+F10
   act(() => plot()?.focus());
   key('ArrowRight');
   key('Enter');
-  const barMenuButton = [...host.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="menu"]')]
-    .find(el => el.textContent?.trim() === '강조');
-  act(() => barMenuButton?.click());
+  openBarHighlightMenu();
 
   const pm51Item = menuItem('Module PM51 강조') ?? [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(i => i.textContent?.includes('Module PM51 강조'));
   const workItem = menuItem('Motion Work 강조') ?? [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(i => i.textContent?.includes('Motion Work 강조'));
@@ -828,9 +828,15 @@ it('C1 probe 1: stays masked on same-query refresh with visits held across close
   expect(legendEntries().some(e => e.label === 'Lot L01')).toBe(false);
   expect(countRgbPixels(HL_RGB[1]!)).toBe(0);
   // Check bar menu while visits held: wafer and Lot items must be disabled with loading reason, no names leaked
-  const barMenuButton = [...host.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="menu"]')]
-    .find(el => el.textContent?.trim() === '강조');
-  act(() => barMenuButton?.click());
+  await wait(() => expect(drawn()).toBe(true));
+  act(() => {
+    host.querySelector<HTMLInputElement>('[data-floating-window] input[role="combobox"]')?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+    );
+  });
+  act(() => plot()?.focus());
+  key('ArrowRight');
+  openBarHighlightMenu();
   const menuText = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].map(i => i.textContent).join(' ');
   expect(menuText).not.toContain('L01');
   expect(menuText).not.toContain('W01');
@@ -843,7 +849,9 @@ it('C1 probe 1: stays masked on same-query refresh with visits held across close
   await wait(() => expect(legendEntries().some(e => e.label === 'Lot L01')).toBe(true));
   expect(hasHighlight('Lot L01')).toBe(true);
   expect(host.textContent).toContain('W01');
-  act(() => barMenuButton?.click());
+  act(() => plot()?.focus());
+  key('ArrowRight');
+  openBarHighlightMenu();
   const restoredMenuText = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].map(i => i.textContent).join(' ');
   expect(restoredMenuText).toContain('wafer W01 강조');
   expect(restoredMenuText).toContain('Lot L01 강조');
@@ -1221,7 +1229,8 @@ it('Q1: keeps the exact same paint object for a settled Module and Lot list on s
     const input = host.querySelector<HTMLInputElement>('[data-floating-window] input[role="combobox"]')!;
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
     act(() => { setter?.call(input, 'VTM1, L01'); input.dispatchEvent(new Event('input', { bubbles: true })); });
-    act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+    await wait(() => expect([...document.querySelectorAll('[role="option"]')].some(el => el.textContent?.includes('검색 결과 2개'))).toBe(true));
+    act(() => { [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(el => el.textContent?.includes('검색 결과 2개'))?.click(); });
     // Wait until both chunks (09:00 and 09:30) settle -> Lot L01 has 4 bars total (2 per chunk)
     await wait(() => {
       const lotRow = [...host.querySelectorAll<HTMLElement>('li[data-rule-id]')].find(r => r.dataset.rule === 'Lot L01');

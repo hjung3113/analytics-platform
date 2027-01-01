@@ -633,17 +633,18 @@ it.each(['mcc.waferLinks', 'mcc.waferVisits'] as const)(
     }, { basis: 'module' });
     await wait(() => expect(drawn()).toBe(true));
 
+    const expectedReason = failingEndpoint === 'mcc.waferVisits' ? 'wafer 방문 목록을 읽지 못했습니다.' : 'wafer 연결을 읽지 못함';
     act(() => plot()?.focus());
     key('ArrowRight');
     key('ContextMenu');
-    await wait(() => expect(document.querySelector('[role="menu"]')?.textContent).toContain('wafer 연결을 읽지 못함'));
+    await wait(() => expect(document.querySelector('[role="menu"]')?.textContent).toContain(expectedReason));
     const countAfterFirstOpen = calls;
     expect(countAfterFirstOpen).toBeGreaterThanOrEqual(1);
     closeMenu();
 
     act(() => plot()?.focus());
     key('ContextMenu');
-    await wait(() => expect(document.querySelector('[role="menu"]')?.textContent).toContain('wafer 연결을 읽지 못함'));
+    await wait(() => expect(document.querySelector('[role="menu"]')?.textContent).toContain(expectedReason));
     expect(calls).toBe(countAfterFirstOpen);
     closeMenu();
   },

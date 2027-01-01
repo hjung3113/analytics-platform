@@ -176,5 +176,6 @@ export { BatchActionBar, type BatchAction, type BatchActionBarProps, type BatchR
 export { useTableSelection } from './table/useTableSelection';
 export { useRowOrderMotion } from './table/useRowOrderMotion';
 export { useListReorder, type ListReorder, type ListReorderOptions, type ListReorderRow } from './reorder/useListReorder';
+export { VirtualList, type VirtualListHandle, type VirtualListItem, type VirtualListProps } from './list/VirtualList';
 export { preloadWorkspaceEngines } from './preloadWorkspaceEngines';
 export { isProgrammaticFocus, programmaticFocus } from './dock/programmaticFocus';

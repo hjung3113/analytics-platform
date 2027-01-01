@@ -170,9 +170,9 @@ const view = useTimelineView({ initial: { time: [from, to] }, tabKey: 'motions' 
 - `timeMark`를 켜면 시간축에 눌렀다 놓거나 키보드를 써서 [시각 선](../../../../docs/contract/chart/16-08-timeline-view-and-hits.md#시각-선)을 놓을 수 있다. 글자를 끌어 옮기고 «지우기» 또는 Esc·Delete·Backspace로 지운다. 시간선의 전체 기간 띠와 같은 보기를 따르는 시간 축 산점도에도 시각 선이 나타난다. 다른 시간선에 전달한 공유 보기가 새 시간선에 연결되면 기존 시간선과 그 띠는 확정된 시각을 자체 보기에 유지하고, 산점도는 전달받은 보기를 따른다.
 - 같은 `view`에 새 시간선을 연결하면 이전 시간선의 띠와 도구는 자체 보기를 조절한다. 연결한 산점도는 공유 보기를 따른다.
 - 패널 머리 통합, 높이 맞춤, 행 제어 자리와 전체 기간 띠는 [Chart §16.8](../../../../docs/contract/chart/16-08-timeline-view-and-hits.md)을 따른다.
-- `paint.palette[]`의 색마다 강조 색에는 `emphasis: true`, 일반 색에는 `emphasis: false`를 적는다. 범례는 일반 항목(또는 «전체»), 데이터 없음·읽기 상태, 강조 항목(위에 그리는 줄 먼저) 순으로 적는다. 같은 픽셀에 겹칠 때의 순위는 [Chart §16.8](../../../../docs/contract/chart/16-08-topn-lane-timelines.md)을 따른다.
+- `paint.palette[]`의 색마다 강조 색에는 `emphasis: true`, 일반 색에는 `emphasis: false`를 적는다. 범례 항목은 한 줄 높이를 유지하며 일반 항목(또는 «전체»), 데이터 없음·읽기 상태, 강조 항목(위에 그리는 줄 먼저) 순으로 적고, 넘치는 항목은 누르기·키보드로 여는 «+N» 팝오버와 보조 기술 안내로 묶는다(`legendNote`는 별도 줄바꿈을 유지한다). 같은 픽셀에 겹칠 때의 순위는 [Chart §16.8](../../../../docs/contract/chart/16-08-topn-lane-timelines.md)을 따른다.
 - `useTimelineView({ initial: { rowHeight: 40 }, timeOf: view })`는 `view`와 시간과 되돌리기 기록을 공유하고 각 보기의 행은 따로 유지한다. 처음 시간은 공유하는 원래 보기에 지정한다.
-- `barActions`에 `label`, `title`, `items`를 주면 우클릭, Shift+F10, 선택 요약 단추로 같은 메뉴를 연다. `onOpen`은 막대 위치를 받고, `onClose`에서 메뉴가 쓰던 읽기를 놓을 수 있다. 동작의 `revision`이 바뀌면 메뉴를 닫는다. `selectionActions`에는 선택 요약의 추가 제어를, `toolbarStart`에는 제목 바로 뒤의 선택 제어를 둔다.
+- `barActions`에 `label`, `title`, `items`를 주면 우클릭, Shift+F10, 선택 요약 단추(`summaryButton: false`로 숨길 수 있음)로 같은 메뉴를 연다. `onOpen`은 막대 위치를 받고, `onClose`에서 메뉴가 쓰던 읽기를 놓을 수 있다. 동작의 `revision`이 바뀌면 메뉴를 닫는다. `selectionActions`에는 선택 요약의 추가 제어를, `toolbarStart`에는 제목 바로 뒤의 선택 제어를 둔다.
 - `view.recordUndo?.(undo, signal, id)`의 `id`는 선택 값이다. 주어진 `symbol`로 `view.undoRecorded?.(id)`를 호출하면 그 걸음만 되돌리고, 걸음이 없으면 `false`를 돌려준다. `view.undo?.()`는 가장 최근의 소비자 동작이나 보기 이동을 한 걸음 되돌린다. [기록의 순서와 수명](../../../../docs/contract/chart/16-08-bar-actions.md)을 따른다. 막대를 탐색할 때는 기본 `view.revealBar(id)`로 기록 없이 이동한다.
 - 팔레트의 `colorVariable`에는 공백으로 나눈 0~255 정수 세 개를 담는다. 예: `0 180 255`. 그 형식에 맞는 값이 없으면 캔버스와 범례 모두 `colorToken`을 쓴다.
 - `tabKey`는 화면의 시간선마다 다른 이름이다. 주 탭을 바꿔도 그 탭이 살아 있는 동안 보기와 되돌리기 기록을 보존한다. 생략하면 훅을 부른 컴포넌트와 함께 끝난다.

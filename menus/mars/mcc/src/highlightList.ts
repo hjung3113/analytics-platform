@@ -133,8 +133,14 @@ export function setHighlightOff(list: HighlightList, id: string, off: boolean): 
 }
 
 export function removeHighlight(list: HighlightList, id: string): HighlightList {
-  if (!list.lines.some(line => line.id === id)) return list;
-  return { ...list, lines: list.lines.filter(line => line.id !== id) };
+  return removeHighlights(list, [id]);
+}
+
+export function removeHighlights(list: HighlightList, ids: readonly string[]): HighlightList {
+  if (!ids.length) return list;
+  const drop = new Set(ids);
+  if (!list.lines.some(line => drop.has(line.id))) return list;
+  return { ...list, lines: list.lines.filter(line => !drop.has(line.id)) };
 }
 
 export function setHighlightGrey(list: HighlightList, grey: boolean): HighlightList {

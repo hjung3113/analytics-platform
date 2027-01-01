@@ -7,10 +7,16 @@ import type { MccWaferVisits } from './waferLinks';
 export type HighlightCandidate = {
   readonly target: HighlightTarget;
   readonly detail?: string;
+  readonly shortDetail?: string;
+  /** Non-shrinking disambiguator shown when another wafer shares the same name and shortDetail. */
+  readonly disambiguator?: string;
   readonly searchName: string;
   readonly searchFull: string;
   readonly searchDetail: string;
 };
+
+export const HIGHLIGHT_KINDS = ['Module', 'Motion', 'Lot', 'wafer'] as const;
+export type HighlightKind = (typeof HIGHLIGHT_KINDS)[number];
 
 export const HIGHLIGHT_WINDOW_MIN: FloatingSize = { width: 288, height: 224 };
 export const HIGHLIGHT_WINDOW_DEFAULT: FloatingSize = { width: 352, height: 336 };
@@ -20,6 +26,7 @@ export function buildHighlightCandidates(
   visits: MccWaferVisits | null,
   waferDenied: boolean,
   formatWaferDetail: (visit: MccWaferVisitRow) => string,
+  formatWaferShortDetail?: (visit: MccWaferVisitRow) => string,
 ): readonly HighlightCandidate[] {
   const candidates: HighlightCandidate[] = [];
 
@@ -27,6 +34,7 @@ export function buildHighlightCandidates(
     const seenWafers = new Set<string>();
     const seenLots = new Set<string>();
     const byEntry = [...visits.visits].sort((a, b) => a.enteredAt === null ? Number(b.enteredAt !== null) : b.enteredAt === null ? -1 : a.enteredAt - b.enteredAt);
+    const waferEntries: { visit: MccWaferVisitRow; target: HighlightTarget; detail: string; shortDetail: string }[] = [];
     for (const visit of byEntry) {
       if (visit.lotId !== null && !seenLots.has(visit.lotId)) {
         seenLots.add(visit.lotId);
@@ -43,16 +51,46 @@ export function buildHighlightCandidates(
         if (!seenWafers.has(value)) {
           seenWafers.add(value);
           const detail = formatWaferDetail(visit);
+          const shortDetail = formatWaferShortDetail ? formatWaferShortDetail(visit) : detail;
           const target: HighlightTarget = { field: 'wafer', value, name: visit.waferName };
-          candidates.push({
-            target,
-            detail,
-            searchName: visit.waferName.toLowerCase(),
-            searchFull: `wafer ${visit.waferName}`.toLowerCase(),
-            searchDetail: detail.toLowerCase(),
-          });
+          waferEntries.push({ visit, target, detail, shortDetail });
         }
       }
+    }
+    // Disambiguate wafers sharing the same name and shortDetail (e.g. same minute or both unknown)
+    // by falling back to the full detail (with seconds) or visitId.
+    const byNameAndShort = new Map<string, number>();
+    for (const entry of waferEntries) {
+      const k = `${entry.target.name}\0${entry.shortDetail}`;
+      byNameAndShort.set(k, (byNameAndShort.get(k) ?? 0) + 1);
+    }
+    const byNameAndDetail = new Map<string, number>();
+    for (const entry of waferEntries) {
+      const k = `${entry.target.name}\0${entry.detail}`;
+      byNameAndDetail.set(k, (byNameAndDetail.get(k) ?? 0) + 1);
+    }
+    for (const entry of waferEntries) {
+      let detail = entry.detail;
+      const shortDetail = entry.shortDetail;
+      let disambiguator: string | undefined;
+      if ((byNameAndShort.get(`${entry.target.name}\0${shortDetail}`) ?? 0) > 1) {
+        if ((byNameAndDetail.get(`${entry.target.name}\0${entry.detail}`) ?? 0) > 1) {
+          disambiguator = entry.visit.visitId;
+          detail = `${entry.detail} · ${entry.visit.visitId}`;
+        } else {
+          // Differs in full entry timestamp (e.g. seconds); keep it as a non-shrinking disambiguator.
+          disambiguator = entry.detail;
+        }
+      }
+      candidates.push({
+        target: entry.target,
+        detail,
+        shortDetail: disambiguator === entry.detail ? undefined : shortDetail,
+        disambiguator,
+        searchName: entry.target.name.toLowerCase(),
+        searchFull: `wafer ${entry.target.name}`.toLowerCase(),
+        searchDetail: detail.toLowerCase(),
+      });
     }
   }
 
@@ -80,6 +118,36 @@ export function buildHighlightCandidates(
   }
 
   return candidates;
+}
+
+export function buildExactHighlightIndex(
+  candidates: readonly HighlightCandidate[],
+): ReadonlyMap<string, readonly HighlightCandidate[]> {
+  const index = new Map<string, HighlightCandidate[]>();
+  const push = (key: string, candidate: HighlightCandidate) => {
+    let bucket = index.get(key);
+    if (!bucket) {
+      bucket = [];
+      index.set(key, bucket);
+    }
+    bucket.push(candidate);
+  };
+  for (const candidate of candidates) {
+    push(candidate.searchName, candidate);
+    if (candidate.searchFull !== candidate.searchName) {
+      push(candidate.searchFull, candidate);
+    }
+  }
+  return index;
+}
+
+export function findHighlightCandidatesInIndex(
+  index: ReadonlyMap<string, readonly HighlightCandidate[]>,
+  rawName: string,
+): readonly HighlightCandidate[] {
+  const query = rawName.trim().toLowerCase();
+  if (!query) return [];
+  return index.get(query) ?? [];
 }
 
 export function findHighlightCandidates(

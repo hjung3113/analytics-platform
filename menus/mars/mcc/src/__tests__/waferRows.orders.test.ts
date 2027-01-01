@@ -15,6 +15,7 @@ import { MCC_PERMISSION } from '../permission';
 import type { MccSummary } from '../summary';
 import { useWaferReadIdentity, useWaferRows, useWaferStart } from '../useWaferRows';
 import { useTimelineLayers, type MccChunkPart } from '../timelineLayers';
+import * as waferLinksModule from '../waferLinks';
 import { buildWaferRows, firstWaferInSight, readWaferChunk, readWaferLinks, waferChunkState, waferWords, type WaferRows } from '../waferRows';
 
 const events = [
@@ -363,3 +364,71 @@ it.each(Array.from({ length: extra ? 200 : 12 }, (_, i) => 492200 + i))('joins h
     vi.unstubAllGlobals();
   }
 }, 1000);
+
+it('reports loading then visits-failed from chunks and readOf while decoding valid links once when visits fail', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
+  const decodeSpy = vi.spyOn(waferLinksModule, 'decodeMccWaferLinks');
+  const before = window.location.pathname + window.location.search;
+  window.history.replaceState(null, '', `/mars/mcc?v=1&scopeId=MEM&from=${times[0]}&to=${times[2]}&selectedEquipmentIds=SYNTH`);
+  const root = createRoot(document.createElement('div'));
+  const held = new Map<string, (reply: MenuQueryResponse<unknown>) => void>();
+  const adapter = testAdapter({
+    session: () => session,
+    menuQuery: req => new Promise(resolve => {
+      held.set(req.endpoint === 'mcc.waferVisits' ? 'visits' : (req.params as { from: string }).from, resolve);
+    }),
+  });
+  let current: { wafer: ReturnType<typeof useWaferRows> } | undefined;
+  const bar = barChunk(0, 0);
+  const from = wallClockEpochMs(times[0])!, to = wallClockEpochMs(times[1])!;
+  const shift = (values: Float64Array) => Float64Array.from(values, value => from + value);
+  const chunk = { ...bar.chunk, from, to, start: shift(bar.chunk.start), end: shift(bar.chunk.end) };
+  const parts = new Map<string, MccChunkPart>([[chunk.key, { status: 'ready', data: { ...bar, chunk }, response }]]);
+
+  function Probe() {
+    const identity = useWaferReadIdentity(summary.revision);
+    const read = useCompareVisits(true, summary.revision, identity);
+    const wafer = useWaferRows(true, summary, [times[0], times[2]], parts, read, 'ko', identity, actualDomain, chunk.key);
+    current = { wafer };
+    return null;
+  }
+
+  const settle = async (advance: () => void) => {
+    await act(async () => advance());
+    await act(async () => { vi.advanceTimersToNextFrame(); });
+  };
+  const publish = (key: string, reply: MenuQueryResponse<unknown>) => {
+    const accept = held.get(key);
+    expect(accept, key).toBeDefined();
+    held.delete(key);
+    accept!(reply);
+  };
+
+  try {
+    await settle(() => root.render(createElement(I18nProvider, null,
+      createElement(PlatformProvider, { registry, adapter, children: createElement(Probe) }))));
+    expect(held.has('visits')).toBe(true);
+    expect(held.has(times[0])).toBe(true);
+
+    await settle(() => publish(times[0], linksReply(0)));
+    expect(current!.wafer.chunks.get(chunk.key)?.status).toBe('loading');
+    const loadingSurface = current!.wafer.readOf([chunk.key]);
+    expect(loadingSurface.chunks.get(chunk.key)?.status).toBe('loading');
+    expect(loadingSurface.lost).toEqual([]);
+    expect(decodeSpy).toHaveBeenCalledTimes(1);
+
+    await settle(() => publish('visits', { ...protectedResponse, outcome: 'error', data: null }));
+    expect(current!.wafer.chunks.get(chunk.key)?.status).toBe('visits-failed');
+    const failedSurface = current!.wafer.readOf([chunk.key]);
+    expect(failedSurface.chunks.get(chunk.key)?.status).toBe('visits-failed');
+    expect(failedSurface.lost).toEqual([]);
+    expect(decodeSpy).toHaveBeenCalledTimes(1);
+  } finally {
+    act(() => root.unmount());
+    decodeSpy.mockRestore();
+    window.history.replaceState(null, '', before);
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+}, 5000);

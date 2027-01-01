@@ -160,9 +160,10 @@ it('undoes replacement highlights before a view move and retires the highlight o
   key('Enter');
 
   const pick = (label: string) => {
-    const button = [...host.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="menu"]')]
-      .find(el => el.textContent?.trim() === '강조');
-    act(() => button?.click());
+    act(() => {
+      plot()?.focus();
+      plot()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', code: 'F10', shiftKey: true, bubbles: true, cancelable: true }));
+    });
     const entry = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === label);
     expect(entry !== undefined).toBe(true);
     act(() => entry?.click());
@@ -1453,12 +1454,11 @@ it.each(['some', 'all'] as const)('keeps pending Module time pending in the stri
 
 const menuItem = (label: string) => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
   .find(item => item.textContent === label);
-const barHighlightMenuButton = () => [...host.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="menu"]')]
-  .find(el => el.textContent?.trim() === '강조');
 const pressBarHighlightMenu = () => {
-  const button = barHighlightMenuButton();
-  expect(Boolean(button)).toBe(true);
-  act(() => button?.click());
+  act(() => {
+    plot()?.focus();
+    plot()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', code: 'F10', shiftKey: true, bubbles: true, cancelable: true }));
+  });
 };
 const pressMcc = (name: string) => {
   const button = namedButton(name);
@@ -1809,7 +1809,7 @@ it.each(['none', 'module', 'wafer'].flatMap(initial =>
     act(() => menuItem('wafer W01 강조')?.click());
     await wait(() => expect(Boolean(failSecond)).toBe(true));
     await act(async () => failSecond?.());
-    const expectedNotice = outcome === 'forbidden' ? 'wafer를 볼 권한 없음' : 'wafer 연결을 읽지 못함';
+    const expectedNotice = outcome === 'forbidden' ? 'wafer를 볼 권한 없음' : '일부 시간의 데이터가 바뀌었습니다.';
     if (outcome === 'forbidden') {
       await wait(() => expect(host.textContent).toContain(expectedNotice));
       expect(hasHighlight('wafer W01')).toBe(false);
@@ -1846,7 +1846,7 @@ it.each(['none', 'module', 'wafer'].flatMap(initial =>
   key('ContextMenu');
   await wait(() => expect(Boolean(release)).toBe(true));
   await act(async () => release?.());
-  const expectedNotice = outcome === 'forbidden' ? 'wafer를 볼 권한 없음' : 'wafer 연결을 읽지 못함';
+  const expectedNotice = outcome === 'forbidden' ? 'wafer를 볼 권한 없음' : '일부 시간의 데이터가 바뀌었습니다.';
   await wait(() => {
     expect(menuItemDisabled('wafer')?.disabled).toBe(true);
     expect(menuItemDisabled('Lot')?.disabled).toBe(true);
@@ -1855,8 +1855,7 @@ it.each(['none', 'module', 'wafer'].flatMap(initial =>
     expect(menuItemDisabled('Motion Transfer')?.disabled).toBe(false);
   });
   closeHighlightMenu();
-  // The menu item says what is missing. The notice says why, so that reading the summary again makes sense.
-  await wait(() => expect(host.textContent).toContain(outcome === 'forbidden' ? expectedNotice : '일부 시간의 데이터가 바뀌었습니다.'));
+  await wait(() => expect(host.textContent).toContain(expectedNotice));
   if (initial === 'module') {
     expect(hasHighlight('Module VTM1')).toBe(true);
   }
@@ -1983,7 +1982,7 @@ it('propagates a cached link version change to another chunk menu while keeping 
   pressBarHighlightMenu();
   await wait(() => expect(Boolean(menuItem('Module VTM1 강조'))).toBe(true));
   expect(menuItemDisabled('wafer')?.disabled).toBe(true);
-  expect(menuItemDisabled('wafer')?.item.textContent).toContain('wafer 연결을 읽지 못함');
+  expect(menuItemDisabled('wafer')?.item.textContent).toContain('일부 시간의 데이터가 바뀌었습니다.');
   expect(menuItemDisabled('Lot')?.disabled).toBe(true);
   expect(menuItemDisabled('Module VTM1')?.disabled).toBe(false);
   act(() => menuItem('Module VTM1 강조')?.click());
@@ -2162,7 +2161,8 @@ it.each(['none', 'module', 'wafer'].flatMap(initial =>
     await wait(() => expect(Boolean(namedButton('기간 요약 다시 읽기'))).toBe(true));
     expect(hasHighlight('Module VTM1')).toBe(initial === 'module');
     expect(hasHighlight('wafer W01')).toBe(initial === 'wafer');
-    expect(barHighlightMenuButton()).toBeUndefined();
+    pressBarHighlightMenu();
+    expect(document.querySelector('[role="menu"]')).toBeNull();
   }
 });
 
@@ -2714,7 +2714,8 @@ it.each(['mcc.waferLinks', 'mcc.waferVisits'] as const)('reads again when the hi
   act(() => plot()?.focus());
   key('ArrowRight');
   key('ContextMenu');
-  await wait(() => expect(menuItemDisabled('wafer')?.item.textContent).toContain('wafer 연결을 읽지 못함'));
+  const expectedReason = endpoint === 'mcc.waferVisits' ? 'wafer 방문 목록을 읽지 못했습니다.' : 'wafer 연결을 읽지 못함';
+  await wait(() => expect(menuItemDisabled('wafer')?.item.textContent).toContain(expectedReason));
   closeHighlightMenu();
 
   failing = false;
@@ -2897,7 +2898,7 @@ it('shows the bar menu failure at once when the visit list fails while links are
   act(() => plot()?.focus());
   key('ArrowRight');
   key('ContextMenu');
-  await wait(() => expect(menuItemDisabled('wafer')?.item.textContent).toContain('wafer 연결을 읽지 못함'));
+  await wait(() => expect(menuItemDisabled('wafer')?.item.textContent).toContain('wafer 방문 목록을 읽지 못했습니다.'));
   expect(linksHeld).toBe(true);
 });
 
@@ -2914,7 +2915,7 @@ it('does not read a window over the size limit again when the highlight menu ope
   for (let opened = 0; opened < 2; opened++) {
     act(() => plot()?.focus());
     key('ContextMenu');
-    await wait(() => expect(menuItemDisabled('wafer')?.item.textContent).toContain('wafer 연결을 읽지 못함'));
+    await wait(() => expect(menuItemDisabled('wafer')?.item.textContent).toContain('조회 기간을 줄이세요'));
     closeHighlightMenu();
   }
   expect(requests).toBe(1);
