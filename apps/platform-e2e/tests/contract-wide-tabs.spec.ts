@@ -980,3 +980,41 @@ for (const count of [2, 3]) {
     await expect(card(page, 'p1')).toHaveCount(0);
   });
 }
+
+test('옆 화면과 함께 연 사이클타임 상세의 첫 줄 높이가 저장된 상한과 보이는 영역 높이에 맞는다 (#4523)', async ({ page }, testInfo) => {
+  await open(page, 3, split('column', group('p0'), split('row', group('p1'), group('p2'))), ['cycle-time', 'productivity-overview', 'productivity-overview']);
+  const first = card(page, '');
+  const ws = first.locator('[data-panel-workspace]');
+  await expect(ws).toHaveAttribute('data-workspace-mode', 'stack');
+
+  const separators = ws.locator('[role="separator"][aria-orientation="horizontal"]');
+  await expect.poll(() => separators.count()).toBeGreaterThanOrEqual(2);
+
+  const measured = await first.evaluate(main => {
+    const header = main.querySelector<HTMLElement>('[data-page-sticky-header]');
+    const queryBar = main.querySelector<HTMLElement>('[data-query-bar][data-query-bar-collapsed]');
+    const chrome = (header?.getBoundingClientRect().height ?? 0) + (queryBar?.getBoundingClientRect().height ?? 0);
+    const visible = Math.floor(main.clientHeight - chrome);
+    const seps = [...main.querySelectorAll<HTMLElement>('[data-panel-workspace] [role="separator"][aria-orientation="horizontal"]')];
+    const rowValues = seps.map(el => ({
+      now: Number(el.getAttribute('aria-valuenow')),
+      max: Number(el.getAttribute('aria-valuemax')),
+      min: Number(el.getAttribute('aria-valuemin')),
+    }));
+    return { visible, rowValues };
+  });
+
+  expect(measured.visible, JSON.stringify(measured)).toBeGreaterThan(200);
+  expect(measured.visible, JSON.stringify(measured)).toBeLessThan(420);
+  for (const row of measured.rowValues) {
+    expect(row.max, JSON.stringify(measured)).toBe(measured.visible);
+    // Every cycle-time stack row has preferredHeight >= 360; when visible < preferredHeight it clamps to visible (not 84px lower).
+    expect(row.now).toBeLessThanOrEqual(measured.visible);
+    if (row.now >= row.min) {
+      expect(row.now).toBeGreaterThanOrEqual(Math.min(360, measured.visible));
+    }
+  }
+  // Row 0 (trend, preferredHeight 420 + 40 = 460) must clamp exactly to the visible height limit.
+  expect(measured.rowValues[0]!.now).toBe(measured.visible);
+  await evidence(page, testInfo, 'cycle-time-tab-first-rows');
+});

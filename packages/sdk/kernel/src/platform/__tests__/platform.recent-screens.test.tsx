@@ -219,19 +219,30 @@ describe('the scroll place of the main screen', () => {
     ['another value', { row: 's' }],
     ['a value taken out', { row: null }],
     ['a list with one value less', { picked: ['x'] }],
-  ])('goes to the top when a key named with the view changes: %s', (_, change) => {
+  ])('stays when a non-drill page key changes with the view: %s', (_, change) => {
     open(at('a', '&type=PM&picked=x&picked=y&row=r'));
     const scrollTo = scrolled();
     act(() => { main().platform.setPage({ type: 'PM', source: 'runs', ...change }); });
-    expect(scrollTo).toHaveBeenCalledTimes(1);
+    expect(scrollTo).not.toHaveBeenCalled();
   });
 
-  it('goes to the top when the step or another page key changes with the view', () => {
+  it('goes to the top when the step or basis changes, and stays when another page key changes', () => {
     open(at('a', '&type=PM'));
     const scrollTo = scrolled();
     act(() => { main().platform.setPage({ source: 'runs', module: '1' }); });
     expect(scrollTo).toHaveBeenCalledTimes(1);
     act(() => { main().platform.setPage({ source: null, row: 'x' }); });
+    expect(scrollTo).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the scroll on a push setPage that leaves menu, drill step and basis unchanged, and goes to the top when step or basis changes', () => {
+    open(at('a', '&type=PM&module=1&basis=day&row=r'));
+    const scrollTo = scrolled();
+    act(() => { main().platform.setPage({ row: 's' }); });
+    expect(scrollTo).not.toHaveBeenCalled();
+    act(() => { main().platform.setPage({ basis: 'shift' }); });
+    expect(scrollTo).toHaveBeenCalledTimes(1);
+    act(() => { main().platform.setPage({ module: '2' }); });
     expect(scrollTo).toHaveBeenCalledTimes(2);
   });
 });

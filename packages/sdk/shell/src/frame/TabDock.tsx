@@ -40,7 +40,7 @@ const TEXT = {
 /**
  * A card over the place that the dock gives its pane (`TabDock` sets the variables). While a tab is dragged the pointer goes through to the dock. The
  * close button stands on the line of the maximize button, which a head of one line has higher than a title line. */
-const PLACED_CARD = 'absolute left-(--pane-left) top-(--pane-top) z-1 isolate h-(--pane-height) w-(--pane-width) group-has-data-dock-dragging/panes:pointer-events-none';
+const PLACED_CARD = 'absolute left-(--pane-left) top-(--pane-top) z-1 isolate h-(--pane-height,0px) w-(--pane-width) group-has-data-dock-dragging/panes:pointer-events-none';
 /** Alone in its group the card covers the tab too, but for its handle at the top left corner, and the head makes room for that. */
 const LONE_CARD = '[clip-path:polygon(evenodd,-6px_-6px,calc(100%+6px)_-6px,calc(100%+6px)_calc(100%+6px),-6px_calc(100%+6px),-6px_-6px,9px_9px,27px_9px,27px_33px,9px_33px,9px_9px,-6px_-6px)] [&_[data-workspace-query-row]_[data-platform-page-title]]:ml-4 [&_header:has([data-platform-page-title])]:pl-8';
 /** Under the tabs of a group, whose frame has the border and the working mark. */

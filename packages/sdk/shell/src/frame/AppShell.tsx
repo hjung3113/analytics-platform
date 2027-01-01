@@ -287,6 +287,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
         } as CSSProperties : undefined} aria-label={several && route ? m('mainScreen', { menu: tx(route.menu.label) }) : undefined} data-working={several ? panes.workingPane === MAIN_PANE : undefined}
           onFocus={event => { panes.onFocus(event, MAIN_PANE); }} onPointerDownCapture={() => { setWorking(first); }}
           className={dock ? cn(SPLIT_CARD, dock.cardOf(MAIN_PANE), 'overflow-y-auto', !dock.places[MAIN_PANE]?.visible && 'hidden') : pair ? cn(SPLIT_CARD, pair.stacked ? STACKED_CARD : 'min-h-0 shrink-0 basis-(--split-basis)', 'overflow-y-auto')
+            : panes.loading ? 'h-0 min-h-0 min-w-0 overflow-y-auto outline-none'
             : 'h-full min-h-0 min-w-0 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring'}>
           {firstClose && <div data-first-close-home className="pointer-events-none sticky top-0 z-30 h-0 [&>button]:pointer-events-auto">
             <PaneCloseButton key={mainTab?.first} {...firstClose} />
@@ -305,7 +306,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
         {pair?.splitter && menuTabs.Splitter && <menuTabs.Splitter label={m('sideScreenResize')} controls="platform-main" grip={SPLIT_GRIP} {...pair.splitter} />}
         {mainTab && sides.map(({ id, screen }) => <SideScreenCard key={id} id={id} screen={screen} tab={mainTab.tab}
           hidden={!shown?.places[id]?.visible} box={dock?.cardBox[id]} working={several ? panes.workingPane === id : undefined} corner={cornerOf(id)} items={itemsOf(id)} registerCopySource={copySources.register}
-          className={dock ? dock.cardOf(id) : pair ? (pair.stacked ? STACKED_CARD : 'min-h-0 flex-1') : undefined}
+          className={dock ? dock.cardOf(id) : pair ? (pair.stacked ? STACKED_CARD : 'min-h-0 flex-1') : 'h-0 overflow-y-auto'}
           onWork={pane => setWorking(sidePlace(pane))} onFocused={panes.onFocus} onClose={closePane} />)}
         {/* Above the sticky page header (z-20) of the screen built below it. */}
         {panes.loading && <div ref={loadingCover} data-pane-loading tabIndex={-1} role="group" aria-label={t('loading')}
