@@ -956,3 +956,26 @@ it('target(id) hands focus to a neighbour row separate from its delete control, 
   expect(key('Enter', true)).toBe(false);
   expect(key(' ', true)).toBe(true);
 });
+
+it('26 target(id) on another surviving row does not count as removal focus when a pending row leaves', () => {
+  function DelayedTargetList({ rows }: { rows: typeof all }) {
+    const searchRef = useRef<HTMLInputElement>(null);
+    const registered = useRowRemoval(searchRef);
+    return <>
+      <input ref={searchRef} aria-label="search" />
+      <ul>
+        {rows.map(row => (
+          <li key={row.name} tabIndex={0} aria-label={`row-${row.name}`} ref={registered.target(row.name)}>
+            <button type="button" aria-label={`del-${row.name}`} ref={registered.control(row.name)} />
+          </li>
+        ))}
+      </ul>
+    </>;
+  }
+  const view = render(<DelayedTargetList rows={all} />);
+  click('del-b');
+  // Focus moves programmatically to another row's plain target (not its removal control)
+  at('row-a').focus();
+  view.rerender(<DelayedTargetList rows={[a, c]} />);
+  expect(focus()).toBe('row-a');
+});

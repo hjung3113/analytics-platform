@@ -1386,7 +1386,7 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     expect(highlightLegendAfter).toEqual([highlightLegendBefore[1], highlightLegendBefore[0], highlightLegendBefore[2]]);
   });
 
-  it('C26: two-row portaled menu elevates the moved row in both directions and delete button supports Enter and Space', async () => {
+  it('C26: two-row portaled menu elevates the moved row in both directions and clicking X hands focus to neighbour then search', async () => {
     await openStandard();
     act(() => highlightTrigger()?.click());
     await wait(() => expect(searchInput()).toBeTruthy());

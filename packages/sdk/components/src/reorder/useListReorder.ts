@@ -9,7 +9,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { isFocusUnclaimed, readMotionTiming, subscribeMotion } from '@ap/ui';
-import { computeReorderDragLayout, type ReorderRowGeometry } from './reorderLayout';
+import { computeReorderOffsets, pickReorderSlot, type ReorderRowGeometry } from './reorderLayout';
 import { useHandleDrag } from './useHandleDrag';
 
 const DRAG_THRESHOLD_PX = 4;
@@ -63,18 +63,12 @@ export type ListReorder = {
 
 type DragState = { id: string; started: boolean; overIndex: number | null };
 
-type ActiveDrag = {
-  id: string;
-  grabOffset: number;
-  startX: number;
-  startY: number;
-  latestX: number;
-  latestY: number;
-  placedY: number;
-  started: boolean;
-  targetIndex: number;
-  framePlaced: boolean;
+type DragGesture = {
+  id: string; slot: number; poseY: number; grabOffset: number;
+  startX: number; startY: number; latestX: number; latestY: number; started: boolean;
 };
+
+type MeasuredRows = { rows: ReorderRowGeometry[]; originY: number; firstNode: HTMLElement | null };
 
 /** A move that a person asked for from `node`. The commit that follows spends it, whatever comes of it. */
 type FocusPlan = { id: string; node: HTMLElement; held: boolean; dir: 'up' | 'down'; before: readonly string[] };
@@ -174,7 +168,7 @@ export function useListReorder({ ids, onMove, animate = false }: ListReorderOpti
   const downRefCache = useRef(new Map<string, (node: HTMLButtonElement | null) => void>());
 
   // Motion state (used only when `animate` is true).
-  const activeDragRef = useRef<ActiveDrag | null>(null);
+  const activeDragRef = useRef<DragGesture | null>(null);
   const raisedIdRef = useRef<string | null>(null);
   const expectedMoveRef = useRef<{ id: string; before: readonly string[] } | null>(null);
   const lastTopsRef = useRef(new Map<string, number>());
@@ -188,47 +182,44 @@ export function useListReorder({ ids, onMove, animate = false }: ListReorderOpti
     return timingRef.current;
   }, []);
 
-  /** Single placement rule: one pass of geometry reads, pure targets, targeted seen-transform reads, minimal writes. */
-  const place = useCallback(() => {
-    const activeDrag = activeDragRef.current;
-    const raisedId = activeDrag?.started ? activeDrag.id : raisedIdRef.current;
-    const { durationMs, easing } = getTiming();
-    const transitionValue = durationMs > 0 ? `transform ${durationMs}ms ${easing}` : 'none';
-
-    // 1. One pass of geometry reads before any style writes.
+  const measureRows = useCallback((needOrigin: boolean): MeasuredRows => {
     const rows: ReorderRowGeometry[] = [];
     let originY = 0;
     let firstNode: HTMLElement | null = null;
     for (const itemId of idsRef.current) {
       const node = rowNodes.current.get(itemId);
-      if (!node) continue;
+      if (!node?.isConnected) continue;
       if (!firstNode) {
         firstNode = node;
-        if (activeDrag) originY = parentOriginY(node);
+        if (needOrigin) originY = parentOriginY(node);
       }
       rows.push({ id: itemId, top: node.offsetTop, height: node.offsetHeight });
     }
+    return { rows, originY, firstNode };
+  }, []);
 
-    // 2. Target offset for every row.
+  /** Single placement rule: takes the gesture `{ id, slot, pose }` or none, and writes rows for it. */
+  const place = useCallback((gesture: DragGesture | null = activeDragRef.current, measured?: MeasuredRows) => {
+    const raisedId = gesture?.started ? gesture.id : raisedIdRef.current;
+    const { durationMs, easing } = getTiming();
+    const transitionValue = durationMs > 0 ? `transform ${durationMs}ms ${easing}` : 'none';
+
+    // 1. One pass of geometry reads before any style writes.
+    const { rows, originY, firstNode } = measured ?? measureRows(Boolean(gesture));
+
+    // 2. Target offset for every row (slot is an input, never decided here).
     let targets: ReadonlyMap<string, number> | null = null;
-    let heldOffset = 0;
-    if (activeDrag) {
-      const heldRow = rows.find(r => r.id === activeDrag.id);
+    if (gesture) {
+      const heldRow = rows.find(r => r.id === gesture.id);
       if (heldRow) {
-        if (activeDrag.started) {
-          const layout = computeReorderDragLayout(rows, activeDrag.id, (activeDrag.placedY - originY - activeDrag.grabOffset) - heldRow.top);
-          activeDrag.targetIndex = layout.targetIndex;
-          targets = layout.offsets;
-        } else {
-          heldOffset = (activeDrag.startY - originY - activeDrag.grabOffset) - heldRow.top;
-        }
+        targets = computeReorderOffsets(rows, gesture.id, gesture.slot, (gesture.poseY - originY - gesture.grabOffset) - heldRow.top);
       }
     }
 
     // 3. Read computed transform only for non-held rows whose natural top or target changed (still before writes).
     const seenOffsets = new Map<string, number>();
     for (const row of rows) {
-      if (activeDrag?.id === row.id || durationMs <= 0) continue;
+      if (gesture?.id === row.id || durationMs <= 0) continue;
       const target = targets?.get(row.id) ?? 0;
       const prevTop = lastTopsRef.current.get(row.id);
       const prevTarget = lastTargetsRef.current.get(row.id) ?? 0;
@@ -246,13 +237,13 @@ export function useListReorder({ ids, onMove, animate = false }: ListReorderOpti
     for (const row of rows) {
       const node = rowNodes.current.get(row.id);
       if (!node) continue;
-      const isHeld = activeDrag?.id === row.id;
-      const target = isHeld && !activeDrag?.started ? heldOffset : (targets?.get(row.id) ?? 0);
+      const isHeld = gesture?.id === row.id;
+      const target = targets?.get(row.id) ?? 0;
       const isRaised = row.id === raisedId;
 
       setStyle(node.style, 'zIndex', isRaised ? '10' : '');
       setStyle(node.style, 'position', isRaised ? 'relative' : '');
-      setStyle(node.style, 'willChange', activeDrag?.started && isHeld ? 'transform' : '');
+      setStyle(node.style, 'willChange', gesture?.started && isHeld ? 'transform' : '');
 
       const prevTop = lastTopsRef.current.get(row.id);
       const prevTarget = lastTargetsRef.current.get(row.id) ?? 0;
@@ -293,7 +284,7 @@ export function useListReorder({ ids, onMove, animate = false }: ListReorderOpti
 
     lastTopsRef.current = nextTops;
     lastTargetsRef.current = nextTargets;
-  }, [getTiming]);
+  }, [getTiming, measureRows]);
 
   useLayoutEffect(() => {
     if (!animate) return;
@@ -305,7 +296,7 @@ export function useListReorder({ ids, onMove, animate = false }: ListReorderOpti
     const RO = typeof ResizeObserver === 'function' ? ResizeObserver : null;
     const ro = RO
       ? new RO(() => {
-          if (activeDragRef.current) return;
+          if (activeDragRef.current) { place(); return; }
           for (const [itemId, node] of rowNodes.current) {
             if (lastTopsRef.current.has(itemId)) lastTopsRef.current.set(itemId, node.offsetTop);
           }
@@ -459,25 +450,25 @@ export function useListReorder({ ids, onMove, animate = false }: ListReorderOpti
           }
         }
 
-        active.placedY = active.latestY;
-        active.framePlaced = true;
-        place();
+        const measured = measureRows(true);
+        if (active.started) {
+          active.poseY = active.latestY;
+          const heldRow = measured.rows.find(r => r.id === active.id);
+          if (heldRow) {
+            active.slot = pickReorderSlot(measured.rows, active.id, (active.poseY - measured.originY - active.grabOffset) - heldRow.top);
+          }
+        }
+        place(active, measured);
 
         if (drag.active.current) frameId = ownerWindow.requestAnimationFrame(stepFrame);
       };
 
       const onPointerMove = (ev: PointerEvent) => {
         if (!drag.ownsPointer(ev)) return;
-        if ((ev.buttons & ~1) !== 0) {
-          drag.stop();
-          return;
-        }
+        if ((ev.buttons & ~1) !== 0) { drag.stop(); return; }
         if (animate) {
           const active = activeDragRef.current;
-          if (active) {
-            active.latestX = ev.clientX;
-            active.latestY = ev.clientY;
-          }
+          if (active) { active.latestX = ev.clientX; active.latestY = ev.clientY; }
           return;
         }
         lastClientY = ev.clientY;
@@ -501,10 +492,10 @@ export function useListReorder({ ids, onMove, animate = false }: ListReorderOpti
         if (animate) {
           const active = activeDragRef.current;
           const willCommit = Boolean(active?.started && expectedIds !== null && sameIds(expectedIds, idsRef.current));
-          const finalIndex = active?.targetIndex ?? startIndex;
+          const finalIndex = active?.slot ?? startIndex;
           committing = willCommit && finalIndex !== startIndex;
           drag.stop();
-          if (willCommit) commitMove(id, finalIndex);
+          if (committing) { commitMove(id, finalIndex); commitPlan(); }
           return;
         }
         const willCommit = started && expectedIds !== null && sameIds(expectedIds, idsRef.current);
@@ -530,8 +521,7 @@ export function useListReorder({ ids, onMove, animate = false }: ListReorderOpti
         const startTransform = parseTranslateY(ownerWindow.getComputedStyle(rowNode).transform);
         const grabOffset = (startY - parentOriginY(rowNode)) - (rowNode.offsetTop + startTransform);
         activeDragRef.current = {
-          id, grabOffset, startX, startY, latestX: startX, latestY: startY,
-          placedY: startY, started: false, targetIndex: startIndex, framePlaced: false,
+          id, slot: startIndex, poseY: startY, grabOffset, startX, startY, latestX: startX, latestY: startY, started: false,
         };
       }
 
@@ -551,9 +541,7 @@ export function useListReorder({ ids, onMove, animate = false }: ListReorderOpti
           ownerWindow.removeEventListener('pointerdown', onWindowPointerDown, true);
           handle.removeEventListener('lostpointercapture', onLostCapture);
           if (!animate || wasActive?.started) setDragState(null);
-          if (animate && wasActive && !wasActive.started && wasActive.framePlaced && !inCommitRef.current && handle.isConnected) {
-            place();
-          }
+          if (animate && !committing && !inCommitRef.current) place(null);
         },
         { id: pointerId, target: handle },
       );
@@ -567,7 +555,7 @@ export function useListReorder({ ids, onMove, animate = false }: ListReorderOpti
       if (animate) frameId = ownerWindow.requestAnimationFrame(stepFrame);
       else setDragState({ id, started: false, overIndex: null });
     },
-    [animate, commitMove, drag, place],
+    [animate, commitMove, drag, measureRows, place],
   );
 
   const getRowRef = (id: string) => {

@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyMotionPreference } from '@ap/ui';
-import { computeReorderDragLayout, type ReorderRowGeometry } from '../reorderLayout';
+import { computeReorderOffsets, pickReorderSlot, type ReorderRowGeometry } from '../reorderLayout';
 import { useListReorder } from '../useListReorder';
 
 type TransitionState = {
@@ -338,12 +338,14 @@ function MotionHarness({
   fake,
   initial = ['a', 'b', 'c', 'd'],
   onMoveSpy,
+  declineMove = false,
   scrollable = false,
   apiRef,
 }: {
   fake: LayoutFake;
   initial?: string[];
   onMoveSpy?: (id: string, toIndex: number) => void;
+  declineMove?: boolean;
   scrollable?: boolean;
   apiRef?: { current: HarnessApi | null };
 }) {
@@ -354,6 +356,7 @@ function MotionHarness({
 
   const onMove = (id: string, toIndex: number) => {
     onMoveSpy?.(id, toIndex);
+    if (declineMove) return;
     setIds(prev => {
       const from = prev.indexOf(id);
       if (from < 0 || from === toIndex) return prev;
@@ -874,12 +877,142 @@ describe('useListReorder (animate: true) — single place() rule', () => {
     fireEvent.pointerUp(window, pointer(50));
   });
 
+  it('C11: same-id commit with changed height before first frame then release settles both resting and settling rows to natural place', () => {
+    fake.heights = new Map([['a', 32], ['b', 32], ['c', 32], ['d', 32]]);
+    const apiRef = { current: null as HarnessApi | null };
+    const onMove = vi.fn();
+    render(<MotionHarness fake={fake} initial={['a', 'b', 'c', 'd']} onMoveSpy={onMove} apiRef={apiRef} />);
+
+    // 1. Resting row 'b' pressed, upper row 'a' grows in a same-id commit before first frame, then released
+    fireEvent.pointerDown(screen.getByTestId('handle-b'), pointer(42));
+    fake.heights.set('a', 64);
+    act(() => apiRef.current!.forceRender());
+    fireEvent.pointerUp(window, pointer(42));
+    fake.advance(1);
+    expect(onMove).not.toHaveBeenCalled();
+    for (const id of ['a', 'b', 'c', 'd']) {
+      const node = screen.getByTestId(`row-${id}`);
+      expect(fake.targetOffset(node)).toBe(0);
+      expect(fake.visualOffset(node)).toBe(0);
+      expect(node.style.transform).toBe('');
+    }
+
+    // 2. Settling row 'd' pressed mid-flight, another row grows in a same-id commit before first frame, then released
+    fake.heights = new Map([['a', 32], ['b', 32], ['c', 32], ['d', 32]]);
+    act(() => apiRef.current!.forceRender());
+    fake.advance(1);
+    fireEvent.click(screen.getByRole('button', { name: 'top d' }));
+    fake.advance(0.5);
+    const rowD = screen.getByTestId('row-d');
+    expect(fake.seenLocalTop(rowD)).toBe(48);
+
+    onMove.mockClear();
+    fireEvent.pointerDown(screen.getByTestId('handle-d'), pointer(58));
+    fake.heights.set('a', 64);
+    act(() => apiRef.current!.forceRender());
+    fireEvent.pointerUp(window, pointer(58));
+    fake.advance(1);
+    expect(onMove).not.toHaveBeenCalled();
+    for (const id of ['d', 'a', 'b', 'c']) {
+      const node = screen.getByTestId(`row-${id}`);
+      expect(fake.targetOffset(node)).toBe(0);
+      expect(fake.visualOffset(node)).toBe(0);
+      expect(node.style.transform).toBe('');
+    }
+  });
+
+  it('C9: same-id commit with changed height after last frame keeps the shown non-original slot for drop', () => {
+    fake.heights = new Map([['a', 32], ['b', 32], ['c', 32], ['d', 32]]);
+    const apiRef = { current: null as HarnessApi | null };
+    const onMove = vi.fn();
+    render(<MotionHarness fake={fake} initial={['a', 'b', 'c', 'd']} onMoveSpy={onMove} apiRef={apiRef} />);
+
+    // Drag 'a' into slot 1 (past 'b' midpoint): last frame shows slot 1 and shifts 'b' up by -32
+    fireEvent.pointerDown(screen.getByTestId('handle-a'), pointer(10));
+    fireEvent.pointerMove(window, pointer(42));
+    flushFrame();
+    expect(fake.targetOffset(screen.getByTestId('row-b'))).toBe(-32);
+
+    // Grow 'b' to 100px in a same-id commit with NO intervening drag frame, then release
+    fake.heights.set('b', 100);
+    act(() => apiRef.current!.forceRender());
+    fireEvent.pointerUp(window, pointer(42));
+    expect(onMove).toHaveBeenCalledTimes(1);
+    expect(onMove).toHaveBeenCalledWith('a', 1);
+    fake.advance(1);
+    for (const id of ['b', 'a', 'c', 'd']) {
+      const node = screen.getByTestId(`row-${id}`);
+      expect(fake.targetOffset(node)).toBe(0);
+      expect(fake.visualOffset(node)).toBe(0);
+    }
+  });
+
+  it.each([
+    'release-pre-frame',
+    'Escape',
+    'blur',
+    'pointercancel',
+    'lostpointercapture',
+    'second-button',
+    'cancel',
+    'changed-ids',
+    'declined-drop',
+  ] as const)('C11/C9: %s after a height-changing commit ends with every row at its natural place', exit => {
+    fake.heights = new Map([['a', 32], ['b', 32], ['c', 32], ['d', 32]]);
+    const apiRef = { current: null as HarnessApi | null };
+    const onMove = vi.fn();
+    const isPreFrame = exit === 'release-pre-frame';
+    render(
+      <MotionHarness
+        fake={fake}
+        initial={['a', 'b', 'c', 'd']}
+        onMoveSpy={onMove}
+        declineMove={exit === 'declined-drop'}
+        apiRef={apiRef}
+      />,
+    );
+
+    if (isPreFrame) {
+      fireEvent.pointerDown(screen.getByTestId('handle-b'), pointer(42));
+      fake.heights.set('a', 64);
+      act(() => apiRef.current!.forceRender());
+      fireEvent.pointerUp(window, pointer(42));
+    } else {
+      fireEvent.pointerDown(screen.getByTestId('handle-a'), pointer(10));
+      fireEvent.pointerMove(window, pointer(42));
+      flushFrame();
+      fake.heights.set('b', 100);
+      act(() => apiRef.current!.forceRender());
+
+      if (exit === 'Escape') fireEvent.keyDown(window, { key: 'Escape' });
+      else if (exit === 'blur') fireEvent.blur(window);
+      else if (exit === 'pointercancel') fireEvent.pointerCancel(window, pointer(42));
+      else if (exit === 'lostpointercapture') fireEvent.lostPointerCapture(screen.getByTestId('handle-a'), pointer(42));
+      else if (exit === 'second-button') fireEvent.pointerDown(window, pointer(42, { button: 2, buttons: 3, pointerId: 2 }));
+      else if (exit === 'cancel') act(() => apiRef.current!.cancel());
+      else if (exit === 'changed-ids') act(() => apiRef.current!.setExternalIds(['a', 'b', 'c']));
+      else if (exit === 'declined-drop') fireEvent.pointerUp(window, pointer(42));
+    }
+
+    fake.advance(1);
+    const remaining = exit === 'changed-ids' ? ['a', 'b', 'c'] : ['a', 'b', 'c', 'd'];
+    if (exit === 'declined-drop') expect(onMove).toHaveBeenCalledWith('a', 1);
+    else expect(onMove).not.toHaveBeenCalled();
+    for (const id of remaining) {
+      const node = screen.getByTestId(`row-${id}`);
+      expect(fake.targetOffset(node)).toBe(0);
+      expect(fake.visualOffset(node)).toBe(0);
+      expect(node.style.transform).toBe('');
+    }
+  });
+
   it('property: random sequences preserve target invariants and never jump visible rows on the frame of a change', () => {
     type Action =
       | { kind: 'press'; index: number; grabRatio: number }
       | { kind: 'move'; deltaY: number }
       | { kind: 'scroll'; scrollTop: number }
       | { kind: 'resize'; index: number; height: number }
+      | { kind: 'commit'; index: number; height: number }
       | { kind: 'escape' }
       | { kind: 'drop' }
       | { kind: 'explicitMove'; from: number; to: number }
@@ -893,6 +1026,7 @@ describe('useListReorder (animate: true) — single place() rule', () => {
       fc.record({ kind: fc.constant('move' as const), deltaY: fc.integer({ min: -120, max: 120 }) }),
       fc.record({ kind: fc.constant('scroll' as const), scrollTop: fc.integer({ min: 0, max: 120 }) }),
       fc.record({ kind: fc.constant('resize' as const), index: fc.integer({ min: 0, max: 6 }), height: fc.integer({ min: 24, max: 72 }) }),
+      fc.record({ kind: fc.constant('commit' as const), index: fc.integer({ min: 0, max: 6 }), height: fc.integer({ min: 24, max: 96 }) }),
       fc.constant({ kind: 'escape' as const }),
       fc.constant({ kind: 'drop' as const }),
       fc.record({ kind: fc.constant('explicitMove' as const), from: fc.integer({ min: 0, max: 6 }), to: fc.integer({ min: 0, max: 6 }) }),
@@ -909,10 +1043,21 @@ describe('useListReorder (animate: true) — single place() rule', () => {
         fake = new LayoutFake({ r0: 32, r1: 44, r2: 36, r3: 52 });
         fake.clientHeight = 120;
         const apiRef = { current: null as HarnessApi | null };
-        render(<MotionHarness fake={fake} initial={['r0', 'r1', 'r2', 'r3']} scrollable apiRef={apiRef} />);
+        const onMove = vi.fn();
+        render(<MotionHarness fake={fake} initial={['r0', 'r1', 'r2', 'r3']} scrollable onMoveSpy={onMove} apiRef={apiRef} />);
 
         let nextId = 4;
-        let drag: { id: string; startY: number; latestY: number; placedY: number; grabOffset: number; started: boolean; framePlaced: boolean } | null = null;
+        let drag: {
+          id: string;
+          startIndex: number;
+          slot: number;
+          startY: number;
+          latestY: number;
+          poseY: number;
+          grabOffset: number;
+          started: boolean;
+          placed: boolean;
+        } | null = null;
 
         const currentIds = () => fake.liveRows().map(r => r.id);
         const snapshotSeen = () => {
@@ -922,6 +1067,20 @@ describe('useListReorder (animate: true) — single place() rule', () => {
             if (node) map.set(id, fake.seenLocalTop(node));
           }
           return map;
+        };
+        const recordFrame = () => {
+          if (!drag) return;
+          if (!drag.started && Math.abs(drag.latestY - drag.startY) > 4) drag.started = true;
+          drag.placed = true;
+          if (drag.started) {
+            drag.poseY = drag.latestY;
+            const rows = fake.liveRows();
+            const held = rows.find(r => r.id === drag!.id);
+            if (held) {
+              const originY = fake.ownerTop - fake.scrollTop;
+              drag.slot = pickReorderSlot(rows, drag.id, (drag.poseY - originY - drag.grabOffset) - held.top);
+            }
+          }
         };
 
         for (const action of actions) {
@@ -934,46 +1093,50 @@ describe('useListReorder (animate: true) — single place() rule', () => {
           }
 
           if (action.kind === 'press' && !drag && ids.length > 0) {
-            const id = ids[action.index % ids.length]!;
+            const startIndex = action.index % ids.length;
+            const id = ids[startIndex]!;
             const row = screen.getByTestId(`row-${id}`);
             const h = fake.heights.get(id) ?? 32;
             const grabOffset = Math.round(h * action.grabRatio);
             const clientY = fake.seenViewportTop(row) + grabOffset;
             fireEvent.pointerDown(screen.getByTestId(`handle-${id}`), pointer(clientY));
-            drag = { id, startY: clientY, latestY: clientY, placedY: clientY, grabOffset, started: false, framePlaced: false };
+            drag = { id, startIndex, slot: startIndex, startY: clientY, latestY: clientY, poseY: clientY, grabOffset, started: false, placed: false };
           } else if (action.kind === 'move' && drag) {
             const nextY = drag.latestY + action.deltaY;
             drag.latestY = nextY;
             fireEvent.pointerMove(window, pointer(nextY));
             flushFrame();
-            if (!drag.started && Math.abs(nextY - drag.startY) > 4) drag.started = true;
-            drag.placedY = nextY;
-            drag.framePlaced = true;
+            recordFrame();
           } else if (action.kind === 'scroll') {
             const scroller = screen.getByTestId('scroller');
             scroller.scrollTop = action.scrollTop;
             fireEvent.scroll(scroller);
             flushFrame();
-            if (drag) {
-              if (!drag.started && Math.abs(drag.latestY - drag.startY) > 4) drag.started = true;
-              drag.placedY = drag.latestY;
-              drag.framePlaced = true;
-            }
+            recordFrame();
           } else if (action.kind === 'resize' && ids.length > 0) {
             const id = ids[action.index % ids.length]!;
             fake.heights.set(id, action.height);
             act(() => fake.triggerResize());
             flushFrame();
-            if (drag) {
-              if (!drag.started && Math.abs(drag.latestY - drag.startY) > 4) drag.started = true;
-              drag.placedY = drag.latestY;
-              drag.framePlaced = true;
-            }
+            recordFrame();
+          } else if (action.kind === 'commit' && ids.length > 0) {
+            const id = ids[action.index % ids.length]!;
+            fake.heights.set(id, action.height);
+            act(() => apiRef.current!.forceRender());
+            if (drag) drag.placed = true;
           } else if (action.kind === 'escape' && drag) {
             fireEvent.keyDown(window, { key: 'Escape' });
             drag = null;
           } else if (action.kind === 'drop' && drag) {
+            const prevCalls = onMove.mock.calls.length;
+            const expectedDrop = drag.started && drag.slot !== drag.startIndex ? [drag.id, drag.slot] : null;
             fireEvent.pointerUp(window, pointer(drag.latestY));
+            if (expectedDrop) {
+              expect(onMove.mock.calls.length).toBe(prevCalls + 1);
+              expect(onMove.mock.calls[prevCalls]).toEqual(expectedDrop);
+            } else {
+              expect(onMove.mock.calls.length).toBe(prevCalls);
+            }
             drag = null;
           } else if (action.kind === 'explicitMove' && !drag && ids.length >= 2) {
             const from = action.from % ids.length;
@@ -1002,23 +1165,15 @@ describe('useListReorder (animate: true) — single place() rule', () => {
 
           // Check invariants after step
           const liveRows = fake.liveRows();
-          if (drag?.started) {
+          if (drag?.placed) {
             const draggedRow = liveRows.find(r => r.id === drag!.id);
             expect(draggedRow).toBeDefined();
             const originY = fake.ownerTop - fake.scrollTop;
-            const pointerOffset = (drag.placedY - originY - drag.grabOffset) - draggedRow!.top;
-            const expected = computeReorderDragLayout(liveRows, drag.id, pointerOffset);
+            const pointerOffset = (drag.poseY - originY - drag.grabOffset) - draggedRow!.top;
+            const expectedOffsets = computeReorderOffsets(liveRows, drag.id, drag.slot, pointerOffset);
             for (const r of liveRows) {
               const node = screen.getByTestId(`row-${r.id}`);
-              expect(fake.targetOffset(node)).toBeCloseTo(expected.offsets.get(r.id) ?? 0, 1);
-            }
-          } else if (drag?.framePlaced) {
-            const heldRow = liveRows.find(r => r.id === drag!.id);
-            const originY = fake.ownerTop - fake.scrollTop;
-            const heldOffset = heldRow ? (drag.startY - originY - drag.grabOffset) - heldRow.top : 0;
-            for (const r of liveRows) {
-              const node = screen.getByTestId(`row-${r.id}`);
-              expect(fake.targetOffset(node)).toBeCloseTo(r.id === drag.id ? heldOffset : 0, 1);
+              expect(fake.targetOffset(node)).toBeCloseTo(expectedOffsets.get(r.id) ?? 0, 1);
             }
           } else {
             for (const r of liveRows) {
@@ -1027,7 +1182,7 @@ describe('useListReorder (animate: true) — single place() rule', () => {
             }
           }
 
-          // No surviving non-dragged row jumps on the frame of a change (including resize during drag)
+          // No surviving non-dragged row jumps on the frame of a change (including resize/commit during drag)
           if (action.kind !== 'resize' || drag) {
             for (const r of liveRows) {
               if (drag && r.id === drag.id) continue;
@@ -1037,6 +1192,18 @@ describe('useListReorder (animate: true) — single place() rule', () => {
               expect(fake.seenLocalTop(node)).toBeCloseTo(prev, 0);
             }
           }
+        }
+
+        // End any remaining press and verify every offset settles to 0
+        if (drag) {
+          fireEvent.pointerUp(window, pointer(drag.latestY));
+          drag = null;
+        }
+        fake.advance(1);
+        for (const r of fake.liveRows()) {
+          const node = screen.getByTestId(`row-${r.id}`);
+          expect(fake.targetOffset(node)).toBe(0);
+          expect(fake.visualOffset(node)).toBe(0);
         }
       }),
       { numRuns: 40 },

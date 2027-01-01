@@ -120,7 +120,7 @@ function createRowRemoval() {
     if (!doc) return;
     const active = doc.activeElement;
     const focusOf = (row: Row) => row.target ?? row.control;
-    const onControl = active !== null && order.some(row => row.control === active || row.target === active);
+    const onControl = active !== null && (left.target === active || order.some(row => row.control === active));
     const onListAncestor = active && (order.length
       ? order.every(row => active.contains(row.control))
       : add && add !== active && active.contains(add));
