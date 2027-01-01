@@ -41,7 +41,7 @@ const reorder = useListReorder({
 - `useListReorder({ ids, onMove, animate })`:
   - `ids: readonly string[]`: 순서를 바꿀 수 있는 항목 ID 목록. `ids`에 없는 항목은 단추가 비활성화되고 끌기·키보드 이동 대상에서 빠진다.
   - `onMove(id, toIndex)`: 확정된 이동 의도를 0 기반 목표 색인 `toIndex`로 한 번 알린다. 핀·묶음·부분집합·저장 순서와 화면 읽기 안내는 호출자가 맡는다.
-  - `animate?: boolean` (기본값 `false`): `true`로 두면 끌기 중 잡은 행이 포인터를 따라 세로로 움직이고 나머지 행이 모션 토큰(`base`·`standard`)으로 옆으로 비켜 놓일 자리만큼 빈칸을 연다(`insertion`은 항상 `null`). 놓기·`move()`·`Alt+Arrow`·목록 순서 변경·행 높이 변화·스크롤·창 이동 모두 현재 자연 위치(`offsetTop`/`offsetHeight`)와 현재 보이는 위치에서 한 규칙으로 다시 배치하며, 끌기 중 포인터 이동은 리스트를 다시 렌더하지 않는다. 줄어든 움직임 설정에서는 미끄러짐 없이 자리만 바꾸되 끌고 있는 행은 포인터를 그대로 따른다.
+  - `animate?: boolean` (기본값 `false`): `true`로 두면 끌기 중 잡은 행이 포인터를 따라 세로로 움직이고 나머지 행이 모션 토큰(`base`·`standard`)으로 옆으로 비켜 놓일 자리만큼 빈칸을 연다(`insertion`은 항상 `null`). 누름부터 놓기까지 하나의 `requestAnimationFrame` 루프가 목록을 맡아(가장자리 스크롤 → 현재 자연 위치 `offsetTop`/`offsetHeight` 읽기 → 배치), 포인터 이벤트는 좌표만 기록하고 놓기는 마지막 프레임이 보여 준 자리와 위치에서 커밋·자리잡기를 시작한다. 끌기 중 포인터 이동은 리스트를 다시 렌더하지 않으며 바뀐 것이 없는 프레임은 스타일을 쓰지 않는다. 줄어든 움직임 설정에서는 미끄러짐 없이 자리만 바꾸되 끌고 있는 행은 포인터를 그대로 따른다. **`animate: true`를 쓰는 목록 컨테이너(`<ul>` 등)는 자체 쌓임 맥락(`isolate` / `isolation: isolate`)을 두어야** 올라온 행(`z-index: 10`)이 목록 바깥의 창 크기 조절 손잡이나 주변 컨트롤을 가리지 않는다.
 - `row(id): ListReorderRow`:
   - `dragging`: 해당 행의 손잡이를 잡거나 끄는 동안 `true`(`animate: true`에서는 4px 넘게 움직여 끌기가 시작된 뒤부터 `true`).
   - `insertion`: 끌고 있는 행이 이 행의 앞에 놓이면 `'before'`, 뒤에 놓이면 `'after'`, 아니면 `null`(4px 넘게 움직인 뒤부터, 자기 행에서는 항상 `null`, `animate: true`에서는 항상 `null`). 놓일 자리를 알리는 선을 그쪽에 그린다.

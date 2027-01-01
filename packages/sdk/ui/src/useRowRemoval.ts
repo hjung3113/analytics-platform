@@ -6,6 +6,7 @@ import { useSurfacePaused } from './SurfacePauseScope';
 type Row = {
   control: HTMLElement | null;
   confirmation: HTMLElement | null;
+  target: HTMLElement | null;
   order: readonly Row[];
 };
 
@@ -105,7 +106,7 @@ function createRowRemoval() {
     if (left && left === owner) endAct();
     const previous = left?.order ?? [];
     const order = recordOrder();
-    for (const [id, row] of rows) if (gone(row)) rows.delete(id);
+    for (const [id, row] of rows) if (gone(row) && !row.target) rows.delete(id);
 
     const nextAdd = fallback?.current ?? null;
     if (add !== nextAdd) {
@@ -118,7 +119,8 @@ function createRowRemoval() {
     const doc = order[0]?.control?.ownerDocument ?? add?.ownerDocument;
     if (!doc) return;
     const active = doc.activeElement;
-    const onControl = order.some(row => row.control === active);
+    const focusOf = (row: Row) => row.target ?? row.control;
+    const onControl = active !== null && order.some(row => row.control === active || row.target === active);
     const onListAncestor = active && (order.length
       ? order.every(row => active.contains(row.control))
       : add && add !== active && active.contains(add));
@@ -127,13 +129,13 @@ function createRowRemoval() {
     const above = previous.slice(0, previous.indexOf(left)).reverse().find(row => row.control);
     const at = above ? order.indexOf(above) + 1 : 0;
     const neighbours = [...order.slice(at), ...order.slice(0, at).reverse()];
-    const target = canHandOver && (neighbours.map(row => row.control).find(canTakeFocus) ?? (canTakeFocus(add) ? add : null));
+    const target = canHandOver && (neighbours.map(focusOf).find(canTakeFocus) ?? (canTakeFocus(add) ? add : null));
     if (target) target.focus();
   }
 
   const register = (id: unknown, slot: 'control' | 'confirmation'): RefCallback<HTMLElement> => element => {
     if (!element) return;
-    const row = rows.get(id) ?? { control: null, confirmation: null, order: [] };
+    const row = rows.get(id) ?? { control: null, confirmation: null, target: null, order: [] };
     rows.set(id, row);
     row[slot] = element;
     const onAct = (event: Event) => { actOn(row, element, event); };
@@ -155,10 +157,28 @@ function createRowRemoval() {
     };
   };
 
+  const registerTarget = (id: unknown): RefCallback<HTMLElement> => element => {
+    if (!element) return;
+    const row = rows.get(id) ?? { control: null, confirmation: null, target: null, order: [] };
+    rows.set(id, row);
+    row.target = element;
+    element.addEventListener('keydown', blockRepeatsExceptTyping, true);
+    scheduleSettle();
+    return () => {
+      element.removeEventListener('keydown', blockRepeatsExceptTyping, true);
+      const focused = mounted && element.contains(element.ownerDocument.activeElement);
+      if (mounted && (row === owner || focused) && !row.order.length) recordOrder();
+      if (focused) detached = { row, element };
+      row.target = null;
+      scheduleSettle();
+    };
+  };
+
   return {
     api: {
       control: (id: unknown) => register(id, 'control'),
       confirmation: (id: unknown) => register(id, 'confirmation'),
+      target: (id: unknown) => registerTarget(id),
     },
     mount() {
       mounted = true;
@@ -183,8 +203,8 @@ function createRowRemoval() {
 }
 
 /**
- * Registers a row's removal control and optional confirmation under the same unique, stable ID.
- * When the last acted-on row and its confirmation leave, hands focus to a neighbour or the fallback.
+ * Registers a row's removal control, optional confirmation, and optional focus target under the same unique, stable ID.
+ * When the last acted-on row and its confirmation leave, hands focus to a neighbour (its `target` if registered, else its `control`) or the fallback.
  * A row that leaves with focus can also hand it on without an act.
  * A new `generation` (the same rows under another owner) or a paused surface ends the wait.
  */

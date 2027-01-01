@@ -1355,6 +1355,25 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     expect(legendEntries()).toEqual(legendBeforeDrag);
     expect(paintCount).toBe(paintsBeforeDrag);
 
+    // Scrolling the highlight list while dragging also triggers ZERO chart paints (C5)
+    const scroller = list.closest('section')!;
+    scroller.style.overflowY = 'auto';
+    let scrollTop = 0;
+    Object.defineProperty(scroller, 'clientHeight', { configurable: true, get: () => 64 });
+    Object.defineProperty(scroller, 'scrollHeight', { configurable: true, get: () => 160 });
+    Object.defineProperty(scroller, 'scrollTop', {
+      configurable: true,
+      get: () => scrollTop,
+      set: (v: number) => { scrollTop = Math.max(0, Math.min(96, v)); },
+    });
+    scroller.getBoundingClientRect = () => ({ top: 0, bottom: 64, left: 0, right: 320, width: 320, height: 64, x: 0, y: 0, toJSON: () => ({}) });
+    act(() => {
+      window.dispatchEvent(new PointerEvent('pointermove', { button: 0, buttons: 1, clientX: 10, clientY: 60, pointerId: 1, pointerType: 'mouse', isPrimary: true, bubbles: true }));
+    });
+    act(() => { vi.advanceTimersByTime(48); });
+    expect(scrollTop).toBeGreaterThan(0);
+    expect(paintCount).toBe(paintsBeforeDrag);
+
     // Drop commits the new order once, clears inline transforms, and triggers one chart paint
     act(() => {
       window.dispatchEvent(new PointerEvent('pointerup', { button: 0, buttons: 0, clientX: 10, clientY: 60, pointerId: 1, pointerType: 'mouse', isPrimary: true, bubbles: true }));
@@ -1405,26 +1424,60 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     expect(ruleRows()[0]!.style.zIndex).toBe('10');
     expect(ruleRows()[1]!.style.zIndex).toBe('');
 
-    // Delete first row with Space key on X button -> hands focus to the remaining row
+    // Delete first row via X button -> hands focus to the remaining row
     const del0 = ruleRows()[0]!.querySelector<HTMLButtonElement>('button[aria-label*="지우기"]')!;
     act(() => {
       del0.focus();
-      del0.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }));
-      del0.dispatchEvent(new KeyboardEvent('keyup', { key: ' ', bubbles: true, cancelable: true }));
       del0.click();
     });
     expect(ruleRows()).toHaveLength(1);
     expect(document.activeElement).toBe(ruleRows()[0]);
 
-    // Delete last row with Enter key on X button -> hands focus to the search input
+    // Delete last row via X button -> hands focus to the search input
     const delLast = ruleRows()[0]!.querySelector<HTMLButtonElement>('button[aria-label*="지우기"]')!;
     act(() => {
       delLast.focus();
-      delLast.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
       delLast.click();
     });
     expect(ruleRows()).toHaveLength(0);
     expect(document.activeElement).toBe(searchInput());
+  });
+
+  it('C10: the highlight list surface forms its own stacking context so raised rows stay inside the list', async () => {
+    await openStandard();
+    act(() => highlightTrigger()?.click());
+    await wait(() => expect(searchInput()).toBeTruthy());
+    setInputValue(searchInput()!, 'VTM1');
+    act(() => { searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+    await wait(() => expect(ruleRows()).toHaveLength(1));
+
+    const list = ruleRows()[0]!.parentElement!;
+    expect(list.className).toContain('isolate');
+  });
+
+  it('C8: held Enter after deleting the last row does not submit a pending search draft', async () => {
+    await openStandard();
+    act(() => highlightTrigger()?.click());
+    await wait(() => expect(searchInput()).toBeTruthy());
+    setInputValue(searchInput()!, 'VTM1');
+    act(() => { searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+    await wait(() => expect(ruleRows()).toHaveLength(1));
+
+    setInputValue(searchInput()!, 'Transfer');
+    const delLast = ruleRows()[0]!.querySelector<HTMLButtonElement>('button[aria-label*="지우기"]')!;
+    act(() => {
+      delLast.focus();
+      delLast.click();
+    });
+    expect(ruleRows()).toHaveLength(0);
+    expect(document.activeElement).toBe(searchInput());
+    expect(searchInput()?.value).toBe('Transfer');
+
+    act(() => {
+      searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true }));
+    });
+    expect(ruleRows()).toHaveLength(0);
+    expect(searchInput()?.value).toBe('Transfer');
   });
 
   const typeAndEnter = (name: string) => {

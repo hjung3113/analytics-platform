@@ -8,7 +8,7 @@ import { formatNumber } from '@ap/contracts';
 import { useI18n, useMessages } from '@ap/kernel';
 import {
   Button, Checkbox, cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
-  Popover, PopoverAnchor, PopoverContent, PopoverTrigger, SearchInput, ToggleGroup, ToggleGroupItem, isFocusUnclaimed, useImeEnterGuard,
+  Popover, PopoverAnchor, PopoverContent, PopoverTrigger, SearchInput, ToggleGroup, ToggleGroupItem, isFocusUnclaimed, useImeEnterGuard, useRowRemoval,
 } from '@ap/ui';
 import { type HighlightTarget } from './barHighlight';
 import { HIGHLIGHT_COLORS, MAX_HIGHLIGHT_LINES, type AddHighlightsResult, type HighlightColor } from './highlightList';
@@ -435,9 +435,9 @@ export function HighlightWindow(props: HighlightWindowProps) {
   const listRef = useRef<HTMLUListElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [movedNotice, setMovedNotice] = useState<{ readonly id: string; readonly position: number; readonly orderKey: string } | null>(null);
-  const pendingFocusAfterDelete = useRef<{ kind: 'line'; id: string } | { kind: 'search' } | null>(null);
   const recoverFocusAfterUndo = useRef(false);
   const focusedRow = useRef<{ readonly id: string; readonly element: HTMLElement } | null>(null);
+  const removal = useRowRemoval(searchInputRef);
 
   const ids = useMemo(() => lines.map(item => item.id), [lines]);
   const currentOrderKey = ids.join('\0');
@@ -473,16 +473,6 @@ export function HighlightWindow(props: HighlightWindowProps) {
     node?.focus({ preventScroll: true });
   }, []);
 
-  /** Focus after a row delete: next row, previous row, or search input when empty (only if focus was not moved elsewhere). */
-  const applyPendingDeleteFocus = useCallback(() => {
-    const plan = pendingFocusAfterDelete.current;
-    if (!plan) return;
-    pendingFocusAfterDelete.current = null;
-    if (!isFocusUnclaimed(document)) return;
-    if (plan.kind === 'line') focusRow(plan.id);
-    else searchInputRef.current?.focus({ preventScroll: true });
-  }, [focusRow]);
-
   useLayoutEffect(() => {
     if (recoverFocusAfterUndo.current) {
       recoverFocusAfterUndo.current = false;
@@ -491,10 +481,6 @@ export function HighlightWindow(props: HighlightWindowProps) {
         if (first) focusRow(first.id);
         else searchInputRef.current?.focus({ preventScroll: true });
       }
-    }
-    if (pendingFocusAfterDelete.current) {
-      applyPendingDeleteFocus();
-      return;
     }
     const tracked = focusedRow.current;
     if (!tracked) return;
@@ -508,7 +494,7 @@ export function HighlightWindow(props: HighlightWindowProps) {
       focusedRow.current = null;
       if (lines.some(entry => entry.id === id)) focusRow(id);
     }
-  }, [lines, focusRow, applyPendingDeleteFocus]);
+  }, [lines, focusRow]);
 
   const labels = useMemo<FloatingWindowLabels>(() => ({
     titleBar: m('highlightWindowMove'),
@@ -620,7 +606,7 @@ export function HighlightWindow(props: HighlightWindowProps) {
           </div>
         ))}
 
-        <ul ref={listRef} aria-label={m('highlightListLabel')} className="relative flex-1 border-t border-border-subtle"
+        <ul ref={listRef} aria-label={m('highlightListLabel')} className="relative isolate flex-1 border-t border-border-subtle"
           onFocus={event => {
             if (!(event.target instanceof HTMLElement)) return;
             const rowEl = event.target.closest<HTMLElement>('li[data-rule-id]');
@@ -650,10 +636,19 @@ export function HighlightWindow(props: HighlightWindowProps) {
             const covered = coveredText(item);
             const subDetail = !isRefused ? item.detail : undefined;
             const isFailedOrPartial = item.status === 'failed' || item.status === 'partial';
+            const rowTargetRef = removal.target(item.id);
 
             return <li key={item.id} data-rule={displayLabel} data-rule-id={item.id} tabIndex={0}
               aria-label={`${displayLabel}${line.off ? ` · ${m('highlightOff')}` : ''}`}
               {...row.rowProps}
+              ref={node => {
+                row.rowProps.ref(node);
+                const cleanup = rowTargetRef(node);
+                return () => {
+                  cleanup?.();
+                  row.rowProps.ref(null);
+                };
+              }}
               onKeyDown={event => {
                 row.rowProps.onKeyDown(event);
                 if (event.defaultPrevented) return;
@@ -750,12 +745,9 @@ export function HighlightWindow(props: HighlightWindowProps) {
 
               <span className={cn('flex h-6 items-center', quiet)}>
                 <Button type="button" size="icon-xs" variant="ghost" className="size-5"
+                  ref={removal.control(item.id)}
                   aria-label={m('highlightDeleteLine', { label: displayLabel })} title={m('highlightDelete')}
-                  onClick={() => {
-                    const next = lines[i + 1] ?? lines[i - 1];
-                    pendingFocusAfterDelete.current = next ? { kind: 'line', id: next.id } : { kind: 'search' };
-                    onRemove(item.id);
-                  }}>
+                  onClick={() => onRemove(item.id)}>
                   <X className="size-3.5" aria-hidden />
                 </Button>
               </span>
