@@ -1301,8 +1301,7 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     await openStandard();
     act(() => highlightTrigger()?.click());
     await wait(() => expect(searchInput()).toBeTruthy());
-    setInputValue(searchInput()!, 'VTM1, Transfer, PM1');
-    act(() => { searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+    await addNames('VTM1, Transfer, PM1');
     await wait(() => expect(ruleRows()).toHaveLength(3));
 
     const list = ruleRows()[0]!.parentElement!;
@@ -1382,8 +1381,7 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     await openStandard();
     act(() => highlightTrigger()?.click());
     await wait(() => expect(searchInput()).toBeTruthy());
-    setInputValue(searchInput()!, 'VTM1, Transfer');
-    act(() => { searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+    await addNames('VTM1, Transfer');
     await wait(() => expect(ruleRows()).toHaveLength(2));
 
     const list = ruleRows()[0]!.parentElement!;
