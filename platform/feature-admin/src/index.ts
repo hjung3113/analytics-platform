@@ -30,6 +30,10 @@ export const manifests: MenuEntry[] = [
     path: '/flow/analytics-areas', icon: Network, permission: 'console:access', additionalPermissions: ['features:access'], requiresScope: false, pageType: 'management',
     context: contextCapabilities(), features: NO_FEATURES,
     pageKeys: ['system', 'includeArchived', 'focus', 'managedSystem', 'returnTo'], carrySet: FEATURES_CARRY_SET,
+    pageKeyLabels: {
+      includeArchived: { label: { ko: '보관', en: 'Archived' }, values: { true: { ko: '보관됨 포함', en: 'Include archived' } } },
+      system: { label: { ko: '시스템', en: 'System' } },
+    },
     component: screenModule(() => import('./pages/FeatureAnalyticsAreas')),
   },
   {

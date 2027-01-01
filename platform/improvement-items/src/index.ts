@@ -12,6 +12,17 @@ export const manifests: PlatformMenuEntry[] = [
     path: '/improvement-items', icon: ListChecks, permission: 'platform:view',
     requiresScope: false, context: contextCapabilities(), pageType: 'management', features: NO_FEATURES,
     pageKeys: ['view', 'q', 'filter', 'page', 'sort', 'focus', 'origin', 'originPage'], repeatedPageKeys: ['filter'], hiddenPageKeys: ['filter', 'originPage'], contextResetKeys: ['page'],
+    pageKeyLabels: {
+      view: {
+        label: { ko: '보기', en: 'View' },
+        values: {
+          mine: { ko: '내 담당', en: 'Assigned to me' },
+          all: { ko: '전체', en: 'All' },
+          unlinked: { ko: '과제(Quest) 미연결', en: 'No Quest linked' },
+        },
+      },
+      q: { label: { ko: '검색', en: 'Search' } },
+    },
     component: screenModule(() => import('./pages/ImprovementItems')),
   },
   {

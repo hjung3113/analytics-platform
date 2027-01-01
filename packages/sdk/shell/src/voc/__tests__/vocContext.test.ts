@@ -173,3 +173,62 @@ describe('freezeVocContext from an error view (#606)', () => {
     expect(freezeVocContext(input({ lang: 'en', error })).items.slice(-2).map(item => item.label)).toEqual(['Trace ID', 'Menu']);
   });
 });
+
+describe('freezeVocContext page key labels (#4694 C10)', () => {
+  it.each([
+    ['ko', '범위', '내가 등록한'],
+    ['en', 'Scope', 'Submitted by me'],
+  ] as const)('uses declared pageKeyLabels in %s while keeping raw wire key and value in href', (lang, expectedLabel, expectedValue) => {
+    const labeledRegistry = createRegistry({
+      spaces: [testSpace({ id: spaceId('mars'), label: { ko: '분석', en: 'Analytics' }, homeMenuId: 'home' })],
+      groups: [{ id: groupId('overview'), label: { ko: '개요', en: 'Overview' }, icon: House, space: spaceId('mars') }],
+      menus: [{
+        ...menu('home', 'VOC', '/voc'),
+        pageKeys: ['mine', 'q'],
+        pageKeyLabels: {
+          mine: { label: { ko: '범위', en: 'Scope' }, values: { true: { ko: '내가 등록한', en: 'Submitted by me' } } },
+          q: { label: { ko: '검색', en: 'Search' } },
+        },
+      }],
+    });
+    const route = { menu: labeledRegistry.menus[0]!, params: {}, viaAlias: false };
+    const context = freezeVocContext(input({ registry: labeledRegistry, route, page: [['mine', 'true'], ['q', 'error']], lang }));
+    const chips = Object.fromEntries(context.items.map(item => [item.id, [item.label, item.value]]));
+    expect(chips['page:mine']).toEqual([expectedLabel, expectedValue]);
+    expect(chips['page:q']).toEqual([lang === 'ko' ? '검색' : 'Search', 'error']);
+    const params = new URL(context.href!).searchParams;
+    expect(params.get('mine')).toBe('true');
+    expect(params.get('q')).toBe('error');
+
+    const removed = freezeVocContext(input({ registry: labeledRegistry, route, page: [['mine', 'true'], ['q', 'error']], lang }), new Set(['page:mine']));
+    expect(removed.items.map(item => item.id)).not.toContain('page:mine');
+    expect(new URL(removed.href!).searchParams.has('mine')).toBe(false);
+  });
+
+  it('reuses declared drill, conditionPreset, navViews and pageConditions labels while preserving raw href values', () => {
+    const richRegistry = createRegistry({
+      spaces: [testSpace({ id: spaceId('mars'), label: { ko: '분석', en: 'Analytics' }, homeMenuId: 'home' })],
+      groups: [{ id: groupId('overview'), label: { ko: '개요', en: 'Overview' }, icon: House, space: spaceId('mars') }],
+      menus: [{
+        ...menu('home', '분석', '/a'),
+        context: { ...noContext, condition: 'apply' },
+        pageKeys: ['step', 'preset', 'tab', 'severity'],
+        contextResetKeys: ['step'],
+        drill: { levels: [{ key: 'step', label: { ko: '단계', en: 'Step' }, valueLabel: (v, l) => l === 'ko' ? `모듈 ${v}` : `Module ${v}` }] },
+        conditionPresets: [{ id: 'eq', label: { ko: '설비 기준', en: 'By equipment' }, axes: ['maker'] }, { id: 'org', label: { ko: '조직 기준', en: 'By org' }, axes: ['team'] }],
+        conditionPreset: { key: 'preset', default: 'eq' },
+        navViews: [{ id: 'unassigned', label: { ko: '미배정', en: 'Unassigned' }, page: { tab: 'unassigned' } }],
+        pageConditions: { categories: [{ id: 'sev', label: { ko: '심각도', en: 'Severity' }, kind: { type: 'select', key: 'severity', options: { static: [{ value: 'high', label: { ko: '높음', en: 'High' } }] } } }] },
+      }],
+    });
+    const route = { menu: richRegistry.menus[0]!, params: {}, viaAlias: false };
+    const context = freezeVocContext(input({ registry: richRegistry, route, page: [['step', 'PM1'], ['preset', 'org'], ['tab', 'unassigned'], ['severity', 'high']], lang: 'ko' }));
+    const byId = Object.fromEntries(context.items.map(item => [item.id, [item.label, item.value]]));
+    expect(byId['page:step']).toEqual(['단계', '모듈 PM1']);
+    expect(byId['page:preset']).toEqual(['설비 그룹 조건', '조직 기준']);
+    expect(byId['page:tab']).toEqual(['tab', '미배정']);
+    expect(byId['page:severity']).toEqual(['심각도', '높음']);
+    const params = new URL(context.href!).searchParams;
+    expect([params.get('step'), params.get('preset'), params.get('tab'), params.get('severity')]).toEqual(['PM1', 'org', 'unassigned', 'high']);
+  });
+});

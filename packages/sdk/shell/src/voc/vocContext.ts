@@ -1,6 +1,6 @@
-import { emptyGlobal, formatMetricVersion, formatWallClock, withoutReturnTo, type ContextKey, type EquipmentAxisDescriptor, type GlobalContext, type Pair } from '@ap/contracts';
-import { CONTEXT_LABELS, labelledCondition, RETURN_CONTEXT_LABELS, type Lang, type VocComposeContext, type VocComposeContextItem } from '@ap/kernel';
-import type { HostPlatform } from '@ap/kernel/host';
+import { emptyGlobal, formatMetricVersion, formatWallClock, withoutReturnTo, type ContextKey, type EquipmentAxisDescriptor, type GlobalContext, type MenuMeta, type Pair } from '@ap/contracts';
+import { CONTEXT_LABELS, labelledCondition, RETURN_CONTEXT_LABELS, summarizePageConditions, type Lang, type VocComposeContext, type VocComposeContextItem } from '@ap/kernel';
+import { drillHistorySummary, type HostPlatform } from '@ap/kernel/host';
 import { buildShareLink } from '../context/shareLink';
 
 /** What the freeze reads from the host: the main screen's route, Context and page pairs at the moment the drawer opens; `axes` and `asOf` (the localized membership-as-of text) read the Condition like the board header. */
@@ -22,6 +22,55 @@ function values(ids: readonly string[], text: (typeof TEXT)[Lang]): string {
 }
 /** Naive wall-clock text with minutes, from the stored `YYYY-MM-DDTHH:mm:ss`. */
 const clock = (value: string) => formatWallClock(value, 'minute');
+
+function formatPageKey(
+  menu: Pick<MenuMeta, 'pageKeyLabels' | 'pageConditions' | 'drill' | 'conditionPreset' | 'conditionPresets' | 'navViews'>,
+  key: string,
+  pairs: readonly Pair[],
+  lang: Lang,
+  text: (typeof TEXT)[Lang],
+): { label: string; value: string } {
+  const declared = menu.pageKeyLabels && Object.hasOwn(menu.pageKeyLabels, key) ? menu.pageKeyLabels[key] : undefined;
+  if (declared) {
+    const mapValue = (raw: string) => {
+      const valueText = declared.values && Object.hasOwn(declared.values, raw) ? declared.values[raw] : undefined;
+      return valueText ? valueText[lang] : raw;
+    };
+    return { label: declared.label[lang], value: pairs.map(([, v]) => mapValue(v)).join(', ') };
+  }
+  if (menu.pageConditions) {
+    const item = summarizePageConditions({ menu, lang }, pairs).summary.find(entry => entry.key === key);
+    if (item) return { label: item.label, value: item.value };
+  }
+  if (menu.drill) {
+    const step = drillHistorySummary(menu.drill, pairs, lang).find(entry => entry.key === key);
+    if (step) return { label: step.label, value: step.value };
+    const basisOwner = menu.drill.levels.find(level => level.basisKey === key);
+    if (basisOwner) {
+      const formatBasis = (raw: string) => {
+        const basisLabel = basisOwner.bases?.find(basis => basis.id === raw)?.label;
+        try { return typeof basisLabel === 'function' ? basisLabel(lang) : basisLabel ?? raw; } catch { return raw; }
+      };
+      return { label: basisOwner.label[lang], value: pairs.map(([, v]) => formatBasis(v)).join(', ') };
+    }
+  }
+  if (menu.conditionPreset?.key === key && menu.conditionPresets) {
+    const mapPreset = (raw: string) => menu.conditionPresets?.find(preset => preset.id === raw)?.label[lang] ?? raw;
+    return { label: CONTEXT_LABELS.condition[lang], value: pairs.map(([, v]) => mapPreset(v)).join(', ') };
+  }
+  const fallbackLabel = key === 'granularity' ? text.granularity : key === 'focus' ? text.focus : key;
+  if (menu.navViews) {
+    const mapView = (raw: string) => {
+      const match = menu.navViews?.find(view => {
+        const entries = Object.entries(view.page);
+        return entries.length === 1 && entries[0]?.[0] === key && entries[0]?.[1] === raw;
+      });
+      return match ? match.label[lang] : raw;
+    };
+    return { label: fallbackLabel, value: pairs.map(([, v]) => mapView(v)).join(', ') };
+  }
+  return { label: fallbackLabel, value: pairs.map(([, v]) => v).join(', ') };
+}
 
 type SetField = 'roomNames' | 'lineNames' | 'prcGroups' | 'selection' | 'lotIds' | 'recipeIds';
 
@@ -63,7 +112,7 @@ export function freezeVocContext(input: VocFreezeInput, removed: ReadonlySet<str
     if (removed.has(id)) continue;
     const pairs = page.filter(([pairKey]) => pairKey === key);
     keptPage.push(...pairs);
-    items.push({ id, label: key === 'granularity' ? text.granularity : key === 'focus' ? text.focus : key, value: pairs.map(([, value]) => value).join(', ') });
+    items.push({ id, ...formatPageKey(route.menu, key, pairs, input.lang, text) });
   }
 
   const kept: GlobalContext = { ...emptyGlobal };

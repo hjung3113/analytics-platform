@@ -27,7 +27,7 @@ import {
   type PermissionRequestStatus,
 } from '@ap/feature-shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Button } from '@ap/ui';
+import { Button, SkeletonRows } from '@ap/ui';
 import * as React from 'react';
 
 const MAX_ROWS = 5;
@@ -252,13 +252,34 @@ export function HomeTodoPanel({
   }
   const permissionReviewReadFailed = permissionReviewApproved && reviewRequestsQuery.isError;
   const groups = [useSurveyGroup(), useVocGroup(), usePermissionGroup()];
-  const anyItems = queueCounts.length > 0 || groups.some((group) => group.rows.length > 0);
-  if (!anyItems && !triageRateLimited && groups.some((group) => group.state === 'pending')) return null;
+  const anyPending =
+    groups.some((group) => group.state === 'pending') ||
+    (canLinkTriage && navCountsQuery.isPending) ||
+    (canLinkPermissionReview && (admin.pending || (admin.listEnabled && reviewRequestsQuery.isPending)));
   const shown = groups.filter((group) => group.rows.length > 0 || group.state === 'error' || (group.state === 'ready' && group.moreTo === NOTIFICATIONS_ALL));
-  if (shown.length === 0 && queueCounts.length === 0 && !permissionReviewReadFailed && !triageRateLimited) return null;
+  const hasContent = shown.length > 0 || queueCounts.length > 0 || permissionReviewReadFailed || triageRateLimited;
+  if (!hasContent) {
+    if (!anyPending) return null;
+    return (
+      <section
+        aria-label={COPY.loading}
+        aria-busy="true"
+        className="rounded-lg border border-border-subtle bg-surface-card elevation-panel p-4"
+        data-testid="home-todo"
+      >
+        <h2 className="mb-3 text-base font-semibold text-text-primary">
+          {COPY.title}
+        </h2>
+        <div className="space-y-2" data-testid="home-todo-loading">
+          <SkeletonRows count={2} size="compact" />
+        </div>
+      </section>
+    );
+  }
   return (
     <section
       aria-labelledby={headingId}
+      aria-busy={anyPending || undefined}
       className="rounded-lg border border-border-subtle bg-surface-card elevation-panel p-4"
       data-testid="home-todo"
     >

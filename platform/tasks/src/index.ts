@@ -15,6 +15,12 @@ const GROUP = groupId('tasks');
 const TASK_CAPABILITY = { id: 'finding.manage' };
 /** 내 Task is the one global personal screen this Consumer owns: it declares the global `myActivity` group; the app composition places it third (#1099c). */
 const MY_ACTIVITY = groupId('myActivity');
+const TASK_LIST_PAGE_KEY_LABELS = {
+  q: { label: { ko: '검색', en: 'Search' } },
+  overdue: { label: { ko: '기한', en: 'Due date' }, values: { true: { ko: '기한 지남', en: 'Overdue' } } },
+  publicUpdate: { label: { ko: '담당자 답변', en: 'Public update' }, values: { missing: { ko: '담당자 답변 없음', en: 'Missing public update' } } },
+  reporterUpdate: { label: { ko: '보고자 업데이트', en: 'Reporter update' }, values: { needed: { ko: '보고자 업데이트 필요', en: 'Reporter update needed' } } },
+} as const;
 
 export const manifests: MenuEntry[] = [
   {
@@ -24,6 +30,9 @@ export const manifests: MenuEntry[] = [
     requiredCapability: TASK_CAPABILITY,
     context: contextCapabilities(), features: NO_FEATURES,
     pageKeys: ['focus', 'reviewer', 'reviewerTeam', 'managedSystem', 'returnTo', 'detailPage'], carrySet: FEATURES_CARRY_SET,
+    pageKeyLabels: {
+      detailPage: { label: { ko: '보기', en: 'View' }, values: { '1': { ko: '전체 화면', en: 'Full page' } } },
+    },
     component: screenModule(() => import('./pages/FeatureTaskRequests')),
   },
   {
@@ -33,6 +42,10 @@ export const manifests: MenuEntry[] = [
     requiredCapability: TASK_CAPABILITY,
     context: contextCapabilities(), features: NO_FEATURES,
     pageKeys: ['focus', 'q', 'publicUpdate', 'managedSystem', 'returnTo'], carrySet: FEATURES_CARRY_SET,
+    pageKeyLabels: {
+      q: TASK_LIST_PAGE_KEY_LABELS.q,
+      publicUpdate: TASK_LIST_PAGE_KEY_LABELS.publicUpdate,
+    },
     component: screenModule(() => import('./pages/FeatureTaskBoard')),
   },
   {
@@ -42,6 +55,7 @@ export const manifests: MenuEntry[] = [
     requiredCapability: { ...TASK_CAPABILITY, scopePicker: 'page' },
     context: contextCapabilities(), features: NO_FEATURES,
     pageKeys: ['focus', 'managedSystem', 'q', 'area', 'status', 'statusGroup', 'overdue', 'publicUpdate', 'reporterUpdate', 'returnTo'], carrySet: FEATURES_CARRY_SET,
+    pageKeyLabels: TASK_LIST_PAGE_KEY_LABELS,
     component: screenModule(() => import('./pages/FeatureMyTasks')),
   },
   {
@@ -60,6 +74,7 @@ export const manifests: MenuEntry[] = [
     requiredCapability: TASK_CAPABILITY,
     context: contextCapabilities(), features: NO_FEATURES,
     pageKeys: ['focus', 'managedSystem', 'q', 'area', 'status', 'statusGroup', 'overdue', 'publicUpdate', 'reporterUpdate', 'returnTo'], carrySet: FEATURES_CARRY_SET,
+    pageKeyLabels: TASK_LIST_PAGE_KEY_LABELS,
     component: screenModule(() => import('./pages/FeatureTaskList')),
   },
 ];

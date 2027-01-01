@@ -12,6 +12,17 @@ const FEATURES_CARRY_SET = carrySetId('features');
 
 const GROUP = groupId('surveys');
 const SURVEY_CAPABILITY = { id: 'survey.read' };
+const SURVEY_PAGE_KEY_LABELS = {
+  follow_up: { label: { ko: '후속 조치', en: 'Follow-up' }, values: { needed: { ko: '후속 조치 필요', en: 'Follow-up needed' } } },
+  status: {
+    label: { ko: '상태', en: 'Status' },
+    values: {
+      draft: { ko: '초안', en: 'Draft' },
+      open: { ko: '진행 중', en: 'Open' },
+      closed: { ko: '종료', en: 'Closed' },
+    },
+  },
+} as const;
 
 export const manifests: MenuEntry[] = [
   {
@@ -21,6 +32,7 @@ export const manifests: MenuEntry[] = [
     requiredCapability: SURVEY_CAPABILITY,
     context: contextCapabilities(), features: NO_FEATURES,
     pageKeys: ['focus', 'area', 'status', 'follow_up', 'managedSystem', 'returnTo'], carrySet: FEATURES_CARRY_SET,
+    pageKeyLabels: SURVEY_PAGE_KEY_LABELS,
     component: screenModule(() => import('./pages/FeatureSurveys')),
   },
   {
@@ -30,6 +42,7 @@ export const manifests: MenuEntry[] = [
     requiredCapability: SURVEY_CAPABILITY,
     context: contextCapabilities(), features: NO_FEATURES,
     pageKeys: ['area', 'status', 'follow_up', 'managedSystem', 'returnTo'], carrySet: FEATURES_CARRY_SET,
+    pageKeyLabels: SURVEY_PAGE_KEY_LABELS,
     component: screenModule(() => import('./pages/FeatureSurveyBuilder')),
   },
   {
@@ -39,6 +52,7 @@ export const manifests: MenuEntry[] = [
     requiredCapability: SURVEY_CAPABILITY,
     context: contextCapabilities(), features: NO_FEATURES,
     pageKeys: ['area', 'status', 'follow_up', 'managedSystem', 'returnTo'], carrySet: FEATURES_CARRY_SET,
+    pageKeyLabels: SURVEY_PAGE_KEY_LABELS,
     component: screenModule(() => import('./pages/FeatureSurveyResults')),
   },
   {
@@ -48,6 +62,7 @@ export const manifests: MenuEntry[] = [
     requiredCapability: SURVEY_CAPABILITY,
     context: contextCapabilities(), features: NO_FEATURES,
     pageKeys: ['focus', 'area', 'status', 'follow_up', 'managedSystem', 'returnTo'], carrySet: FEATURES_CARRY_SET,
+    pageKeyLabels: SURVEY_PAGE_KEY_LABELS,
     component: screenModule(() => import('./pages/FeatureSurveyFollowUp')),
   },
 ];

@@ -552,6 +552,21 @@ export function createRegistry({ spaces, groups, menus: menusIn, permissions: de
     }
     const foreignReset = (m.contextResetKeys ?? []).find(k => !m.pageKeys.includes(k));
     if (foreignReset) fail(`Menu "${m.id}" contextResetKey "${foreignReset}" is not a declared pageKeys entry`);
+    if (m.pageKeyLabels) {
+      for (const [key, entry] of Object.entries(m.pageKeyLabels)) {
+        if (!m.pageKeys.includes(key)) fail(`Menu "${m.id}" pageKeyLabels key "${key}" is not a declared pageKeys entry`);
+        if (typeof entry.label?.ko !== 'string' || entry.label.ko.trim() === '' || typeof entry.label?.en !== 'string' || entry.label.en.trim() === '') {
+          fail(`Menu "${m.id}" pageKeyLabels key "${key}" needs nonempty ko and en labels`);
+        }
+        if (entry.values) {
+          for (const [value, text] of Object.entries(entry.values)) {
+            if (typeof text?.ko !== 'string' || text.ko.trim() === '' || typeof text?.en !== 'string' || text.en.trim() === '') {
+              fail(`Menu "${m.id}" pageKeyLabels key "${key}" value "${value}" needs nonempty ko and en labels`);
+            }
+          }
+        }
+      }
+    }
     const foreignViewReset = m.savedViewResetKeys?.find(key => !m.pageKeys.includes(key));
     if (foreignViewReset !== undefined) fail(`Menu "${m.id}" savedViewResetKey "${foreignViewReset}" is not a declared pageKeys entry`);
     // Drill levels are page keys and contextResetKeys, at least one, never returnTo (06 §6.4, ADR-0063).

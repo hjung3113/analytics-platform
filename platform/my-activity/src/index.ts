@@ -23,6 +23,11 @@ export const manifests: MenuEntry[] = [
     description: { ko: '범위 안의 VOC와 처리 상태·담당자 답변', en: 'VOCs in your reach, their status and replies' },
     path: '/voc', icon: MessageSquareWarning, permission: 'voc:view', requiresScope: false, pageType: 'management',
     context: contextCapabilities(), features: NO_FEATURES, pageKeys: ['q', 'status', 'sort', 'focus', 'mine', 'system'],
+    pageKeyLabels: {
+      mine: { label: { ko: '범위', en: 'Scope' }, values: { true: { ko: '내가 등록한', en: 'Submitted by me' } } },
+      q: { label: { ko: '검색', en: 'Search' } },
+      system: { label: { ko: '시스템', en: 'System' } },
+    },
     component: screenModule(() => import('./pages/MyVoc')),
   },
   {
@@ -51,6 +56,9 @@ export const manifests: MenuEntry[] = [
     description: { ko: '권한 요청·철회와 내 요청 상태', en: 'Request or withdraw access and see your requests' },
     path: '/permission-requests', icon: KeyRound, permission: 'platform:view', requiresScope: false, pageType: 'management',
     context: contextCapabilities(), features: NO_FEATURES, pageKeys: ['permissionGroup', 'capability', 'managedSystem', 'returnTo', 'tab'],
+    pageKeyLabels: {
+      tab: { label: { ko: '탭', en: 'Tab' }, values: { request: { ko: '권한 요청', en: 'Request access' }, history: { ko: '내 권한 요청', en: 'My permission requests' } } },
+    },
     component: screenModule(() => import('./pages/PermissionRequests')),
   },
   {

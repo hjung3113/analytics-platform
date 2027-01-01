@@ -254,10 +254,49 @@ describe('HomeTodoPanel', () => {
     expect(view.container.innerHTML).toBe('');
   });
 
-  it('T2 renders nothing while every group is still loading', () => {
+  it('T2 reserves the 내 할 일 region with a compact loading state while reads are pending (#4694 C3)', () => {
     globalThis.fetch = vi.fn(() => new Promise<Response>(() => {})) as typeof fetch;
-    const { view } = mount();
+    mount();
+    const region = screen.getByRole('region', { name: '내 할 일 불러오는 중' });
+    expect(region).toHaveAttribute('aria-busy', 'true');
+    expect(within(region).getByRole('heading', { level: 2, name: '내 할 일' })).toBeInTheDocument();
+    expect(within(region).getByTestId('home-todo-loading')).toBeInTheDocument();
+  });
+
+  it('T2 keeps the loading state while enabled queue reads are pending, then collapses on confirmed absence (#4694 C3)', async () => {
+    let resolveNav!: (value: unknown) => void;
+    installQueueFetch({
+      navCounts: new Promise((resolve) => { resolveNav = resolve; }),
+    });
+    const { client, view } = mountQueuePanel({ canAccessFeatures: true, canReviewPermissionRequests: false });
+
+    // The three personal groups resolve empty immediately, while navCounts is still in flight.
+    await waitFor(() => expect(urls.some((entry) => entry.url.includes('/me/answerable-surveys'))).toBe(true));
+    await waitFor(() => expect(urls.some((entry) => entry.url.includes('/nav/counts'))).toBe(true));
+    const region = screen.getByRole('region', { name: '내 할 일 불러오는 중' });
+    expect(region).toHaveAttribute('aria-busy', 'true');
+    expect(within(region).getByTestId('home-todo-loading')).toBeInTheDocument();
+
+    resolveNav({ counts: { 'voc.tab.unassigned': 0 } });
+    await settleQueries(client);
     expect(view.container.innerHTML).toBe('');
+  });
+
+  it('T2 transitions from loading to queue counts without collapsing when the queue arrives (#4694 C3)', async () => {
+    let resolveNav!: (value: unknown) => void;
+    installQueueFetch({
+      navCounts: new Promise((resolve) => { resolveNav = resolve; }),
+    });
+    const { client } = mountQueuePanel({ canAccessFeatures: true, canReviewPermissionRequests: false });
+
+    const region = screen.getByRole('region', { name: '내 할 일 불러오는 중' });
+    expect(region).toHaveAttribute('aria-busy', 'true');
+    expect(within(region).getByTestId('home-todo-loading')).toBeInTheDocument();
+
+    resolveNav({ counts: { 'voc.tab.unassigned': 3 } });
+    await settleQueries(client);
+    expect(screen.getByTestId('home-todo-queue-counts')).toHaveTextContent('분류할 VOC 3');
+    expect(screen.getByRole('region', { name: '내 할 일' })).not.toHaveAttribute('aria-busy', 'true');
   });
 
   it('T2 shows one permission-aware count line whose links open exactly the counted queues', async () => {
