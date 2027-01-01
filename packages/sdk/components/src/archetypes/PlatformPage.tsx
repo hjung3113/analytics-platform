@@ -1,4 +1,5 @@
 import { PageHeldStatusContext } from './pageHeldStatus';
+import { PlatformPageHeadReady, type CanMeasurePageHead } from './pageHeadReady';
 import { NextAnalysisBridge } from '../chart/NextAnalysisBridge';
 import { DeclaredPageConditions, PageConditionTriggerSlot, type PageConditionLayerOptions } from '../filters/DeclaredPageConditions';
 import { PageDensityProvider, pageInsetX, useCompactPageDensity } from '../pageDensity';
@@ -217,10 +218,20 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   const [parameterTarget, setParameterTarget] = useState<HTMLDivElement | null>(null);
   const [livePinTarget, setLivePinTarget] = useState<HTMLDivElement | null>(null);
   const [toolbarTarget, setToolbarTarget] = useState<HTMLDivElement | null>(null);
+  const toolbarTargetRef = useRef<HTMLDivElement | null>(null);
+  const handleSetToolbarTarget = useCallback((target: HTMLDivElement | null) => {
+    toolbarTargetRef.current = target;
+    setToolbarTarget(target);
+  }, []);
   const [workspaceCount, setWorkspaceCount] = useState(0);
+  const workspaceCountRef = useRef(0);
   const registerToolbar = useCallback(() => {
+    workspaceCountRef.current += 1;
     setWorkspaceCount(count => count + 1);
-    return () => setWorkspaceCount(count => count - 1);
+    return () => {
+      workspaceCountRef.current -= 1;
+      setWorkspaceCount(count => count - 1);
+    };
   }, []);
   const [filterSummaries, setFilterSummaries] = useState<readonly { items: readonly PageFilterSummaryItem[] }[]>([]);
   const publishSummary = useCallback((items: readonly PageFilterSummaryItem[]) => {
@@ -456,6 +467,28 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   const workspaceActive = useAfterPress(workspaceRegistered, workspacePage && !workspaceRegistered);
   const liveCandidate = !inPane && menu.query?.mode !== 'apply' && Boolean(slots.contextBar);
   const livePageEditor = liveCandidate && !gate && appliedSummary !== undefined;
+  const canRegisterWorkspace = workspaceCandidate && !draftOnlySummary && workspaceCount === 0;
+  const [registrationChecked, setRegistrationChecked] = useState(false);
+  if (!canRegisterWorkspace && registrationChecked) setRegistrationChecked(false);
+  const expectingToolbarTarget = (workspaceActive || liveCandidate) && toolbarTarget === null;
+  const [absentBar, setAbsentBar] = useState<ReactNode>(null);
+  const toolbarHostAbsent = expectingToolbarTarget && absentBar === slots.contextBar;
+  const waitingForRegistration = canRegisterWorkspace && !registrationChecked;
+  const waitingForActivation = workspaceRegistered !== workspaceActive;
+  const waitingForToolbarTarget = expectingToolbarTarget && !toolbarHostAbsent;
+  const headReady = !waitingForRegistration && !waitingForActivation && !waitingForToolbarTarget;
+  // Child layout effects (WorkspaceToolbar registration and WorkspaceQueryBarRow target mount) run before this parent layout effect in the same commit.
+  useLayoutEffect(() => {
+    if (waitingForRegistration && workspaceCountRef.current === 0) setRegistrationChecked(true);
+    if (waitingForToolbarTarget && toolbarTargetRef.current === null) setAbsentBar(slots.contextBar);
+  }, [waitingForRegistration, waitingForToolbarTarget, slots.contextBar]);
+  const canMeasureHead = useCallback<CanMeasurePageHead>(() => {
+    if (!headReady) return false;
+    const registeredNow = workspaceCandidate && workspaceCountRef.current > 0 && !draftOnlySummary;
+    if (registeredNow !== workspaceActive) return false;
+    if ((workspaceActive || liveCandidate) && toolbarTargetRef.current === null && !toolbarHostAbsent) return false;
+    return true;
+  }, [headReady, workspaceCandidate, draftOnlySummary, workspaceActive, liveCandidate, toolbarHostAbsent]);
   const contextLineReady = (workspaceActive || livePageEditor) && toolbarTarget !== null;
   let extensionSurface: PageExtensionSurface = 'none';
   if (headVisible) {
@@ -508,12 +541,12 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   const issues = issueCount > 0 ? t('pageIssuesCount', { count: issueCount }) : '';
   const legacyFolded = shownBarStatus?.folded === true;
   const queryRow = useMemo(() => ({
-    status: workspaceStatus, parameterTarget, setParameterTarget, toolbarTarget, setToolbarTarget, legacyFolded,
+    status: workspaceStatus, parameterTarget, setParameterTarget, toolbarTarget, setToolbarTarget: handleSetToolbarTarget, legacyFolded,
     focus: headFocus, chips: { watch: watchChips, list: chipList },
     line: { active: workspaceActive, extension, notes,
       noticeStatus: completion ? <p className="mb-2 t-caption text-text-secondary">{completion}</p> : workspaceStatus,
       summary, pending: pendingText, issues, registerToolbar },
-  }), [headFocus, watchChips, workspaceStatus, parameterTarget, setParameterTarget, toolbarTarget, setToolbarTarget, legacyFolded, workspaceActive,
+  }), [headFocus, watchChips, workspaceStatus, parameterTarget, setParameterTarget, toolbarTarget, handleSetToolbarTarget, legacyFolded, workspaceActive,
     extension, notes, completion, summary, pendingText, issues, registerToolbar]);
   // Scope the live line bridge to the host slot. Workspace toolbars, declared triggers and KPI tiles still belong to the page.
   const liveRow = useMemo(() => ({
@@ -552,7 +585,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
     hosted: cornered && hostCorner !== null,
   };
   const liveBar = liveCandidate ? <WorkspaceQueryBarContext.Provider value={liveRow}>{slots.contextBar}</WorkspaceQueryBarContext.Provider> : slots.contextBar;
-  return <PlatformPageHeadInLine.Provider value={headInLine}><PageLineHeadContext.Provider value={lineHead}><WorkspaceQueryBarContext.Provider value={workspaceCandidate ? queryRow : null}><PageDensityProvider value={density}><QueryBarExtensionContext.Provider value={queryBarExtension}><QueryBarStatusContext.Provider value={localBarStatus}><PageFlowContext.Provider value={layout === 'fill' ? registerFlow : null}><PageBoundContext.Provider value={layout === 'fill' ? registerBound : null}><ReturnRowShown.Provider value={showReturn}><div ref={root} data-platform-page data-page-layout={layout === 'fill' ? 'fill' : undefined} className={fixedFill ? 'flex h-full min-h-0 flex-col' : 'flex min-h-full flex-col'}>
+  return <PlatformPageHeadReady.Provider value={canMeasureHead}><PlatformPageHeadInLine.Provider value={headInLine}><PageLineHeadContext.Provider value={lineHead}><WorkspaceQueryBarContext.Provider value={workspaceCandidate ? queryRow : null}><PageDensityProvider value={density}><QueryBarExtensionContext.Provider value={queryBarExtension}><QueryBarStatusContext.Provider value={localBarStatus}><PageFlowContext.Provider value={layout === 'fill' ? registerFlow : null}><PageBoundContext.Provider value={layout === 'fill' ? registerBound : null}><ReturnRowShown.Provider value={showReturn}><div ref={root} data-platform-page data-page-layout={layout === 'fill' ? 'fill' : undefined} className={fixedFill ? 'flex h-full min-h-0 flex-col' : 'flex min-h-full flex-col'}>
     {!inPane && <div ref={stickyHeader} data-page-sticky-header data-canvas-band className={cn('sticky top-0 z-20 shrink-0 border-b border-border-chrome bg-surface-band', headInLine && !shareArrival && menu.query?.mode === 'apply' && 'hidden')}>
       {!headInLine && withCorner(<header ref={pageHeader} onFocus={event => {
         const header = event.currentTarget;
@@ -641,7 +674,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
       : wrapBody ? wrapBody(content) : content}</div>
     </div>
     </PageHeldStatusContext.Provider>
-  </div><PageArrivalFocus onArrival={handleArrival} /></ReturnRowShown.Provider></PageBoundContext.Provider></PageFlowContext.Provider></QueryBarStatusContext.Provider></QueryBarExtensionContext.Provider></PageDensityProvider></WorkspaceQueryBarContext.Provider></PageLineHeadContext.Provider></PlatformPageHeadInLine.Provider>;
+  </div><PageArrivalFocus onArrival={handleArrival} /></ReturnRowShown.Provider></PageBoundContext.Provider></PageFlowContext.Provider></QueryBarStatusContext.Provider></QueryBarExtensionContext.Provider></PageDensityProvider></WorkspaceQueryBarContext.Provider></PageLineHeadContext.Provider></PlatformPageHeadInLine.Provider></PlatformPageHeadReady.Provider>;
 }
 
 /** h1 `min-w-28`, the same 7rem the left group's minimum counts. */

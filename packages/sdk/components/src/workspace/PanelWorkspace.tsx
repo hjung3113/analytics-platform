@@ -2,7 +2,7 @@ import { locate, panelOrder, readingOrder } from '../dock/engine/tree';
 import { usePublishAnalysisWorkspace } from '../chart/NextAnalysisBridge';
 import { ToolbarAnalysisPanelAdd } from '../chart/NextAnalysisItems';
 import { useCompactPageDensity } from '../pageDensity';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useI18n, useMessages, usePlatformOptional, type AnalysisSelectionChip, type Text } from '@ap/kernel';
 import { useReadOnlyPreviewTabs, useTabDisplay, type TabDisplay } from '@ap/kernel/host';
 import { cn, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, useIsTruncated } from '@ap/ui';
@@ -18,6 +18,7 @@ import { dockLayoutMenu } from '../dock/layoutMenu';
 import { clampFloatingPanel, isRail, PANEL_EDGES, readDockShare, roundDockInput, type DockFloatingPanel, type PanelEdge } from '../dock/schema';
 import { useRegisterWorkspaceCommands, useWorkspaceDepth, WorkspaceDepthProvider, type WorkspaceCommand } from '../dock/WorkspaceCommandsHost';
 import { InWorkspacePanelProvider, WorkspacePanelRemoveProvider, type WorkspacePanelRemove } from './panelContext';
+import { PlatformPageHeadReady } from '../archetypes/pageHeadReady';
 import { PanelBadge } from './PanelBadge';
 import { AnalysisPanelAddContext, hasCategorizedPanels, type AnalysisPanelAddition, type AnalysisPanelDestinations, type PanelAddItem } from './PanelAdd';
 import { PanelAddDragContext, usePanelAddDrag, type PanelAddPlacement } from './PanelAddDrag';
@@ -462,8 +463,10 @@ function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits,
   const summaryOf = (id: string) => { const panel = panels.find(candidate => candidate.id === id); const summary = panel?.collapse && panel.collapse.summary !== undefined ? panel.collapse.summary : panel?.minimize?.summary; return summary ? tx(summary) : ''; };
   const badgeOf = (id: string) => { const badge = panels.find(candidate => candidate.id === id)?.badge; return badge ? { count: badge.count, tone: badge.tone ?? 'neutral', description: tx(badge.description) } : undefined; };
 
+  const canMeasureHead = useContext(PlatformPageHeadReady);
+
   const root = useRef<HTMLDivElement>(null);
-  const visible = useVisibleAreaHeight(root, true);
+  const visible = useVisibleAreaHeight(root, canMeasureHead);
   const maxRow = visible ?? DEFAULT_VISIBLE;
   const [bottomRoom, setBottomRoom] = useState(0);
   // The most a resize or a maximized panel gets: what the bottom chips leave. A row with its own height is drawn and stored as without them.

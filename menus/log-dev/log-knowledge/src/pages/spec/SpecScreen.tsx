@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Inbox, Loader2 } from 'lucide-react';
 import { formatListTime, formatSummaryTime, PeopleNamesScope, PlatformLink, useI18n, useMenuFetch, useMenuQuery, usePlatform, usePlatformQuery, useQueryContext, useUnsavedGuard, type PageProps } from '@ap/kernel';
 import { ActorName, OutcomeView, PageKeyWarning, PlatformPage, QueryView, ReturnLink, StateMessage, usePageKeyRules } from '@ap/components';
@@ -72,20 +72,22 @@ function SpecPage({ params }: PageProps) {
   // Dirty editing is guarded twice, once each: the kernel guard (#1388, `leaves: 'address'`) asks for Back/Forward, shell menu moves and deep links, which
   // also change only the drawer/tab keys of this address; the in-menu dialog below asks for the screen's own drawer-replacing moves (fix C5). An in-menu
   // move is written only after the editor is clean (queued patch + effect), so the kernel never asks a second time for a move already confirmed here.
-  const [dirty, setDirty] = useState(false), [leavePatch, setLeavePatch] = useState<Record<string, string | string[] | null> | null>(null), [queued, setQueued] = useState<Record<string, string | string[] | null> | null>(null);
+  type QueuedPageWrite = { patch: Record<string, string | string[] | null>; options?: Parameters<typeof setPage>[1] | (() => Parameters<typeof setPage>[1]) };
+  const [dirty, setDirty] = useState(false), [leavePatch, setLeavePatch] = useState<{ patch: Record<string, string | string[] | null>; options?: Parameters<typeof setPage>[1] } | null>(null), [queued, setQueued] = useState<QueuedPageWrite | null>(null);
+  const draftOwnsFocus = useRef<() => boolean>(() => false);
   // A confirmed discard remounts the drawers (their keys carry this) so a retained editor shows the saved state, not the discarded input, and reports clean.
   const [discardEpoch, setDiscardEpoch] = useState(0);
   const discard = () => { setDirty(false); setDiscardEpoch(n => n + 1); };
   const onDirtyChange = useCallback((value: boolean) => setDirty(value), []);
   useUnsavedGuard(dirty, { leaves: 'address', message: tx(specMessages.yourSpecificationEditsAreNotSaved), onDiscard: discard });
-  useEffect(() => { if (queued && !dirty) { setQueued(null); setPage(queued); } }, [queued, dirty, setPage]);
-  const writePage = (patch: Record<string, string | string[] | null>) => { setDirty(false); setQueued(patch); };
+  useEffect(() => { if (queued && !dirty) { setQueued(null); setPage(queued.patch, typeof queued.options === 'function' ? queued.options() : queued.options); } }, [queued, dirty, setPage]);
+  const writePage = (patch: Record<string, string | string[] | null>, options?: QueuedPageWrite['options']) => { setDirty(false); setQueued({ patch, options }); };
   // A move that rewrites the address to what it already is (re-selecting the open draft) leaves nothing, so it neither asks nor discards.
-  const navigate = (patch: Record<string, string | string[] | null>) => {
+  const navigate = (patch: Record<string, string | string[] | null>, options?: Parameters<typeof setPage>[1]) => {
     if (Object.entries(patch).every(([key, value]) => (typeof value === 'string' ? pageParam(key) === value : value === null && pageParam(key) == null))) return;
-    if (dirty) setLeavePatch(patch); else setPage(patch);
+    if (dirty) setLeavePatch({ patch, options }); else setPage(patch, options);
   };
-  const discardAndLeave = () => { const patch = leavePatch; setLeavePatch(null); discard(); if (patch) writePage(patch); };
+  const discardAndLeave = () => { const pending = leavePatch; setLeavePatch(null); discard(); if (pending) writePage(pending.patch, pending.options); };
   const profile = useMenuQuery(modelProfileEndpoint, { modelId }, enabled);
   const model = profile.response?.outcome === 'ok' ? profile.response.data?.model : null;
   const modelLabel = model ? `${model.name} · ${model.code} · ${model.vendor.name}` : modelId;
@@ -156,15 +158,15 @@ function SpecPage({ params }: PageProps) {
   else if (current && addOpenFor !== addKey) setAddOpenFor(addKey);
   const addOpen = enabled && addAsked && addOpenFor === addKey;
   const [drawerFailure, setDrawerFailure] = useState<ApiResponse<unknown> | null>(null);
-  const openDraft = () => navigate({ drawer: 'draft', change: null, revision: revisionData?.rows.find(r => r.state === 'draft')?.id ?? null });
-  const close = () => { writePage({ event: null, drawer: null, change: null, revision: null }); setEpoch(v => v + 1); spec.refetch(); history.refetch(); };
+  const openDraft = () => navigate({ drawer: 'draft', change: null, revision: revisionData?.rows.find(r => r.state === 'draft')?.id ?? null }, { focus: 'page' });
+  const close = () => { writePage({ event: null, drawer: null, change: null, revision: null }, editingDraft ? () => (draftOwnsFocus.current() ? { focus: 'page' } : undefined) : undefined); setEpoch(v => v + 1); spec.refetch(); history.refetch(); };
   const tabsList = <TabsList aria-label={tx(specMessages.modelSpecificationTabs)}><TabsTrigger value="spec">{tx(modelsMessages.spec)}</TabsTrigger><TabsTrigger value="changes">{tx(specMessages.changes)}</TabsTrigger><TabsTrigger value="concept" aria-label={conceptTabLabel}><span className="inline-block min-w-40 tabular">{conceptTabLabel}</span></TabsTrigger><TabsTrigger value="history">{tx(specMessages.revisionHistory)}</TabsTrigger></TabsList>;
   // Retry leaves with the failure it was pressed for; the heading stays. A control that stays off hands focus to one beside it.
   const keepFocus = useFocusKeeper(spec.status !== 'done', (area, control) => (control.isConnected ? nearbyControl(area, control) : null) ?? (spec.response && !isAnswered(spec.response.outcome) && spec.response !== drawerFailure ? area.querySelector<HTMLElement>('[data-outcome-retry]') : null) ?? pageHeading(area));
   let content;
   if (!enabled) content = <StateMessage icon={<AlertTriangle aria-hidden />} title={tx(specMessages.checkTheModelUrl)} />;
   else if (editingDraft) content = <Tabs value="spec" onValueChange={value => navigate({ tab: value, event: null, drawer: null, change: null, revision: null })}>
-    {tabsList}<TabsContent value="spec"><DraftEditor key={`draft:${discardEpoch}`} modelLabel={modelLabel} modelId={modelId} revisionId={revision} onClose={close} onDirtyChange={onDirtyChange} /></TabsContent>
+    {tabsList}<TabsContent value="spec"><DraftEditor key={`draft:${discardEpoch}`} modelLabel={modelLabel} modelId={modelId} revisionId={revision} onClose={close} onDirtyChange={onDirtyChange} ownsFocusRef={draftOwnsFocus} /></TabsContent>
   </Tabs>;
   else if (!spec.response) content = <StateMessage icon={<Loader2 aria-hidden />} title={tx(specMessages.loadingSpecification)} />;
   else if (!isAnswered(spec.response.outcome)) {
@@ -187,7 +189,7 @@ function SpecPage({ params }: PageProps) {
       : current ? <SpecBody spec={current} modelId={modelId} freshness={freshness} onOpenEvent={id => navigate({ drawer: 'event', event: id, change: null })} conceptCounts={conceptReady ? conceptCounts : undefined} /> : <StateMessage icon={<Inbox aria-hidden />} title={tx(specMessages.noReleasedModelSpecification)} body={tx(specMessages.firstSpecExplanation)} action={canWrite && <Button onClick={openDraft}>{tx(specMessages.createFirstSpecification)}</Button>} />}</TabsContent>
     <TabsContent value="concept"><ConceptReview modelId={modelId} current={current} mappings={mappings} suggestions={suggestions} reload={reloadConcepts} historyQueries={[confirmed, rejected]} page={conceptPage} onPage={setConceptPage} historyPage={conceptHistoryPage} onHistoryPage={setConceptHistoryPage} /></TabsContent>
     <TabsContent value="changes"><div className="grid gap-3"><div className="flex flex-wrap items-center justify-between gap-3"><label className="flex items-center gap-2 text-sm"><Checkbox checked={pageParam('review') === 'needed'} onCheckedChange={value => setPage({ review: value === true ? 'needed' : null })} />{tx(specMessages.revalidationOnly)}</label>{canWrite && current && <Button size="sm" onClick={() => navigate({ drawer: 'add', change: null })}>{tx(specMessages.addChange)}</Button>}</div><QueryView widgetName={tx(specMessages.changes)} query={changes} emptyText={tx(specMessages.noMatchingChanges)}>{data => <ChangeList rows={data.rows} software={software} canWrite={canWrite} navigate={navigate} />}</QueryView></div></TabsContent>
-    <TabsContent value="history"><QueryView widgetName={tx(specMessages.revisionHistory)} query={history} emptyText={tx(specMessages.noSpecRevisions)}>{data => <div className="grid gap-3"><ul className="grid gap-2">{data.rows.map(r => <li key={r.id} className="grid min-h-8 gap-1 border-b border-border-subtle py-2 text-sm"><div className="flex items-center gap-2">r{r.revisionNo} · {tx(specMessages.revisionState[r.state])} · {tx(specMessages.eventCount(r.eventCount))} {canWrite && r.state === 'draft' && <Button size="sm" variant="secondary" onClick={() => navigate({ drawer: 'draft', revision: r.id })}>{tx(specMessages.editDraft)}</Button>}</div><p><ActorName id={r.publishedBy} /> · {r.publishedAt ? formatListTime(r.publishedAt) : '—'}</p><p className="t-mono break-all">{r.contentSha256 ?? tx(specMessages.notSealed)}</p></li>)}</ul><Pager page={revisionPage} size={50} total={data.total} onChange={setRevisionPage} /></div>}</QueryView></TabsContent>
+    <TabsContent value="history"><QueryView widgetName={tx(specMessages.revisionHistory)} query={history} emptyText={tx(specMessages.noSpecRevisions)}>{data => <div className="grid gap-3"><ul className="grid gap-2">{data.rows.map(r => <li key={r.id} className="grid min-h-8 gap-1 border-b border-border-subtle py-2 text-sm"><div className="flex items-center gap-2">r{r.revisionNo} · {tx(specMessages.revisionState[r.state])} · {tx(specMessages.eventCount(r.eventCount))} {canWrite && r.state === 'draft' && <Button size="sm" variant="secondary" onClick={() => navigate({ drawer: 'draft', revision: r.id }, { focus: 'page' })}>{tx(specMessages.editDraft)}</Button>}</div><p><ActorName id={r.publishedBy} /> · {r.publishedAt ? formatListTime(r.publishedAt) : '—'}</p><p className="t-mono break-all">{r.contentSha256 ?? tx(specMessages.notSealed)}</p></li>)}</ul><Pager page={revisionPage} size={50} total={data.total} onChange={setRevisionPage} /></div>}</QueryView></TabsContent>
   </Tabs>;
   return <PlatformPage title={tx(specMessages.title)} crumbs={model ? [{ label: modelLabel, href: linkTo('log-knowledge-model', { params: { modelId } }) }] : []} secondaryActions={<ReturnLink />} primaryAction={enabled && canWrite && !editingDraft && history.response?.outcome === 'ok' ? <Button size="sm" onClick={openDraft}>{tx(specMessages.editDraft)}</Button> : undefined}>
     <div {...keepFocus} className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3">
@@ -210,7 +212,7 @@ function SpecPage({ params }: PageProps) {
       </div>}
       {enabled && editingDraft && <SpecCoverageBadge modelId={modelId} softwareId={null} enabled={enabled} />}
       {keys.invalid ? <PageKeyWarning sentences={keys.sentences} onRecover={keys.recover} /> : content}
-      {enabled && !editingDraft && eventOpen && current && <EventDrawer spec={current} modelId={modelId} identity={eventKey} count={conceptReady ? conceptCounts.get(eventKey)?.proposed ?? 0 : boundedCount === 0 ? 0 : null} reload={reloadConcepts} onClose={close} connectedChanges={<QueryView widgetName={tx(specMessages.connectedChanges)} query={eventChanges}>{data => <ConnectedChanges rows={data.rows} spec={current} identity={eventKey} onChange={id => navigate({ tab: 'changes', event: null, review: null, drawer: canWrite ? 'retire' : null, change: id })} />}</QueryView>} />}
+      {enabled && !editingDraft && eventOpen && current && <EventDrawer spec={current} modelId={modelId} identity={eventKey} count={conceptReady ? conceptCounts.get(eventKey)?.proposed ?? 0 : boundedCount === 0 ? 0 : null} reload={reloadConcepts} onClose={close} connectedChanges={<QueryView widgetName={tx(specMessages.connectedChanges)} query={eventChanges}>{data => <ConnectedChanges rows={data.rows} spec={current} identity={eventKey} onChange={id => navigate({ tab: 'changes', event: null, review: null, drawer: canWrite ? 'retire' : null, change: id }, canWrite ? undefined : { focus: 'page' })} />}</QueryView>} />}
       {addOpen && <ChangeDrawer key={`add:${addKey}:${discardEpoch}`} basis={spec} modelId={modelId} software={software} selectedSoftware={softwareId} mode="add" onClose={close} onDirtyChange={onDirtyChange} onFailureShown={setDrawerFailure} />}
       {enabled && (drawer === 'retire' || drawer === 'confirm') && canWrite && <QueryView widgetName={tx(specMessages.changeDetail)} query={allChanges}>{() => changeRow ? <ChangeDrawer key={`${drawer}:${change}:${discardEpoch}`} modelId={modelId} software={software} selectedSoftware={softwareId} row={changeRow} mode={drawer} onClose={close} onDirtyChange={onDirtyChange} /> : <p role="status">{tx(specMessages.changeNotFound)}</p>}</QueryView>}
       {leavePatch && <Dialog open onOpenChange={value => { if (!value) setLeavePatch(null); }}><DialogContent closeLabel={t('close')}>

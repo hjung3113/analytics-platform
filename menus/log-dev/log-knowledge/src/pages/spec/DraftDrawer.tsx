@@ -1,8 +1,8 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { isAnswered, isLostRead, shortId, type ActionResult, type ApiResponse, type FieldError, type Text } from '@ap/contracts';
 import { useI18n, useMenuAction, useMenuFetch, useMenuQuery, usePlatform } from '@ap/kernel';
 import { OutcomeView, QueryView } from '@ap/components';
-import { Button, Callout, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Input, useImeEnterGuard, useValidatedSubmit } from '@ap/ui';
+import { Button, Callout, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Input, isFocusUnclaimed, useImeEnterGuard, useValidatedSubmit } from '@ap/ui';
 import type { ModelSpecData, SpecDraftData } from '../../endpoints';
 import { modelSpecEndpoint, modelSpecRevisionsEndpoint, specDraftCreate, specDraftEndpoint, specDraftSave, specPublish, specReject, SPEC_SAVE_LIMITS } from '../../endpoints';
 import { commonMessages, specMessages } from '../../messages';
@@ -74,9 +74,18 @@ function SpecChangeSummary({ summary, failure, revisionId, baseRevisionText }: {
     </ul>}
   </section>;
 }
-export function DraftEditor({ modelId, modelLabel, revisionId, onClose, onDirtyChange }: { modelId: string; modelLabel: string; revisionId: string | null; onClose: () => void; onDirtyChange?: (dirty: boolean) => void }) {
+export function DraftEditor({ modelId, modelLabel, revisionId, onClose, onDirtyChange, ownsFocusRef }: { modelId: string; modelLabel: string; revisionId: string | null; onClose: () => void; onDirtyChange?: (dirty: boolean) => void; ownsFocusRef?: RefObject<() => boolean> }) {
   const { t, tx, lang } = useI18n(), id = useId();
   const { setPage } = usePlatform();
+  const sectionRef = useRef<HTMLElement>(null), confirmRef = useRef<HTMLDivElement>(null), discardRef = useRef<HTMLDivElement>(null), rejectRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!ownsFocusRef) return;
+    ownsFocusRef.current = () => {
+      const active = document.activeElement;
+      return isFocusUnclaimed() || [sectionRef, confirmRef, discardRef, rejectRef].some(ref => active !== null && ref.current?.contains(active));
+    };
+    return () => { ownsFocusRef.current = () => isFocusUnclaimed(); };
+  }, [ownsFocusRef]);
   const draft = useMenuQuery(specDraftEndpoint, { revisionId: revisionId ?? '' }, !!revisionId);
   const create = useMenuAction(specDraftCreate), save = useMenuAction(specDraftSave), publish = useMenuAction(specPublish), reject = useMenuAction(specReject);
   const history = useMenuFetch(modelSpecRevisionsEndpoint), openDraft = useMenuFetch(specDraftEndpoint);
@@ -396,7 +405,7 @@ export function DraftEditor({ modelId, modelLabel, revisionId, onClose, onDirtyC
   </div>;
   else loadedForm = <QueryView widgetName={tx(specMessages.specDraft)} query={draft}>{value => value ? form : <div role="alert" className="grid gap-3"><p>{tx(specMessages.draftAlreadyClosed)}</p>{form}</div>}</QueryView>;
   return <>
-    <section {...keepFocus} aria-labelledby={`${id}-heading`} className="grid min-w-0 gap-4">
+    <section ref={sectionRef} {...keepFocus} aria-labelledby={`${id}-heading`} className="grid min-w-0 gap-4">
       <header className="grid gap-1 border-b border-border-subtle pb-3">
         <h2 id={`${id}-heading`} tabIndex={-1} className="text-lg font-semibold">{tx(specMessages.editSpecDraft)}</h2>
         <p className="text-sm text-text-secondary">{tx(commonMessages.model)}: {modelLabel} · {tx(specMessages.baseRevision)}: {baseRevisionText}</p>
@@ -408,14 +417,14 @@ export function DraftEditor({ modelId, modelLabel, revisionId, onClose, onDirtyC
         : <Button type="submit" form={sourceFormId} disabled={pending} aria-busy={create.pending || undefined}>{create.pending ? tx(specMessages.creating) : tx(specMessages.createDraft)}</Button>}
       </div>
     </section>
-    <Dialog open={confirm} onOpenChange={setConfirm}><DialogContent closeLabel={t('close')}><DialogHeader><DialogTitle>{tx(specMessages.publishConfirmTitle)}</DialogTitle><DialogDescription>{tx(specMessages.releaseSealExplanation)}</DialogDescription></DialogHeader>
+    <Dialog open={confirm} onOpenChange={setConfirm}><DialogContent ref={confirmRef} closeLabel={t('close')}><DialogHeader><DialogTitle>{tx(specMessages.publishConfirmTitle)}</DialogTitle><DialogDescription>{tx(specMessages.releaseSealExplanation)}</DialogDescription></DialogHeader>
       <div className="grid gap-2 break-words text-sm"><p>{tx(commonMessages.model)}: {modelLabel}</p><p title={data ? undefined : revisionId ?? undefined}>{tx(specMessages.draftRevision)}: {data ? `r${data.revision.revisionNo}` : shortId(revisionId ?? '')}</p><p>{tx(specMessages.sourceDocument)}: {source.docLabel} · {source.docVersion}</p>
         <p>{tx(specMessages.baseRevision)}: {baseRevisionText}</p><SummaryCounts summary={summary} />
       </div>
       <p className="text-sm">{tx(specMessages.releaseRevalidationExplanation)}</p>
       <DialogFooter><Button variant="secondary" onClick={() => setConfirm(false)}>{t('cancel')}</Button><Button aria-busy={publish.pending || undefined} disabled={!editable} onClick={() => { if (revisionId && editable) void publish.run({ revisionId }, { expectedVersion: version }).then(r => { if (!failure(r)) onClose(); }).catch(() => undefined); }}>{publish.pending ? tx(specMessages.publishing) : tx(specMessages.confirmPublish)}</Button></DialogFooter>
     </DialogContent></Dialog>
-    <Dialog open={discard} onOpenChange={setDiscard}><DialogContent closeLabel={t('close')}><DialogHeader><DialogTitle>{tx(specMessages.discardUnsavedInput)}</DialogTitle><DialogDescription>{tx(specMessages.yourInputHasNotBeenSaved)}</DialogDescription></DialogHeader><DialogFooter><Button variant="secondary" onClick={() => setDiscard(false)}>{tx(specMessages.keepEditing)}</Button><Button onClick={onClose}>{tx(specMessages.discardAndClose)}</Button></DialogFooter></DialogContent></Dialog>
-    <Dialog open={rejectOpen} onOpenChange={setRejectOpen}><DialogContent closeLabel={t('close')}><DialogHeader><DialogTitle>{tx(specMessages.rejectDraft)}</DialogTitle><DialogDescription>{tx(specMessages.aRejectedDraftCannotBeEdited)}</DialogDescription></DialogHeader><SpecField id={`${id}-reason`} label={tx(specMessages.draftRejectionReason)} value={reason} onChange={setReason} multiline error={fieldErrors['reason']} /><DialogFooter><Button variant="secondary" onClick={() => setRejectOpen(false)}>{t('cancel')}</Button><Button aria-busy={reject.pending || undefined} disabled={!editable || !reason.trim() || [...reason].length > 500} onClick={() => { if (revisionId && editable) void reject.run({ revisionId, reason }, { expectedVersion: version }).then(r => { if (!failure(r)) { setReason(''); onClose(); } }).catch(() => undefined); }}>{reject.pending ? tx(specMessages.rejecting) : tx(specMessages.confirmRejection)}</Button></DialogFooter></DialogContent></Dialog>
+    <Dialog open={discard} onOpenChange={setDiscard}><DialogContent ref={discardRef} closeLabel={t('close')}><DialogHeader><DialogTitle>{tx(specMessages.discardUnsavedInput)}</DialogTitle><DialogDescription>{tx(specMessages.yourInputHasNotBeenSaved)}</DialogDescription></DialogHeader><DialogFooter><Button variant="secondary" onClick={() => setDiscard(false)}>{tx(specMessages.keepEditing)}</Button><Button onClick={onClose}>{tx(specMessages.discardAndClose)}</Button></DialogFooter></DialogContent></Dialog>
+    <Dialog open={rejectOpen} onOpenChange={setRejectOpen}><DialogContent ref={rejectRef} closeLabel={t('close')}><DialogHeader><DialogTitle>{tx(specMessages.rejectDraft)}</DialogTitle><DialogDescription>{tx(specMessages.aRejectedDraftCannotBeEdited)}</DialogDescription></DialogHeader><SpecField id={`${id}-reason`} label={tx(specMessages.draftRejectionReason)} value={reason} onChange={setReason} multiline error={fieldErrors['reason']} /><DialogFooter><Button variant="secondary" onClick={() => setRejectOpen(false)}>{t('cancel')}</Button><Button aria-busy={reject.pending || undefined} disabled={!editable || !reason.trim() || [...reason].length > 500} onClick={() => { if (revisionId && editable) void reject.run({ revisionId, reason }, { expectedVersion: version }).then(r => { if (!failure(r)) { setReason(''); onClose(); } }).catch(() => undefined); }}>{reject.pending ? tx(specMessages.rejecting) : tx(specMessages.confirmRejection)}</Button></DialogFooter></DialogContent></Dialog>
   </>;
 }
