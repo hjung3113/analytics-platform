@@ -20,6 +20,8 @@ export type VirtualListProps = {
   getKey: (index: number) => string;
   /** Fixed row height in pixels for the lifetime of a mounted list. */
   rowHeight: number;
+  /** Padding in pixels around the list; top/bottom go to the virtualizer's paddingStart/paddingEnd. */
+  padding?: number;
   /** Index of an active or focused row that must remain mounted in the DOM regardless of scroll position. */
   pinnedIndex?: number;
   overscan?: number;
@@ -40,6 +42,7 @@ export function VirtualList({
   count,
   getKey,
   rowHeight,
+  padding = 0,
   pinnedIndex = -1,
   overscan = 8,
   handle,
@@ -68,6 +71,8 @@ export function VirtualList({
     getItemKey: getKey,
     rangeExtractor,
     overscan,
+    paddingStart: padding,
+    paddingEnd: padding,
     initialRect: DEFAULT_VIEWPORT,
     observeElementRect: (instance, cb) => {
       const el = instance.scrollElement;
@@ -96,9 +101,11 @@ export function VirtualList({
   }), [count, virtualizer]);
 
   const items = virtualizer.getVirtualItems();
+  // eslint-disable-next-line shadcn/no-inline-styles -- horizontal inset matching virtualizer paddingStart/paddingEnd
+  const scrollStyle = padding > 0 ? { ...style, paddingLeft: padding, paddingRight: padding } : style;
 
   return (
-    <div ref={scrollElRef} style={style} className={cn('scrollbar-panel min-h-0 flex-1 overflow-y-auto', className)}>
+    <div ref={scrollElRef} style={scrollStyle} className={cn('scrollbar-panel min-h-0 flex-1 overflow-y-auto', className)}>
       {count === 0 ? empty : (
         <div
           className="relative w-full"

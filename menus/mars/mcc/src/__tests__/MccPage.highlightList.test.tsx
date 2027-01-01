@@ -527,6 +527,7 @@ it.each(['visits', 'links'] as const)('C1: stays refused across deferred retry (
   act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
   act(() => { setter?.call(input, 'L01'); input.dispatchEvent(new Event('input', { bubbles: true })); });
   act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+  act(() => { setter?.call(input, ''); input.dispatchEvent(new Event('input', { bubbles: true })); });
   await wait(() => expect(legendEntries().some(e => e.label === 'Lot L01')).toBe(true));
   expect(hasHighlight('Lot L01')).toBe(true);
   expect(legendEntries().some(e => e.label === 'Module VTM1')).toBe(true);
@@ -804,6 +805,7 @@ it('C1 probe 1: stays masked on same-query refresh with visits held across close
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
   act(() => { setter?.call(input, 'L01'); input.dispatchEvent(new Event('input', { bubbles: true })); });
   act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+  act(() => { setter?.call(input, ''); input.dispatchEvent(new Event('input', { bubbles: true })); });
   await wait(() => expect(legendEntries().some(e => e.label === 'Lot L01')).toBe(true));
 
   // Refresh 1: visits returns forbidden -> check closed and opened surfaces (window, bar menu, selection description/tooltip)

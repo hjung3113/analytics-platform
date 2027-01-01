@@ -1355,4 +1355,163 @@ describe('MCC name picker (#4922)', () => {
     expect(document.activeElement).toBe(searchInput());
     expect(document.querySelector('[data-picker-dropdown]')).toBeTruthy();
   });
+
+  it('Q2: trailing comma on a single name still searches for that name', async () => {
+    load(defaultQuery());
+    await wait(() => expect(drawn()).toBe(true));
+    act(() => { highlightTrigger()?.click(); });
+    await wait(() => expect(searchInput()).toBeTruthy());
+
+    setInputValue(searchInput()!, 'PM1,');
+    await wait(() => expect(options().some(el => el.textContent?.includes('PM1'))).toBe(true));
+    expect(listbox()?.textContent).not.toContain('일치하는 이름이 없습니다.');
+    const moduleRadio = kindRadios().find(r => r.textContent?.includes('Module'));
+    expect(moduleRadio?.textContent).toContain('1');
+  });
+
+  it('Q3: Enter with no active row on an empty field does nothing', async () => {
+    load(defaultQuery());
+    await wait(() => expect(drawn()).toBe(true));
+
+    // Also select a bar so chosen-bar rows are shown on open
+    const timeline = host.querySelector<HTMLElement>('section[role="region"][aria-label="Motion 시간선"]')!;
+    act(() => { timeline.focus(); });
+    key(timeline, 'ArrowRight');
+    key(timeline, 'Enter');
+    await wait(() => expect(host.textContent).toContain('VTM1'));
+
+    act(() => { highlightTrigger()?.click(); });
+    await wait(() => expect(document.querySelector('[data-picker-dropdown]')).toBeTruthy());
+    expect(searchInput()?.value).toBe('');
+
+    key(searchInput()!, 'Enter');
+    expect(ruleRows()).toHaveLength(0);
+  });
+
+  it('Q3: Enter with no active row on several names adds all matches in one undo step, and does nothing on limit or no match', async () => {
+    const visits51 = Array.from({ length: 51 }, (_, i): MccWaferVisitRow => ({
+      ...defaultVisits[0]!, visitId: `v${i}`, waferName: `W${i}`, lotId: 'L1',
+    }));
+    load(async req => {
+      if (req.endpoint === 'mcc.waferVisits') return good(packVisits(visits51));
+      if (req.endpoint === 'mcc.waferLinks') return good(packLinks((req.params as MccBarsParams).from));
+      return baseFixture(req);
+    });
+    await wait(() => expect(drawn()).toBe(true));
+
+    act(() => { highlightTrigger()?.click(); });
+    await wait(() => expect(searchInput()).toBeTruthy());
+    await wait(() => expect(kindRadios().find(r => r.textContent?.includes('wafer'))?.textContent).toContain('51'));
+
+    // Several names with matches: Enter adds all in one undo step
+    setInputValue(searchInput()!, 'PM1, VTM1');
+    await wait(() => expect(options().some(el => el.textContent?.includes('검색 결과'))).toBe(true));
+    key(searchInput()!, 'Enter');
+    await wait(() => expect(ruleRows()).toHaveLength(2));
+    setInputValue(searchInput()!, '');
+    key(floatingWindow()!, 'z', { code: 'KeyZ', ctrlKey: true });
+    await wait(() => expect(ruleRows()).toHaveLength(0));
+
+    // Nothing matched: Enter adds nothing and existing message stays
+    setInputValue(searchInput()!, 'NO_SUCH_A, NO_SUCH_B');
+    await wait(() => expect(document.querySelector('[data-picker-messages]')?.textContent).toContain('찾을 수 없음: NO_SUCH_A, NO_SUCH_B'));
+    key(searchInput()!, 'Enter');
+    expect(ruleRows()).toHaveLength(0);
+    expect(document.querySelector('[data-picker-messages]')?.textContent).toContain('찾을 수 없음: NO_SUCH_A, NO_SUCH_B');
+
+    // Limit reached: fill 50 lines, then try several names + Enter -> adds nothing and existing message stays
+    setInputValue(searchInput()!, visits51.slice(0, 50).map(v => v.waferName).join(', '));
+    await wait(() => expect(options().some(el => el.textContent?.includes('검색 결과 50개'))).toBe(true));
+    key(searchInput()!, 'Enter');
+    await wait(() => expect(ruleRows()).toHaveLength(50));
+
+    setInputValue(searchInput()!, 'W50, NO_SUCH_Z');
+    await wait(() => expect(document.querySelector('[data-picker-messages]')?.textContent).toContain('찾을 수 없음: NO_SUCH_Z'));
+    key(searchInput()!, 'Enter');
+    expect(ruleRows()).toHaveLength(50);
+    expect(document.querySelector('[data-picker-messages]')?.textContent).toContain('찾을 수 없음: NO_SUCH_Z');
+  });
+
+  it('Q3: Enter with no active row on a single name adds the first match', async () => {
+    load(defaultQuery());
+    await wait(() => expect(drawn()).toBe(true));
+    act(() => { highlightTrigger()?.click(); });
+    await wait(() => expect(searchInput()).toBeTruthy());
+
+    setInputValue(searchInput()!, 'PM1');
+    await wait(() => expect(options().some(el => el.textContent?.includes('PM1'))).toBe(true));
+    key(searchInput()!, 'Enter');
+    await wait(() => expect(ruleRows()).toHaveLength(1));
+    expect(ruleRows()[0]?.textContent).toContain('Module PM1');
+  });
+
+  it('Q4: kind strip hides unselected counts via container query while keeping them in the accessible name', async () => {
+    load(defaultQuery());
+    await wait(() => expect(drawn()).toBe(true));
+    act(() => { highlightTrigger()?.click(); });
+    await wait(() => expect(kindRadios()).toHaveLength(4));
+
+    const kindGroup = document.querySelector<HTMLElement>('[role="radiogroup"][aria-label="종류"]')!;
+    expect(kindGroup.closest('[class*="@container"]')).toBeTruthy();
+
+    const unselected = kindRadios().find(r => r.getAttribute('aria-checked') === 'false')!;
+    const countSpan = unselected.querySelector<HTMLElement>('.tabular-nums');
+    expect(countSpan).toBeTruthy();
+    expect(countSpan?.className).toContain('sr-only');
+    expect(countSpan?.className).toContain('group-data-[state=on]:not-sr-only');
+    expect(countSpan?.className).toMatch(/@\[.*?\].*:not-sr-only/);
+    // Accessible name still contains the count
+    expect(unselected.textContent?.trim()).toMatch(/\d+/);
+  });
+
+  it('C19: pressing a row control outside the open picker with a link notice keeps DOM place and removes that row on click', async () => {
+    load(async req => {
+      if (req.endpoint === 'mcc.waferVisits') return good(packVisits(defaultVisits));
+      if (req.endpoint === 'mcc.waferLinks') return answer('too_large');
+      return baseFixture(req);
+    });
+    await wait(() => expect(drawn()).toBe(true));
+
+    const timeline = host.querySelector<HTMLElement>('section[role="region"][aria-label="Motion 시간선"]')!;
+    act(() => { timeline.focus(); });
+    key(timeline, 'ArrowRight');
+    key(timeline, 'Enter');
+    await wait(() => expect(host.querySelector('section[aria-label="선택 요약"]')?.textContent).toContain('wafer 연결을 읽지 못함'));
+
+    act(() => { highlightTrigger()?.click(); });
+    await wait(() => expect(document.querySelector('[data-picker-dropdown]')).toBeTruthy());
+
+    // Add two lines while picker stays open
+    setInputValue(searchInput()!, 'PM1');
+    await wait(() => expect(options().some(el => el.textContent?.includes('PM1'))).toBe(true));
+    act(() => { options().find(el => el.textContent?.includes('PM1'))?.click(); });
+    await wait(() => expect(ruleRows()).toHaveLength(1));
+
+    setInputValue(searchInput()!, 'VTM1');
+    await wait(() => expect(options().some(el => el.textContent?.includes('VTM1'))).toBe(true));
+    act(() => { options().find(el => el.textContent?.includes('VTM1'))?.click(); });
+    await wait(() => expect(ruleRows()).toHaveLength(2));
+
+    const ul = floatingWindow()!.querySelector<HTMLUListElement>('ul[aria-label="강조 목록"]')!;
+    const noticeBefore = ul.previousElementSibling as HTMLElement | null;
+    expect(noticeBefore).toBeTruthy();
+    expect(noticeBefore?.className).toContain('invisible');
+    const rowOrderBefore = ruleRows().map(r => r.dataset.ruleId);
+
+    // Press (pointerdown) on PM1's delete X outside the picker
+    const pm1Row = ruleRows().find(r => r.textContent?.includes('PM1'))!;
+    const deleteBtn = pm1Row.querySelector<HTMLButtonElement>('button[aria-label*="지우기"]')!;
+    act(() => { deleteBtn.dispatchEvent(new Event('pointerdown', { bubbles: true, cancelable: true })); });
+
+    // Picker closed, nothing inserted above <ul>, same notice element now visible, rows untouched
+    expect(document.querySelector('[data-picker-dropdown]')).toBeNull();
+    expect(ul.previousElementSibling).toBe(noticeBefore);
+    expect(noticeBefore?.className).not.toContain('invisible');
+    expect(ruleRows().map(r => r.dataset.ruleId)).toEqual(rowOrderBefore);
+
+    // Completing the click removes PM1
+    act(() => { deleteBtn.click(); });
+    await wait(() => expect(ruleRows()).toHaveLength(1));
+    expect(ruleRows()[0]?.textContent).toContain('VTM1');
+  });
 });

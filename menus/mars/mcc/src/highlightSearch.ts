@@ -150,15 +150,6 @@ export function findHighlightCandidatesInIndex(
   return index.get(query) ?? [];
 }
 
-export function findHighlightCandidates(
-  candidates: readonly HighlightCandidate[],
-  rawName: string,
-): readonly HighlightCandidate[] {
-  const query = rawName.trim().toLowerCase();
-  if (!query) return [];
-  return candidates.filter(c => c.searchName === query || c.searchFull === query);
-}
-
 export function suggestHighlightCandidates(
   candidates: readonly HighlightCandidate[],
   rawQuery: string,

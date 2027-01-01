@@ -31,6 +31,7 @@ export function optionDomId(listId: string, navKey: string): string {
 }
 
 export type WaferVisitsReadStatus = 'loading' | 'ready' | 'visits-failed' | 'denied';
+export type EmptyResultReason = 'missing' | 'loading' | 'not-checked';
 
 export type ChosenBarTarget = {
   readonly target: HighlightTarget;
@@ -142,10 +143,10 @@ export function useCandidateBrowser({
   }
 
   const availableKinds = waferDenied ? BAR_ONLY_KINDS : HIGHLIGHT_KINDS;
-  const trimmed = text.trim();
   const rawPieces = useMemo(() => piecesOf(text), [text]);
   const isMultiPaste = rawPieces.length > 1;
-  const showChosenBarBlock = trimmed.length === 0 && chosenBarTargets.length > 0;
+  const searchTerm = isMultiPaste ? rawPieces.join(', ') : (rawPieces[0] ?? '');
+  const showChosenBarBlock = searchTerm.length === 0 && chosenBarTargets.length > 0;
   const chosenHeight = showChosenBarBlock ? latchedChosen.height : 0;
 
   const lineByKey = useMemo(() => new Map(lines.map(item => [candidateKey(item.line.target), item] as const)), [lines]);
@@ -172,10 +173,10 @@ export function useCandidateBrowser({
   const byKind = useMemo(() => {
     const grouped: Record<HighlightKind, HighlightCandidate[]> = { Module: [], Motion: [], Lot: [], wafer: [] };
     if (isMultiPaste) return grouped;
-    const pool = trimmed ? suggestHighlightCandidates(candidates, trimmed, candidates.length).list : candidates;
+    const pool = searchTerm ? suggestHighlightCandidates(candidates, searchTerm, candidates.length).list : candidates;
     for (const candidate of pool) grouped[candidate.target.field].push(candidate);
     return grouped;
-  }, [isMultiPaste, trimmed, candidates]);
+  }, [isMultiPaste, searchTerm, candidates]);
 
   const counts: Record<HighlightKind, number> = {
     Module: byKind.Module.length, Motion: byKind.Motion.length, Lot: byKind.Lot.length, wafer: byKind.wafer.length,
@@ -184,11 +185,18 @@ export function useCandidateBrowser({
   const baseKind: HighlightKind = availableKinds.includes(selectedKind) ? selectedKind : 'Module';
   const effectiveKind: HighlightKind = useMemo(() => {
     if (isMultiPaste) return baseKind;
-    if (trimmed && pickedForQuery !== trimmed && byKind[baseKind].length === 0) {
+    if (searchTerm && pickedForQuery !== searchTerm && byKind[baseKind].length === 0) {
       return availableKinds.find(k => byKind[k].length > 0) ?? baseKind;
     }
     return baseKind;
-  }, [isMultiPaste, trimmed, pickedForQuery, byKind, baseKind, availableKinds]);
+  }, [isMultiPaste, searchTerm, pickedForQuery, byKind, baseKind, availableKinds]);
+
+  const personPickedBarKind = !isMultiPaste && pickedForQuery === searchTerm && !highlightUsesWaferData(baseKind);
+  const emptyReason: EmptyResultReason = (!waferDenied && waferVisitsStatus === 'ready') || personPickedBarKind
+    ? 'missing'
+    : !waferDenied && waferVisitsStatus === 'loading'
+      ? 'loading'
+      : 'not-checked';
 
   const displayed = isMultiPaste ? multiResult.matches : byKind[effectiveKind];
 
@@ -202,16 +210,16 @@ export function useCandidateBrowser({
     return { paintedInDisplayed: painted, absentInDisplayed: absent };
   }, [displayed, lineByKey]);
 
-  const showSelectAll = trimmed.length > 0 && displayed.length > 0 && displayed.length <= MAX_HIGHLIGHT_LINES
+  const showSelectAll = searchTerm.length > 0 && displayed.length > 0 && displayed.length <= MAX_HIGHLIGHT_LINES
     && (paintedInDisplayed === displayed.length || lines.length + absentInDisplayed <= MAX_HIGHLIGHT_LINES);
   const selectAllChecked: boolean | 'indeterminate' = paintedInDisplayed === 0 ? false
     : paintedInDisplayed === displayed.length ? true : 'indeterminate';
 
   const pickKind = useCallback((kind: HighlightKind) => {
     setSelectedKind(kind);
-    setPickedForQuery(trimmed);
+    setPickedForQuery(searchTerm);
     setActiveKey(null);
-  }, [trimmed]);
+  }, [searchTerm]);
 
   const toggleTarget = useCallback((target: HighlightTarget, fromChosenBar: boolean) => {
     const existing = lineByKey.get(candidateKey(target));
@@ -311,16 +319,18 @@ export function useCandidateBrowser({
       if (activeKey !== null) {
         if (clampedActive >= 0) activateNavIndex(clampedActive);
         else setActiveKey(null);
-      } else if (showChosenBarBlock && chosenBarTargets[0]) {
-        describeRow('chosen', 0)?.onToggle();
+      } else if (searchTerm.length === 0) {
+        return;
+      } else if (isMultiPaste) {
+        if (showSelectAll) toggleSelectAll();
       } else if (displayed.length > 0) {
         describeRow('candidate', 0)?.onToggle();
       }
     }
-  }, [totalNavRows, clampedActive, activeKey, setActiveIndex, activateNavIndex, showChosenBarBlock, chosenBarTargets, displayed.length, describeRow]);
+  }, [totalNavRows, clampedActive, activeKey, setActiveIndex, activateNavIndex, searchTerm.length, isMultiPaste, showSelectAll, toggleSelectAll, displayed.length, describeRow]);
 
   return {
-    listId, trimmed, isMultiPaste, availableKinds, waferVisitsStatus, effectiveKind, pickKind, counts,
+    listId, searchTerm, isMultiPaste, availableKinds, waferVisitsStatus, emptyReason, effectiveKind, pickKind, counts,
     displayed, chosenBarTargets, showChosenBarBlock, chosenHeight, unmatchedNames: multiResult.unmatched,
     showSelectAll, selectAllChecked, toggleSelectAll, describeRow,
     activeIndex: clampedActive,
@@ -385,31 +395,35 @@ export function HighlightCandidateBrowser({
     movePickerScroll({ kind: 'reveal', id: model.activeDescendantId, candidateIndex: model.activeCandidateIndex });
   }, [model.activeDescendantId, model.activeCandidateIndex, movePickerScroll]);
 
-  const prevScrollResetKey = useRef(`${model.effectiveKind}\0${model.trimmed}`);
+  const prevScrollResetKey = useRef(`${model.effectiveKind}\0${model.searchTerm}`);
   useLayoutEffect(() => {
-    const nextKey = `${model.effectiveKind}\0${model.trimmed}`;
+    const nextKey = `${model.effectiveKind}\0${model.searchTerm}`;
     if (prevScrollResetKey.current !== nextKey) {
       prevScrollResetKey.current = nextKey;
       movePickerScroll({ kind: 'top' });
     }
-  }, [model.effectiveKind, model.trimmed, movePickerScroll]);
+  }, [model.effectiveKind, model.searchTerm, movePickerScroll]);
 
-  const activeKindUsesWafer = highlightUsesWaferData(model.effectiveKind);
-  const emptyListText = activeKindUsesWafer && model.waferVisitsStatus === 'loading'
-    ? m('highlightVisitsLoading')
-    : activeKindUsesWafer && model.waferVisitsStatus === 'visits-failed'
-      ? m('waferVisitsFailed')
-      : m('highlightNoCandidates');
+  const notCheckedNames = model.isMultiPaste ? model.unmatchedNames.join(', ') : model.searchTerm;
+  const emptyListText = model.emptyReason === 'missing'
+    ? m('highlightNoCandidates')
+    : model.emptyReason === 'loading'
+      ? m('highlightVisitsLoading')
+      : notCheckedNames
+        ? m('highlightNotChecked', { names: notCheckedNames })
+        : m('waferVisitsFailed');
+
+  const countVisibilityClass = 'sr-only group-data-[state=on]:not-sr-only @[304px]/kinds:not-sr-only';
 
   const renderKindCount = (kind: HighlightKind) => {
     if (highlightUsesWaferData(kind) && (model.waferVisitsStatus === 'loading' || model.waferVisitsStatus === 'visits-failed')) {
       const loading = model.waferVisitsStatus === 'loading';
-      return <span className="text-text-muted group-data-[state=on]:text-text-secondary">
+      return <span className={cn(countVisibilityClass, 'text-text-muted group-data-[state=on]:text-text-secondary')}>
         <span aria-hidden>{loading ? '…' : '—'}</span>
         <span className="sr-only">{m(loading ? 'highlightLoading' : 'waferVisitsFailed')}</span>
       </span>;
     }
-    return <span className="tabular-nums text-text-muted group-data-[state=on]:text-text-secondary">
+    return <span className={cn(countVisibilityClass, 'tabular-nums text-text-muted group-data-[state=on]:text-text-secondary')}>
       {formatNumber(model.counts[kind], lang)}
     </span>;
   };
@@ -419,7 +433,7 @@ export function HighlightCandidateBrowser({
       <div
         // eslint-disable-next-line shadcn/no-inline-styles -- aligned directly below the chosen-bar block
         style={model.showChosenBarBlock ? { top: model.chosenHeight } : undefined}
-        className={cn('flex h-10 shrink-0 items-center border-b border-border-subtle bg-surface-card px-2', model.showChosenBarBlock && 'absolute inset-x-0 z-10')}
+        className={cn('@container/kinds flex h-10 shrink-0 items-center border-b border-border-subtle bg-surface-card px-1 @[312px]/kinds:px-2', model.showChosenBarBlock && 'absolute inset-x-0 z-10')}
       >
         <ToggleGroup
           type="single" size="sm" appearance="filter" aria-label={m('highlightKindGroup')}
@@ -485,11 +499,10 @@ export function HighlightCandidateBrowser({
       )}
 
       <VirtualList
-        count={model.displayed.length} getKey={getKey} rowHeight={PICKER_ROW_HEIGHT}
+        count={model.displayed.length} getKey={getKey} rowHeight={PICKER_ROW_HEIGHT} padding={4}
         pinnedIndex={model.activeCandidateIndex} overscan={8} handle={virtualListRef}
         // eslint-disable-next-line shadcn/no-inline-styles -- results keep at least 1.5 rows and cap at 288px
         style={{ minHeight: PICKER_RESULTS_MIN_HEIGHT, maxHeight: PICKER_RESULTS_MAX_HEIGHT }}
-        className="p-1"
         empty={<p className="px-2 py-3 text-xs text-text-muted">{emptyListText}</p>}
         renderItem={vRow => {
           const row = model.describeRow('candidate', vRow.index);

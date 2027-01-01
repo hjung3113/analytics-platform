@@ -92,14 +92,14 @@ describe('useHighlightList', () => {
     const { get } = mountHook(view);
 
     act(() => {
-      get().add(target('A'));
-      get().add(target('B'));
+      get().addMany([target('A')]);
+      get().addMany([target('B')]);
     });
     expect(recordUndo).toHaveBeenCalledTimes(2);
     const [b, a] = get().list.lines;
 
     act(() => {
-      get().add(target('A')); // already on
+      get().addMany([target('A')]); // already on
       get().move('missing', null);
       get().move(b!.id, a!.id); // already right before A
       get().move(a!.id, null); // already at end
@@ -169,10 +169,11 @@ describe('useHighlightList', () => {
 
         switch (op.kind) {
           case 'add': {
-            const res = get().add(target(op.value));
-            if (res.status === 'added') {
-              expect(seenIds.has(res.line.id)).toBe(false);
-              seenIds.add(res.line.id);
+            const res = get().addMany([target(op.value)]);
+            if (res.added.length === 1) {
+              const addedLine = res.added[0]!;
+              expect(seenIds.has(addedLine.id)).toBe(false);
+              seenIds.add(addedLine.id);
             }
             hookCurrent = res.list;
             nextModel = addHighlight(beforeModel, target(op.value)).list;
@@ -299,7 +300,7 @@ describe('useHighlightList', () => {
     expect(view.get().time).toEqual([100, 900]);
 
     // 2. Add highlight
-    act(() => { api.add(target('PM1')); });
+    act(() => { api.addMany([target('PM1')]); });
     expect(api.list.lines).toHaveLength(1);
     expect(api.list.lines[0]?.target.value).toBe('PM1');
 
@@ -384,9 +385,9 @@ describe('useHighlightList', () => {
     act(() => { root.render(createElement(Probe, { currentChunks: chunks })); });
     mounted.push(() => { act(() => { root.unmount(); }); host.remove(); });
 
-    act(() => { api.add(target('m1')); });
+    act(() => { api.addMany([target('m1')]); });
     expect(matchSpy).toHaveBeenCalledTimes(1);
-    act(() => { api.add(target('m2')); });
+    act(() => { api.addMany([target('m2')]); });
     expect(matchSpy).toHaveBeenCalledTimes(2);
 
     const [line2, line1] = api.list.lines;

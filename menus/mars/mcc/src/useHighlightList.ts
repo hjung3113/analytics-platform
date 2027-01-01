@@ -10,7 +10,6 @@ import type { MccWaferVisits } from './waferLinks';
 import type { WaferLinkState } from './waferRows';
 import {
   EMPTY_HIGHLIGHT_LIST,
-  addHighlight,
   addHighlights,
   moveHighlight,
   recolorHighlight,
@@ -18,7 +17,6 @@ import {
   removeHighlights,
   setHighlightGrey,
   setHighlightOff,
-  type AddHighlightResult,
   type AddHighlightsResult,
   type HighlightColor,
   type HighlightLine,
@@ -53,13 +51,6 @@ export function useHighlightList(view: TimelineView) {
     }
     return next;
   }, [view]);
-
-  const add = useCallback((target: HighlightTarget): AddHighlightResult => {
-    const before = currentRef.current;
-    const result = addHighlight(before, target);
-    commit(before, result.list);
-    return result;
-  }, [commit]);
 
   const addMany = useCallback((targets: readonly HighlightTarget[]): AddHighlightsResult => {
     const before = currentRef.current;
@@ -98,7 +89,7 @@ export function useHighlightList(view: TimelineView) {
     return commit(before, setHighlightGrey(before, grey));
   }, [commit]);
 
-  return { list, add, addMany, move, recolor, setOff, remove, removeMany, setGrey };
+  return { list, addMany, move, recolor, setOff, remove, removeMany, setGrey };
 }
 
 export function useHighlightMatcher(

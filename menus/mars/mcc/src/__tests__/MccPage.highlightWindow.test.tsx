@@ -1482,8 +1482,16 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     act(() => highlightTrigger()?.click());
     await wait(() => expect(searchInput()).toBeTruthy());
     await wait(() => expect(Boolean(answerVisits)).toBe(true));
+
+    // Q1: single name while loading must not say "일치하는 이름이 없습니다."
+    setInputValue(searchInput()!, 'W01');
+    expect(floatingWindow()?.textContent).toContain('wafer 방문 목록 읽는 중');
+    expect(floatingWindow()?.textContent).not.toContain('일치하는 이름이 없습니다.');
+    expect(floatingWindow()?.textContent).not.toContain('찾을 수 없음');
+
     setInputValue(searchInput()!, 'W01, NOPE99');
     expect(floatingWindow()?.textContent).toContain('확인하지 못함: W01, NOPE99');
+    expect(floatingWindow()?.textContent).not.toContain('일치하는 이름이 없습니다.');
     expect(floatingWindow()?.textContent).not.toContain('찾을 수 없음');
     await act(async () => answerVisits?.());
     await wait(() => expect(floatingWindow()?.textContent).toContain('찾을 수 없음: NOPE99'));
@@ -1505,8 +1513,16 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     act(() => highlightTrigger()?.click());
     await wait(() => expect(searchInput()).toBeTruthy());
     await wait(() => expect(floatingWindow()?.textContent).toContain(text));
+
+    // Q1: single name alone must say not checked, never "일치하는 이름이 없습니다."
+    setInputValue(searchInput()!, 'W01');
+    expect(floatingWindow()?.textContent).toContain('확인하지 못함: W01');
+    expect(floatingWindow()?.textContent).not.toContain('일치하는 이름이 없습니다.');
+    expect(floatingWindow()?.textContent).not.toContain('찾을 수 없음');
+
     setInputValue(searchInput()!, 'W01, NOPE99');
     expect(floatingWindow()?.textContent).toContain('확인하지 못함: W01, NOPE99');
+    expect(floatingWindow()?.textContent).not.toContain('일치하는 이름이 없습니다.');
     expect(floatingWindow()?.textContent).not.toContain('찾을 수 없음');
   });
 

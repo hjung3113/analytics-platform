@@ -170,6 +170,7 @@ async function addHighlightInWindow(name: string) {
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
   act(() => { setter?.call(input, name); input.dispatchEvent(new Event('input', { bubbles: true })); });
   act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+  act(() => { setter?.call(input, ''); input.dispatchEvent(new Event('input', { bubbles: true })); });
 }
 
 it('StrictMode: a second Retry asks only for the links that failed and keeps waiting for the visits already asked', async () => {

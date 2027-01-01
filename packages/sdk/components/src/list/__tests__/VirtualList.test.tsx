@@ -46,4 +46,37 @@ describe('VirtualList', () => {
     expect(container.querySelectorAll('[role="option"]').length).toBeLessThan(items.length);
     vi.unstubAllGlobals();
   });
+
+  it('passes padding to the virtualizer paddingStart and paddingEnd instead of vertical CSS padding', () => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+    const items = Array.from({ length: 20 }, (_, i) => `row-${i}`);
+    const getKey = (index: number) => items[index] ?? String(index);
+    const seenStarts: number[] = [];
+
+    const { container } = render(
+      <div role="listbox">
+        <VirtualList
+          count={items.length}
+          getKey={getKey}
+          rowHeight={28}
+          padding={4}
+          overscan={4}
+          renderItem={row => {
+            if (row.index === 0) seenStarts.push(row.start);
+            return <div key={row.key} id={row.key} role="option" style={{ height: row.size, transform: `translateY(${row.start}px)` }}>{row.key}</div>;
+          }}
+        />
+      </div>,
+    );
+
+    const scroller = container.querySelector<HTMLElement>('.overflow-y-auto')!;
+    expect(scroller.style.paddingTop).toBe('');
+    expect(scroller.style.paddingBottom).toBe('');
+    expect(scroller.style.paddingLeft).toBe('4px');
+    expect(scroller.style.paddingRight).toBe('4px');
+    expect(seenStarts[0]).toBe(4);
+    const inner = scroller.firstElementChild as HTMLElement;
+    expect(inner.style.height).toBe(`${20 * 28 + 8}px`);
+    vi.unstubAllGlobals();
+  });
 });
