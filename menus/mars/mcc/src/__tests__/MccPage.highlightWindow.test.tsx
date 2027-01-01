@@ -1256,7 +1256,7 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     act(() => [...floatingWindow()!.querySelectorAll('button')].find(button => button.textContent?.trim() === '다시 읽기')?.click());
     await wait(() => expect(floatingWindow()?.textContent).toContain('일부를 읽지 못함'));
     const retryIn = (inWindow: boolean) => [...host.querySelectorAll<HTMLButtonElement>('button')]
-      .filter(button => /^(다시 읽기|다시 시도)$/.test(button.textContent?.trim() ?? '') && Boolean(floatingWindow()?.contains(button)) === inWindow);
+      .filter(button => !button.closest('[inert]') && /^(다시 읽기|다시 시도)$/.test(button.textContent?.trim() ?? '') && Boolean(floatingWindow()?.contains(button)) === inWindow);
     for (const inWindow of [true, false]) {
       expect(retryIn(inWindow)).toHaveLength(retries);
       reads.length = 0;

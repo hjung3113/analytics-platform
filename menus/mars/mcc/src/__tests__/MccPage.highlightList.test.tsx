@@ -1031,7 +1031,7 @@ async function lotWithChangedLinks(after: (req: Parameters<PlatformAdapter['menu
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
   act(() => { setter?.call(input, 'L01'); input.dispatchEvent(new Event('input', { bubbles: true })); });
   act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
-  const buttons = (label: string, inside: Element = host) => [...inside.querySelectorAll('button')].filter(node => node.textContent?.trim() === label);
+  const buttons = (label: string, inside: Element = host) => [...inside.querySelectorAll('button')].filter(node => !node.closest('[inert]') && node.textContent?.trim() === label);
   await wait(() => expect(buttons('기간 요약 다시 읽기', floating()!)).toHaveLength(1));
   return { floating, buttons, refresh: () => { refreshed = true; act(() => buttons('기간 요약 다시 읽기')[0]?.click()); } };
 }

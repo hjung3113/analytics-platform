@@ -503,16 +503,15 @@ export function HighlightWindow(props: HighlightWindowProps) {
         </div>
 
         <div className="scrollbar-panel flex min-h-0 flex-1 flex-col overflow-y-auto">
+          {/* The notices keep their place while the picker covers them, so a press that closes it never moves the rows. */}
           {notices.map(({ kind, text, action }) => (
-            <div key={kind} aria-hidden={pickerOpen || undefined}
+            <div key={kind} inert={pickerOpen}
               className={cn(
                 'flex shrink-0 items-center justify-between gap-2 border-t border-border-subtle bg-surface-sunken px-3 py-1.5 text-xs text-text-secondary',
                 pickerOpen && 'invisible',
               )}>
-              <span role={!pickerOpen && kind === 'reading' ? 'status' : undefined} className="min-w-0 break-words">{text}</span>
-              {action && (pickerOpen
-                ? <Button asChild size="toolbar" variant="outline" className="shrink-0"><span>{action.label}</span></Button>
-                : <Button type="button" size="toolbar" variant="outline" className="shrink-0" onClick={action.run}>{action.label}</Button>)}
+              <span role={kind === 'reading' ? 'status' : undefined} className="min-w-0 break-words">{text}</span>
+              {action && <Button type="button" size="toolbar" variant="outline" className="shrink-0" onClick={action.run}>{action.label}</Button>}
             </div>
           ))}
 
