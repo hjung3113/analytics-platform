@@ -3,6 +3,44 @@ import { type RefCallback, useCallback, useRef } from 'react';
 import { readMotionTiming } from './motion.js';
 import { subscribeMotion } from './motionPreference.js';
 
+/**
+ * Keeps what the reader sees in place while rows above it come, go or change height, for a list that scrolls itself. The browser's own
+ * anchoring cannot: the exit animation puts a removed row back for a moment, and a row that moves away takes the view along. Of the
+ * rows in view, the one that moved least stays where it was. At the top nothing is held, so a new first row shows.
+ */
+function holdView(list: HTMLElement): () => void {
+  if (!/auto|scroll/.test(getComputedStyle(list).overflowY)) return () => {};
+  list.style.overflowAnchor = 'none';
+  let at = 0;
+  let seen: [row: HTMLElement, top: number][] = [];
+  // `offsetTop` is the place in the layout, without the transform of a running animation. A leaving row is out of the flow.
+  const rows = () => ([...list.children] as HTMLElement[]).filter((row) => row.style.position !== 'absolute');
+  const look = () => {
+    at = list.scrollTop;
+    seen = rows()
+      .filter((row) => row.offsetTop + row.offsetHeight > at && row.offsetTop < at + list.clientHeight)
+      .map((row) => [row, row.offsetTop]);
+  };
+  const hold = () => {
+    const now = new Set(rows());
+    const moves = seen.filter(([row]) => now.has(row)).map(([row, top]) => row.offsetTop - top);
+    // Any other place than the old one, or the end of a list that got shorter, is a scroll the screen asked for.
+    const untouched = list.scrollTop === Math.min(at, list.scrollHeight - list.clientHeight);
+    if (at > 0 && untouched && moves.length > 0) {
+      list.scrollTop = at + moves.reduce((least, move) => (Math.abs(move) < Math.abs(least) ? move : least));
+    }
+    look();
+  };
+  look();
+  const changes = new MutationObserver(hold);
+  changes.observe(list, { childList: true, subtree: true, characterData: true });
+  list.addEventListener('scroll', look, { passive: true });
+  return () => {
+    changes.disconnect();
+    list.removeEventListener('scroll', look);
+  };
+}
+
 /** Attach only to bounded lists; remount this boundary when its resource/context changes. */
 export function useListMotion(): RefCallback<HTMLElement> {
   const detach = useRef<(() => void) | null>(null);
@@ -23,7 +61,10 @@ export function useListMotion(): RefCallback<HTMLElement> {
     }
     sync();
     const unsubscribe = subscribeMotion(sync);
+    // After autoAnimate, so its observer has already put leaving rows out of the flow.
+    const release = holdView(element);
     detach.current = () => {
+      release();
       unsubscribe();
       controller?.destroy?.();
     };

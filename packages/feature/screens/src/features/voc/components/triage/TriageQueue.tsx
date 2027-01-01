@@ -10,8 +10,7 @@ import { VOC_LIST_LOAD_ERROR_LABELS } from '../../../../lib/copy/voc';
 import type { VocListItem } from '@ap/feature-shared';
 import { Button, EmptyState, useListMotion } from '@ap/ui';
 import type * as React from 'react';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { type ScrollAnchor, captureScrollAnchors } from '../detail/conversationScroll';
+import { useRef, useState } from 'react';
 import { TriageEmpty } from './TriageEmpty';
 import { TriageRow } from './TriageRow';
 
@@ -52,16 +51,7 @@ export function TriageQueue({
   // a known zero earns the whole-queue success copy; an unknown (or positive)
   // total gets the neutral tab-empty copy.
   const retryFocusTarget = useRef<HTMLElement>(null);
-  const scrollerRef = useRef<HTMLDivElement | null>(null);
   const listMotion = useListMotion();
-  const motionRef = useCallback(
-    (node: HTMLDivElement | null) => {
-      scrollerRef.current = node;
-      listMotion(node);
-    },
-    [listMotion],
-  );
-  const anchorSnapshot = useRef<{ ids: string[]; anchors: ScrollAnchor[] }>({ ids: [], anchors: [] });
   const context = animationContext ?? activeTab;
   const [settlement, setSettlement] = useState({ context, settled: queueSettled });
   const settledOnce = queueSettled || (settlement.context === context && settlement.settled);
@@ -80,43 +70,6 @@ export function TriageQueue({
           ? 'rows'
           : 'cached';
   const tabScopedEmpty = queueTotal !== 0;
-  const ids = vocs.map((voc) => voc.id);
-  // Hold a surviving visible row's offset when a re-read changes rows above it, reusing conversationScroll geometry.
-  useLayoutEffect(() => {
-    const scroller = scrollerRef.current;
-    if (!scroller || phase === 'pending' || phase === 'error' || phase === 'empty') {
-      anchorSnapshot.current = { ids: [], anchors: [] };
-      return;
-    }
-    const previous = anchorSnapshot.current;
-    const anchor = previous.anchors.find((candidate) => candidate.element.isConnected);
-    if (anchor) {
-      const prevIdx = previous.ids.indexOf(anchor.id);
-      const currIdx = ids.indexOf(anchor.id);
-      const changedAbove =
-        prevIdx === -1 ||
-        currIdx === -1 ||
-        currIdx !== prevIdx ||
-        previous.ids.slice(0, prevIdx).some((id, idx) => ids[idx] !== id);
-      if (changedAbove) {
-        const delta = anchor.element.getBoundingClientRect().top - anchor.top;
-        if (delta !== 0) scroller.scrollTop += delta;
-      }
-    }
-    anchorSnapshot.current = { ids, anchors: captureScrollAnchors(scroller, ids, scroller) };
-  });
-  useEffect(() => {
-    const scroller = scrollerRef.current;
-    if (!scroller) return;
-    const onScroll = () => {
-      anchorSnapshot.current = {
-        ids: anchorSnapshot.current.ids,
-        anchors: captureScrollAnchors(scroller, anchorSnapshot.current.ids, scroller),
-      };
-    };
-    scroller.addEventListener('scroll', onScroll, { passive: true });
-    return () => scroller.removeEventListener('scroll', onScroll);
-  }, [context, phase]);
   return (
     <section
       ref={retryFocusTarget}
@@ -126,7 +79,7 @@ export function TriageQueue({
     >
       <div
         key={JSON.stringify([context, phase])}
-        ref={motionRef}
+        ref={listMotion}
         className="flex flex-col h-full overflow-y-auto"
       >
         {queuePending === true ? (

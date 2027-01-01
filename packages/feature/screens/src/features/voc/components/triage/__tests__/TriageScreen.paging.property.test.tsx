@@ -388,6 +388,15 @@ it('a scope resets depth to page one after another scope came between', () =>
 it('more, reread, fail keeps rows and offers Retry (seed -342975123, path 43:2:0:4:7)', () =>
   checkTimeline(['more', 'reread', 'fail']));
 
+function present<T>(value: T | null | undefined): T {
+  if (value === null || value === undefined) throw new Error('not on screen or not asked for');
+  return value;
+}
+
+function answerPage(read: (typeof reads)[number]) {
+  answer(read, page(read));
+}
+
 it('selecting an already loaded row sends no request and keeps its natural position', async () => {
   server.generation = 1;
   server.rows = { untriaged: Array.from({ length: 9 }, (_, n) => id('untriaged', n + 1)), high: [] };
@@ -398,17 +407,17 @@ it('selecting an already loaded row sends no request and keeps its natural posit
   const view = render(ui());
   try {
     await waitFor(() => expect(reads).toHaveLength(1));
-    answer(reads[0]!, page(reads[0]!));
+    answerPage(present(reads[0]));
     await waitFor(() => expect(drawn()).toHaveLength(PAGE));
-    const more = within(region()!).getByRole('button', { name: '더 보기' });
+    const more = within(present(region())).getByRole('button', { name: '더 보기' });
     fireEvent.click(more);
     await waitFor(() => expect(reads).toHaveLength(2));
-    answer(reads[1]!, page(reads[1]!));
+    answerPage(present(reads[1]));
     await waitFor(() => expect(drawn()).toHaveLength(PAGE * 2));
     const target = id('untriaged', 6);
     const beforeSelect = reads.length;
     const beforeOrder = drawn();
-    const rowBtn = region()!.querySelector<HTMLButtonElement>(`button[aria-label^="${target} "]`)!;
+    const rowBtn = present(present(region()).querySelector<HTMLButtonElement>(`button[aria-label^="${target} "]`));
     fireEvent.click(rowBtn);
     view.rerender(ui());
     await flush();
@@ -430,27 +439,27 @@ it('failed pin carry keeps loaded rows and offers Retry', async () => {
   const view = render(ui());
   try {
     await waitFor(() => expect(reads).toHaveLength(1));
-    answer(reads[0]!, page(reads[0]!));
+    answerPage(present(reads[0]));
     await waitFor(() => expect(drawn()).toHaveLength(PAGE));
-    fireEvent.click(within(region()!).getByRole('button', { name: '더 보기' }));
+    fireEvent.click(within(present(region())).getByRole('button', { name: '더 보기' }));
     await waitFor(() => expect(pending()).toHaveLength(1));
-    answer(pending()[0]!, page(pending()[0]!));
+    answerPage(present(pending()[0]));
     await waitFor(() => expect(drawn()).toHaveLength(PAGE * 2));
     // Deep link to a pin not in loaded rows: triggers a fresh chain read; failing page 2 keeps rows and shows Retry.
     const deepPin = id('untriaged', 12);
     searchState = { view: 'triage', managedSystem: MS, tab: 'untriaged', selected: deepPin };
     view.rerender(ui());
     await waitFor(() => expect(pending()).toHaveLength(1));
-    answer(pending()[0]!, page(pending()[0]!));
+    answerPage(present(pending()[0]));
     await waitFor(() => expect(pending()).toHaveLength(1));
     // Fail page 2 with a transient 503 (plus its one retry): loaded rows stay and footer Retry is shown.
-    answer(pending()[0]!, json({ code: 'internal.unavailable', message: 'down' }, 503));
+    answer(present(pending()[0]), json({ code: 'internal.unavailable', message: 'down' }, 503));
     await flush();
     if (pending().length > 0) {
-      answer(pending()[0]!, json({ code: 'internal.unavailable', message: 'down' }, 503));
+      answer(present(pending()[0]), json({ code: 'internal.unavailable', message: 'down' }, 503));
       await flush();
     }
-    expect(within(region()!).queryByRole('button', { name: '다시 시도' })).not.toBeNull();
+    expect(within(present(region())).queryByRole('button', { name: '다시 시도' })).not.toBeNull();
     expect(drawn().length).toBeGreaterThanOrEqual(PAGE);
   } finally {
     view.unmount();
