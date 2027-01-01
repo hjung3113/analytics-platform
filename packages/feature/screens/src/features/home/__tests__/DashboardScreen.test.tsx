@@ -256,10 +256,11 @@ describe('DashboardScreen assigned work (#2052 FEA-25)', () => {
 
   it('keeps the panel place while assigned work or open requests are pending and shows open-request failure (#4694 C7)', async () => {
     let resolveTasks: ((value: Response) => void) | undefined;
+    let resolveOpen: ((value: Response) => void) | undefined;
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const path = new URL(String(input), 'http://x').pathname;
       if (path === '/api/features/tasks') return new Promise<Response>((resolve) => { resolveTasks = resolve; });
-      if (path === '/api/features/permission-requests/mine') return new Response('boom', { status: 500 });
+      if (path === '/api/features/permission-requests/mine') return new Promise<Response>((resolve) => { resolveOpen = resolve; });
       const body: Record<string, unknown> = {
         '/api/features/me': me,
         '/api/features/dashboard/summary': summary,
@@ -269,16 +270,23 @@ describe('DashboardScreen assigned work (#2052 FEA-25)', () => {
       return path in body ? json(body[path]) : new Response('not mocked', { status: 500 });
     }) as typeof fetch;
     mount();
-    expect(await screen.findByText(HOME_COPY.openRequestsLoadError)).toBeTruthy();
     await screen.findByTestId('home-action-queues');
-    await waitFor(() => expect(resolveTasks).toBeDefined());
-    const myWork = screen.getByTestId('home-my-work');
-    expect(myWork.getAttribute('aria-busy')).toBe('true');
-    expect(within(myWork).queryByText('현재 내게 배정된 작업이 없습니다.')).toBeNull();
+    await waitFor(() => expect([resolveTasks, resolveOpen]).not.toContain(undefined));
+    const expectWorkPending = () => {
+      const panel = screen.getByTestId('home-my-work');
+      expect(panel.getAttribute('aria-busy')).toBe('true');
+      expect(within(panel).queryByText('현재 내게 배정된 작업이 없습니다.')).toBeNull();
+    };
+    expectWorkPending();
+    expect(screen.queryByText(HOME_COPY.noOpenRequests)).toBeNull();
+
+    resolveOpen?.(new Response('boom', { status: 500 }));
+    expect(await screen.findByText(HOME_COPY.openRequestsLoadError)).toBeTruthy();
+    expectWorkPending();
     expect(screen.queryByText(HOME_COPY.noOpenRequests)).toBeNull();
 
     resolveTasks?.(json({ items: [], page: { has_more: false } }));
-    expect(await within(myWork).findByText('현재 내게 배정된 작업이 없습니다.')).toBeTruthy();
+    expect(await within(screen.getByTestId('home-my-work')).findByText('현재 내게 배정된 작업이 없습니다.')).toBeTruthy();
   });
 
   it('shows failure with retry instead of spinning forever when /me fails, and retry loads assigned work (#4694 C7)', async () => {
