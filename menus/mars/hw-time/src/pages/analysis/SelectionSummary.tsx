@@ -73,7 +73,8 @@ export function SelectionSummary({ equipment, link, query, date, changedTarget =
   const showChangedTarget = useSettledLine(changedTarget && !range && !requestedRange, dragging);
   const showDroppedRange = useSettledLine(requestedRange && !range && !loading && !failure, dragging);
   const showMissing = useSettledLine(missing, dragging);
-  const showClearedEquipment = useSettledLine(clearedEquipment && equipment.length === 0, dragging);
+  // Not held during a drag as the lines above are: once equipment is picked, this sentence is untrue (#4764).
+  const showClearedEquipment = clearedEquipment && equipment.length === 0;
   const equipmentAnnouncement = showClearedEquipment ? m('clearedEquipment') : showMissing ? m('droppedEquipment') : '';
   useEffect(() => {
     onStatusChange?.(equipmentAnnouncement);

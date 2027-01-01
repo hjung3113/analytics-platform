@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { usePlatform, useUnsavedGuard } from '@ap/kernel';
 import { createFakeSavedViewStore, memoryStorage, testSavedView, testSession, useLeaveRequest, useSavedViews, type SavedViews } from '@ap/kernel/testing';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ApiResponse, MenuQuery } from '@ap/contracts';
-import { MOTION_EQUIPMENT_KEY } from '../../../endpoints';
+import { MOTION_EQUIPMENT_KEY, type HwTimeRunSelection, type HwTimeRuns } from '../../../endpoints';
 import { answer, renderOverview, settle } from '../test-support';
 
 await vi.hoisted(async () => { (await import('@ap/components/testing/engines')).mockEchartsCanvas(); });
@@ -29,7 +29,6 @@ function Controls() {
     <button onClick={() => setPage({ [MOTION_EQUIPMENT_KEY]: ['PHOTO0103'] })}>Pick PHOTO0103</button>
     <button onClick={() => setPage({ [MOTION_EQUIPMENT_KEY]: ['FDRY0101'] })}>Pick FDRY0101</button>
     <button onClick={() => setGlobal({ from: '2026-09-20T09:00:00' })}>Change period</button>
-    <button onClick={() => setPage({ page: '1' }, { replace: true })}>Correct page</button>
     <button onClick={() => setPage({ [MOTION_EQUIPMENT_KEY]: null })}>Unpick</button>
     <button onClick={() => setGlobal({ scopeId: 'FDRY', roomNames: ['PHOTO'] })}>Switch to FDRY</button>
     <button onClick={() => setPage({ module: ['~none'] }, { replace: true })}>Uncheck modules</button>
@@ -498,8 +497,8 @@ it('the clear notice stays, seen and announced, whatever else changes, until equ
   await waitReady();
   await openView('old');
   await waitFor(() => expect(told()).toEqual([true, true]));
-  // What the line says is still true after each: the drill, conditions, checks, and a page number the table corrects by itself.
-  for (const name of ['Motion: Chuck', 'Change period', 'Uncheck modules', 'Check all modules', 'Correct page']) {
+  // What the line says is still true after each: the drill, conditions and checks.
+  for (const name of ['Motion: Chuck', 'Change period', 'Uncheck modules', 'Check all modules']) {
     fireEvent.click(screen.getByRole('button', { name }));
     await settle();
     await waitFor(() => expect(told()).toEqual([true, true]));
@@ -536,4 +535,161 @@ it.each([
   });
   await waitFor(() => expect(screen.queryAllByText('선택한 설비 중 현재 조건에 해당하지 않는 설비가 있습니다.').length > 0).toBe(tells));
   expect(pickedEquipment()).toEqual(['ETCH0101']);
+});
+
+function twoDayRespond(request: MenuQuery): ApiResponse<unknown> {
+  const reply = answer(request);
+  if (request.endpoint === 'hwTime.runs') {
+    const runs = reply.data as HwTimeRuns;
+    return { ...reply, data: { ...runs, daily: [...runs.daily, ...runs.daily.map(row => ({ ...row, at: '2026-09-20T00:00:00' }))] } };
+  }
+  if (request.endpoint === 'hwTime.motionDays') {
+    const selected = (request.params as HwTimeRunSelection).motionEquipment;
+    const equipment = ['PHOTO0103', 'PHOTO0105'].filter(id => selected === undefined || selected.includes(id));
+    const days = ['2026-09-19', '2026-09-20'].map((date, day) => ({
+      date,
+      binCounts: [equipment.length * (10 + day * 20)],
+      equipment: equipment.map((equipmentId, index) => ({ equipmentId, count: 10 + day * 20 + index, sumSeconds: 100 })),
+    }));
+    return { ...reply, outcome: 'ok', data: { days, bins: [{ start: 0, end: 50, count: 80 }], bounds: { lower: null, upper: null } } };
+  }
+  return reply;
+}
+
+it('C9: keyboard pick of «이 지점만 선택» while a range preview is pending ends both notice outputs', async () => {
+  const store = createFakeSavedViewStore([makeView('old')]);
+  await renderOverview(`${step}&${MOTION_EQUIPMENT_KEY}=PHOTO0105`, twoDayRespond, {
+    savedViews: store,
+    realChart: ['hw-current', 'hw-overview-runs-trend'],
+    children: <Controls />,
+  });
+  await waitReady();
+  await openView('old');
+  await waitFor(() => expect(told()).toEqual([true, true]));
+
+  // Start a pending range preview on the real trend range control without settling trendRange into the address.
+  fireEvent.keyDown(await screen.findByRole('slider', { name: '구간 시작' }), { key: 'ArrowRight' });
+  await waitFor(() => expect(summary().textContent).toContain('2026-09-20'));
+  expect(new URLSearchParams(window.location.search).get('trendRange')).toBeNull();
+  expect(told()).toEqual([true, true]);
+
+  // Activate «이 지점만 선택» via keyboard while the range preview is still pending.
+  const currentChart = within(screen.getByRole('region', { name: 'hw-current' }));
+  const selectOnly = await currentChart.findByRole('button', { name: '이 지점만 선택' });
+  act(() => { selectOnly.focus(); });
+  fireEvent.keyDown(selectOnly, { key: 'Enter' });
+  fireEvent.click(selectOnly, { detail: 0 });
+
+  await waitFor(() => expect(pickedEquipment()).toEqual(['PHOTO0103']));
+  // Range preview is still pending, yet both visible line and live region text are gone.
+  expect(new URLSearchParams(window.location.search).get('trendRange')).toBeNull();
+  expect(summary().textContent).toContain('2026-09-20');
+  await waitFor(() => expect(told()).toEqual([false, false]));
+});
+
+it('C10: a real raw-table pager clamp after opening an equipment-free view with a shorter period keeps both notice outputs', async () => {
+  const shorter = makeView('shorter', {
+    context: { roomNames: ['PHOTO'], from: '2026-09-20T09:00:00', to: '2026-09-26T09:00:00' },
+    page: [...basePage, ['pins', 'table'], ['page', '2']],
+  });
+  const store = createFakeSavedViewStore([shorter]);
+  const heldPage2 = deferred<ApiResponse<unknown>>();
+  let page2Request: MenuQuery | null = null;
+  let page1Requested = false;
+  const row = (equipmentId: string) => ({ id: equipmentId, equipmentId, values: {}, total: 1 });
+  const respond = (request: MenuQuery): ApiResponse<unknown> | Promise<ApiResponse<unknown>> => {
+    if (request.endpoint !== 'hwTime.tableRows') return answer(request);
+    const params = request.params as { page: number };
+    const from = request.context.from;
+    if (from === '2026-09-19T09:00:00') {
+      return { ...answer(request), data: { rows: [row('PHOTO0105')], total: 30 } };
+    }
+    if (params.page === 1) {
+      page2Request = request;
+      return heldPage2.promise;
+    }
+    if (params.page === 0) page1Requested = true;
+    return { ...answer(request), data: { rows: [row('PHOTO0103')], total: 2 } };
+  };
+
+  await renderOverview(`${step}&${MOTION_EQUIPMENT_KEY}=PHOTO0105&pins=table&page=2`, respond, {
+    savedViews: store,
+    children: <Controls />,
+  });
+  await waitReady();
+  const tablePanel = within(screen.getByRole('region', { name: 'panel table' }));
+  await waitFor(() => expect(tablePanel.getByRole('row', { name: /PHOTO0105/ })).toBeTruthy());
+
+  // Open the shorter-period view without equipment; hold its page-2 answer.
+  await act(() => views.select('shorter'));
+  await waitFor(() => expect(page2Request).not.toBeNull());
+  expect(new URLSearchParams(window.location.search).get('page')).toBe('2');
+  expect(pickedEquipment()).toEqual([]);
+  await waitFor(() => expect(told()).toEqual([true, true]));
+
+  // Release page-2 answer as out of range: the table clamps automatically to page 1.
+  await act(async () => {
+    heldPage2.resolve({ ...answer(page2Request!), data: { rows: [], total: 2 } });
+  });
+  await waitFor(() => expect(page1Requested).toBe(true));
+  await waitFor(() => expect(new URLSearchParams(window.location.search).get('page')).toBeNull());
+  expect(told()).toEqual([true, true]);
+  expect(views.selected?.view.id).toBe('shorter');
+});
+
+it('C10: browser history keeps the notice on an entry without a pick, ends it on an entry with a pick, and never resurrects it', async () => {
+  const store = createFakeSavedViewStore([makeView('old')]);
+  await renderOverview(`${step}&${MOTION_EQUIPMENT_KEY}=PHOTO0105`, answer, {
+    savedViews: store,
+    children: <Controls />,
+  });
+  await waitReady();
+  // Entry 0 has PHOTO0105. Opening `old` pushes Entry 1 without a pick and shows the notice.
+  await openView('old');
+  await waitFor(() => expect(told()).toEqual([true, true]));
+
+  // Drill up via the real breadcrumb to push Entry 2 without a pick.
+  fireEvent.click(screen.getByRole('button', { name: 'Motion: Chuck' }));
+  await waitFor(() => expect(new URLSearchParams(window.location.search).get('drillModule')).toBeNull());
+  expect(told()).toEqual([true, true]);
+
+  // Back to Entry 1 (no pick) keeps the notice.
+  act(() => history.back());
+  await waitFor(() => expect(new URLSearchParams(window.location.search).get('drillModule')).toBe('PM1'));
+  expect(pickedEquipment()).toEqual([]);
+  expect(told()).toEqual([true, true]);
+
+  // Back to Entry 0 (with pick) ends the notice.
+  act(() => history.back());
+  await waitFor(() => expect(pickedEquipment()).toEqual(['PHOTO0105']));
+  await waitFor(() => expect(told()).toEqual([false, false]));
+
+  // Forward again to Entry 1 (no pick) does not bring the notice back.
+  act(() => history.forward());
+  await waitFor(() => expect(pickedEquipment()).toEqual([]));
+  expect(told()).toEqual([false, false]);
+});
+
+it.each([false, true] as const)('C10: a new session revision of the same actor ends both outputs (strict: %s)', async strict => {
+  const listeners = new Set<() => void>();
+  const sameActor = testSession(['analytics:view', 'platform:view']);
+  const store = createFakeSavedViewStore([makeView('old')]);
+  await renderOverview(`${step}&${MOTION_EQUIPMENT_KEY}=PHOTO0105`, answer, {
+    savedViews: store,
+    strict,
+    sessionAdapter: {
+      session: () => sameActor,
+      subscribe: listener => {
+        listeners.add(listener);
+        return () => { listeners.delete(listener); };
+      },
+    },
+    children: <Controls />,
+  });
+  await waitReady();
+  await openView('old');
+  await waitFor(() => expect(told()).toEqual([true, true]));
+
+  act(() => { for (const notify of listeners) notify(); });
+  await waitFor(() => expect(told()).toEqual([false, false]));
 });

@@ -15,7 +15,9 @@ import { emptyMotionDaysFixture } from './motionDays.fixture';
 import { CATALOG_IDS } from './stepped';
 
 const RealWorkspace = createContext(false);
-const RealChart = createContext<string | undefined>(undefined);
+const RealChart = createContext<string | readonly string[] | undefined>(undefined);
+const isRealChart = (realChart: string | readonly string[] | undefined, chartId: string) =>
+  Array.isArray(realChart) ? realChart.includes(chartId) : realChart === chartId;
 /** The stored names a saved view uses, spelled out here so that a changed rule fails the tests. */
 export const HELD_SOURCE_ID = 'held-source';
 export const heldOutput = { key: MOTION_EQUIPMENT_KEY, dimension: EQUIPMENT_SELECTION_DIMENSION, shape: 'set' } as const;
@@ -51,7 +53,7 @@ vi.mock('@ap/components', async importOriginal => {
       {p.panels.map(panel => <section key={panel.id} aria-label={`panel ${panel.id}`}>{panel.pin && <button onClick={panel.pin.onToggle}>{`pin ${panel.id}`}</button>}{(panel.onRemove ?? panel.onRemoveRequest) && <button onClick={() => panel.onRemoveRequest ? panel.onRemoveRequest(done => done()) : panel.onRemove?.()}>{`remove ${panel.id}`}</button>}{panel.render()}</section>)}
     </div>;
     },
-    AnalysisChart: (p: import('@ap/components').AnalysisChartProps) => useContext(RealChart) === p.chartId ? <actual.AnalysisChart {...p} /> : <section aria-label={String(p.title)}>
+    AnalysisChart: (p: import('@ap/components').AnalysisChartProps) => isRealChart(useContext(RealChart), p.chartId) ? <actual.AnalysisChart {...p} /> : <section aria-label={String(p.title)}>
       <pre data-testid={p.chartId}>{JSON.stringify(p.spec, (_key, value: unknown) => value instanceof Map ? [...value] : value)}</pre>
       {p.spec.kind === 'heatmap' && p.spec.cells.map(cell => <button key={`${cell.x}/${cell.y}`} onClick={() => {
         if (p.spec.kind === 'heatmap') p.spec.onCellClick?.(cell.x, cell.y);
@@ -61,7 +63,7 @@ vi.mock('@ap/components', async importOriginal => {
       }}>{`activate ${cell.y} ${cell.x}`}</button>)}
     </section>,
     AnalysisChartFrame: (p: import('@ap/components').AnalysisChartFrameProps) => {
-      const real = useContext(RealChart) === p.chartId;
+      const real = isRealChart(useContext(RealChart), p.chartId);
       chartRenders(p.chartId);
       return <section aria-label={p.chartId}>
       {p.title}{!real && p.toolbarStart != null && <div data-chart-toolbar-start>{p.toolbarStart}</div>}{!real && p.extraActions}
@@ -136,7 +138,7 @@ function DetailSlot() {
   const { ref } = useDetailPanelSlotHost();
   return <aside ref={ref} />;
 }
-export async function renderOverview(search = '', respond: (request: MenuQuery, signal?: AbortSignal) => ApiResponse<unknown> | Promise<ApiResponse<unknown>> = answer, { applied = true, targeted = true, waitForData = true, showSelectionChips = false, realWorkspace = false, realChart, showDetail = false, savedViews, slots, children, listEquipmentFacts, resolveSelection = resolvesEveryEquipment, sessionAdapter, equipmentAxes, strict = false }: { applied?: boolean; targeted?: boolean; waitForData?: boolean; showSelectionChips?: boolean; realWorkspace?: boolean; realChart?: string; showDetail?: boolean; savedViews?: ComponentProps<typeof PlatformProvider>['savedViews']; slots?: ComponentProps<typeof PlatformProvider>['slots']; children?: ReactNode; listEquipmentFacts?: PlatformAdapter['listEquipmentFacts']; resolveSelection?: PlatformAdapter['resolveSelection']; sessionAdapter?: Pick<PlatformAdapter, 'session' | 'subscribe'>; equipmentAxes?: ComponentProps<typeof PlatformProvider>['equipmentAxes']; strict?: boolean } = {}) {
+export async function renderOverview(search = '', respond: (request: MenuQuery, signal?: AbortSignal) => ApiResponse<unknown> | Promise<ApiResponse<unknown>> = answer, { applied = true, targeted = true, waitForData = true, showSelectionChips = false, realWorkspace = false, realChart, showDetail = false, savedViews, slots, children, listEquipmentFacts, resolveSelection = resolvesEveryEquipment, sessionAdapter, equipmentAxes, strict = false }: { applied?: boolean; targeted?: boolean; waitForData?: boolean; showSelectionChips?: boolean; realWorkspace?: boolean; realChart?: string | readonly string[]; showDetail?: boolean; savedViews?: ComponentProps<typeof PlatformProvider>['savedViews']; slots?: ComponentProps<typeof PlatformProvider>['slots']; children?: ReactNode; listEquipmentFacts?: PlatformAdapter['listEquipmentFacts']; resolveSelection?: PlatformAdapter['resolveSelection']; sessionAdapter?: Pick<PlatformAdapter, 'session' | 'subscribe'>; equipmentAxes?: ComponentProps<typeof PlatformProvider>['equipmentAxes']; strict?: boolean } = {}) {
   const { default: HwTimePage } = await import('../../HwTimePage');
   const adapter = testAdapter({ session: () => session, resolveSelection, ...(listEquipmentFacts && { listEquipmentFacts }), ...sessionAdapter, menuQuery: async (request, signal) => { requests.push(request); return respond(request, signal); } });
   const conditions = `${applied ? '&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00' : ''}${targeted ? '&roomNames=PHOTO' : ''}`;
