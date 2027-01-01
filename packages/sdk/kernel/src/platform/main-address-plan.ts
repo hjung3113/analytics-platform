@@ -16,6 +16,10 @@ import { canHoldWindow, readOver, saysBack, splitWindow, windowHref, withOver, t
 
 export type OriginProofs = ReturnType<typeof createOriginProofs>;
 export type OriginAddress = ReturnType<OriginProofs['address']>;
+export type ResolvedWrite = {
+  next: string;
+  options?: Partial<Pick<MainCommitOptions, 'kind' | 'sideEdits' | 'sideOnly' | 'restoreHidden' | 'onWritten'>>;
+};
 export type MainCommitOptions = Omit<CommitOptions, 'kind'> & {
   kind?: CommitOptions['kind'] | 'address-open' | 'confirmed-leave' | 'failed-pop';
   keepFragment?: boolean;
@@ -27,21 +31,29 @@ export type MainCommitOptions = Omit<CommitOptions, 'kind'> & {
   tab?: TabStamp;
   /** With `tab`: the person arrives there, as by a link. Absent, that tab is only brought forward. */
   arrives?: boolean;
-  /** One change to the list of side screens, applied at each write preparation. */
-  sideEdit?: SideEdit;
+  /** Changes to the list of side screens, applied in order at each write preparation. */
+  sideEdits?: readonly SideEdit[];
+  /** True when only the side screens change and the first screen is untouched. */
+  sideOnly?: boolean;
   /** Record handover for this accepted side write, carried only by the request and plan. */
   handover?: TabHandover;
   /** Closes the first screen and shows the named side in its place. */
   promote?: string;
-  /** `sideEdit` opens a screen or replaces the one there; an edit made in it does not. */
+  /** `sideEdits` opens a screen or replaces the one there; an edit made in it does not. */
   opens?: boolean;
   /** Opens (true) or closes the settings window over the shown screen, and changes nothing else (ADR-0191). */
   settings?: boolean;
   /** Undo written as a new step: the selection that is shown again, if there was one. */
   undo?: { earlier?: SelectionStep };
+  /** Computes the write from the live entry at each admission (including after a leave question). Null refuses the write. */
+  resolve?: (entry: MainAddressEntry) => ResolvedWrite | null;
   /** Originating writer generation check, re-evaluated at final acceptance (including after guard callbacks). */
   authority?: () => boolean;
+  /** Settles a refused action or a held action retired before it could write. */
+  onRefused?: () => void;
 };
+/** The one place deciding whether a write leaves the first screen untouched (only side screens or the settings window change). */
+export const isSideOnly = (options: MainCommitOptions): boolean => options.sideOnly === true || options.settings !== undefined;
 type WriteMode = 'push' | 'replace';
 type WriteKind = NonNullable<MainCommitOptions['kind']>;
 export type WriteRequest = { next: string; how: WriteMode; options: MainCommitOptions & { kind: WriteKind } };
@@ -125,8 +137,9 @@ export function prepareWrite(entry: MainAddressEntry, request: WriteRequest, raw
   const keys = env.hiddenKeysFor(raw);
   const { url: address, window: asked } = splitWindow(raw, env.addressStateMode);
   const { url, hidden: split } = splitHidden(address, keys);
+  const sideOnly = isSideOnly(options);
   let hidden = split;
-  if (options.sideEdit || options.settings !== undefined) hidden = entry.arrival.hidden;
+  if (sideOnly) hidden = entry.arrival.hidden;
   else if (!env.addressStateMode && options.kind === 'redirect') hidden = entry.arrival.hidden;
   else if (keys.length > 0 && hidden.length === 0) {
     if (options.restoreHidden) hidden = validateHidden(options.restoreHidden, keys, env.menuFor(raw)?.repeatedPageKeys);
@@ -138,10 +151,10 @@ export function prepareWrite(entry: MainAddressEntry, request: WriteRequest, raw
   let changes: WriteTarget['changes'];
   const { window, covered, paired } = windowAfter(entry, options, { url, asked: asked === true, tabChanged: tabChanged || firstChanged, short: env.addressStateMode });
   const opensHere = asked && !entry.window && !tabChanged && !firstChanged && request.how === 'push' && url === entry.arrival.url && sameHidden(hidden, entry.arrival.hidden);
-  if (options.sideEdit) changes = 'side';
-  else if (options.settings !== undefined || opensHere) changes = 'window';
-  else if (options.promote !== undefined || options.tab && entry.stamp && !options.arrives && options.kind !== 'failed-pop') changes = 'tab';
-  const how = covered && options.sideEdit?.do !== 'append' ? 'replace' : request.how;
+  if (options.settings !== undefined || opensHere) changes = 'window';
+  else if (sideOnly) changes = 'side';
+  else if (options.promote !== undefined || (options.tab && entry.stamp && !options.arrives && options.kind !== 'failed-pop')) changes = 'tab';
+  const how = covered && !options.sideEdits?.some(edit => edit.do === 'append') ? 'replace' : request.how;
   // The person is in the window, so a move of the screen under it takes no focus.
   let focus: Focus = { kind: 'advance', url, focus: covered ? undefined : options.focus };
   if (changes === 'tab') focus = { kind: 'activate', url };
@@ -152,26 +165,31 @@ export function prepareWrite(entry: MainAddressEntry, request: WriteRequest, raw
 }
 
 /** The window goes with the screen it is over: it stays through every write of that screen and of the one beside it, and another menu or tab has it only where the address asks. */
-function windowAfter(entry: MainAddressEntry, { kind, sideEdit, settings }: MainCommitOptions, to: { url: string; asked: boolean; tabChanged: boolean; short: boolean }): Pick<WriteTarget, 'window' | 'covered' | 'paired'> {
+function windowAfter(entry: MainAddressEntry, options: MainCommitOptions, to: { url: string; asked: boolean; tabChanged: boolean; short: boolean }): Pick<WriteTarget, 'window' | 'covered' | 'paired'> {
+  const { kind, settings } = options;
   if (settings !== undefined) return { window: settings, covered: false, paired: false };
   if (!canHoldWindow(to.url, to.short)) return { window: false, covered: false, paired: false };
   if (kind === 'failed-pop' || to.tabChanged) return { window: to.asked, covered: false, paired: false };
-  const sameScreen = sideEdit !== undefined || kind === 'redirect' || kind === 'materialize' || pathname(to.url) === pathname(entry.arrival.url);
+  const sameScreen = isSideOnly(options) || kind === 'redirect' || kind === 'materialize' || pathname(to.url) === pathname(entry.arrival.url);
   const covered = sameScreen && entry.window === true;
   const window = covered || to.asked;
   return { window, covered, paired: entry.paired === true && sameScreen && window === (entry.window === true) };
 }
 
-/** An address without a menu (the board, a share link) has no screen beside it. A side screen edit or whole tab list enters here. */
-function stampFor(shown: TabStamp | undefined, { tab, sideEdit, promote }: MainCommitOptions, hasMenu: boolean): TabStamp | undefined | 'refused' {
+/** An address without a menu (the board, a share link) has no screen beside it. Side screen edits or a whole tab list enter here. */
+function stampFor(shown: TabStamp | undefined, { tab, sideEdits, promote }: MainCommitOptions, hasMenu: boolean): TabStamp | undefined | 'refused' {
   if (promote !== undefined) {
     if (!hasMenu || !shown?.side.some(item => item.id === promote)) return 'refused';
     return { ...shown, first: promote, side: shown.side.filter(item => item.id !== promote) };
   }
-  if (sideEdit) {
+  if (sideEdits && sideEdits.length > 0) {
     if (!shown) return 'refused';
-    const next = applySideEdit(shown.side, sideEdit, shown.first);
-    if (next === 'refused') return 'refused';
+    let next = shown.side;
+    for (const edit of sideEdits) {
+      const applied = applySideEdit(next, edit, shown.first);
+      if (applied === 'refused') return 'refused';
+      next = applied;
+    }
     const stamp = { ...shown, side: next };
     return hasMenu || stamp.side.length === 0 ? stamp : { ...stamp, side: [] };
   }
@@ -198,7 +216,7 @@ function changesStamp(from: TabStamp | undefined, to: TabStamp | undefined) {
 }
 
 type Refused = { kind: 'refused'; cancelFocus: boolean; report?: 'NavTargetRefused' | 'NavMovedUnderWrite'; /** The address is the one shown, so there is nothing to write. */ onSame?: () => void };
-type Held = { kind: 'held'; change: AddressChange; raw: string; stamp?: TabStamp; hidden?: readonly Pair[] };
+type Held = { kind: 'held'; change: AddressChange; raw: string; stamp?: TabStamp; hidden?: readonly Pair[]; sideOnly: boolean };
 type WritePosition = { here: number | null; hereSeg: string | null };
 type Admitted = WritePosition & {
   kind: 'admitted';
@@ -206,6 +224,8 @@ type Admitted = WritePosition & {
   browser: BrowserEntry;
   stamping: boolean;
   newSegment: string | null;
+  /** The resolved request for this admission, when `options.resolve` computed it from the live entry. */
+  request?: WriteRequest;
   /** The undoable selection of the entry being left. */
   selection?: SelectionStep;
 };
@@ -254,7 +274,7 @@ export function planWrite(entry: MainAddressEntry, asked: WriteRequest, admissio
   if (admission.kind === 'held') return { ...admission, request: asked };
   const { target, browser, stamping } = admission;
   // A boundary without entry state could not tell the window's entry from the one behind it, so the window opens in place.
-  const request: WriteRequest = { ...asked, how: target.changes === 'window' && !stamping ? 'replace' : target.how };
+  const request: WriteRequest = { ...(admission.request ?? asked), how: target.changes === 'window' && !stamping ? 'replace' : target.how };
   const giveUp = request.options.kind === 'confirmed-leave' || request.options.kind === 'failed-pop';
   if (target.changes === 'side' || target.changes === 'window') return planSideWrite(entry, request, target, admission, giveUp);
   const history = planHistory(entry, request, target, browser, admission);

@@ -7,7 +7,7 @@ import { EmbeddedPane, LoadingBlock, StateMessage } from '@ap/components';
 import { WorkspaceCommandsHost } from '@ap/components/dock';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, cn, TransientOverlayScope } from '@ap/ui';
 import { admitPaneScreen } from './boardMenus';
-import { screenCopySource, type CopySource as CopyDecision } from './boardCopySource';
+import { CopySourceReporter, type RegisterCopySource } from './boardCopySource';
 import { PaneHeader, type DockStrip } from './PaneHeader';
 import type { PaneSignal } from './paneActions';
 import { PanePicker } from './PanePicker';
@@ -59,7 +59,7 @@ export type BoardPaneProps = {
   onSelect: () => void;
   onChange: (next: PaneScreen, how: 'push' | 'replace') => void;
   onLeave: (href: string) => void;
-  registerCopySource: (paneId: string, source: CopyDecision) => () => void;
+  registerCopySource: RegisterCopySource;
   onInsert: (menu: MenuEntry, source: 'default' | 'current') => void;
   onClear: () => void;
   onBack: () => void;
@@ -134,7 +134,7 @@ export function BoardPane({ dock = false, dockHead, onClosePane, placement, hidd
         </div>
         : admitted
           ? <PaneScreenProvider paneId={paneId} paneLabel={text.paneCaption(number, menuName)} screen={screen} onChange={onChange} onLeave={onLeave}>
-            <CopySource paneId={paneId} register={registerCopySource} />
+            <CopySourceReporter paneId={paneId} register={registerCopySource} />
             {/* The pane's own boundary (#915): a pane whose menu screen is still loading shows its own skeleton, instead of suspending to the
                 dock's boundary and covering every pane and tab strip again. */}
             <Suspense fallback={<div className="p-4"><LoadingBlock rows={4} height={240} /></div>}><EmbeddedPane><Outlet /></EmbeddedPane></Suspense>
@@ -172,15 +172,4 @@ export function BoardPane({ dock = false, dockHead, onClosePane, placement, hidd
       </AlertDialogContent>
     </AlertDialog>
   </div></WorkspaceCommandsHost></TransientOverlayScope>;
-}
-
-/** Report the decision from the pane's own Kernel provider, even while its menu body is suspended. */
-function CopySource({ paneId, register }: { paneId: string; register: BoardPaneProps['registerCopySource'] }) {
-  const decision = screenCopySource(useHostPlatform());
-  const url = decision?.url;
-  const isCurrentGeneration = decision?.isCurrentGeneration;
-  useLayoutEffect(() => {
-    if (url !== undefined && isCurrentGeneration !== undefined) return register(paneId, { url, isCurrentGeneration });
-  }, [paneId, register, url, isCurrentGeneration]);
-  return null;
 }

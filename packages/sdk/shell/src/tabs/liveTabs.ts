@@ -208,15 +208,18 @@ function withScreens(board: Board, id: string, screens: readonly PaneScreen[], r
       derived = projectTree(arrangements[i], firstId, sideIds);
     }
     if (derived === null) {
-      let tree = copyTree(before.tree);
-      for (const closedId of removed) tree = fromDockTree(removePanel(toDockTree(tree), closedId));
       const keptPanes = before.panes.filter(pane => !removed.includes(pane.id));
-      if (keptPanes.length === 0) {
+      const reset = keptPanes.length === 0;
+      let tree: LayoutNode;
+      if (reset) {
         keptPanes.push({ id: firstId, screen: shown[0], previous: null });
         tree = { type: 'group', panes: [firstId], active: firstId };
+      } else {
+        tree = copyTree(before.tree);
+        for (const closedId of removed) tree = fromDockTree(removePanel(toDockTree(tree), closedId));
       }
       let tmp: Board = { v: boardVersionFor([before]), activeSheetId: id, sheets: [reconcileSelection({ ...before, panes: keptPanes, selectedPaneId, tree })] };
-      for (const addedId of added) {
+      for (const addedId of reset ? added.filter(paneId => paneId !== firstId) : added) {
         tmp = addPane(tmp, id, false, { id: addedId, screen: shown[nextIds.indexOf(addedId)], inLargest: true });
       }
       derived = tmp.sheets[0].tree;

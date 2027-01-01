@@ -9,7 +9,8 @@ import { canMountPaneScreen, hasPaneAddress, paneHref } from '../context/paneCon
 import { addressStateId, ContractError, emptyGlobal, isAddressStateHref, isShareSnapshotHref, parseQuery, type MainUsageVia, type Pair, type ShareSnapshotOpened, type SpaceId } from '@ap/contracts';
 import { readSpaceLast, writeSpaceLast } from './preferences';
 import { resolveStoredResume } from './resume';
-import { MainTabContext, type AppValue, type MainBound, type MainTabs, type ScreenSource } from './contexts';
+import { MainTabContext, type AppValue, type ChartKeysReader, type MainBound, type MainTabs, type ScreenSource } from './contexts';
+import { runMainTabAction, type MainTabPort } from './main-tab-action';
 import type { DraftStore } from '../query/draft-state';
 import type { RecentScreensStore } from '../context/recentScreens';
 import { deriveScreenState, useScreenEffects, useScreenRuntime, type ScreenEvent } from './useScreenState';
@@ -126,11 +127,13 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
       originProofs, gen, menuFor, hiddenKeysFor, traversalFrom, admitsPick, settlePick, dropPick, losesWork, keepsTabWork, giveUpWork, arriveWork });
   });
 
-  const commit = useCallback((next: string, how: 'push' | 'replace', options: MainCommitOptions = {}) =>
-    readAddress() !== null && mainAddress.dispatch({
+  const commit = useCallback((next: string, how: 'push' | 'replace', options: MainCommitOptions = {}) => {
+    if (readAddress() === null) { options.onRefused?.(); return false; }
+    return mainAddress.dispatch({
       kind: 'write',
       request: { next, how, options: { ...options, kind: options.kind ?? 'navigate', authority: options.authority ?? isCurrentGeneration } },
-    }), [mainAddress, readAddress, isCurrentGeneration]);
+    });
+  }, [mainAddress, readAddress, isCurrentGeneration]);
 
   // A render draws one session, so its screen key is that person's. Asking whose entries count now would answer nobody
   // in the middle of a session change and draw the screen under another key for one pass. Without tabs every entry is the one screen.
@@ -139,10 +142,12 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   const sideOpenings = useRef(0);
   // The initial entry and policy changes have no write plan.
   useLayoutEffect(() => { arriveWork(mainAddress.get()); }, [mainAddress, arriveWork]);
-  /** The shown screen's own, as of the call: opening a tab leaves it as its links do. */
-  const departBy = useRef<MainScreenState['state']['departBy']>(next => ({ next }));
+  /** The shown screen's own state, as of the call: opening a tab leaves it as its links do. */
+  const mainState = useRef<(() => MainScreenState['state']) | null>(null);
+  const sideChartKeys = useRef(new Map<string, ChartKeysReader>());
   const tabs = useMemo<MainTabs | null>(() => {
     if (!mainTabs) return null;
+    const port: MainTabPort = { registry, isCurrentGeneration, mainAddress, screenKey, commit, mainState, sideChartKeys };
     const firstHref = (id: string) => {
       if (!location.readState || !menuFor(mainAddress.get().arrival.url)) return null;
       const target = mainAddress.sides(tabOwner).find(item => item.id === id)?.screen;
@@ -180,7 +185,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
           return { id, screen };
         });
         return commit(address.arrival.url, 'push', {
-          sideEdit: { do: 'append', sides }, handover: { tab: keyOf(tab), places: handover }, via: null, run,
+          sideEdits: [{ do: 'append', sides }], sideOnly: true, handover: { tab: keyOf(tab), places: handover }, via: null, run,
           authority: () => mainAddress.isBoundTo(originProofs) && mainAddress.get() === address,
           onWritten: () => { if (isCurrentGeneration()) onWritten?.(sides.map(({ id }) => id)); },
         });
@@ -195,7 +200,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
         return commit(href, replace ? 'replace' : 'push', { tab: stamp, guard: true, onWritten });
       },
       open: (tab, href, { side = [], focus = 'page', via, onWritten } = {}) => {
-        const { next, restoreHidden, onWritten: remember } = departBy.current(href);
+        const { next, restoreHidden, onWritten: remember } = mainState.current ? mainState.current().departBy(href) : { next: href };
         return commit(next, 'push', { tab: { owner: tabOwner.id, tab, side: normalizeSides(side) }, arrives: true, focus, via, restoreHidden, onWritten: () => { remember?.(); onWritten?.(); } });
       },
       side: () => mainAddress.side(tabOwner),
@@ -213,13 +218,16 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
           ? { ...write, id: newSideId() }
           : write;
         return commit(mainAddress.get().arrival.url, replace ? 'replace' : 'push', {
-          ...options, opens, sideEdit, via: null,
-          onWritten: () => {
-            if (opens) sideOpenings.current += 1;
-            onWritten?.();
-          },
+          ...options, opens, sideEdits: [sideEdit], sideOnly: true, via: null,
+          onWritten: () => { if (opens) sideOpenings.current += 1; onWritten?.(); },
           authority: () => isCurrentGeneration() && screenKey() === key && (!authority || authority()),
         });
+      },
+      act: (key, action) => runMainTabAction(action, port, key),
+      setSideChartKeys: (key, id, read) => {
+        const slot = `${key}\0${id}`;
+        if (read) sideChartKeys.current.set(slot, read);
+        else sideChartKeys.current.delete(slot);
       },
     };
   }, [mainTabs, mainAddress, screenKey, commit, tabOwner, isCurrentGeneration, recents, tabMemory, keyOf, location, menuFor, registry, canOpen, firstKey, readVisitKey, entryOf, originProofs]);
@@ -236,7 +244,9 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   }), [app, mainAddress, originProofs, traversalOwner, pendingAddressFor, commit, readAddress, readVisitKey, openPick, draftStore, recentStore, firstKey,
     addressInput, guard, readPick, subscribePick, runtime]);
   const source = useScreenSubscription(definition);
-  useInsertionEffect(() => { departBy.current = href => source.readDerived().state.departBy(href); }, [source]);
+  useInsertionEffect(() => {
+    mainState.current = () => source.readDerived().state;
+  }, [source]);
   const rendered = useSyncExternalStore(source.store.subscribe, source.readDerived, source.readDerived);
   const [, refresh] = useReducer((revision: number) => revision + 1, 0);
   useLayoutEffect(() => {

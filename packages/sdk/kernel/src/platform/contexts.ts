@@ -21,6 +21,7 @@ import type { AddressStatePolicy } from '../context/address-state-location';
 import type { DownloadAhead } from './link-preload';
 import type { PaneScreen } from './PaneProviders';
 import type { SideFocus } from './side-focus';
+import type { MainTabAction } from './main-tab-action';
 import type { Place, SideEdit, SideScreen, SideScreenInput } from './tab-stamp';
 import type { RecentScreensStore, ScreenRecent } from '../context/recentScreens';
 
@@ -128,7 +129,13 @@ export type MainTabs = {
   unsavedWork: TabMemory['unsaved'];
   /** Writes a side-screen edit while the tab of `screenKey` is shown and `authority`, asked at each point where it counts, still allows it. `opens`: counted in `sideOpenings` once written, and it leaves the screen there when the address changes, also in the same menu. */
   writeSide: (screenKey: string, write: SideWrite, options: SideWriteOptions & Pick<CommitOptions, 'run' | 'amends'> & { kind: PaneWriteKind; authority?: () => boolean; opens?: boolean }) => boolean;
+  /** Runs an opaque tab action built by `@ap/kernel/host` helpers (`applyConditions`, `restoreConditions`). */
+  act: (screenKey: string, action: MainTabAction) => boolean;
+  /** Internal: registers or clears a mounted side screen's live person-made chart channel reader. */
+  setSideChartKeys: (screenKey: string, id: string, read: ChartKeysReader | null) => void;
 };
+/** Live reader for a screen's person-made chart channel keys, tagged with its Scope. */
+export type ChartKeysReader = () => { scopeId: string | null; keys: readonly string[] } | undefined;
 /** A side-screen edit sent to `writeSide`; `open` gets its new id once before dispatch. */
 export type SideWrite = Extract<SideEdit, { do: 'edit' | 'close' }> | Omit<Extract<SideEdit, { do: 'open' }>, 'id'>;
 /** What a pane says of each of its writes: one that only fills in defaults is no move (#4523). */

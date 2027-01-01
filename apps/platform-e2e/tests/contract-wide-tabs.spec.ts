@@ -835,6 +835,78 @@ test('칸의 손잡이는 머리의 글자와 컨트롤을 가리지 않고, 최
   }
 });
 
+/** The `⋯` of the page in a card, not the one of a chart in it. */
+const pageMenu = (page: Page, id: string) => card(page, id).locator('[data-workspace-query-row], header').getByRole('button', { name: '더보기', exact: true });
+const conditions = (page: Page, id: string) => card(page, id).locator('[data-context-chip-lane]');
+
+test('키보드만으로 한 칸의 조건을 모든 칸에 적용하고, 뒤로 가기 한 번이 모두 되돌린다', async ({ page }, testInfo) => {
+  await open(page, 3, THREE);
+  const rooms = (...names: string[]) => Promise.all(['', 'p1', 'p2'].map((id, at) => expect(conditions(page, id), id).toContainText(names[at]!)));
+  await rooms('PHOTO', 'PHOTO', 'ETCH');
+
+  const more = pageMenu(page, 'p2');
+  await more.focus();
+  await page.keyboard.press('Enter');
+  const apply = page.getByRole('group', { name: '칸', exact: true }).getByRole('button', { name: '이 조건을 모든 칸에 적용', exact: true });
+  await expect(apply).toBeVisible();
+  // The group of the host is the last one, so the end of the menu is one step back from its start.
+  await expect.poll(async () => { await page.keyboard.press('Shift+Tab'); return apply.evaluate(item => item === document.activeElement); }).toBe(true);
+  await page.keyboard.press('Enter');
+  await rooms('ETCH', 'ETCH', 'ETCH');
+  await expect(page.locator('[data-toast-item]').filter({ hasText: '조건(공정)을 다른 칸 2개에 적용했습니다' })).toBeVisible();
+  await expect(more).toBeFocused();
+  await evidence(page, testInfo, '모든 칸에 적용한 조건');
+
+  await page.goBack();
+  await rooms('PHOTO', 'PHOTO', 'ETCH');
+});
+
+test('가장 좁은 카드에서도 이름, 페이지 메뉴, 최대화, 닫기가 겹치거나 잘리지 않고, 이름과 Scope의 앞 글자가 남는다', async ({ page }, testInfo) => {
+  await open(page, 3, { type: 'branch', dir: 'row', sizes: [50, 25, 25], children: [group('p0'), group('p1'), group('p2')] }, ['equipment-master', 'productivity-overview', 'cycle-time']);
+  await loaded(card(page, 'p1'));
+  await loaded(card(page, 'p2'));
+  await evidence(page, testInfo, '좁은 카드');
+  for (const id of ['p1', 'p2']) {
+    const frame = await box(card(page, id));
+    expect(frame.width, id).toBeLessThanOrEqual(345);
+    const name = card(page, id).getByRole('heading', { level: 2 }).first();
+    const full = id === 'p1' ? '생산성 개요' : '사이클타임 상세';
+    await expect(name).toHaveAccessibleName(full);
+    await expect(name).toHaveAttribute('title', full);
+    // The name and the Scope are cut, but each still says something: about four letters of the name and three of the Scope. The head folds in steps, so wait for the last.
+    await expect.poll(async () => (await box(name)).width, { message: id }).toBeGreaterThan(50);
+    await expect.poll(() => card(page, id).locator('[data-page-scope-chip] .truncate').evaluate(text => text.clientWidth), { message: id }).toBeGreaterThan(40);
+    const parts = [name, pageMenu(page, id), card(page, id).locator('[data-pane-maximize]'), card(page, id).getByRole('button', { name: '옆 화면 닫기', exact: true })];
+    const boxes = await Promise.all(parts.map(box));
+    const edges = [frame.x, ...boxes.flatMap(at => [at.x, at.x + at.width]), frame.x + frame.width];
+    expect(edges, id).toEqual([...edges].sort((a, b) => a - b));
+    const middles = boxes.slice(1).map(at => at.y + at.height / 2);
+    expect(Math.max(...middles) - Math.min(...middles), id).toBeLessThanOrEqual(1);
+    // No other control of the head lies under one of them either.
+    const covering = await card(page, id).evaluate(element => {
+      const top = element.getBoundingClientRect().top;
+      const shown = [...element.querySelectorAll('button, a, h2')].filter(one => { const at = one.getBoundingClientRect(); return at.width > 1 && at.top < top + 44; });
+      return shown.flatMap((one, i) => shown.slice(i + 1).filter(other => {
+        const [a, b] = [one.getBoundingClientRect(), other.getBoundingClientRect()];
+        return !one.contains(other) && !other.contains(one) && Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1;
+      }).map(other => `${one.textContent || one.getAttribute('aria-label')} / ${other.textContent || other.getAttribute('aria-label')}`));
+    });
+    expect(covering, id).toEqual([]);
+    // Each button keeps the size of a target, and what it draws stays inside it.
+    const cut = await card(page, id).evaluate(element => {
+      const top = element.getBoundingClientRect().top;
+      return [...element.querySelectorAll('button')].filter(one => { const at = one.getBoundingClientRect(); return at.width > 1 && at.top < top + 44 && (at.width < 24 || one.scrollWidth > one.clientWidth + 1); })
+        .map(one => `${one.getAttribute('aria-label') ?? one.textContent}: ${one.getBoundingClientRect().width}`);
+    });
+    expect(cut, id).toEqual([]);
+    const squashed = await card(page, id).evaluate(element => {
+      const top = element.getBoundingClientRect().top;
+      return [...element.querySelectorAll('button svg')].map(icon => icon.getBoundingClientRect()).filter(at => at.width > 0 && at.top < top + 44 && at.width < at.height - 1).map(at => `${at.width} x ${at.height}`);
+    });
+    expect(squashed, id).toEqual([]);
+  }
+});
+
 for (const count of [2, 3]) {
   test(`화면 ${count}개의 첫 화면을 키보드로 닫기 전에 저장하지 않은 패널을 묻는다`, async ({ page }, testInfo) => {
     const tree = count === 2 ? split('row', group('p0'), group('p1')) : THREE;

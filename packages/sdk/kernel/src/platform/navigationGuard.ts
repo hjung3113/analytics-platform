@@ -34,6 +34,8 @@ export type LeaveRequest = {
   message: string | Text | null;
   /** How the move started; `'history'` is the browser Back/Forward. */
   via: MainUsageVia | 'history' | null;
+  /** A hint for focus: the held write changes what the shown screens show (never set for Back/Forward). When nothing has focus after `confirm`, restore it to the starting control when possible, otherwise use the host’s focus recovery. */
+  amends?: true;
   /** Leave: runs every blocking registrant's `onDiscard`, then replays the move once. No-op when this request is no longer the pending one. */
   confirm: () => void;
   /** Stay: drops the request; nothing else changed (a Back/Forward was already restored). No-op when no longer pending. */
@@ -86,7 +88,7 @@ export type LeaveReleaseSnapshot = { released: (view: LeaveRequest) => boolean }
 export function createNavigationGuard() {
   const entries = new Set<Entry>();
   let seq = 0;
-  let request: { view: LeaveRequest; change: AddressChange; blockers: Entry[] } | null = null;
+  let request: { view: LeaveRequest; change: AddressChange; blockers: Entry[]; onDropped?: () => void } | null = null;
   const confirming = new Set<LeaveRequest>();
   const listeners = new Set<() => void>();
   const traversals = new Set<() => void>();
@@ -131,7 +133,14 @@ export function createNavigationGuard() {
   };
   const blockersFor = (change: AddressChange): Entry[] => [...entries].filter(e => e.screen !== 'pane' && blocks(e, change)).sort((a, b) => a.seq - b.seq);
 
-  const dropRequest = () => { if (request !== null) { release(request.view); request = null; notify(); } };
+  const dropRequest = (stays = false) => {
+    if (request === null) return;
+    const dropped = request;
+    request = null;
+    release(dropped.view);
+    notify();
+    if (!stays) dropped.onDropped?.();
+  };
 
   return {
     /** Registers a dirty guard; returns its unregister. */
@@ -167,7 +176,7 @@ export function createNavigationGuard() {
     },
     pending: (): boolean => request !== null,
     /** Opens (or replaces) the pending request for `change`; `proceed` replays the move after the person confirmed. Once `isCurrent` says no, an answer discards nothing. Returns null when nobody blocks. */
-    request(info: { change: AddressChange; destination: Text | null; via: LeaveRequest['via']; isCurrent?: () => boolean; proceed: () => void }): LeaveRequest | null {
+    request(info: { change: AddressChange; destination: Text | null; via: LeaveRequest['via']; amends?: boolean; isCurrent?: () => boolean; proceed: () => void; onDropped?: () => void }): LeaveRequest | null {
       const blockers = blockersFor(info.change);
       if (blockers.length === 0) return null;
       const options = blockers.map(blocker => blocker.read()).reverse();
@@ -176,8 +185,10 @@ export function createNavigationGuard() {
       const view: LeaveRequest = {
         destination: info.destination, message: innermost, via: info.via,
         ...(kind ? { kind } : {}),
+        ...(info.amends ? { amends: true } : {}),
         confirm: () => {
-          if (request?.view !== view || info.isCurrent?.() === false) return;
+          if (request?.view !== view) return;
+          if (info.isCurrent?.() === false) { dropRequest(); return; }
           confirming.add(view);
           request = null;
           try {
@@ -191,12 +202,14 @@ export function createNavigationGuard() {
             notify();
           }
         },
-        cancel: () => { if (request?.view === view) dropRequest(); },
+        cancel: () => { if (request?.view === view) dropRequest(true); },
       };
-      if (request !== null) release(request.view);
-      request = { view, change: info.change, blockers };
+      const dropped = request;
+      if (dropped) release(dropped.view);
+      request = { view, change: info.change, blockers, onDropped: info.onDropped };
       for (const option of options) option.onRequest?.();
       notify();
+      dropped?.onDropped?.();
       return view;
     },
     dropRequest,

@@ -18,6 +18,6 @@ export function HeaderOverflowItem({ label, onSelect, allowed = true, reason }: 
         if (blocked) { event.preventDefault(); event.stopPropagation(); return; }
         onSelect();
       }}>{label}</Button>
-    {blocked && reason && <span id={reasonId} className="px-2 text-tiny text-text-muted">{reason}</span>}
+    {blocked && reason && <span id={reasonId} className="px-3 text-tiny text-text-muted">{reason}</span>}
   </div>;
 }

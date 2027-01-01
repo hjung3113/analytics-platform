@@ -1,6 +1,7 @@
 import { useCallback, useContext, useLayoutEffect, useSyncExternalStore } from 'react';
 import { MainTabContext, type SideWriteOptions, type TabOpenOptions, type TabWriteOptions } from './contexts';
 import { usePlace } from './hooks';
+import type { MainTabAction } from './main-tab-action';
 import type { PaneScreen } from './PaneProviders';
 import type { TabNote } from './tab-memory';
 import { placeKey, recordPlace, type Place, type SideScreen } from './tab-stamp';
@@ -14,7 +15,7 @@ const noSides = () => NO_SIDES;
 const noRequest = () => null;
 const noOpenings = () => 0;
 const notSeveral = () => false;
-export type { SideWriteOptions, TabOpenOptions, TabWriteOptions };
+export type { MainTabAction, SideWriteOptions, TabOpenOptions, TabWriteOptions };
 
 /**
  * What tells the main screen of one live tab from another's (ADR-0190): empty on the tab this document opened on and in a host without
@@ -124,5 +125,6 @@ export function useMainTabOptional() {
     if (!tabs) return false;
     return tabs.writeSide(screenKey, { do: 'close', id }, { kind: 'navigate', replace, onWritten, opens: false });
   }, [tabs, screenKey]);
-  return tabs && { screenKey, tab, first, canCloseFirst: tabs.canCloseFirst, closeFirst: tabs.closeFirst, putBeside: tabs.putBeside, several, setSeveral: tabs.setSeveral, open: tabs.open, activate: tabs.activate, forget: tabs.forget, holdTabs: tabs.holdTabs, unsavedWork: tabs.unsavedWork, side, sides, sideOpenings, sideFocus: tabs.sideFocus, focusRequest, setSide, closeSide };
+  const act = useCallback((action: MainTabAction) => (tabs ? tabs.act(screenKey, action) : false), [tabs, screenKey]);
+  return tabs && { screenKey, tab, first, canCloseFirst: tabs.canCloseFirst, closeFirst: tabs.closeFirst, putBeside: tabs.putBeside, several, setSeveral: tabs.setSeveral, open: tabs.open, activate: tabs.activate, forget: tabs.forget, holdTabs: tabs.holdTabs, unsavedWork: tabs.unsavedWork, side, sides, sideOpenings, sideFocus: tabs.sideFocus, focusRequest, setSide, closeSide, act };
 }

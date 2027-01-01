@@ -1,6 +1,7 @@
 import { PanelsTopLeft } from 'lucide-react';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type ContextType, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
+import type { PlatformPageMenuGroup } from '@ap/components';
 import { useMessages } from '@ap/kernel';
 import { createScreenModule, useDownloadAhead, useMainTabOptional, useReadHostPlatform } from '@ap/kernel/host';
 import { ScreenPartBody } from '../frame/screenPart';
@@ -8,6 +9,7 @@ import { ShellBoundary } from '../frame/ShellBoundary';
 import { SHELL_MESSAGES } from '../messages';
 import { useForPerson, useTabsOwner } from './forPerson';
 import type { ShownTab } from './liveTabs';
+import type { CopySources } from '../board/boardCopySource';
 import { setKeyOf, usePickInPlace, type Arranged, type LiveTabsHandle, type MenuTabs } from './menuPick';
 import { RAIL_BUTTON } from './railButton';
 import { readStoredPairArrangement } from './storedArrangement';
@@ -21,6 +23,7 @@ const AHEAD_DELAY_MS = 2000;
 /** Before the list has told it of a tab. */
 const NOT_ARRANGED: Arranged = { tab: null, sides: null, share: 50, dock: null };
 const STRIP_HEIGHT = 'h-10 shrink-0';
+export type PaneItems = NonNullable<ContextType<typeof PlatformPageMenuGroup>>;
 
 /** What the tabs keep for one person between renders. Another person, or the same one back after another, starts with a new one. */
 const forOwner = (owner: string) => ({
@@ -41,10 +44,10 @@ function KeepLastScreens({ last }: { last: RefObject<ShownTab | null> }) {
 
 /**
  * The live tabs of a shell: `value` for `MenuTabsProvider` (null in a host without them), the `strip` above the screens and how the shown tab is
- * `arranged`. A tab with side screens needs the code of the list for that; `gaveUp` says that it could not be loaded. `strip` takes whether two screens stand over each other and the panes in front. It draws nothing while the person has one tab, and an empty row of its
+ * `arranged`. `paneItems` are what a pane adds to the menu of its page, null until the code of the list is there. A tab with side screens needs the code of the list for that; `gaveUp` says that it could not be loaded. `strip` takes whether two screens stand over each other and the panes in front. It draws nothing while the person has one tab, and an empty row of its
  * height while its code is on the way.
  */
-export function useMenuTabs({ hidden }: { hidden: boolean }) {
+export function useMenuTabs({ hidden, copySources }: { hidden: boolean; copySources: CopySources }) {
   const main = useMainTabOptional();
   const enabled = main !== null;
   const several = main?.several ?? false;
@@ -99,6 +102,8 @@ export function useMenuTabs({ hidden }: { hidden: boolean }) {
     if (standIn.current && standIn.current === document.activeElement) next.focusLayouts();
     runWaiting();
   }, [runWaiting]);
+  const applyConditions = useCallback<MenuTabs['applyConditions']>((asked, code) => handle.current?.applyConditions(asked, code) ?? false, []);
+  const conditionsOff = useCallback<MenuTabs['conditionsOff']>((asked, code) => handle.current?.conditionsOff(asked, code), []);
   const value = useMemo<MenuTabs | null>(() => (enabled ? {
     pick: (picked, onPicked) => {
       const pick = nextInNewTab.current ? { ...picked, newTab: true } : picked;
@@ -110,11 +115,27 @@ export function useMenuTabs({ hidden }: { hidden: boolean }) {
     },
     setNextInNewTab: next => { nextInNewTab.current = next; },
     setRailHost,
-  } : null), [enabled, inPlace, forPerson, waiting, nextInNewTab]);
+    applyConditions,
+    conditionsOff,
+    conditionSources: copySources,
+  } : null), [enabled, inPlace, forPerson, waiting, nextInNewTab, applyConditions, conditionsOff, copySources]);
   // A report made as the list goes away has no list to be kept in.
   const resize = useCallback<LiveTabsHandle['resize']>((...report) => { handle.current?.resize(...report); }, []);
   const arrange = useCallback<LiveTabsHandle['arrange']>((...report) => { handle.current?.arrange(...report); }, []);
   const giveUp = useCallback(() => { setGaveUp(true); runWaiting(); }, [runWaiting]);
+
+  /** The same value for a pane each time, so that its page is not drawn again. */
+  const paneItems = useMemo(() => {
+    const code = Splitter ? liveTabsModule.status() : null;
+    if (code?.status !== 'ready') return null;
+    const { ApplyConditionsItem, PaneGroupTitle } = code.value;
+    const made = new Map<string, PaneItems>();
+    return (pane: string) => {
+      const items = made.get(pane) ?? { title: <PaneGroupTitle />, items: pick => <ApplyConditionsItem pane={pane} pick={pick} /> };
+      made.set(pane, items);
+      return items;
+    };
+  }, [Splitter]);
 
   const readPlatform = useReadHostPlatform();
   const m = useMessages(SHELL_MESSAGES);
@@ -131,11 +152,11 @@ export function useMenuTabs({ hidden }: { hidden: boolean }) {
       className={RAIL_BUTTON}><PanelsTopLeft className="size-4" aria-hidden /></button>, railHost)}
     {(several || beside || asked || ready) && <ShellBoundary fallback={<GiveUp onGiveUp={giveUp} />}>
     <ScreenPartBody module={liveTabsModule} pending={several && !hidden && <div aria-hidden className={STRIP_HEIGHT} />}>
-      {({ LiveTabs }) => <LiveTabs key={owner} owner={owner} last={last} attach={attach} inPlace={inPlace} hidden={hidden} stacked={stacked} inFront={inFront} railHost={railHost} onArranged={onArranged} />}
+      {({ LiveTabs }) => <LiveTabs key={owner} owner={owner} last={last} attach={attach} inPlace={inPlace} hidden={hidden} stacked={stacked} inFront={inFront} railHost={railHost} copySources={copySources} onArranged={onArranged} />}
     </ScreenPartBody>
   </ShellBoundary>}</>;
   /** `resize` and `Splitter` are null until there is a list to keep a width in. */
-  return { owner, value, strip, arranged, resize: Splitter ? resize : null, Splitter, arrange, gaveUp };
+  return { owner, value, strip, arranged, resize: Splitter ? resize : null, Splitter, arrange, gaveUp, paneItems };
 }
 
 function GiveUp({ onGiveUp }: { onGiveUp: () => void }) {

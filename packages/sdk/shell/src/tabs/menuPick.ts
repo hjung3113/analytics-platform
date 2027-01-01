@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, type MouseEvent } from 'react';
 import type { MainUsageVia } from '@ap/contracts';
 import { useReadHostPlatform } from '@ap/kernel/host';
+import type { CopySources } from '../board/boardCopySource';
 import type { LayoutNode, Sheet } from '../board/boardModel';
 import type { PaneSplitter } from '../board/PaneSplitter';
 
@@ -18,6 +19,10 @@ export type MenuPick = { menuId: string; href: string; via: MainUsageVia; newTab
  */
 export type PickOutcome = 'arrives' | 'stays' | 'refused';
 type OnPicked = (outcome: PickOutcome) => void;
+/** What applies conditions, in a chunk of its own that the item in the menu of a page loads. */
+export type TabConditionsCode = typeof import('./tabConditions');
+/** A pane as the menu of its page was drawn: of whom (`useTabsOwner`), and in which tab. */
+export type PaneAsked = { owner: string; tab: string; pane: string };
 /** What the tab list does for the shell around it. Arrangement reports name the tab and set of pane ids they were made in. */
 export type LiveTabsHandle = {
   pick: (pick: MenuPick) => PickOutcome;
@@ -27,6 +32,8 @@ export type LiveTabsHandle = {
   focusLayouts: () => void;
   /** Sets the width that `resize` keeps, so it comes with the code of the list and not with the start. */
   Splitter: typeof PaneSplitter;
+  applyConditions: (asked: PaneAsked, code: TabConditionsCode) => boolean;
+  conditionsOff: (asked: PaneAsked, code: TabConditionsCode) => string | null | undefined;
 };
 /** What is known of a pane: whether it is in front, whether it is alone in its group, and which group of the arrangement that is. */
 export type PanePlace = { visible: boolean; lone: boolean; group: number };
@@ -45,6 +52,15 @@ export type MenuTabs = {
   setNextInNewTab: (next: boolean) => void;
   /** Where the rail draws «탭 배치» and «최근 닫은 탭» while there is no tab strip; null until it is drawn. */
   setRailHost: (host: HTMLElement | null) => void;
+  /**
+   * Applies the conditions of the pane, as they are now, to every other pane of its tab. False when nothing was written, also once another person or tab is
+   * there. `code` is the loaded `tabConditions`.
+   */
+  applyConditions: (asked: PaneAsked, code: TabConditionsCode) => boolean;
+  /** Why `applyConditions` is off for the pane now, or null. Undefined while there is no list of that person that shows the tab. */
+  conditionsOff: (asked: PaneAsked, code: TabConditionsCode) => string | null | undefined;
+  /** Changes when the answer of `conditionsOff` can: a screen of the tab was judged anew. */
+  conditionSources: Pick<CopySources, 'subscribe' | 'version'>;
 };
 
 const MenuTabsContext = createContext<MenuTabs | null>(null);
@@ -66,7 +82,15 @@ export function useMenuPick() {
   const tabs = useContext(MenuTabsContext);
   const inPlace = usePickInPlace();
   const pickInPlace = useCallback<MenuTabs['pick']>((pick, onPicked) => { const outcome = inPlace(pick); onPicked?.(outcome); }, [inPlace]);
-  return { pick: tabs?.pick ?? pickInPlace, hasTabs: tabs !== null, setNextInNewTab: tabs?.setNextInNewTab, setRailHost: tabs?.setRailHost };
+  return {
+    pick: tabs?.pick ?? pickInPlace,
+    hasTabs: tabs !== null,
+    setNextInNewTab: tabs?.setNextInNewTab,
+    setRailHost: tabs?.setRailHost,
+    applyConditions: tabs?.applyConditions,
+    conditionsOff: tabs?.conditionsOff,
+    conditionSources: tabs?.conditionSources,
+  };
 }
 
 export const isPlainClick = (event: MouseEvent) => !event.defaultPrevented && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;

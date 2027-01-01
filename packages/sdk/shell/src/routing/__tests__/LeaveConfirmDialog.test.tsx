@@ -43,9 +43,15 @@ function Editor({ message }: { message?: string | Text }) {
     <PlatformLink href="/mars/target?v=1">in-page target</PlatformLink>
   </>;
 }
+/** The code of the destination's page is not here yet. */
+let loading = false;
+let finishLoading: () => void = () => {};
 function Content({ message }: { message?: string | Text }) {
   const { route } = useHostPlatform();
   const { tx } = useI18n();
+  const [, showAgain] = useState(0);
+  finishLoading = () => { loading = false; showAgain(count => count + 1); };
+  if (loading && route?.menu !== draftMenu) return null;
   return <PlatformPage title={tx(route?.menu.label ?? { ko: '없음', en: 'Missing' })}>
     {route?.menu === draftMenu && <Editor message={message} />}
   </PlatformPage>;
@@ -74,6 +80,7 @@ beforeEach(() => {
   window.history.replaceState(null, '', '/mars/draft?v=1');
   discard.mockClear();
   editorLeaves = undefined;
+  loading = false;
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -136,6 +143,18 @@ describe('leave confirmation (06 §6.4, §26)', () => {
     await user.click(leave());
     expect(window.location.pathname).toBe('/mars/target');
     expect(discard).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.getByRole('heading', { level: 1, name: '대상' })).toHaveFocus());
+  });
+  it('gives the title of a page that loads late its focus, also when Enter is pressed again meanwhile', async () => {
+    loading = true;
+    await dirty();
+    const user = userEvent.setup();
+    await user.click(sidebarTarget());
+    await user.click(leave());
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await act(async () => { await new Promise(resolve => { setTimeout(resolve, 0); }); });
+    await user.keyboard('{Enter}');
+    act(() => { finishLoading(); });
     await waitFor(() => expect(screen.getByRole('heading', { level: 1, name: '대상' })).toHaveFocus());
   });
   it('omits a destination line when the target is unknown', async () => {

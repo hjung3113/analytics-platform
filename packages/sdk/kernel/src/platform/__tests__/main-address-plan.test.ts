@@ -360,7 +360,7 @@ it('edits the 2nd of three side screens while keeping the 1st and 3rd', () => {
   expect(result[0]).toBe(sideA);
   expect(result[2]).toBe(sideC);
 
-  const request: WriteRequest = { next: start, how: 'push', options: { kind: 'navigate', sideEdit: { do: 'edit', id: 'b', screen: edited } } };
+  const request: WriteRequest = { next: start, how: 'push', options: { kind: 'navigate', sideEdits: [{ do: 'edit', id: 'b', screen: edited }], sideOnly: true } };
   const target = prepareWrite({ ...entry, stamp: stampThree }, request, start, sideEnv);
   expect(target?.changes).toBe('side');
   expect(target?.stamp?.side).toEqual([sideA, { id: 'b', screen: edited }, sideC]);
@@ -370,8 +370,8 @@ it('refuses an edit or close of an id that is gone, without cancelling a waiting
   expect(applySideEdit(threeSides, { do: 'edit', id: 'gone', screen: sideA.screen })).toBe('refused');
   expect(applySideEdit(threeSides, { do: 'close', id: 'gone' })).toBe('refused');
 
-  const editReq: WriteRequest = { next: start, how: 'push', options: { kind: 'navigate', sideEdit: { do: 'edit', id: 'gone', screen: sideA.screen } } };
-  const closeReq: WriteRequest = { next: start, how: 'push', options: { kind: 'navigate', sideEdit: { do: 'close', id: 'gone' } } };
+  const editReq: WriteRequest = { next: start, how: 'push', options: { kind: 'navigate', sideEdits: [{ do: 'edit', id: 'gone', screen: sideA.screen }], sideOnly: true } };
+  const closeReq: WriteRequest = { next: start, how: 'push', options: { kind: 'navigate', sideEdits: [{ do: 'close', id: 'gone' }], sideOnly: true } };
   expect(prepareWrite({ ...entry, stamp: stampThree }, editReq, start, sideEnv)).toBeNull();
   expect(prepareWrite({ ...entry, stamp: stampThree }, closeReq, start, sideEnv)).toBeNull();
 
@@ -393,11 +393,54 @@ it('lands an open over a gone id at the end, gives a taken new id a free name, a
   const takenId = applySideEdit(threeSides, { do: 'open', id: 'side', over: null, screen: fresh });
   expect(takenId).toEqual([...threeSides, { id: 'side-2', screen: fresh }]);
 
-  const request: WriteRequest = { next: start, how: 'push', options: { kind: 'navigate', sideEdit: { do: 'open', id: 'new-once', over: 'gone', screen: fresh } } };
+  const request: WriteRequest = { next: start, how: 'push', options: { kind: 'navigate', sideEdits: [{ do: 'open', id: 'new-once', over: 'gone', screen: fresh }], sideOnly: true } };
   const firstRun = prepareWrite({ ...entry, stamp: stampThree }, request, start, sideEnv);
   const secondRun = prepareWrite({ ...entry, stamp: stampThree }, request, start, sideEnv);
   expect(firstRun?.stamp?.side.at(-1)?.id).toBe('new-once');
   expect(secondRun?.stamp?.side.at(-1)?.id).toBe('new-once');
+});
+
+it('applies several side edits in order, and refuses the whole write when any one edit is refused', () => {
+  const editedA = { menuId: 'source', params: {}, query: '?v=1&a=2' };
+  const editedC = { menuId: 'source', params: {}, query: '?v=1&c=2' };
+  const okReq: WriteRequest = {
+    next: start, how: 'push',
+    options: { kind: 'navigate', sideEdits: [{ do: 'edit', id: 'side', screen: editedA }, { do: 'edit', id: 'c', screen: editedC }], sideOnly: true },
+  };
+  const okTarget = prepareWrite({ ...entry, stamp: stampThree }, okReq, start, sideEnv);
+  expect(okTarget?.changes).toBe('side');
+  expect(okTarget?.stamp?.side).toEqual([{ id: 'side', screen: editedA }, sideB, { id: 'c', screen: editedC }]);
+
+  const badReq: WriteRequest = {
+    next: start, how: 'push',
+    options: { kind: 'navigate', sideEdits: [{ do: 'edit', id: 'side', screen: editedA }, { do: 'edit', id: 'gone', screen: editedC }], sideOnly: true },
+  };
+  expect(prepareWrite({ ...entry, stamp: stampThree }, badReq, start, sideEnv)).toBeNull();
+});
+
+it('plans a combined main + side write through planHistory and reports a dropped push without advancing idx', () => {
+  const editedA = { menuId: 'source', params: {}, query: '?v=1&a=2' };
+  const nextMain = start + '&from=2026-09-02T00%3A00%3A00';
+  const request: WriteRequest = {
+    next: nextMain, how: 'push',
+    options: { kind: 'navigate', sideEdits: [{ do: 'edit', id: 'side', screen: editedA }], keepsScroll: true, amends: true },
+  };
+  const target = prepareWrite({ ...entry, stamp: stampThree }, request, nextMain, sideEnv);
+  expect(target).not.toBeNull();
+  expect(target?.changes).toBeUndefined();
+  expect(target?.stamp?.side[0]).toEqual({ id: 'side', screen: editedA });
+
+  const plan = planWrite({ ...entry, stamp: stampThree }, request, {
+    kind: 'admitted', target: target!, browser: { url: start, state: { apIdx: idx, apSeg: seg } },
+    here: idx, hereSeg: seg, stamping: true, newSegment: null,
+  });
+  expect(plan.kind).toBe('ready');
+  if (plan.kind !== 'ready') throw new Error('Expected a ready plan');
+  expect(plan.scroll).toBe(false);
+  const droppedBrowser = { url: start, state: { apIdx: idx, apSeg: seg } };
+  expect(plan.dropped?.(droppedBrowser)).toBe(true);
+  expect(plan.shows(droppedBrowser)).toBe('same');
+  expect(plan.nextEntry(droppedBrowser, env).entry.idx).toBe(idx);
 });
 
 it.each([
@@ -415,7 +458,7 @@ it.each([
   const request: WriteRequest = {
     next, how: 'replace',
     options: side
-      ? { kind: 'navigate', sideEdit: { do: 'edit', id: retained.id, screen: edit ? { ...retained.screen, query: '?v=1&a=2' } : retained.screen } }
+      ? { kind: 'navigate', sideOnly: true, sideEdits: [{ do: 'edit', id: retained.id, screen: edit ? { ...retained.screen, query: '?v=1&a=2' } : retained.screen }] }
       : { kind: 'navigate' },
   };
   const target = prepareWrite(first, request, next, { addressStateMode: false, menuFor: raw => registry.matchRoute(raw.split('?')[0]!)?.menu, hiddenKeysFor: () => hiddenKeys })!;

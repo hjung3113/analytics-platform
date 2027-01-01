@@ -9,7 +9,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { BoardContextBar } from './BoardContextBar';
 import { BoardDock, type DockPaneProps } from './BoardDock';
 import { BoardPane } from './BoardPane';
-import { matchesCopySource, type CopySource } from './boardCopySource';
+import { matchesCopySource, useCopySources } from './boardCopySource';
 import { groupHolding } from './boardDockTree';
 import { SheetTabs } from './SheetTabs';
 import {
@@ -142,21 +142,14 @@ export function BoardSurface({ sheetId: requestedSheetId, onSheetChange, arrival
   const layout = layoutOf(sheet);
   const paneScreens = screens(sheet);
   const onLeave = (href: string) => navigate(href, { focus: 'page', via: 'board' });
-  const copySources = useRef(new Map<string, CopySource>());
-  // The menus read the sources while rendering, so a pane that becomes verified has to render them again.
-  const [, setSourcesVersion] = useState(0);
-  const registerCopySource = useCallback((paneId: string, source: CopySource) => {
-    const sources = copySources.current;
-    sources.set(paneId, source);
-    setSourcesVersion(n => n + 1);
-    return () => { if (sources.get(paneId) === source) { sources.delete(paneId); setSourcesVersion(n => n + 1); } };
-  }, []);
+  const copySources = useCopySources();
+  const registerCopySource = copySources.register;
   const readPaneSource: ReadPaneCopySource = (sourceSheet, slot) => {
     if (!slot.screen) return { ok: false, why: 'empty' };
     if (!canMountPaneScreen(registry, canOpen, slot.screen)) return { ok: false, why: 'unavailable' };
     const global = paneGlobal(registry, slot.screen);
     if (global === null) return { ok: false, why: 'unreadable' };
-    const decision = copySources.current.get(paneIdOf(sourceSheet.id, slot.id));
+    const decision = copySources.get(paneIdOf(sourceSheet.id, slot.id));
     // The store may have reloaded a newer address since the pane registered its decision.
     if (!matchesCopySource(decision, { url: paneHref(registry, slot.screen), isCurrentGeneration })) return { ok: false, why: 'unverified' };
     return { ok: true, global };

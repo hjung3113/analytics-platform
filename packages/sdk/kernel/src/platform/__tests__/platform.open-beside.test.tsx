@@ -129,6 +129,16 @@ it('says which menu a carried range came from, and clearing it restores the peri
   expect([carried?.source?.id, period()]).toEqual(['first', [range.from, range.to]]);
 });
 
+it('keeps a carried range without naming its source when that menu is denied', () => {
+  loadWithSide();
+  act(() => { tabs!.setSide({
+    menuId: 'first', params: {},
+    query: `?v=1&from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`,
+    carried: { menuId: 'denied', before: opening },
+  }); });
+  expect(carried).toEqual({ source: undefined, clear: expect.any(Function) });
+});
+
 it('stops calling the period a carried range once it is edited, also when the edit is undone by hand', () => {
   loadWithSide();
   act(() => { beside!.open('first', range); });

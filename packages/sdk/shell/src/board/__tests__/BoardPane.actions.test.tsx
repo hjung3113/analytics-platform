@@ -450,7 +450,7 @@ describe('⋯ pane menu (docs/16 §4)', () => {
       expect(parsed.page).toEqual(tab === null ? [] : [['tab', tab]]);
     }
     expect(fourth!.menuId).toBe('beta');
-    expect(await screen.findByText('칸 1의 조건을 칸 2, 4에 적용했습니다')).toBeInTheDocument();
+    expect(await screen.findByText('칸 1의 조건(Scope, 기간)을 칸 2, 4에 적용했습니다')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '실행 취소' }));
     await settle();
     expect(stored().sheets[0].panes[1]).toEqual(pane(`?scopeId=S2&${w2}&tab=y&page=4`));
@@ -467,7 +467,7 @@ describe('⋯ pane menu (docs/16 §4)', () => {
     await openActions(2);
     fireEvent.click(await item('비우기'));
     await settle();
-    const toast = (await screen.findByText('칸 1의 조건을 칸 2에 적용했습니다')).closest('[data-toast-item]') as HTMLElement;
+    const toast = (await screen.findByText('칸 1의 조건(기간)을 칸 2에 적용했습니다')).closest('[data-toast-item]') as HTMLElement;
     // The undo notice is an item of the one shell toast stack (#886 UX-6).
     expect(toast.closest('[data-toast-stack]')).not.toBeNull();
     fireEvent.click(within(toast).getByRole('button', { name: '실행 취소' }));
@@ -635,7 +635,7 @@ describe('이 시트 조건을 다른 시트에 복사 (docs/16 §4)', () => {
     expect(ctx(target.panes[2]!.query).page).toEqual([['tab', 'r']]);
     expect(target.panes[3]).toEqual(pane(`?${w2}`));
     expect(stored().sheets[0].panes[0]).toEqual(pane(`?scopeId=S1&${w1}`));
-    expect(await screen.findByText("칸 1, 3의 조건을 'B'의 같은 칸에 복사했습니다")).toBeInTheDocument();
+    expect(await screen.findByText("칸 1, 3의 조건(Scope, 기간)을 'B'의 같은 칸에 복사했습니다")).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '실행 취소' }));
     await settle();
     expect(stored().sheets[1].panes).toEqual(seedTargetPanes());
@@ -651,14 +651,14 @@ describe('이 시트 조건을 다른 시트에 복사 (docs/16 §4)', () => {
     mount();
     await settle();
     await copy('B');
-    expect(await screen.findByText("칸 1–2의 조건을 'B'의 같은 칸에 복사했습니다")).toBeInTheDocument();
+    expect(await screen.findByText("칸 1–2의 조건(기간)을 'B'의 같은 칸에 복사했습니다")).toBeInTheDocument();
     // The target sheet is edited before the undo.
     fireEvent.click(screen.getByRole('tab', { name: 'B' }));
     await settle();
     await openActions(2);
     fireEvent.click(await item('비우기'));
     await settle();
-    const toast = screen.getByText("칸 1–2의 조건을 'B'의 같은 칸에 복사했습니다").closest('[data-toast-item]') as HTMLElement;
+    const toast = screen.getByText("칸 1–2의 조건(기간)을 'B'의 같은 칸에 복사했습니다").closest('[data-toast-item]') as HTMLElement;
     fireEvent.click(within(toast).getByRole('button', { name: '실행 취소' }));
     await settle();
     expect(await screen.findByText('이후 변경으로 실행 취소 중단')).toBeInTheDocument();
@@ -671,7 +671,7 @@ describe('이 시트 조건을 다른 시트에 복사 (docs/16 §4)', () => {
     mount();
     await settle();
     await copy('B');
-    expect(await screen.findByText(/^'B'에 복사할 칸이 없습니다/)).toBeInTheDocument();
+    expect(await screen.findByText(/^'B'에 복사할 조건이 없습니다/)).toBeInTheDocument();
     cleanup();
     seed(boardOf([sheet('a')]));
     mount();
@@ -1002,7 +1002,7 @@ describe('actions before the source pane is verified', () => {
     openMenu(screen.getByRole('button', { name: '시트 동작: a' }));
     fireEvent.keyDown(await item(/이 시트 조건을 다른 시트에 복사/), { key: 'ArrowRight' });
     fireEvent.click(await item('B'));
-    const message = "칸 1의 조건을 'B'의 같은 칸에 복사했습니다. 칸 2는 화면을 열 수 없어 제외했습니다";
+    const message = "칸 1의 조건(기간)을 'B'의 같은 칸에 복사했습니다. 칸 2는 화면을 열 수 없어 제외했습니다";
     expect(await screen.findByText(message)).toBeVisible();
     expect(stored().sheets[1].panes[1]).toEqual(target);
     expect(ctx(stored().sheets[1].panes[0]!.query).global).toEqual(ctx(`?${w1}`).global);
@@ -1010,7 +1010,7 @@ describe('actions before the source pane is verified', () => {
   });
 
   it.each([
-    { scenario: 'updates pane 1', first: w2, notice: "칸 1의 조건을 'B'의 같은 칸에 복사했습니다", undo: true },
+    { scenario: 'updates pane 1', first: w2, notice: "칸 1의 조건(기간)을 'B'의 같은 칸에 복사했습니다", undo: true },
     { scenario: 'makes no edits', first: w1, notice: "'B'에 복사하지 않았습니다", undo: false },
   ])('names the unavailable destination when sheet copy $scenario', async ({ first, notice, undo }) => {
     const from = [pane(`?${w1}`), pane(`?${w1}`)];
@@ -1043,7 +1043,7 @@ describe('actions before the source pane is verified', () => {
     fireEvent.click(await item(/이 조건을 시트의 모든 칸에 적용/));
     expect(stored().sheets[0].panes).toEqual(panes);
     expect(screen.queryByRole('button', { name: '실행 취소' })).toBeNull();
-    expect(screen.getByText('다른 칸이 이미 같은 조건입니다. 칸 3에는 조건을 적용하지 못했습니다')).toBeVisible();
+    expect(screen.getByText('다른 칸에 바꿀 조건이 없습니다. 칸 3에는 조건을 적용하지 못했습니다')).toBeVisible();
   });
 
   it('reports identical conditions without writing or offering Undo', async () => {
@@ -1053,7 +1053,7 @@ describe('actions before the source pane is verified', () => {
     await settle();
     await openActions(1);
     fireEvent.click(await item(/이 조건을 시트의 모든 칸에 적용/));
-    expect(await screen.findByText('다른 칸이 이미 같은 조건입니다')).toBeVisible();
+    expect(await screen.findByText('다른 칸에 바꿀 조건이 없습니다')).toBeVisible();
     expect(stored().sheets[0].panes).toEqual([same, same]);
     expect(screen.queryByRole('button', { name: '실행 취소' })).toBeNull();
   });

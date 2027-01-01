@@ -10,7 +10,7 @@ import { enterPane } from '../links/detail-expansion';
 import { withPagePreset } from '../registry/registry';
 import { keepCarried, routeKey, sidePlace } from './tab-stamp';
 import { useTabKey } from './useMainTab';
-import { AppContext, MainTabContext, SideScreenContext, type CommitOptions, type PaneWriteKind, type ScreenNavigationOptions, type ScreenSource } from './contexts';
+import { AppContext, MainTabContext, SideScreenContext, type ChartKeysReader, type CommitOptions, type PaneWriteKind, type ScreenNavigationOptions, type ScreenSource } from './contexts';
 import { useControlledScreen } from './useScreenState';
 import { useControlledEntry, type AddressEntry } from './visit';
 
@@ -110,11 +110,14 @@ export function SideScreenProvider({ side: sideProp, paneLabel, onLeave, childre
   const write = useCallback<PaneWrite>((next, how, { kind, amends, run, admit, onWritten }) => (sideId === null ? false : tabs?.writeSide(screenKey, { do: 'edit', id: sideId, screen: keepCarried(next, readLive()) }, {
     replace: how === 'replace', kind, amends, run, authority: () => readLive() !== null, onWritten: () => { admit(); onWritten?.(); },
   }) ?? false), [tabs, screenKey, sideId, readLive]);
+  const onChartChannels = useCallback((read: ChartKeysReader | null) => {
+    if (sideId !== null) tabs?.setSideChartKeys(screenKey, sideId, read);
+  }, [tabs, screenKey, sideId]);
   if (!tabs) throw new Error('SideScreenProvider needs a PlatformProvider with mainTabs');
   if (!side || sideId === null) return null;
   const paneId = sideId === 'side' ? `side:${screenKey}` : `side:${screenKey}:${sideId}`;
   return <SideScreenContext.Provider value={sideId}>
-    <PaneScreenBody key={paneId} paneId={paneId} paneLabel={paneLabel} screen={side} write={write} readLive={readLive} recentStore={tabs.sideRecent(screenKey, sidePlace(sideId))} onLeave={onLeave}>{children}</PaneScreenBody>
+    <PaneScreenBody key={paneId} paneId={paneId} paneLabel={paneLabel} screen={side} write={write} readLive={readLive} recentStore={tabs.sideRecent(screenKey, sidePlace(sideId))} onChartChannels={onChartChannels} onLeave={onLeave}>{children}</PaneScreenBody>
   </SideScreenContext.Provider>;
 }
 
@@ -130,10 +133,12 @@ type PaneProps = {
   recentStore?: RecentScreensStore;
   /** Default true. Pass false when the host already counts this pane's stay. */
   countUsage?: boolean;
+  /** Internal: registers a live reader for this pane's person-made chart channels. */
+  onChartChannels?: (read: ChartKeysReader | null) => void;
   children: ReactNode;
 };
 
-function PaneScreenBody({ paneId, paneLabel, screen, write, readLive, recentStore, onLeave, countUsage = true, children }: PaneProps) {
+function PaneScreenBody({ paneId, paneLabel, screen, write, readLive, recentStore, onLeave, countUsage = true, onChartChannels, children }: PaneProps) {
   const app = useContext(AppContext);
   const main = useMainBound();
   const stores = useContext(PaneStoresContext)?.get(paneId);
@@ -233,6 +238,15 @@ function PaneScreenBody({ paneId, paneLabel, screen, write, readLive, recentStor
     readAddress, readAccepted, navigation, commit, go, sidebarSpace: main.sidebarSpace, countsUsage: countUsage }),
   [stores, recentStore, paneId, paneLabel, entry.visitKey, readVisitKey, url, readAddress, readAccepted, navigation, commit, go, main.sidebarSpace, countUsage]);
   const { subscription, screen: rendered } = useControlledScreen(app, source, main, onCommit);
+  useLayoutEffect(() => {
+    if (!onChartChannels) return;
+    onChartChannels(() => {
+      const current = subscription.readDerived().screen;
+      const channels = current.analysisSelectionAvailability.graph()?.chartChannels;
+      return channels?.size ? { scopeId: current.global.scopeId, keys: [...channels.keys()] } : undefined;
+    });
+    return () => { onChartChannels(null); };
+  }, [onChartChannels, subscription]);
   useLayoutEffect(() => {
     reportRef.current = rendered.reportError;
     for (let error = pendingRef.current.shift(); error !== undefined; error = pendingRef.current.shift()) rendered.reportError(error);

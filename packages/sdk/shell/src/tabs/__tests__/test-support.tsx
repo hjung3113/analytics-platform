@@ -19,7 +19,7 @@ function Page({ name }: { name: string }) {
   useUnsavedGuard(note !== '');
   return <PlatformPage><input aria-label={`${name} note`} value={note} onChange={event => { setNote(event.target.value); }} />{inPage.draw?.(name)}</PlatformPage>;
 }
-const entry = (id: string, extra: object = {}) => ({
+export const entry = (id: string, extra: object = {}) => ({
   id, path: `/mars/${id}`, group: groupId('g'), label: { ko: `메뉴 ${id}`, en: id }, description: { ko: '', en: '' }, icon: House,
   component: (() => <Page name={id} />) as unknown as React.LazyExoticComponent<ComponentType<{ params: Record<string, string> }>>,
   permission: 'platform:view' as const, requiresScope: false, context: contextCapabilities({ time: 'apply' }), pageType: 'management' as const,
@@ -55,9 +55,9 @@ const listeners = new Set<() => void>();
 /** The server says that its data changed. */
 export const publish = () => { act(() => { for (const listener of listeners) listener(); }); };
 /** `mode` is what a host does that hides the shell, with the provider left in place. */
-export const app = (person = session, { before = null, mode = 'visible' }: { before?: ReactNode; mode?: 'visible' | 'hidden' } = {}) => <StrictMode><I18nProvider><PlatformProvider adapter={testAdapter({ session: () => person, reportClientError: reported, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } })} registry={registry} mainTabs><Probe />{before}<Activity mode={mode}><AppShell><RouteOutlet /></AppShell></Activity></PlatformProvider></I18nProvider></StrictMode>;
-export const mount = () => render(app());
-export const start = async (address: string) => { window.history.replaceState(null, '', address); const view = mount(); await screen.findAllByRole('heading', { level: 1 }); return view; };
+export const app = (person = session, { before = null, mode = 'visible', menus = registry }: { before?: ReactNode; mode?: 'visible' | 'hidden'; menus?: typeof registry } = {}) => <StrictMode><I18nProvider><PlatformProvider adapter={testAdapter({ session: () => person, reportClientError: reported, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } })} registry={menus} mainTabs><Probe />{before}<Activity mode={mode}><AppShell><RouteOutlet /></AppShell></Activity></PlatformProvider></I18nProvider></StrictMode>;
+export const mount = (menus = registry) => render(app(session, { menus }));
+export const start = async (address: string, menus = registry) => { window.history.replaceState(null, '', address); const view = mount(menus); await screen.findAllByRole('heading', { level: 1 }); return view; };
 /** Also while a question covers the page and hides it from the accessibility tree. */
 export const strip = () => screen.queryByRole('tablist', { name: '열린 탭', hidden: true });
 export const cards = () => (strip() ? within(strip()!).getAllByRole('tab', { hidden: true }) : []);
@@ -86,4 +86,13 @@ export function setUpTabsApp() {
   vi.stubGlobal('localStorage', memoryStorage()); vi.stubGlobal('sessionStorage', memoryStorage()); vi.stubGlobal('innerWidth', 1440);
   return () => { cleanup(); resetLiveTabsForTests(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); };
 }
+/** jsdom has no layout: everything that is watched is this wide, so the dock draws its places. */
+export const stubLayout = () => {
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private readonly tell: ResizeObserverCallback) {}
+    observe(target: Element) { this.tell([{ target, contentRect: new DOMRect(0, 0, 1200, 700) } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver); }
+    unobserve() {}
+    disconnect() {}
+  });
+};
 export const eachTabsApp = () => { beforeEach(setUpTabsApp); };

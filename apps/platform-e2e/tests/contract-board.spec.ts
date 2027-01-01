@@ -530,7 +530,7 @@ test.describe('분석 보드 계약 (16 §4–§7, ADR-0049·0051)', () => {
     const applyAll = page.getByRole('menuitem', { name: '이 조건을 시트의 모든 칸에 적용' });
     await expect(applyAll).toBeEnabled();
     await applyAll.click();
-    await expect(page.getByText('칸 1의 조건을 칸 2에 적용했습니다', { exact: true })).toBeVisible();
+    await expect(page.getByText('칸 1의 조건(공정)을 칸 2에 적용했습니다', { exact: true })).toBeVisible();
     await expect(first.getByText('공정 PHOTO', { exact: true }).filter({ visible: true })).toHaveCount(0);
     await expect(second.getByText('공정 ETCH', { exact: true }).filter({ visible: true })).toHaveCount(0);
 
