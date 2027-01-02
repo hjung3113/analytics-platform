@@ -503,11 +503,11 @@ export function Timeline(props: TimelineProps) {
     }
   }, [data.chunks, selectedId, chosen]);
   const chosenBar = chosen ?? unplacedBar;
-  const [paletteColors, setPaletteColors] = useState<readonly { fill?: string; edge?: string }[]>([]);
+  const [paletteColors, setPaletteColors] = useState<readonly (string | undefined)[]>([]);
   const state: TimelineState = {
     data, layout, paint, nameOf, selectedId, range: brush.range, rangeSnap: props.rangeSnap, snapLabels: { start: m('chartStart'), end: m('chartEnd') }, altFreesSnap: altFreesSnap(keymap),
     overlays, rowStretches, height: props.fill ? fittedHeight : props.height, leastSpan: props.leastSpan,
-    onPaletteColors: setPaletteColors,
+    onPaletteColors: paint.palette.some(entry => entry.colorVariable) ? setPaletteColors : undefined,
     barLabels: props.barLabels, barLabelFont, keepSelectedRowOnResize: props.keepSelectedRowOnResize,
     onPlotWidth: props.overview || props.rowHeader ? setPlotSize : undefined,
     onMarkFrame: props.timeMark ? paintMark : undefined,
@@ -710,7 +710,7 @@ export function Timeline(props: TimelineProps) {
 
   function paintSample(entry: TimelinePaint['palette'][number], index: number) {
     return <ChartLegendSample kind="rect" rx={CHART_MARKS.legendSwatchRadius}
-      fill={timelinePaletteCss(entry, entry.colorVariable ? paletteColors[index]?.fill : undefined)} stroke={paletteColors[index]?.edge} fixed />;
+      fill={timelinePaletteCss(entry, entry.colorVariable ? paletteColors[index] : undefined)} stroke={entry.emphasis ? 'rgb(var(--border-control))' : undefined} fixed />;
   }
 
   function barPaintSample({ chunk, bar }: TimelineBarPlace) {

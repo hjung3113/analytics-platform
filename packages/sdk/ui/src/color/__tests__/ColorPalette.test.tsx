@@ -121,7 +121,7 @@ it('says and marks that another owner uses an own colour', () => {
   expect(screen.getByRole('button', { name: 'Remove #000001' })).toBeInTheDocument();
 });
 
-it('marks the field untouched until its text differs from the current colour, and follows a new current colour', () => {
+it('marks the field untouched until its first edit, also when the opening code is typed back', () => {
   const { show } = openPalette();
   fireEvent.click(screen.getByRole('button', { name: 'Add' }));
   const hex = screen.getByRole('textbox', { name: 'Hex' });
@@ -131,5 +131,7 @@ it('marks the field untouched until its text differs from the current colour, an
   expect(hex).toHaveValue('#123456');
   expect(untouched()).toBe('true');
   fireEvent.change(hex, { target: { value: '#12345' } });
+  expect(untouched()).toBe('false');
+  fireEvent.change(hex, { target: { value: '#123456' } });
   expect(untouched()).toBe('false');
 });

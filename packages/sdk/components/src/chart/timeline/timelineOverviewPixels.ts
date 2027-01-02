@@ -64,15 +64,14 @@ export function paintOverview(context: CanvasRenderingContext2D, counts: Overvie
   const laneHeight = pitch - Math.min(ratio, pitch / 4);
   let top = 0, bottom = 0, last = -1;
   const edgeSize = Math.max(1, Math.round(ratio));
-  /** The runs of colours with an edge in the lane on hand: [from, to) and the edge colour. */
+  /** The runs of colours with an edge in the lane on hand: [from, to) and the edge pixel, at full strength whatever the density. */
   let runs: { from: number; to: number; color: number; edge: number }[] = [];
   const repeatLine = () => {
     for (let at = top + width; at < bottom; at += width) pixels.copyWithin(at, top, top + width);
     for (const { from, to, edge } of runs) for (let line = top, left = bottom - width; line < bottom; line += width, left -= width) {
       const whole = Math.min(line - top, left - top) < edgeSize * width;
       for (let x = from; x < to; x++) {
-        // The edge keeps the density of the time it stands in.
-        if (whole || x < from + edgeSize || x >= to - edgeSize) pixels[line + x] = ((pixels[line + x] ?? 0) & ~RGB_MASK) | (edge & RGB_MASK);
+        if (whole || x < from + edgeSize || x >= to - edgeSize) pixels[line + x] = edge;
       }
     }
     runs = [];

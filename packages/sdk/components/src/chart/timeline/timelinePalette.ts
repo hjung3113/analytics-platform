@@ -3,7 +3,7 @@ import { chartColorContrast } from '../chartColorContrast';
 import { strokeTimelineRect } from '../chartMarks';
 import { segmentLabelInk } from '../chartValueLabels';
 import type { TimelinePaint } from '../timelineTypes';
-import type { Strip } from './timelineStrip';
+import type { StripFills } from './timelineStrip';
 
 type Entry = Pick<TimelinePaint['palette'][number], 'colorToken' | 'colorVariable' | 'colorHex' | 'soft'>;
 export type TimelineColor = (token: ThemeColorToken, variable?: Entry['colorVariable']) => string;
@@ -44,23 +44,30 @@ function blendedChannels(entry: Entry, color: TimelineColor): [number, number, n
 /** Resolve a palette shade as an `rgb(...)` string, matching `timelinePalettePixel`. */
 export function timelinePaletteRgb(entry: Entry, color: TimelineColor): string {
   const rgb = blendedChannels(entry, color);
-  return rgb ? `rgb(${rgb[0]},${rgb[1]},${rgb[2]})` : color(entry.colorToken, entry.colorVariable);
+  return rgb ? `rgb(${rgb.join(',')})` : color(entry.colorToken, entry.colorVariable);
 }
 
 /** Under this contrast an edge cannot be told from what it lies on. The ink has 4.5:1 on the fill, so 3:1 or more on a surface this close to it. */
 const TOLD_APART = 1.5;
 /**
  * An edge that cannot be told from what it lies on is drawn in the text ink of the fill. `against` is the other side of that edge: the
- * surface around the fill, or the outline drawn on it. Undefined when the two can be told apart, or when the fill is unreadable, which the painter reports.
+ * ground painted under the fill, or the outline drawn on it. Undefined when the two can be told apart.
  */
-export function timelineEdgeInk(entry: Entry, color: TimelineColor, against: ThemeColorToken): string | undefined {
-  if (!blendedChannels(entry, color)) return undefined;
+export function timelineEdgeInk(entry: Entry, color: TimelineColor, against: string): string | undefined {
   const fill = timelinePaletteRgb(entry, color);
-  return chartColorContrast(color(against), fill) < TOLD_APART ? segmentLabelInk(fill, entry.colorToken, color) : undefined;
+  return chartColorContrast(against, fill) < TOLD_APART ? segmentLabelInk(fill, entry.colorToken, color) : undefined;
+}
+
+/** The nearest opaque background from this element upward, as the page shows it, so also in a scope or in forced colours. */
+export function backgroundUnder(element: Element): string | undefined {
+  for (let at: Element | null = element; at; at = at.parentElement) {
+    const { backgroundColor } = getComputedStyle(at);
+    if (RGB.test(backgroundColor)) return backgroundColor;
+  }
 }
 
 /** A 1 px inner edge around each painted run of a fill that has an edge ink. */
-export function drawTimelineEdges(ctx: CanvasRenderingContext2D, { width, lines, pixels, frame: { dpr } }: Strip, origin: number, edges: readonly (string | undefined)[]) {
+export function drawTimelineEdges(ctx: CanvasRenderingContext2D, { width, lines, pixels, frame: { dpr } }: StripFills, origin: number, edges: readonly (string | undefined)[]) {
   ctx.save();
   ctx.setLineDash([]);
   for (const [i, { top, height }] of lines.entries()) for (let from = 0, line = i * width; from < width;) {

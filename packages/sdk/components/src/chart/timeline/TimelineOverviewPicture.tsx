@@ -5,7 +5,7 @@ import { reportChartUnavailable } from '../ChartUnavailable';
 import { CHART_MESSAGES } from '../messages';
 import type { TimelineData, TimelinePaint, TimelineRows } from '../timelineTypes';
 import { countOverview, overviewDeviceRow, paintOverview, type OverviewInk, type OverviewScratch } from './timelineOverviewPixels';
-import { timelineOverviewAlphaFloors } from './timelinePalette';
+import { backgroundUnder, timelineOverviewAlphaFloors } from './timelinePalette';
 import type { OverviewEnvironment } from './timelineRenderer';
 import type { EmptyTime } from './timelineTimes';
 
@@ -73,11 +73,12 @@ export const TimelineOverviewPicture = memo(function TimelineOverviewPicture({ d
           colorHex ? pixelColor(colorToken, soft, colorVariable, colorHex)
             : colorVariable ? pixelColor(colorToken, soft, colorVariable)
             : soft ? pixelColor(colorToken, true) : pixelColor(colorToken);
+        const surface = backgroundUnder(element);
         const solid = tokens.map(entry => pixel(entry));
         palette.current = {
           tokens, environment, alphaFloors: timelineOverviewAlphaFloors(tokens, solid),
           colors: tokens.length ? tokens.map((entry, i) => entry.soft ? pixel(entry, true) : itemAt(solid, i)) : [pixelColor('chart-remainder')],
-          edges: tokens.map(entry => edgePixel?.(entry)),
+          edges: tokens.map(entry => edgePixel?.(entry, surface)),
         };
       } catch (cause) {
         reportChartUnavailable(cause);

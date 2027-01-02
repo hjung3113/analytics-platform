@@ -1643,7 +1643,10 @@ it.each([
   await wait(() => expect(timeReadout()).toBe(initial));
 });
 
-it('leaves the undo keys to the hex field once its text was edited', async () => {
+it.each([
+  ['edited', false],
+  ['typed back to the opening code', true],
+])('leaves the undo keys to the hex field once its text was %s', async (_, back) => {
   await selectSharedBar();
   const initial = timeReadout();
   chooseHighlight('Module VTM1 강조');
@@ -1652,7 +1655,9 @@ it('leaves the undo keys to the hex field once its text was edited', async () =>
   act(() => vi.advanceTimersToNextFrame());
   const zoomed = timeReadout();
   openOwnColor();
+  const opened = hexField()?.value ?? '';
   typeHex('#12');
+  if (back) typeHex(opened);
   act(() => hexField()?.focus());
   ctrlZFromFocus();
   act(() => vi.advanceTimersToNextFrame());

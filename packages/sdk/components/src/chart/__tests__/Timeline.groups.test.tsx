@@ -1220,25 +1220,54 @@ it('recolors retained moving windows on a theme change without weighing bars', a
   expect(drawnPixels(on)).not.toEqual(previous);
 });
 
-it('keeps the edge of a fill like the surface in moving windows without bar names', () => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
-  const create = moving.createTimelineMoving;
-  const plans = vi.fn<ReturnType<typeof create>['plan']>();
-  vi.spyOn(moving, 'createTimelineMoving').mockImplementation(() => {
-    const planner = create(1);
-    return { ...planner, plan: plans.mockImplementation(planner.plan) };
+describe('moving windows without bar names', () => {
+  /** Mounts, moves the time and returns what the moving frame did, apart from weighing the windows themselves. */
+  function move(colors: TimelinePaint, extra: Partial<TimelineProps> = {}, view = new TimelineViewStore()) {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const create = moving.createTimelineMoving;
+    const plans = vi.fn<ReturnType<typeof create>['plan']>(), updates = vi.fn<ReturnType<typeof create>['update']>();
+    vi.spyOn(moving, 'createTimelineMoving').mockImplementation(() => {
+      const planner = create(1);
+      return { ...planner, plan: plans.mockImplementation(planner.plan), update: updates.mockImplementation(planner.update) };
+    });
+    const draws = vi.spyOn(strips, 'drawStrip');
+    samplePlot = true;
+    shown({ view, height: 78, paint: colors, ...extra });
+    act(() => { view.set({ time: [0, 320 * S] }); });
+    flush();
+    // The same frame again: its windows are kept, so a strip drawn now is work the frame does on its own.
+    logs.forEach(ops => { ops.length = 0; });
+    draws.mockClear();
+    act(() => { view.set({ time: [0, 321 * S] }); });
+    flush();
+    expect(plans.mock.results.at(-1)?.value.kind).toBe('windows');
+    const strokes = (target: Element | null) => {
+      let color: unknown;
+      return ops(target).flatMap(([op, value]) => { if (op === '=strokeStyle') color = value; return op === 'strokeRect' ? [color] : []; });
+    };
+    return { draws, owners: updates.mock.calls.some(call => call[5]), edges: strokes(canvas()), outlines: strokes(region().querySelector('canvas.pointer-events-none')) };
+  }
+  const filled = (...fills: `#${string}`[]): TimelinePaint => ({ ...sampledPaint, palette: fills.map((colorHex, i) => ({ colorToken: 'chart-remainder', colorHex, label: `Color ${i}`, emphasis: i > 0 })) });
+
+  it('keeps the edge of a fill like the surface, read from the shown pixels alone', () => {
+    const { draws, owners, edges } = move(filled('#ffffff', '#ffffff'));
+    expect(edges.length).toBeGreaterThan(0);
+    expect(owners).toBe(false);
+    expect(draws).not.toHaveBeenCalled();
   });
-  const view = new TimelineViewStore();
-  samplePlot = true;
-  shown({ view, height: 78, paint: { ...sampledPaint, palette: sampledPaint.palette.map(entry => ({ ...entry, colorHex: '#ffffff' as const })) } });
-  const plot = canvas() as HTMLCanvasElement;
-  const edges = () => (logs.get(plot) ?? []).filter(([op]) => op === 'strokeRect').length;
-  expect(edges()).toBeGreaterThan(0);
-  logs.set(plot, []);
-  act(() => { view.set({ time: [0, 320 * S] }); });
-  flush();
-  expect(plans.mock.results.at(-1)?.value.kind).toBe('windows');
-  expect(edges()).toBeGreaterThan(0);
+
+  it.each([
+    ['#1428a0', '#00b4ff', 'rgb(255,255,255)'],
+    ['#00b4ff', '#1428a0', 'rgb(20,40,160)'],
+  ] as const)('outlines a covered bar against the %s fill that covers it, not its own %s', (cover, own, color) => {
+    const both = { ...chunk, start: Float64Array.of(10 * S, 10 * S), end: Float64Array.of(200 * S, 200 * S), barId: (i: number) => itemAt(['under', 'over'], i) };
+    const { draws, outlines } = move({ ...filled(own, cover), colorOf: new Map([['k', Uint8Array.of(0, 1)]]) }, {
+      data: { ...data, chunks: [both] }, rows: { rows: plain.rows, placements: new Map([['k', { row: Uint32Array.of(0, 0) }]]) },
+      selectedBarId: 'under',
+    }, new TimelineViewStore({ rowHeight: 7 }));
+    expect(outlines).toEqual([color]);
+    expect(draws).not.toHaveBeenCalled();
+  });
 });
 
 /** The seed after `draws` more draws, so each case of a split sweep keeps the scenes it had as one run. */

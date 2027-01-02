@@ -165,8 +165,8 @@ function OwnPaletteField({ seed, labels, onPreview, onAccept }: {
     setChecked(true);
     if (canApply) onAccept(parsed);
   };
-  // A surface with its own undo keys keeps them until there is an edit here to undo.
-  return <div className="flex items-center justify-between gap-1" data-untouched={text === seed} onCompositionStart={onCompositionStart} onCompositionEnd={onCompositionEnd}>
+  // A surface with its own undo keys keeps them until the first edit here, which stays to be undone even at the opening code.
+  return <div className="flex items-center justify-between gap-1" data-untouched={draft === undefined} onCompositionStart={onCompositionStart} onCompositionEnd={onCompositionEnd}>
     <ColorField text={text} color={parsed ?? seed} pickerLabel={labels.pick} hexLabel={labels.hex}
       invalid={checked && !parsed} autoFocusHex
       onText={value => { setDraft(value); setChecked(false); onPreview(null); }}
