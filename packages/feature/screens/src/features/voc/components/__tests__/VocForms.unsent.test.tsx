@@ -666,7 +666,6 @@ describe('7. VocTriageScreen with PublicUpdateComposer (#4801)', () => {
             items={[TRIAGE_VOC]}
             selectedId={VOC_UUID}
             activeTab="untriaged"
-            me={ME_ADMIN}
             onSelectVoc={vi.fn()}
             onTabChange={vi.fn()}
             onConfirmSuccess={publicUpdate.open}

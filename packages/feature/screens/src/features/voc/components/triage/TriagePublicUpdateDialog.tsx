@@ -20,9 +20,10 @@ import {
   type TipTapDoc,
 } from '@ap/ui';
 import { useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type * as React from 'react';
 import { canUsePublicComposer } from '../../hooks/useComposerVisibility';
+import { type WriteAccess, usePublicUpdateAccess } from '../../hooks/usePublicUpdateAccess';
 
 interface ComposerState {
   id: number;
@@ -31,8 +32,9 @@ interface ComposerState {
   keptAfterSuccess: boolean;
 }
 
-export interface PublicUpdateSession {
+interface PublicUpdateSession {
   id: number;
+  actorId: string;
   vocId: string;
   managedSystemId: string | undefined;
   dismissUndo: () => void;
@@ -45,122 +47,136 @@ const initialPublicUpdateDoc = (): TipTapDoc => ({
   content: [{ type: 'paragraph', content: [{ type: 'text', text: VOC_TRIAGE_PUBLIC_UPDATE_COPY.prefill }] }],
 });
 
-export function useTriagePublicUpdate({ confirmedMe }: { confirmedMe?: MeResponse | null }) {
+/**
+ * The one session value. Two events in the same turn both see the latest one, so the first confirmation wins and a late answer of an
+ * earlier opening or composer changes nothing: every change is a step from the current value, and a step that does not apply returns it.
+ */
+function createSessionStore() {
+  let session: PublicUpdateSession | null = null;
+  let lastId = 0;
+  const listeners = new Set<() => void>();
+  return {
+    read: () => session,
+    nextId: () => (lastId += 1),
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    step: (next: (current: PublicUpdateSession | null) => PublicUpdateSession | null): void => {
+      const value = next(session);
+      if (value === session) return;
+      session = value;
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
+export function useTriagePublicUpdate({ me, confirmedMe }: { me?: MeResponse | null | undefined; confirmedMe?: MeResponse | null }) {
   const queryClient = useQueryClient();
-  const nextIdRef = useRef(0);
-  const [session, setSession] = useState<PublicUpdateSession | null>(null);
+  const [store] = useState(createSessionStore);
   const [held, setHeld] = useState(false);
-  const sessionRef = useRef<PublicUpdateSession | null>(null);
-  const mayPublish = canUsePublicComposer(confirmedMe);
+  const stored = useSyncExternalStore(store.subscribe, store.read);
+  // A draft belongs to the actor who opened it: another one never sees it, not even for one frame.
+  const actorId = (confirmedMe ?? me)?.actor.id;
+  const foreign = stored !== null && actorId !== undefined && stored.actorId !== actorId;
+  const session = foreign ? null : stored;
 
-  useEffect(() => {
-    sessionRef.current = session;
-  }, [session]);
+  const transitions = useMemo(() => {
+    const newComposer = (): ComposerState => ({ id: store.nextId(), dirty: false, sending: false, keptAfterSuccess: false });
+    const stepSession = (sessionId: number, next: (current: PublicUpdateSession) => PublicUpdateSession | null): void =>
+      store.step((current) => (current?.id === sessionId ? next(current) : current));
+    const close = (sessionId: number): void => stepSession(sessionId, () => null);
+    const patchComposer = (sessionId: number, composerId: number, patch: Partial<Omit<ComposerState, 'id'>>): void =>
+      stepSession(sessionId, (current) => {
+        const { composer } = current;
+        if (composer?.id !== composerId) return current;
+        const next = { ...composer, ...patch };
+        const same = next.dirty === composer.dirty && next.sending === composer.sending && next.keptAfterSuccess === composer.keptAfterSuccess;
+        return same ? current : { ...current, composer: next };
+      });
+    return {
+      newComposer,
+      close,
+      patchComposer,
+      /** Closes the opening only while this composer is the one it shows. */
+      closeComposer: (sessionId: number, composerId: number): void =>
+        stepSession(sessionId, (current) => (current.composer?.id === composerId ? null : current)),
+      /** Undo of the triage that opened the draft. */
+      dismiss: (vocId: string): void => store.step((current) => (current?.vocId === vocId ? null : current)),
+      setDiscardOpen: (sessionId: number, isOpen: boolean): void =>
+        stepSession(sessionId, (current) =>
+          current.discardConfirmationOpen === isOpen ? current : { ...current, discardConfirmationOpen: isOpen }),
+      endComposer: (sessionId: number): void =>
+        stepSession(sessionId, (current) =>
+          current.composer === null && !current.discardConfirmationOpen
+            ? current
+            : { ...current, composer: null, discardConfirmationOpen: false }),
+      startComposer: (sessionId: number): void =>
+        stepSession(sessionId, (current) => (current.composer === null ? { ...current, composer: newComposer() } : current)),
+      /** A published answer ends the undo of its opening; it closes the dialog only when it cleared the draft on screen. */
+      settle: (sessionId: number, composerId: number, { draftCleared }: { draftCleared: boolean }): void => {
+        const current = store.read();
+        if (current?.id !== sessionId) return;
+        current.dismissUndo();
+        if (current.composer?.id !== composerId) return;
+        if (draftCleared) close(sessionId);
+        else patchComposer(sessionId, composerId, { sending: false, keptAfterSuccess: true });
+      },
+    };
+  }, [store]);
+  const { close, newComposer } = transitions;
 
-  const close = useCallback((sessionId?: number): void => {
-    if (sessionId !== undefined && sessionRef.current?.id !== sessionId) return;
-    sessionRef.current = null;
-    setSession((prev) => (sessionId !== undefined && prev?.id !== sessionId ? prev : null));
-  }, []);
+  const foreignId = foreign ? stored.id : null;
+  useLayoutEffect(() => {
+    if (foreignId !== null) close(foreignId);
+  }, [close, foreignId]);
 
-  const reset = useCallback((): void => {
-    setSession(null);
-    setHeld(false);
-  }, []);
-
-  const replaceSession = useCallback((next: PublicUpdateSession): void => {
-    sessionRef.current = next;
-    setSession(next);
-  }, []);
-
-  const nextComposer = useCallback(
-    (): ComposerState => ({ id: (nextIdRef.current += 1), dirty: false, sending: false, keptAfterSuccess: false }),
-    [],
-  );
-
+  const openingActorId = canUsePublicComposer(confirmedMe) ? confirmedMe?.actor.id : undefined;
   const open = useCallback(
     (voc: VocListItem, dismissUndo: () => void): void => {
-      if (!mayPublish || sessionRef.current !== null) return;
+      if (openingActorId === undefined || store.read() !== null) return;
       void queryClient.invalidateQueries({ queryKey: vocDetailQueryKey(voc.id), exact: true, refetchType: 'none' });
-      const next: PublicUpdateSession = {
-        id: (nextIdRef.current += 1),
+      store.step((current) => current ?? {
+        id: store.nextId(),
+        actorId: openingActorId,
         vocId: voc.id,
         managedSystemId: voc.primary_managed_system_id,
         dismissUndo,
-        composer: nextComposer(),
+        composer: newComposer(),
         discardConfirmationOpen: false,
-      };
-      sessionRef.current = next;
-      setSession(next);
-    },
-    [mayPublish, nextComposer, queryClient],
-  );
-
-  const dismiss = useCallback((vocId: string): void => {
-    const current = sessionRef.current;
-    if (current?.vocId === vocId) close(current.id);
-  }, [close]);
-
-  const updateComposer = useCallback(
-    (sessionId: number, composerId: number, patch: Partial<Omit<ComposerState, 'id'>>): void => {
-      setSession((prev) => {
-        if (prev?.id !== sessionId || prev.composer?.id !== composerId) return prev;
-        const next = { ...prev.composer, ...patch };
-        if (
-          next.dirty === prev.composer.dirty &&
-          next.sending === prev.composer.sending &&
-          next.keptAfterSuccess === prev.composer.keptAfterSuccess
-        ) return prev;
-        return { ...prev, composer: next };
       });
     },
-    [],
+    [newComposer, openingActorId, queryClient, store],
   );
 
-  const setDiscardOpen = useCallback((sessionId: number, isOpen: boolean): void => {
-    setSession((prev) => (prev?.id === sessionId ? { ...prev, discardConfirmationOpen: isOpen } : prev));
-  }, []);
-
-  const handleSettled = useCallback(
-    (sessionId: number, composerId: number, { draftCleared }: { draftCleared: boolean }): void => {
-      const current = sessionRef.current;
-      if (current?.id !== sessionId) return;
-      current.dismissUndo();
-      if (current.composer?.id !== composerId) return;
-      if (draftCleared) close(sessionId);
-      else updateComposer(sessionId, composerId, { sending: false, keptAfterSuccess: true });
-    },
-    [close, updateComposer],
-  );
-
-  return { session, held, open, dismiss, close, reset, setHeld, replaceSession, updateComposer, setDiscardOpen, handleSettled, nextComposer, sessionRef };
+  return { ...transitions, session, held, setHeld, open };
 }
 
 export function TriagePublicUpdateDialog({
   controller,
   me,
   confirmedMe = me,
-  accessLost = false,
+  scopeAccess,
 }: {
   controller: ReturnType<typeof useTriagePublicUpdate>;
   me?: MeResponse | null;
   confirmedMe?: MeResponse | null;
-  accessLost?: boolean;
+  /** What the screen's workspace-wide reads say about a System (`useTriageGate`). */
+  scopeAccess?: (managedSystemId: string | undefined) => WriteAccess | undefined;
 }): React.ReactElement {
-  const { session, held, close, replaceSession, updateComposer, setDiscardOpen, handleSettled, nextComposer, sessionRef } = controller;
+  const { session, held, close, closeComposer, endComposer, patchComposer, setDiscardOpen, settle, startComposer } = controller;
   const publicUpdateId = session?.vocId ?? null;
   const detailQuery = useVocDetail(publicUpdateId);
   const readResult = useQueryReadResult(detailQuery, { queryKey: vocDetailQueryKey(publicUpdateId) });
   const voc = detailQuery.data !== undefined && 'description_rich_content' in detailQuery.data ? (detailQuery.data as VocDetailEnvelope) : null;
-  const mayPublish = canUsePublicComposer(confirmedMe);
-  const retainPublicUpdate = canUsePublicComposer(me) || me === undefined;
+  const managedSystemId = session === null ? undefined : voc?.primary_managed_system_id ?? session.managedSystemId;
+  const access = usePublicUpdateAccess({ managedSystemId, me, confirmedMe, scopeAccess: scopeAccess?.(managedSystemId) });
   const activeComposer = session?.composer ?? null;
   const keepOnStatusChange = activeComposer !== null && (activeComposer.sending || activeComposer.dirty || activeComposer.keptAfterSuccess);
   const dialogOpen =
     session !== null &&
     !held &&
-    retainPublicUpdate &&
-    !accessLost &&
+    access !== 'lost' &&
     (keepOnStatusChange ||
       detailQuery.isPending ||
       detailQuery.isFetching ||
@@ -169,27 +185,20 @@ export function TriagePublicUpdateDialog({
 
   useEffect(() => {
     if (session === null) return;
-    if (!retainPublicUpdate || accessLost) {
+    if (access === 'lost') {
       close(session.id);
       return;
     }
     // A final refusal, or an answer without the body, ends the composer that was shown.
-    if (!detailQuery.isPending && voc === null) {
-      if (session.composer !== null || session.discardConfirmationOpen) {
-        replaceSession({ ...session, composer: null, discardConfirmationOpen: false });
-        return;
-      }
+    if (!detailQuery.isPending && voc === null && (session.composer !== null || session.discardConfirmationOpen)) {
+      endComposer(session.id);
+      return;
     }
     if (detailQuery.isPending || detailQuery.isFetching || !detailQuery.isSuccess) return;
     const isStillReceived = detailQuery.data?.reporter_facing_status === 'received';
-    if (!isStillReceived && !keepOnStatusChange) {
-      close(session.id);
-      return;
-    }
-    if (isStillReceived && voc !== null && session.composer === null) {
-      replaceSession({ ...session, composer: nextComposer() });
-    }
-  }, [accessLost, close, detailQuery.data?.reporter_facing_status, detailQuery.isFetching, detailQuery.isPending, detailQuery.isSuccess, keepOnStatusChange, nextComposer, replaceSession, retainPublicUpdate, session, voc]);
+    if (!isStillReceived && !keepOnStatusChange) close(session.id);
+    else if (isStillReceived && voc !== null) startComposer(session.id);
+  }, [access, close, detailQuery.data?.reporter_facing_status, detailQuery.isFetching, detailQuery.isPending, detailQuery.isSuccess, endComposer, keepOnStatusChange, session, startComposer, voc]);
 
   let content: React.ReactNode = null;
   if (session !== null && session.composer !== null && voc !== null && (voc.reporter_facing_status === 'received' || keepOnStatusChange)) {
@@ -200,16 +209,15 @@ export function TriagePublicUpdateDialog({
         key={composerId}
         voc={voc}
         me={me}
-        submissionBlocked={!mayPublish || !readResult.confirmed || !detailQuery.isFetchedAfterMount || detailQuery.isFetching}
+        submissionBlocked={access !== 'allowed' || !readResult.confirmed || !detailQuery.isFetchedAfterMount || detailQuery.isFetching}
         initialNextStatus="reviewing"
         initialDraftDoc={initialPublicUpdateDoc()}
         focusOnOpen
-        onPublishSettled={(result) => handleSettled(sessionId, composerId, result)}
-        onDirtyChange={(dirty) => updateComposer(sessionId, composerId, { dirty })}
-        onSendingChange={(sending) => updateComposer(sessionId, composerId, { sending })}
-        onRouteDiscard={() => {
-          if (sessionRef.current?.composer?.id === composerId) close(sessionId);
-        }}
+        onPublishSettled={(result) => settle(sessionId, composerId, result)}
+        onDirtyChange={(dirty) => patchComposer(sessionId, composerId, { dirty })}
+        onSendingChange={(sending) => patchComposer(sessionId, composerId, { sending })}
+        onRouteDiscard={() => closeComposer(sessionId, composerId)}
+        onPublishRefused={() => closeComposer(sessionId, composerId)}
       />
     );
   } else if (detailQuery.isPending || (session?.composer === null && voc?.reporter_facing_status === 'received')) {
@@ -247,7 +255,9 @@ export function TriagePublicUpdateDialog({
       )}
       <DirtyConfirmation
         open={session?.discardConfirmationOpen === true}
-        onConfirm={() => close(session?.id)}
+        onConfirm={() => {
+          if (session !== null) close(session.id);
+        }}
         onCancel={() => {
           if (session !== null) setDiscardOpen(session.id, false);
         }}

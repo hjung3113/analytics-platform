@@ -125,7 +125,6 @@ function HarnessContent({ items }: { items: VocListItem[] }): ReactElement {
         items={items}
         selectedId={selectedId}
         activeTab="untriaged"
-        me={ME}
         onSelectVoc={setSelectedId}
         onTabChange={vi.fn()}
         onConfirmSuccess={publicUpdate.open}

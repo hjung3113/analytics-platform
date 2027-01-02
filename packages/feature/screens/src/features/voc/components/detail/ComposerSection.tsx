@@ -52,6 +52,8 @@ export interface ComposerSectionProps {
   voc: VocDetailEnvelope;
   me: MeResponse | null | undefined;
   canTriage?: boolean;
+  /** True while the access to publish on this VOC is not confirmed (`usePublicUpdateAccess`). */
+  publicUpdateBlocked?: boolean;
   /**
    * Optional close handler provided by the parent panel. When present, a close
    * button (닫기) is rendered and dirty-draft confirmation is gated before the
@@ -78,6 +80,7 @@ export function ComposerSection({
   voc,
   me,
   canTriage = false,
+  publicUpdateBlocked = false,
   onCloseRequest,
   onDirtyChange,
   onConversationPosted,
@@ -282,6 +285,7 @@ export function ComposerSection({
               guardedByParent
               onExtraDirtyChange={setPublicExtraDirty}
               onHeldChange={setPublicHeld}
+              submissionBlocked={publicUpdateBlocked}
               {...(onConversationPosted ? { onPosted: onConversationPosted } : {})}
             />
           </div>

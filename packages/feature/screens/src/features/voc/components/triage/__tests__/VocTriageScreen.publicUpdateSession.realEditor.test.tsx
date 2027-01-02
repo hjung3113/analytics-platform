@@ -232,6 +232,7 @@ function setupRealEditorTriage({
         );
       }
 
+      if (url.includes('/me/permissions/check')) return jsonResponse({ state: 'approved', decision: { allow: true } });
       return jsonResponse({ items: [] });
     }),
   );
@@ -255,7 +256,6 @@ function setupRealEditorTriage({
           items={items}
           selectedId={selectedId}
           activeTab="untriaged"
-          me={me}
           onSelectVoc={setSelectedId}
           onAdvanceVoc={setSelectedId}
           onTabChange={vi.fn()}

@@ -4,7 +4,7 @@ import { ApiError } from '../../../../lib/api/types';
 import { MilestoneDetailPanel } from '../../../../test/host-adapters/features/tasks/components/MilestoneDetailPanel';
 import type { MilestoneDetailDto } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, render, screen } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -90,5 +90,33 @@ describe('MilestoneDetailPanel transient re-read (#5010)', () => {
     expect(input).toHaveFocus();
     // Save stays disabled while the re-read is failed (not confirmed).
     expect(screen.getByRole('button', { name: '저장' })).toBeDisabled();
+  });
+
+  it('hands the focus of Retry to the named detail container when the read answers', async () => {
+    const user = userEvent.setup();
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    vi.mocked(getMilestone).mockResolvedValueOnce(detail);
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MilestoneDetailPanel
+          milestoneId={MILESTONE_ID}
+          onClose={() => {}}
+          actorNamesById={new Map([[OWNER_ID, '박서연']])}
+          managedSystemNamesById={new Map([[MANAGED_SYSTEM_ID, 'Power BI']])}
+          analyticsAreaNamesById={new Map()}
+        />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole('heading', { name: 'SSO Stabilization' });
+    vi.mocked(getMilestone).mockRejectedValueOnce(
+      new ApiError(503, { code: 'internal.unexpected', message: 'temporarily unavailable' }),
+    );
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: ['milestone', MILESTONE_ID], exact: true });
+    });
+    vi.mocked(getMilestone).mockResolvedValueOnce(detail);
+    await user.click(await screen.findByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull());
+    expect(screen.getByRole('region', { name: 'SSO Stabilization' })).toHaveFocus();
   });
 });

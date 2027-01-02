@@ -79,6 +79,7 @@ export function VocDetailBody({
     ownerTeamName,
     analyticsAreasById,
     canTriage,
+    publicUpdateBlocked,
     noFollowUpScope,
     linkedTask,
     requestTaskIsPending,
@@ -235,6 +236,7 @@ export function VocDetailBody({
           voc={voc}
           me={me}
           canTriage={canTriage}
+          publicUpdateBlocked={publicUpdateBlocked}
           onDirtyChange={setComposerDirty}
           onRegisterDiscard={setDiscardHandler}
           onConversationPosted={(tab) =>

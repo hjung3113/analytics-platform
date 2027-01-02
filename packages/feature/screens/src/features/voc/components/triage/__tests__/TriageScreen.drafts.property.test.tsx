@@ -1,532 +1,272 @@
-import type { TipTapDoc } from '@ap/ui';
-import { QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+// The life of a post-confirm answer as a model: each command runs only where the model's state allows it, presses the real controls, and
+// is followed by a check of the whole screen, the uploads and the requests (#5010).
+import { screen, waitFor } from '@testing-library/react';
 import fc from 'fast-check';
-import * as React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('@ap/ui', async (importActual) => {
-  const actual = await importActual<typeof import('@ap/ui')>();
-  const textOf = (doc: TipTapDoc | null | undefined) =>
-    (doc as { content?: { content?: { text?: string }[] }[] } | null | undefined)?.content?.[0]?.content?.[0]?.text ?? '';
+vi.mock('@ap/ui', async (importActual) => ({
+  ...(await importActual<typeof import('@ap/ui')>()),
+  RichEditor: (await import('./textarea-editor')).TextareaEditor,
+}));
+
+import { REPORTER_STATUS_LABELS } from '../../../../../lib/copy/reporter-status-labels';
+import { VOC_TRIAGE_PUBLIC_UPDATE_COPY } from '../../../../../lib/copy/voc';
+import { type Access, ACTOR_1, ACTOR_2, type Address, type Drafts, MS_A, MS_B, mountDrafts, VOCS_A } from './drafts-harness';
+
+const STATUS = REPORTER_STATUS_LABELS;
+type Status = 'received' | 'reviewing' | 'progress';
+
+interface Draft {
+  vocId: string;
+  text: string;
+  /** The send without an answer. `edited`: the draft changed since, so a success does not clear it. */
+  sent: { files: string[]; edited: boolean; request: number } | null;
+  status: Status;
+  files: string[];
+  running: number[];
+}
+interface Model {
+  address: Address;
+  a: Access;
+  b: Access;
+  queue: 'allow' | 'refuse';
+  actor: string;
+  /** VOCs of A that are not confirmed yet. */
+  left: number;
+  draft: Draft | null;
+  publishes: number;
+  /** Uploads and publishes whose draft has gone and that are not answered yet. */
+  orphanUploads: number[];
+  orphanPublishes: number[];
+}
+interface Real { drafts: Drafts; node: HTMLElement | null }
+type Command = fc.AsyncCommand<Model, Real>;
+
+const newModel = (): Model => ({
+  address: 'A', a: 'allow', b: 'allow', queue: 'allow', actor: ACTOR_1, left: VOCS_A.length, draft: null, publishes: 0,
+  orphanUploads: [], orphanPublishes: [],
+});
+
+/** What the reads say about System A: without a selected System the one scope answer speaks for both. */
+function accessOfA(m: Model): 'allowed' | 'lost' | 'unknown' {
+  const modes = m.address === 'all' ? [m.a, m.b] : [m.a];
+  if (modes.includes('refuse')) return 'lost';
+  if (modes.includes('fail')) return 'unknown';
+  return m.a === 'allow' ? 'allowed' : 'lost';
+}
+function gateOpen(m: Model): boolean {
+  if (m.address === 'A') return m.a === 'allow';
+  if (m.address === 'B') return m.b === 'allow';
+  return accessOfA(m) === 'allowed';
+}
+function endDraft(m: Model): void {
+  if (m.draft === null) return;
+  m.orphanUploads.push(...m.draft.running);
+  if (m.draft.sent !== null) m.orphanPublishes.push(m.draft.sent.request);
+  m.draft = null;
+}
+const canPublish = (m: Model) =>
+  m.draft !== null && accessOfA(m) === 'allowed' && m.draft.running.length === 0 && m.draft.sent === null;
+function edit(m: Model): void {
+  if (m.draft === null) return;
+  if (m.draft.sent !== null) m.draft.sent.edited = true;
+}
+
+/** The screen, the uploads and the requests, after every command. */
+async function verify(m: Model, { drafts, node }: Real): Promise<void> {
+  const { draft } = m;
+  if (draft === null) {
+    await waitFor(() => expect(drafts.editor()).toBeNull());
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  } else {
+    expect(drafts.editor() === node).toBe(true);
+    expect(drafts.editor()).toHaveValue(draft.text);
+    expect(drafts.statusBox()).toHaveTextContent(STATUS[draft.status]);
+    await waitFor(() => expect(drafts.publishButton().disabled).toBe(!canPublish(m)));
+    for (const index of draft.running) expect(drafts.uploads[index]?.signal?.aborted).toBe(false);
+  }
+  for (const index of m.orphanUploads) expect(drafts.uploads[index]?.signal?.aborted).toBe(true);
+  expect(drafts.publishes).toHaveLength(m.publishes);
+}
+
+function command(name: string, check: (m: Model) => boolean, run: (m: Model, r: Real) => Promise<void> | void): Command {
   return {
-    ...actual,
-    RichEditor: ({ value, onChange }: { value?: TipTapDoc | null; onChange?: (doc: TipTapDoc) => void }) =>
-      React.createElement('textarea', {
-        'data-testid': 'draft-editor',
-        value: textOf(value),
-        onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) =>
-          onChange?.({
-            type: 'doc',
-            content: [{ type: 'paragraph', content: [{ type: 'text', text: event.target.value }] }],
-          } as TipTapDoc),
-      }),
+    check: (m) => check(m),
+    async run(m, r) {
+      await run(m, r);
+      await r.drafts.settle();
+      await verify(m, r);
+    },
+    toString: () => name,
   };
-});
-
-import { type HostSeam, HostSeamProvider } from '../../../../../lib/host/host-seam';
-import { createFeatureQueryClient } from '../../../../../lib/query/query-client';
-import { TriageScreen } from '../TriageScreen';
-
-const MS_A = '10000000-0000-4000-8000-000000000001';
-const MS_B = '10000000-0000-4000-8000-000000000002';
-const VOC_A = '10000000-0000-4000-8000-000000000101';
-const VOC_B = '10000000-0000-4000-8000-000000000102';
-const ACTOR_1 = '10000000-0000-4000-8000-000000000201';
-const ACTOR_2 = '10000000-0000-4000-8000-000000000202';
-const AT = '2026-11-20T00:00:00.000Z';
-
-const makeRow = (id: string, ms: string, title: string) => ({
-  id,
-  display_id: `VOC-${id.slice(-3)}`,
-  title,
-  primary_managed_system_id: ms,
-  analytics_area_id: null,
-  reporter_id: ACTOR_2,
-  owner_user_id: null,
-  owner_team_id: null,
-  severity: 'medium',
-  reporter_facing_status: 'received',
-  triage_state: 'untriaged',
-  source_context: 'direct_use',
-  created_at: AT,
-  updated_at: AT,
-  similar_count: 0,
-  review_postponed_at: null,
-  attachment_count: 0,
-});
-
-const makeDetail = (id: string, ms: string, title: string) => ({
-  ...makeRow(id, ms, title),
-  description_rich_content: { type: 'doc', content: [] },
-  next_actions: [],
-  next_reporter_states: { allowed: ['reviewing', 'progress'], forbidden: {} },
-  linked_execution: { findingRef: null, taskRef: null },
-  conversation_timeline: [],
-  conversation_page: { has_more: false },
-  permission_decisions: {},
-  attachments: [],
-});
-
-const COMMANDS = [
-  'type',
-  'pick_status',
-  'attach_uploading',
-  'notice_loading',
-  'notice_failed',
-  'notice_gone',
-  'send_in_flight_notice_answer',
-  'submit',
-  'submit_then_type',
-  'discard',
-  'actor_changes',
-  'access_lost',
-] as const;
-
-type DraftCommand = (typeof COMMANDS)[number];
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
-
-async function pickStatusInDialog() {
-  const block = screen.queryByTestId('reporter-status-change-block');
-  if (!block) return null;
-  const trigger = within(block).queryByRole('combobox');
-  if (!trigger) return null;
-  const beforeText = trigger.textContent?.trim() ?? '';
-  fireEvent.click(trigger);
-  const options = await screen.findAllByRole('option');
-  const nextOption = options.find((opt) => {
-    const label = opt.textContent?.trim() ?? '';
-    return label.length > 0 && label !== beforeText && opt.getAttribute('aria-disabled') !== 'true';
-  });
-  if (!nextOption) {
-    fireEvent.keyDown(document.body, { key: 'Escape' });
-    return null;
-  }
-  const pickedLabel = nextOption.textContent?.trim() ?? '';
-  fireEvent.click(nextOption);
-  return pickedLabel;
 }
 
-async function runSequence(commands: DraftCommand[]) {
-  const client = createFeatureQueryClient();
-  let currentActor = ACTOR_1;
-  let checkMode: 'allow' | 'loading' | 'failed' | 'denied' = 'allow';
-  const pendingCheck: { resolve: ((res: Response) => void) | null } = { resolve: null };
-  const pendingPublish: Array<{ resolve: (res: Response) => void; actor: string; body: Record<string, unknown> }> = [];
-  const pendingUploads: Array<{ signal: AbortSignal | null | undefined; resolve: (res: Response) => void }> = [];
-  let publishCount = 0;
-  let attachSeq = 0;
-  let setSearch!: (next: Record<string, string>) => void;
-
-  const respondCheck = () => {
-    if (checkMode === 'loading') {
-      return new Promise<Response>((resolve) => {
-        pendingCheck.resolve = resolve;
-      });
-    }
-    if (checkMode === 'failed') {
-      return Response.json({ code: 'internal.unexpected', message: 'fail' }, { status: 503 });
-    }
-    if (checkMode === 'denied') {
-      return Response.json({ state: 'rejected', decision: { allow: false } });
-    }
-    return Response.json({ state: 'approved', decision: { allow: true } });
-  };
-
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://localhost');
-      const method = (init?.method ?? 'GET').toUpperCase();
-      if (url.pathname === '/me') {
-        return Response.json({
-          actor: {
-            id: currentActor,
-            external_id: currentActor,
-            email: `${currentActor}@x.test`,
-            display_name: currentActor === ACTOR_1 ? 'Actor 1' : 'Actor 2',
-            role_level: 'developer',
-          },
-          workspace_id: 'ws',
-        });
-      }
-      if (url.pathname === '/me/permissions/check') return respondCheck();
-      if (url.pathname === '/me/permissions/scope') {
-        return Response.json({ scope: { kind: 'scoped', managed_system_ids: [MS_A, MS_B] } });
-      }
-      if (url.pathname === '/nav/counts') return Response.json({ counts: {} });
-      if (url.pathname === '/vocs') {
-        const ms = url.searchParams.get('managed_system_id') ?? MS_A;
-        const rows = ms === MS_B ? [makeRow(VOC_B, MS_B, 'VOC B')] : [makeRow(VOC_A, MS_A, 'VOC A')];
-        return Response.json({ items: rows, page: { has_more: false } });
-      }
-      if (url.pathname === '/attachments' && method === 'POST') {
-        return new Promise<Response>((resolve) => {
-          pendingUploads.push({ signal: init?.signal, resolve });
-        });
-      }
-      const match = /^\/vocs\/([^/]+)$/.exec(url.pathname);
-      if (match?.[1] !== undefined) {
-        const id = match[1];
-        if (method === 'PATCH') {
-          return Response.json({ id, triage_state: 'triaged', updated_at: AT });
-        }
-        return Response.json(makeDetail(id, id === VOC_B ? MS_B : MS_A, id === VOC_B ? 'VOC B' : 'VOC A'));
-      }
-      if (url.pathname.endsWith('/public-updates') && method === 'POST') {
-        publishCount += 1;
-        const sentActor = currentActor;
-        const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
-        return new Promise<Response>((resolve) => {
-          pendingPublish.push({
-            resolve,
-            actor: sentActor,
-            body,
-          });
-        });
-      }
-      return Response.json({
-        items: [],
-        actors: [],
-        requests: [],
-        page: { has_more: false },
-        total: 0,
-        available: false,
-        reason: 'provider_disabled',
-      });
-    }),
-  );
-
-  function Harness() {
-    const [search, set] = React.useState<Record<string, string>>({
-      view: 'triage',
-      tab: 'untriaged',
-      managedSystem: MS_A,
-      selected: VOC_A,
-    });
-    setSearch = set;
-    const host: HostSeam = {
-      canLink: () => true,
-      Link: ({ to, children, ...rest }) => (
-        <a href={to} {...rest}>
-          {children}
-        </a>
-      ),
-      useSearch: () => search,
-      useNavigate: () => (to) => set(Object.fromEntries(new URL(to, 'http://localhost').searchParams)),
-      useHere: () => '/vocs?view=triage',
-      useTitle: () => undefined,
-      notify: () => 'notice',
-      dismiss: () => undefined,
-      notifyError: vi.fn(),
-      notifySuccess: vi.fn(),
+const open = command('open',
+  (m) => m.draft === null && m.address === 'A' && gateOpen(m) && m.queue === 'allow' && m.left > 1,
+  async (m, r) => {
+    r.node = await r.drafts.open();
+    m.draft = {
+      vocId: VOCS_A[VOCS_A.length - m.left] ?? '', text: VOC_TRIAGE_PUBLIC_UPDATE_COPY.prefill, sent: null, status: 'reviewing',
+      files: [], running: [],
     };
-    return (
-      <HostSeamProvider value={host}>
-        <TriageScreen />
-      </HostSeamProvider>
-    );
-  }
+    m.left -= 1;
+  });
 
-  const view = render(
-    <QueryClientProvider client={client}>
-      <Harness />
-    </QueryClientProvider>,
-  );
+let revision = 0;
+const type = command('type', (m) => m.draft !== null, (m, r) => {
+  if (m.draft === null) return;
+  m.draft.text = `draft-${(revision += 1)}`;
+  edit(m);
+  r.drafts.type(m.draft.text);
+});
 
-  let expectedDraft: string | null = null;
-  let expectedStatusLabel: string | null = null;
-  let mountedEditorNode: Element | null = null;
-  let revision = 0;
-  let activeSession = true;
+const pick = (status: Status) => command(`pick ${status}`, (m) => m.draft !== null && m.draft.status !== status && m.draft.sent === null,
+  async (m, r) => {
+    if (m.draft === null) return;
+    await r.drafts.pickStatus(STATUS[status]);
+    m.draft.status = status;
+    edit(m);
+  });
 
-  const assertKeptAcrossNotice = () => {
-    if (!activeSession) return;
-    const editor = screen.queryByTestId('draft-editor') as HTMLTextAreaElement | null;
-    expect(editor).not.toBeNull();
-    if (mountedEditorNode !== null) expect(editor).toBe(mountedEditorNode);
-    if (expectedDraft !== null) expect(editor).toHaveValue(expectedDraft);
-    if (expectedStatusLabel !== null) {
-      const block = screen.getByTestId('reporter-status-change-block');
-      expect(within(block).getByRole('combobox')).toHaveTextContent(expectedStatusLabel);
-    }
-    for (const upload of pendingUploads) {
-      expect(upload.signal?.aborted ?? false).toBe(false);
-    }
-  };
+const attach = command('attach', (m) => m.draft !== null, async (m, r) => {
+  await r.drafts.attach();
+  m.draft?.running.push(r.drafts.uploads.length - 1);
+  edit(m);
+});
 
+const answerUpload = (ok: boolean) => command(`upload ${ok ? 'ends' : 'fails'}`, (m) => (m.draft?.running.length ?? 0) > 0, async (m, r) => {
+  const index = m.draft?.running.shift();
+  if (m.draft === null || index === undefined) return;
+  const id = `10000000-0000-4000-8000-0000000007${String(index).padStart(2, '0')}`;
+  r.drafts.notifyError.mockClear();
+  await r.drafts.uploads[index]?.answer(ok ? id : null);
+  if (ok) m.draft.files.push(id);
+  expect(r.drafts.notifyError).toHaveBeenCalledTimes(ok ? 0 : 1);
+});
+
+const lateUpload = (ok: boolean) => command(`late upload ${ok ? 'ends' : 'fails'}`, (m) => m.orphanUploads.length > 0, async (m, r) => {
+  const index = m.orphanUploads.shift();
+  if (index === undefined) return;
+  r.drafts.notifyError.mockClear();
+  await r.drafts.uploads[index]?.answer(ok ? '10000000-0000-4000-8000-000000000799' : null);
+  expect(r.drafts.notifyError).not.toHaveBeenCalled();
+});
+
+const press = command('press', canPublish, async (m, r) => {
+  const { draft } = m;
+  if (draft === null) return;
+  await r.drafts.press();
+  draft.sent = { files: [...draft.files], edited: false, request: m.publishes };
+  m.publishes += 1;
+  expect(r.drafts.publishes.at(-1)).toMatchObject({
+    vocId: draft.vocId, actor: m.actor, text: draft.text, status: draft.status, attachmentIds: draft.files,
+  });
+});
+
+const answerPublish = (kind: 'ok' | 'refuse' | 'fail') => command(`publish answers ${kind}`, (m) => (m.draft?.sent ?? null) !== null,
+  async (m, r) => {
+    const { draft } = m;
+    if (draft === null || draft.sent === null) return;
+    const { sent } = draft;
+    await r.drafts.publishes[sent.request]?.answer(kind);
+    draft.sent = null;
+    if (kind === 'refuse' || (kind === 'ok' && !sent.edited)) endDraft(m);
+    else if (kind === 'ok') draft.files = draft.files.filter((id) => !sent.files.includes(id));
+  });
+
+const latePublish = command('late publish answers ok', (m) => m.orphanPublishes.length > 0, async (m, r) => {
+  const request = m.orphanPublishes.shift();
+  if (request !== undefined) await r.drafts.publishes[request]?.answer('ok');
+});
+
+const discard = command('discard', (m) => m.draft !== null, async (m, r) => {
+  await r.drafts.discard();
+  endDraft(m);
+});
+
+const reread = async (m: Model, r: Real) => {
+  await r.drafts.rereadAccess();
+  if (accessOfA(m) === 'lost') endDraft(m);
+};
+const go = (address: Address) => command(`go ${address}`, (m) => m.address !== address, async (m, r) => {
+  await r.drafts.go(address);
+  m.address = address;
+  await reread(m, r);
+  if (!gateOpen(m) && address === 'B') expect(screen.queryByRole('tab', { name: /미분류/, hidden: true })).toBeNull();
+});
+const setAccess = (system: 'a' | 'b', access: Access) => command(`${system} ${access}`, (m) => m[system] !== access, async (m, r) => {
+  m[system] = access;
+  r.drafts.server.access[system === 'a' ? MS_A : MS_B] = access;
+  await reread(m, r);
+});
+
+const refuseQueue = command('queue refused', (m) => m.queue === 'allow' && gateOpen(m), async (m, r) => {
+  m.queue = 'refuse';
+  r.drafts.server.queue = 'refuse';
+  await r.drafts.rereadQueue();
+  expect(screen.queryByRole('tab', { name: /미분류/, hidden: true })).toBeNull();
+});
+const restoreQueue = command('queue allowed', (m) => m.queue === 'refuse' && gateOpen(m), async (m, r) => {
+  m.queue = 'allow';
+  r.drafts.server.queue = 'allow';
+  await r.drafts.rereadQueue();
+});
+
+const changeActor = command('new actor', () => true, async (m, r) => {
+  m.actor = m.actor === ACTOR_1 ? ACTOR_2 : ACTOR_1;
+  await r.drafts.changeActor(m.actor);
+  endDraft(m);
+});
+
+async function run(commands: Iterable<Command>): Promise<void> {
+  const drafts = mountDrafts();
   try {
-    await screen.findByRole('tab', { name: /미분류/ });
-    fireEvent.click(await screen.findByRole('button', { name: /분류 확정/ }));
-    mountedEditorNode = await screen.findByTestId('draft-editor');
-
-    for (const cmd of commands) {
-      switch (cmd) {
-        case 'type': {
-          const editor = screen.queryByTestId('draft-editor') as HTMLTextAreaElement | null;
-          if (!editor) break;
-          const nextText = `draft-${++revision}`;
-          fireEvent.change(editor, { target: { value: nextText } });
-          expectedDraft = nextText;
-          mountedEditorNode = editor;
-          break;
-        }
-        case 'pick_status': {
-          if (!screen.queryByTestId('draft-editor')) break;
-          const picked = await pickStatusInDialog();
-          if (picked !== null) expectedStatusLabel = picked;
-          break;
-        }
-        case 'attach_uploading': {
-          const dialog = screen.queryByTestId('triage-public-update-dialog');
-          if (!dialog) break;
-          const input = dialog.querySelector('input[type="file"]') as HTMLInputElement | null;
-          if (!input) break;
-          const before = pendingUploads.length;
-          fireEvent.change(input, {
-            target: { files: [new File(['hello'], `note-${++attachSeq}.txt`, { type: 'text/plain' })] },
-          });
-          await waitFor(() => expect(pendingUploads.length).toBeGreaterThan(before));
-          break;
-        }
-        case 'notice_loading': {
-          checkMode = 'loading';
-          act(() => {
-            setSearch({
-              view: 'triage',
-              tab: 'untriaged',
-              managedSystem: MS_B,
-              selected: VOC_B,
-            });
-          });
-          await waitFor(() => expect(screen.getByText('불러오는 중…')).toBeInTheDocument());
-          assertKeptAcrossNotice();
-          break;
-        }
-        case 'notice_failed': {
-          checkMode = 'failed';
-          act(() => {
-            setSearch({
-              view: 'triage',
-              tab: 'untriaged',
-              managedSystem: MS_B,
-              selected: VOC_B,
-            });
-          });
-          if (pendingCheck.resolve) {
-            const resolve = pendingCheck.resolve;
-            pendingCheck.resolve = null;
-            await act(async () => {
-              resolve(Response.json({ code: 'internal.unexpected', message: 'fail' }, { status: 503 }));
-            });
-          }
-          await waitFor(() => expect(screen.getByText('분류 권한을 확인하지 못했습니다')).toBeInTheDocument());
-          assertKeptAcrossNotice();
-          break;
-        }
-        case 'notice_gone': {
-          checkMode = 'allow';
-          if (pendingCheck.resolve) {
-            const resolve = pendingCheck.resolve;
-            pendingCheck.resolve = null;
-            await act(async () => {
-              resolve(Response.json({ state: 'approved', decision: { allow: true } }));
-            });
-          }
-          act(() => {
-            setSearch({
-              view: 'triage',
-              tab: 'untriaged',
-              managedSystem: MS_A,
-              selected: VOC_A,
-            });
-          });
-          await act(async () => {
-            await client.refetchQueries({ queryKey: ['permission-check'], exact: false });
-          });
-          assertKeptAcrossNotice();
-          break;
-        }
-        case 'send_in_flight_notice_answer': {
-          const editor = screen.queryByTestId('draft-editor') as HTMLTextAreaElement | null;
-          if (!editor) break;
-          const submitBtn = screen.queryByRole('button', { name: '답변 공개' });
-          if (!submitBtn || (submitBtn as HTMLButtonElement).disabled) break;
-          const beforePublish = publishCount;
-          fireEvent.click(submitBtn);
-          await waitFor(() => expect(publishCount).toBe(beforePublish + 1));
-
-          // Notice arrives while the send is still in flight.
-          checkMode = 'loading';
-          act(() => {
-            setSearch({
-              view: 'triage',
-              tab: 'untriaged',
-              managedSystem: MS_B,
-              selected: VOC_B,
-            });
-          });
-          await waitFor(() => expect(screen.getByText('불러오는 중…')).toBeInTheDocument());
-          assertKeptAcrossNotice();
-          expect(publishCount).toBe(beforePublish + 1);
-
-          // Answer arrives while notice is still shown.
-          const pending = pendingPublish.shift();
-          if (pending) {
-            const nextStatus =
-              (pending.body.next_reporter_facing_status as string | undefined) ?? 'reviewing';
-            await act(async () => {
-              pending.resolve(
-                Response.json({
-                  public_update: {
-                    id: '10000000-0000-4000-8000-000000000091',
-                    voc_id: VOC_A,
-                    body_rich_content: pending.body.body_rich_content,
-                    reporter_facing_status_before: 'received',
-                    reporter_facing_status_after: nextStatus,
-                    skip_public_update: false,
-                    skip_reason: null,
-                    created_at: AT,
-                  },
-                  voc: { ...makeDetail(VOC_A, MS_A, 'VOC A'), reporter_facing_status: nextStatus },
-                }),
-              );
-            });
-          }
-          activeSession = false;
-          expectedDraft = null;
-          expectedStatusLabel = null;
-          mountedEditorNode = null;
-          await waitFor(() => expect(screen.queryByTestId('draft-editor')).toBeNull());
-          break;
-        }
-        case 'submit':
-        case 'submit_then_type': {
-          const editor = screen.queryByTestId('draft-editor') as HTMLTextAreaElement | null;
-          if (!editor) break;
-          const submitBtn = screen.queryByRole('button', { name: '답변 공개' });
-          if (!submitBtn || (submitBtn as HTMLButtonElement).disabled) break;
-          const beforePublish = publishCount;
-          fireEvent.click(submitBtn);
-          await waitFor(() => expect(publishCount).toBe(beforePublish + 1));
-          if (cmd === 'submit_then_type') {
-            const newer = `draft-${++revision}`;
-            fireEvent.change(editor, { target: { value: newer } });
-            expectedDraft = newer;
-          } else {
-            activeSession = false;
-            expectedDraft = null;
-            expectedStatusLabel = null;
-            mountedEditorNode = null;
-          }
-          const pending = pendingPublish.shift();
-          if (pending) {
-            const nextStatus =
-              (pending.body.next_reporter_facing_status as string | undefined) ?? 'reviewing';
-            await act(async () => {
-              pending.resolve(
-                Response.json({
-                  public_update: {
-                    id: '10000000-0000-4000-8000-000000000091',
-                    voc_id: VOC_A,
-                    body_rich_content: pending.body.body_rich_content,
-                    reporter_facing_status_before: 'received',
-                    reporter_facing_status_after: nextStatus,
-                    skip_public_update: false,
-                    skip_reason: null,
-                    created_at: AT,
-                  },
-                  voc: { ...makeDetail(VOC_A, MS_A, 'VOC A'), reporter_facing_status: nextStatus },
-                }),
-              );
-            });
-          }
-          break;
-        }
-        case 'discard': {
-          const closeBtn = screen.queryByRole('button', { name: '닫기' });
-          if (!closeBtn) break;
-          fireEvent.click(closeBtn);
-          const discardBtn = screen.queryByRole('button', { name: '버리기' });
-          if (discardBtn) fireEvent.click(discardBtn);
-          activeSession = false;
-          expectedDraft = null;
-          expectedStatusLabel = null;
-          mountedEditorNode = null;
-          break;
-        }
-        case 'actor_changes': {
-          currentActor = currentActor === ACTOR_1 ? ACTOR_2 : ACTOR_1;
-          const beforePublish = publishCount;
-          await act(async () => {
-            await client.refetchQueries({ queryKey: ['me'], exact: true });
-            await new Promise((resolve) => setTimeout(resolve, 0));
-          });
-          activeSession = false;
-          expectedDraft = null;
-          expectedStatusLabel = null;
-          mountedEditorNode = null;
-          expect(screen.queryByTestId('draft-editor')).toBeNull();
-          expect(publishCount).toBe(beforePublish);
-          break;
-        }
-        case 'access_lost': {
-          checkMode = 'denied';
-          act(() => {
-            setSearch({
-              view: 'triage',
-              tab: 'untriaged',
-              managedSystem: MS_A,
-              selected: VOC_A,
-            });
-          });
-          await act(async () => {
-            await client.refetchQueries({ queryKey: ['permission-check'], exact: false });
-          });
-          activeSession = false;
-          expectedDraft = null;
-          expectedStatusLabel = null;
-          mountedEditorNode = null;
-          await waitFor(() => expect(screen.queryByTestId('draft-editor')).toBeNull());
-          break;
-        }
-      }
-    }
+    await fc.asyncModelRun(() => ({ model: newModel(), real: { drafts, node: null } }), commands);
   } finally {
-    view.unmount();
-    await client.cancelQueries();
-    client.clear();
+    await drafts.dispose();
   }
 }
 
-describe('TriageScreen drafts property (#5010)', () => {
-  it('keeps body, status pick, running upload and DOM node across loading and failed notices', async () => {
-    await runSequence(['type', 'pick_status', 'attach_uploading', 'notice_loading', 'notice_failed', 'notice_gone']);
-  });
+/** A named sequence may not skip a command: one the state does not allow is a mistake in the case. */
+async function runAll(commands: Command[]): Promise<void> {
+  const ran: string[] = [];
+  await run(commands.map((step) => ({
+    check: step.check,
+    run: async (m: Model, r: Real) => { await step.run(m, r); ran.push(String(step)); },
+    toString: () => String(step),
+  })));
+  expect(ran).toEqual(commands.map(String));
+}
 
-  it('keeps an in-flight send alive across a notice and completes with one publish', async () => {
-    await runSequence(['type', 'send_in_flight_notice_answer']);
-  });
+afterEach(() => { vi.unstubAllGlobals(); });
 
-  it('satisfies draft lifetime invariants across generated command sequences', async () => {
+describe('the life of a post-confirm answer (#5010)', () => {
+  it.each<[string, Command[]]>([
+    ['a refused queue', [open, type, pick('progress'), attach, refuseQueue, answerUpload(true), press, answerPublish('ok')]],
+    ['a refused check of another System', [open, type, attach, setAccess('b', 'refuse'), go('B'), answerUpload(true), press, answerPublish('ok')]],
+    ['a failed check of another System', [open, type, setAccess('b', 'fail'), go('B'), press, type, answerPublish('ok'), press]],
+    ['its own refused check', [open, type, attach, go('B'), setAccess('a', 'refuse'), lateUpload(false)]],
+    ['a scope that narrows', [open, type, go('all'), setAccess('a', 'deny')]],
+    ['a failed own check', [open, type, setAccess('a', 'fail'), type, setAccess('a', 'allow'), press]],
+    ['a late upload answer', [open, attach, discard, lateUpload(true), open, attach, discard, lateUpload(false)]],
+    ['a new actor that publishes', [open, type, press, changeActor, latePublish, open, type, press, answerPublish('ok')]],
+    ['a refused write', [open, type, press, answerPublish('refuse'), open, press]],
+    ['a failed write', [open, type, press, answerPublish('fail'), press, answerPublish('ok')]],
+  ])('%s', (_name, commands) => runAll(commands));
+
+  it('holds over generated command sequences', async () => {
+    const actions = [
+      open, type, pick('progress'), pick('received'), attach, answerUpload(true), answerUpload(false), lateUpload(true), lateUpload(false),
+      press, answerPublish('ok'), answerPublish('refuse'), answerPublish('fail'), latePublish, discard, go('A'), go('B'), go('all'),
+      setAccess('a', 'allow'), setAccess('a', 'deny'), setAccess('a', 'refuse'), setAccess('a', 'fail'),
+      setAccess('b', 'allow'), setAccess('b', 'deny'), setAccess('b', 'refuse'), setAccess('b', 'fail'),
+      refuseQueue, restoreQueue, changeActor,
+    ];
     await fc.assert(
-      fc.asyncProperty(
-        fc.array(fc.constantFrom(...COMMANDS), { minLength: 1, maxLength: 6 }),
-        runSequence,
-      ),
-      {
-        numRuns: 10,
-        examples: [
-          [['type', 'pick_status', 'notice_loading', 'notice_gone']],
-          [['type', 'attach_uploading', 'notice_failed', 'notice_gone']],
-          [['type', 'send_in_flight_notice_answer']],
-          [['type', 'actor_changes']],
-          [['type', 'access_lost', 'notice_gone']],
-        ],
-      },
+      fc.asyncProperty(fc.commands([...[open, open, type, attach, press].map((action) => fc.constant(action)), ...actions.map((action) => fc.constant(action))], { maxCommands: 30 }), async (commands) => {
+        await run([open, ...commands]);
+      }),
+      { numRuns: 25, endOnFailure: false },
     );
-  }, 60000);
+  }, 60_000);
 });

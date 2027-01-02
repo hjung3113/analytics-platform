@@ -71,7 +71,9 @@ import { useVocPublicUpdateMutation } from '../../hooks/useVocPublicUpdateMutati
 import { vocConversationPrefixKey, vocDetailQueryKey } from '../../../../lib/cross-system/vocQueryKeys';
 import { mapUnknownError } from '../../../../lib/api/errorMapper';
 import type { MeResponse } from '../../../../lib/api/me';
-import type { ApiError } from '../../../../lib/api/types';
+import { permissionScopeKey } from '../../../../lib/api/permission-reads';
+import { type ApiError, isPermissionDenied } from '../../../../lib/api/types';
+import { permissionCheckRootKey } from '../../../../lib/cross-system/usePermissionCheckBridge';
 import { REPORTER_STATUS_LABELS } from '../../../../lib/copy/reporter-status-labels';
 import { useHostSeam } from '../../../../lib/host/host-seam';
 import {
@@ -129,7 +131,9 @@ export interface PublicUpdateComposerProps {
   discardGeneration?: number;
   /** Called when a confirmed route discard drops this standalone composer. */
   onRouteDiscard?: () => void;
-  /** Parent gate for writes that need a fresh VOC version before submit. */
+  /** The server refused this composer's own publish for lack of permission. */
+  onPublishRefused?: () => void;
+  /** Parent gate for writes: the access of this VOC (`usePublicUpdateAccess`) and, in triage, a fresh VOC version. */
   submissionBlocked?: boolean;
 }
 
@@ -173,6 +177,7 @@ export function PublicUpdateComposer({
   onHeldChange,
   discardGeneration = 0,
   onRouteDiscard,
+  onPublishRefused,
   submissionBlocked = false,
   initialDraftDoc,
   initialNextStatus,
@@ -404,6 +409,11 @@ export function PublicUpdateComposer({
       }
       if (getComposerErrorTone(error.code) == null) {
         notifyError(mapUnknownError(error).message);
+      }
+      if (isPermissionDenied(error)) {
+        void queryClient.invalidateQueries({ queryKey: permissionCheckRootKey });
+        void queryClient.invalidateQueries({ queryKey: permissionScopeKey });
+        onPublishRefused?.();
       }
     },
   });

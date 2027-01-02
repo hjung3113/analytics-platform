@@ -5,6 +5,7 @@ import { type MeResponse, useMeBridge } from '../../../lib/api/me';
 import { type CapabilityScope, fetchCapabilityScopeViaClient } from '../../../lib/api/permission-reads';
 import { usePermissionCheckBridge } from '../../../lib/cross-system/usePermissionCheckBridge';
 import { type OutcomeRead, useReadOutcome } from '../../../lib/query/useReadOutcome';
+import { type WriteAccess, readAccess } from './usePublicUpdateAccess';
 
 const admits = (scope: CapabilityScope | undefined): boolean =>
   scope?.kind === 'all' || (scope?.kind === 'scoped' && scope.managed_system_ids.length > 0);
@@ -56,6 +57,15 @@ export function useTriageGate(managedSystemId: string | undefined) {
   });
   // A scope that is not needed is not read: a failure left in the cache is not the outcome of the read that starts once it is.
   const scoped = useReadOutcome(scope, needsScope ? 'needed' : 'unused');
+  /**
+   * What the workspace-wide reads say about one System. `undefined` leaves the question to that System's own check: a selected System
+   * answers only for itself, and an approved workspace does not name the Systems it is denied in.
+   */
+  const scopeAccess = (systemId: string | undefined): WriteAccess | undefined => {
+    if (!needsScope || systemId === undefined) return undefined;
+    if (checked === 'refused') return 'lost';
+    return readAccess(scoped, scope, ({ scope: held }) => held.kind === 'all' || held.managed_system_ids.includes(systemId));
+  };
 
   // The target whose workbench is open, or null.
   const [openTarget, setOpenTarget] = useState<string | null>(null);
@@ -92,5 +102,5 @@ export function useTriageGate(managedSystemId: string | undefined) {
       for (const read of unanswered) void read.refetch();
     },
   };
-  return { state, allowed, failure, check, me: me.data as MeResponse | undefined, confirmedMe: me.confirmed ?? null };
+  return { state, allowed, failure, check, scopeAccess, me: me.data as MeResponse | undefined, confirmedMe: me.confirmed ?? null };
 }

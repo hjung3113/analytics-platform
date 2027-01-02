@@ -136,16 +136,12 @@ export function TriageScreen(): React.ReactElement {
   // Which reads gate the screen, and which only feed it: see `useTriageGate`.
   const gate = useTriageGate(search.managedSystem);
   const { allowed: isApproved, check: capCheck, me, confirmedMe } = gate;
-  const publicUpdate = useTriagePublicUpdate({ confirmedMe });
-  const { reset: resetPublicUpdate } = publicUpdate;
+  const publicUpdate = useTriagePublicUpdate({ me, confirmedMe });
   const actorId = confirmedMe?.actor.id ?? me?.actor.id ?? null;
   const [seenActorId, setSeenActorId] = useState<string | null>(actorId);
   if (actorId !== null && actorId !== seenActorId) {
     setSeenActorId(actorId);
-    if (seenActorId !== null) {
-      resetPublicUpdate();
-      dropAllDrafts();
-    }
+    if (seenActorId !== null) dropAllDrafts();
   }
   const navCountsQuery = useQuery({
     queryKey: [...NAV_COUNTS_QUERY_KEY, search.managedSystem] as const,
@@ -196,14 +192,6 @@ export function TriageScreen(): React.ReactElement {
     managedSystemId: search.managedSystem,
   });
   const isBlocked = gate.state === 'blocked' || queueDenied;
-  const checkRefused =
-    gate.check.isError &&
-    !isCancelledError(gate.check.error) &&
-    withdrawsRecord(gate.check.error);
-  const publicUpdateAccessLost =
-    (gate.state === 'blocked' || checkRefused) &&
-    (search.managedSystem === undefined ||
-      publicUpdate.session?.managedSystemId === search.managedSystem);
   useEffect(() => {
     if (isBlocked) dropAllDrafts();
   }, [isBlocked, dropAllDrafts]);
@@ -424,8 +412,6 @@ export function TriageScreen(): React.ReactElement {
         {...(tabCounts !== undefined ? { tabCounts } : {})}
         processedCount={processedCount}
         onProcessed={handleProcessed}
-        {...(me !== undefined ? { me } : {})}
-        confirmedMe={confirmedMe}
         onAdvanceVoc={handleAdvanceVoc}
         onSelectVoc={handleSelectVoc}
         onTabChange={handleTabChange}
@@ -443,7 +429,7 @@ export function TriageScreen(): React.ReactElement {
         controller={publicUpdate}
         {...(me !== undefined ? { me } : {})}
         confirmedMe={confirmedMe}
-        accessLost={publicUpdateAccessLost}
+        scopeAccess={gate.scopeAccess}
       />
     </>
   );

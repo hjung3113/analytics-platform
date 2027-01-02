@@ -17,7 +17,6 @@ import { type VocDetailResult, useVocDetail } from '../../../../lib/cross-system
 import { withdrawsRecord } from '../../../../lib/query/refused-read';
 import type { ReadOutcome } from '../../../../lib/query/useReadOutcome';
 import { vocDetailQueryKey } from '../../../../lib/cross-system/vocQueryKeys';
-import type { MeResponse } from '../../../../lib/api/me';
 import { TRIAGE_STATE_LABELS } from '../../../../lib/copy/enum-labels';
 import { GLOSSARY } from '../../../../lib/copy/glossary';
 import { VOC_TRIAGE_PAGING_COPY, VOC_TRIAGE_QUEUE_TOTAL_LABELS, VOC_TRIAGE_TAB_LABELS } from '../../../../lib/copy/voc-views';
@@ -92,8 +91,6 @@ export interface VocTriageScreenProps {
   tabCounts?: Partial<Record<TriageTab, number>>;
   processedCount?: number;
   onProcessed?: (delta: 1 | -1) => void;
-  me?: MeResponse | null;
-  confirmedMe?: MeResponse | null;
   onAdvanceVoc?: (id: string | null) => void;
   onSelectVoc: (id: string) => void;
   onTabChange: (tab: TriageTab) => void;

@@ -148,9 +148,11 @@ function makeDetail(
   };
 }
 
+type WithSession = VocTriageScreenProps & { me?: MeResponse | null; confirmedMe?: MeResponse | null };
+
 /** Mounts the sibling public update owner beside `VocTriageScreen`, matching `TriageScreen`. */
-function WithPublicUpdate(props: VocTriageScreenProps) {
-  const confirmedMe = props.confirmedMe ?? props.me ?? null;
+function WithPublicUpdate({ me, confirmedMe: confirmed, ...props }: WithSession) {
+  const confirmedMe = confirmed ?? me ?? null;
   const publicUpdate = useTriagePublicUpdate({ confirmedMe });
   return (
     <>
@@ -162,7 +164,7 @@ function WithPublicUpdate(props: VocTriageScreenProps) {
       />
       <TriagePublicUpdateDialog
         controller={publicUpdate}
-        {...(props.me !== undefined ? { me: props.me } : {})}
+        {...(me !== undefined ? { me } : {})}
         confirmedMe={confirmedMe}
       />
     </>
@@ -170,7 +172,7 @@ function WithPublicUpdate(props: VocTriageScreenProps) {
 }
 
 /** `TriageScreen` hands the workbench the answer of the shared session read, so what that read loses, the workbench loses. */
-function WithSessionRead(props: VocTriageScreenProps) {
+function WithSessionRead(props: WithSession) {
   return <WithPublicUpdate {...props} me={useMeBridge().data ?? null} />;
 }
 
@@ -257,6 +259,7 @@ function setup({
           voc: { ...detail, reporter_facing_status: body.next_reporter_facing_status },
         });
       }
+      if (url.includes('/me/permissions/check')) return jsonResponse({ state: 'approved', decision: { allow: true } });
       const fetchGate = method === 'GET' ? nextDetailFetchGate : null;
       if (fetchGate !== null) {
         nextDetailFetchGate = null;

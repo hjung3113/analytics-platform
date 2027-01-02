@@ -6,6 +6,7 @@ import * as attachmentsApi from '../../api/attachments';
 import { GENERIC_ERROR_MESSAGE } from '../../api/errorMapper';
 import { ApiError } from '../../api/types';
 import { type HostSeam, HostSeamProvider } from '../../host/host-seam';
+import { isDiscardedEditorUpload } from '../rich-editor-upload';
 import { useAttachmentUploadQueue } from '../useAttachmentUploadQueue';
 
 type UploadedAttachment = Awaited<ReturnType<typeof attachmentsApi.uploadAttachment>>;
@@ -164,5 +165,35 @@ describe('useAttachmentUploadQueue', () => {
     });
     expect(result.current.rows).toHaveLength(0);
     expect(onChange).toHaveBeenLastCalledWith([]);
+  });
+
+  it('unmount ends the queue: running uploads abort, late answers call nobody back, and no new upload starts', async () => {
+    let resolveLate!: (attachment: UploadedAttachment) => void;
+    let rejectLate!: (error: Error) => void;
+    const uploadSpy = vi.spyOn(attachmentsApi, 'uploadAttachment')
+      .mockReturnValueOnce(new Promise<UploadedAttachment>((resolve) => { resolveLate = resolve; }))
+      .mockReturnValueOnce(new Promise<UploadedAttachment>((_, reject) => { rejectLate = reject; }));
+    const calls = { onChange: vi.fn(), onUploadingChange: vi.fn(), onErrorCountChange: vi.fn(), notifyError: vi.fn() };
+    const { result, unmount } = renderHook(() => useAttachmentUploadQueue(calls));
+    const { uploadFile } = result.current;
+    let answered!: Promise<unknown>;
+    let failed!: Promise<unknown>;
+    act(() => {
+      answered = uploadFile(makeFile()).catch((error: unknown) => error);
+      failed = uploadFile(makeFile()).catch((error: unknown) => error);
+    });
+    await waitFor(() => expect(calls.onUploadingChange).toHaveBeenLastCalledWith(true));
+    for (const call of Object.values(calls)) call.mockClear();
+
+    unmount();
+    expect(uploadSpy.mock.calls.map(([, opts]) => opts?.signal?.aborted)).toEqual([true, true]);
+    resolveLate(ATTACHMENT);
+    rejectLate(new ApiError(503, { code: 'storage.unavailable', message: 'down' }));
+    // A caller that waits for its file (the VOC editor) learns that the upload ended with its owner, which is no failure to announce.
+    expect(isDiscardedEditorUpload(await answered)).toBe(true);
+    expect(isDiscardedEditorUpload(await failed)).toBe(true);
+    for (const call of Object.values(calls)) expect(call).not.toHaveBeenCalled();
+    expect(isDiscardedEditorUpload(await uploadFile(makeFile()).catch((error: unknown) => error))).toBe(true);
+    expect(uploadSpy).toHaveBeenCalledTimes(2);
   });
 });
