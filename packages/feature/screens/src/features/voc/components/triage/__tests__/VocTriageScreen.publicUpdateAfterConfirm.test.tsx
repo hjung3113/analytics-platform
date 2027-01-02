@@ -81,6 +81,7 @@ noticeHost.notify.mockImplementation((notice) => {
 beforeAll(registerNoticeHost);
 
 import { VOC_TRIAGE_PUBLIC_UPDATE_COPY } from '../../../../../lib/copy/voc';
+import { TriagePublicUpdateDialog, useTriagePublicUpdate } from '../TriagePublicUpdateDialog';
 import { VocTriageScreen, type VocTriageScreenProps } from '../VocTriageScreen';
 import { jsonResponse } from '../../../../../test/json-response';
 
@@ -147,9 +148,32 @@ function makeDetail(
   };
 }
 
+type WithSession = VocTriageScreenProps & { me?: MeResponse | null; confirmedMe?: MeResponse | null };
+
+/** Mounts the sibling public update owner beside `VocTriageScreen`, matching `TriageScreen`. */
+function WithPublicUpdate({ me, confirmedMe: confirmed, ...props }: WithSession) {
+  const confirmedMe = confirmed ?? me ?? null;
+  const publicUpdate = useTriagePublicUpdate({ confirmedMe });
+  return (
+    <>
+      <VocTriageScreen
+        {...props}
+        onConfirmSuccess={publicUpdate.open}
+        onUndoConfirm={publicUpdate.dismiss}
+        onPublicUpdateHoldChange={publicUpdate.setHeld}
+      />
+      <TriagePublicUpdateDialog
+        controller={publicUpdate}
+        {...(me !== undefined ? { me } : {})}
+        confirmedMe={confirmedMe}
+      />
+    </>
+  );
+}
+
 /** `TriageScreen` hands the workbench the answer of the shared session read, so what that read loses, the workbench loses. */
-function WithSessionRead(props: VocTriageScreenProps) {
-  return <VocTriageScreen {...props} me={useMeBridge().data ?? null} />;
+function WithSessionRead(props: WithSession) {
+  return <WithPublicUpdate {...props} me={useMeBridge().data ?? null} />;
 }
 
 let undoRenderer: ((id: string | number) => ReactNode) | null = null;
@@ -160,7 +184,7 @@ function setup({
   actorRole = 'developer',
   items: suppliedItems,
   seededDetail,
-  Screen = VocTriageScreen,
+  Screen = WithPublicUpdate,
 }: {
   status?: VocListItem['reporter_facing_status'];
   detailStatus?: VocDetailEnvelope['reporter_facing_status'];
@@ -235,6 +259,7 @@ function setup({
           voc: { ...detail, reporter_facing_status: body.next_reporter_facing_status },
         });
       }
+      if (url.includes('/me/permissions/check')) return jsonResponse({ state: 'approved', decision: { allow: true } });
       const fetchGate = method === 'GET' ? nextDetailFetchGate : null;
       if (fetchGate !== null) {
         nextDetailFetchGate = null;

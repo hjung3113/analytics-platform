@@ -58,7 +58,10 @@ export function MilestoneDetailContent({
       />
       <div
         ref={scrollRef}
-        className="min-h-0 flex-1 overflow-y-auto px-6 pt-7 pb-8"
+        role="region"
+        aria-label={milestone.title}
+        tabIndex={-1}
+        className="min-h-0 flex-1 overflow-y-auto px-6 pt-7 pb-8 outline-hidden"
         data-testid="milestone-detail-scroll"
       >
         {/* CP-pixel finding 3 (.review/pixel-514-findings.md): the panel body

@@ -53,7 +53,8 @@ import { type CallToken, useUndoableMutation } from './useUndoableMutation';
 export interface UseTriageCommandArgs {
   voc: VocListItem;
   ownWrites: TriageOwnWrites;
-  onConfirmSuccess?: ((voc: VocListItem) => void) | undefined;
+  /** `input` is the confirmation itself: one object per press, so it also tells two confirmations of one VOC apart. */
+  onConfirmSuccess?: ((voc: VocListItem, input: TriageInput) => void) | undefined;
   onProcessed?: ((delta: 1 | -1) => void) | undefined;
   onMutationFailure?: ((vocId: string) => void) | undefined;
   /** The server refused the command because the VOC is archived or gone. */
@@ -204,7 +205,7 @@ export function useTriageCommand({
           countedRef.current.add(input);
           onProcessedRef.current?.(1);
           if (input.kind === 'confirm' && voc.reporter_facing_status === 'received') {
-            onConfirmSuccess?.(voc);
+            onConfirmSuccess?.(voc, input);
           }
         }
         void invalidateRecovery(queryClient);

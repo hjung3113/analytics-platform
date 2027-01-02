@@ -36,6 +36,14 @@ export const VOC_TRIAGE_GATE_ERROR_TITLES = {
   permission: '분류 권한을 확인하지 못했습니다',
 } as const;
 
+/** Beside a disabled «답변 공개»: the permission it needs is missing or could not be read. */
+export const PUBLISH_ACCESS_COPY = {
+  lost: '이 시스템의 VOC 분류 권한이 없어 답변을 공개할 수 없습니다.',
+  failed: VOC_TRIAGE_GATE_ERROR_TITLES.permission,
+  checking: '확인 중',
+  retry: '다시 확인',
+} as const;
+
 export const VOC_TRIAGE_PAGING_COPY = {
   partial: (count: number) => `${count}건 표시 중 · 더 있습니다.`,
   more: '더 보기',

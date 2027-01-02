@@ -7,6 +7,7 @@ import {
 import { captureApiSession } from '../../../../lib/api/client';
 import type { ApiError, ApiErrorEnvelope } from '../../../../lib/api/types';
 import { VOC_CREATE_TARGETS_QUERY_KEY, VOC_CREATE_TARGETS_STALE_MS, fetchVocCreateTargets } from '../../../../lib/api/voc-create-targets';
+import { isDiscardedEditorUpload } from '../../../../lib/attachments/rich-editor-upload';
 import { useAttachmentUploadQueue } from '../../../../lib/attachments/useAttachmentUploadQueue';
 import { VOC_CREATE_COPY } from '../../../../lib/copy/voc';
 import { useIdempotencyKey } from '../../../../lib/api/useIdempotencyKey';
@@ -337,6 +338,7 @@ export function useVocComposeController({
   }
 
   function handleAttachmentError(err: unknown): void {
+    if (isDiscardedEditorUpload(err)) return;
     if ((err as ApiError | null)?.status === 401 && !isSessionCurrent()) return;
     notifyError(mapHostedError(err, { lang }).message);
   }

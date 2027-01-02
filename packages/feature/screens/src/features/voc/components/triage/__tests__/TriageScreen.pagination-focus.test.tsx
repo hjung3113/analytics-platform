@@ -10,7 +10,7 @@ vi.mock('../../../../../lib/api/client', async (original) => ({ ...(await origin
 vi.mock('../VocTriageScreen', () => ({ VocTriageScreen: ({ items, queueFooter }: VocTriageScreenProps) => <TriageQueue vocs={items} selectedId={null} onSelect={vi.fn()}>{queueFooter}</TriageQueue> }));
 vi.mock('../../../../../lib/api/nav', () => ({ fetchNavCounts: async () => ({ counts: {} }) }));
 vi.mock('../../../../../lib/api/me', () => ({ useMeBridge: () => ({ isLoading: false, data: { workspace_id: 'ws-1', actor: { id: 'actor-1', external_id: 'x', email: 'x@example.test', display_name: '운영자', role_level: 'developer' } } }) }));
-vi.mock('../../../../../lib/cross-system/usePermissionCheckBridge', () => ({ usePermissionCheckBridge: () => ({ isPending: false, data: { state: 'approved' } }) }));
+vi.mock('../../../../../lib/cross-system/usePermissionCheckBridge', async (importOriginal) => ({ ...(await importOriginal<object>()), usePermissionCheckBridge: () => ({ isPending: false, data: { state: 'approved' } }) }));
 import { TriageScreen } from '../TriageScreen';
 
 beforeAll(() => registerTriageTestHost(() => ({ view: 'triage', managedSystem: '00000000-0000-4000-8000-000000000001' }), vi.fn()));

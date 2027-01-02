@@ -1,3 +1,5 @@
+import { RereadFailedNotice, rereadFailure } from '../../../../components/RereadFailedNotice';
+import { withdrawsRecord } from '../../../../lib/query/refused-read';
 import { fromConfirmed, useQueryReadResult } from '../../../../lib/query/use-read';
 import { getMilestone } from '../../../../lib/api/milestones';
 import { isPermissionDenied } from '../../../../lib/api/types';
@@ -62,17 +64,19 @@ export function useMilestoneDetailParts({
   });
   const error = milestoneQuery.error;
   const denied = listDenied || isPermissionDenied(error);
+  const withdrawn = denied || withdrawsRecord(error);
   const loading = !denied && milestoneQuery.isLoading;
-  // Query data can outlive a permission failure. Keep the editor state in this
-  // slot, and use only a permitted record for rendering and writes.
-  const milestone = !denied && error === null ? milestoneQuery.data : undefined;
+  // Query data can outlive a permission or not-found failure. Keep the editor state
+  // in this slot, and keep a held record mounted across transient re-read failures.
+  const milestone = !withdrawn ? milestoneQuery.data : undefined;
   useHostTitle(
     milestone?.id === milestoneId && milestoneQuery.isSuccess && !milestoneQuery.isFetching
       ? formatRecordDocumentTitle({ displayId: milestone.display_id, title: milestone.title })
       : null,
   );
   const read = useQueryReadResult(milestoneQuery, { queryKey });
-  const target = denied ? undefined : fromConfirmed({ read }, ({ read: detail }) =>
+  const reread = rereadFailure(read);
+  const target = withdrawn ? undefined : fromConfirmed({ read }, ({ read: detail }) =>
     detail.id === milestoneId ? detail : undefined);
   const titleEdit = useMilestoneTitleEdit(milestoneId, milestone, target);
   const statusEdit = useMilestoneStatusEdit({ target, titleEdit });
@@ -148,6 +152,7 @@ export function useMilestoneDetailParts({
     headerActions: <MilestoneHeaderActions milestoneId={milestone.id} />,
     body: (
       <>
+        {reread !== null && <RereadFailedNotice failure={reread} detailRef={scrollRef} />}
         <MilestoneDetailContent
           key={milestone.id}
           milestone={milestone}

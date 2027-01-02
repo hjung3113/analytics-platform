@@ -21,6 +21,7 @@
 
 import { type ComposerSurface, useComposerDraft } from '../../hooks/useComposerDraft';
 import { useComposerVisibility } from '../../hooks/useComposerVisibility';
+import type { PublishAccess } from '../../hooks/usePublicUpdateAccess';
 import type { MeResponse } from '../../../../lib/api/me';
 import { type VocDetailEnvelope, isTipTapDocStructurallyEmpty } from '@ap/feature-shared';
 import { DirtyConfirmation } from '@ap/ui';
@@ -52,6 +53,8 @@ export interface ComposerSectionProps {
   voc: VocDetailEnvelope;
   me: MeResponse | null | undefined;
   canTriage?: boolean;
+  /** Whether this actor may publish on this VOC (`usePublicUpdateAccess`). */
+  publicUpdateAccess?: PublishAccess;
   /**
    * Optional close handler provided by the parent panel. When present, a close
    * button (닫기) is rendered and dirty-draft confirmation is gated before the
@@ -78,6 +81,7 @@ export function ComposerSection({
   voc,
   me,
   canTriage = false,
+  publicUpdateAccess,
   onCloseRequest,
   onDirtyChange,
   onConversationPosted,
@@ -282,6 +286,7 @@ export function ComposerSection({
               guardedByParent
               onExtraDirtyChange={setPublicExtraDirty}
               onHeldChange={setPublicHeld}
+              {...(publicUpdateAccess ? { access: publicUpdateAccess } : {})}
               {...(onConversationPosted ? { onPosted: onConversationPosted } : {})}
             />
           </div>

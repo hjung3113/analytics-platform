@@ -81,7 +81,8 @@ const callsTo = (path: string) => calls.filter((call) => call === path).length;
 const wait = (ms: number) => act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
 
 beforeEach(() => {
-  answers = { me: ok(SESSION), scope: SCOPED, check: NOT_APPROVED };
+  // The check of a System agrees with the scope that admits it.
+  answers = { me: ok(SESSION), scope: SCOPED, check: (system) => (system === SYSTEM ? APPROVED() : NOT_APPROVED()) };
   calls = [];
   client = createFeatureQueryClient();
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -231,8 +232,11 @@ describe.each([
   it('withdraws after a 403, and a later 503 does not bring the workbench back, in this mount or the next', async () => {
     const view = mount(initial);
     await writeAnswer();
+    answers.check = REFUSED;
     set(REFUSED);
     await reread(key);
+    // The draft asks the check of its own System, whatever gates the queue.
+    await reread(checkKey(SYSTEM));
     expect(screen.queryByTestId('editor')).toBeNull();
     expect(queryWorkbench()).toBeNull();
     expect(screen.getByRole('heading', { name: '분류', level: 2 })).toBeInTheDocument();
@@ -377,6 +381,7 @@ describe('the point check stops allowing the whole workspace, with the scope nev
       await reread(checkKey(null));
       expectKept(editor);
       await wait(120);
+      await reread(checkKey(SYSTEM));
       expect(screen.queryByTestId('editor')).toBeNull();
       expect(queryWorkbench()).toBeNull();
       expect(screen.getByRole('heading', { name: '분류', level: 2 })).toBeInTheDocument();
@@ -394,6 +399,8 @@ describe('the point check stops allowing the whole workspace, with the scope nev
     expectKept(editor);
     answers.scope = ok({ scope: { kind: 'scoped', managed_system_ids: [] } });
     await reread(SCOPE_KEY);
+    expect(queryWorkbench()).toBeNull();
+    await reread(checkKey(SYSTEM));
     expect(screen.queryByTestId('editor')).toBeNull();
   });
 
@@ -403,6 +410,7 @@ describe('the point check stops allowing the whole workspace, with the scope nev
     answers.check = REFUSED;
     answers.scope = after(60, failWith(503));
     await reread(checkKey(null));
+    await reread(checkKey(SYSTEM));
     expect(screen.queryByTestId('editor')).toBeNull();
     expectOnlyLoading();
     await screen.findByText(CHECK_FAILED);
