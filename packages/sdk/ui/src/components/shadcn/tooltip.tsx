@@ -38,7 +38,7 @@ export const Tooltip: React.FC<TooltipPrimitive.TooltipProps> = ({ onOpenChange,
     </NoticeOwed.Provider>
   );
 };
-type TriggerButtonProps = React.ComponentPropsWithoutRef<'button'> & { asChild: boolean; opensOnClick: boolean; onPress?: React.PointerEventHandler<HTMLButtonElement> };
+type TriggerButtonProps = React.ComponentPropsWithoutRef<'button'> & { asChild: boolean; opensOnClick: boolean; onPress?: React.PointerEventHandler<HTMLButtonElement> | undefined };
 /** The button itself. Radix hands it a pointerdown handler that closes the open tooltip; with `opensOnClick` the caller's own handler takes its place. */
 const TriggerButton = React.forwardRef<HTMLButtonElement, TriggerButtonProps>(({ asChild, opensOnClick, onPress, onPointerDown, ...props }, ref) => {
   const Comp = asChild ? Slot : 'button';
