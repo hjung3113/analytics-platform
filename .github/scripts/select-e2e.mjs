@@ -353,7 +353,7 @@ function selfTest() {
     sub(`dialog-focus.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
   for (const f of ['shadcn/tooltip.tsx', 'nameTagFocus.ts']) check(`watch: PR ${f} → live tab focus`,
     [existsSync(join(repo, `packages/sdk/ui/src/components/${f}`)), pr([`packages/sdk/ui/src/components/${f}`], all)],
-    [true, sub(`contract-live-tabs.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`)]);
+    [true, sub(`contract-live-tabs.spec.ts ${f === 'shadcn/tooltip.tsx' ? 'mcc-highlight-tabs.spec.ts ' : ''}${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`)]);
   check('watch: the popover also runs dialog and drawer focus', pr(['packages/sdk/ui/src/components/shadcn/popover.tsx'], all),
     sub(`dialog-focus.spec.ts drawer-focus.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
   check('watch: the select also runs popup focus', pr(['packages/sdk/ui/src/components/shadcn/select.tsx'], all),
@@ -378,7 +378,6 @@ function selfTest() {
   // #4694: source-only changes to axe-audited surfaces select their guard specs.
   for (const [f, want] of [
     ['packages/sdk/ui/src/panel/InfoTip.tsx', ['mcc-highlight-tabs.spec.ts']],
-    ['packages/sdk/ui/src/components/shadcn/tooltip.tsx', ['mcc-highlight-tabs.spec.ts']],
     [`${C}chart/timeline/TimelineTools.tsx`, ['mcc-highlight-tabs.spec.ts']],
     [`${C}chart/analysisChartFrameParts.tsx`, ['hw-time.spec.ts']],
     [`${C}chart/FrameLegend.tsx`, ['hw-time.spec.ts']],
