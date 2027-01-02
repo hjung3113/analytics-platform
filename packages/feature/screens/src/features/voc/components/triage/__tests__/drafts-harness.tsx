@@ -54,6 +54,7 @@ export function mountDrafts(start: Address = 'A') {
   const client = createFeatureQueryClient();
   const server = {
     actor: ACTOR_1,
+    role: 'developer' as 'developer' | 'admin',
     access: { [MS_A]: 'allow', [MS_B]: 'allow' } as Record<string, Access>,
     /** The workspace-wide question: `deny` makes the gate ask for the scope. */
     workspace: 'deny' as Access,
@@ -69,13 +70,12 @@ export function mountDrafts(start: Address = 'A') {
   /** Permission reads without an answer, oldest first. */
   let heldReads: { system: string | null; answer: (access?: Access) => void }[] = [];
   let heldConfirms: (() => void)[] = [];
-  /** While set, no permission answer arrives: an answer never comes in the same turn as the question. */
-  let inTransit: Promise<void> | null = null;
   const undos: (() => void)[] = [];
   const notifyError = vi.fn<(message: string) => void>();
   let publishSeq = 0;
   let setSearch!: (next: Record<string, string>) => void;
   let showDetail!: (id: string | null) => void;
+  let startVisit!: (next: number) => void;
 
   const row = (id: string) => ({
     id, display_id: `VOC-${id.slice(-3)}`, title: `VOC ${id.slice(-3)}`, primary_managed_system_id: systemOf(id), analytics_area_id: null,
@@ -116,11 +116,10 @@ export function mountDrafts(start: Address = 'A') {
     if (url.pathname === '/me') {
       if (server.session === 'fail') return problem(503, 'internal.unexpected');
       return Response.json({
-        actor: { id: server.actor, external_id: server.actor, email: 'a@x.test', display_name: server.actor.slice(-3), role_level: 'developer' },
+        actor: { id: server.actor, external_id: server.actor, email: 'a@x.test', display_name: server.actor.slice(-3), role_level: server.role },
         workspace_id: 'ws',
       });
     }
-    if (url.pathname.startsWith('/me/permissions/') && inTransit !== null) await inTransit;
     if (url.pathname === '/me/permissions/check') {
       return answerCheck(system, () => (system === null ? server.workspace : server.access[system] ?? 'deny'));
     }
@@ -163,14 +162,7 @@ export function mountDrafts(start: Address = 'A') {
           status: body.next_reporter_facing_status,
           attachmentIds: body.attachment_ids,
           answer: async (kind = 'ok') => {
-            if (kind === 'refuse') {
-              let arrive!: () => void;
-              inTransit = new Promise((done) => { arrive = done; });
-              resolve(problem(403, 'permission.denied'));
-              await settle();
-              inTransit = null;
-              arrive();
-            }
+            if (kind === 'refuse') resolve(problem(403, 'permission.denied'));
             else if (kind === 'fail') resolve(problem(503, 'internal.unexpected'));
             else {
               const before = server.status.get(publishTo) ?? 'received';
@@ -223,7 +215,12 @@ export function mountDrafts(start: Address = 'A') {
     };
     return <HostSeamProvider value={host}>{detailOf === null ? <TriageScreen /> : <Detail vocId={detailOf} />}</HostSeamProvider>;
   }
-  const view = render(<QueryClientProvider client={client}><Page /></QueryClientProvider>);
+  function Session() {
+    const [visit, setVisit] = React.useState(0);
+    startVisit = setVisit;
+    return <Page key={visit} />;
+  }
+  const view = render(<QueryClientProvider client={client}><Session /></QueryClientProvider>);
 
   const editor = () => screen.queryByTestId<HTMLTextAreaElement>('draft-editor');
   const dialog = () => screen.getByTestId('triage-public-update-dialog');
@@ -317,6 +314,13 @@ export function mountDrafts(start: Address = 'A') {
     async changeActor(actor: string) {
       server.actor = actor;
       await act(async () => { await client.refetchQueries({ queryKey: ['me'], exact: true }); });
+      await settle();
+    },
+    /** A confirmed role change: the bridge ends the session generation, its cache and its screens, and the same actor starts again. */
+    async promote() {
+      server.role = 'admin';
+      client.clear();
+      act(() => startVisit(1));
       await settle();
     },
     async dispose() {

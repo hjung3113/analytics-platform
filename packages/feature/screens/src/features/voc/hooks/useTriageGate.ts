@@ -30,8 +30,7 @@ export interface TriageGateFailure {
  *
  * Children of the workbench subscribe to the same queries, and a child that mounts on a query without data reads it again. So the
  * workbench is drawn only with an answer in hand, and a re-read never brings `loading` back: otherwise the read of the child would unmount
- * the child, without end (#4782). A refused publish in the selected System refuses its check (`recordPublishRefusal`): the workbench
- * leaves once and comes back with the answer of the check that runs then.
+ * the child, without end (#4782).
  *
  * `loading` can follow an open workbench only where a first read is still missing: for another Managed System, or when the point check
  * is refused and the scope was never read. When the point check answers "not approved" instead, the open workbench stays until the scope

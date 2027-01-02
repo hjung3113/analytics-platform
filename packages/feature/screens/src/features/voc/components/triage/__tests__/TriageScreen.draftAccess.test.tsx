@@ -86,7 +86,7 @@ describe('the access of the draft is that of its own VOC', () => {
     await drafts.publishes[0]?.answer('refuse');
     expect(drafts.editor()).toBeNull();
     drafts.server.access[MS_A] = 'allow';
-    await drafts.releaseReads();
+    await drafts.rereadAccess();
     expect(await drafts.open()).toBeInTheDocument();
     await waitFor(() => expect(drafts.publishButton()).toBeEnabled());
   });
@@ -106,8 +106,8 @@ describe('the access of the draft is that of its own VOC', () => {
     await drafts.settle();
     expect(drafts.editor()).toBe(editor);
     expect(drafts.publishButton()).toBeDisabled();
-    // The server has just said no: the queue of that System is not shown until the check answers.
-    expect(screen.queryByRole('tab', { name: /미분류/, hidden: true })).toBeNull();
+    // The queue keeps the answer it has until the new one arrives.
+    expect(screen.getByRole('tab', { name: /미분류/, hidden: true })).toBeInTheDocument();
     const asked = drafts.checksOf(MS_A);
     drafts.server.access[MS_A] = 'allow';
     await drafts.releaseReads();
@@ -153,6 +153,93 @@ describe('the access of the draft is that of its own VOC', () => {
     drafts.server.access[MS_A] = 'deny';
     await drafts.releaseReads();
     await waitFor(() => expect(drafts.editor()).toBeNull());
+  });
+
+  it.each([['A', 'fail'], ['A', 'allow'], ['all', 'fail'], ['all', 'allow']] as const)(
+    'closes on its own refused publish when the next check answers at once (address %s, %s)', async (address, answer) => {
+      await write(address);
+      await drafts.press();
+      drafts.server.access[MS_A] = answer;
+      await drafts.publishes[0]?.answer('refuse');
+      await waitFor(() => expect(drafts.editor()).toBeNull());
+    },
+  );
+
+  it('keeps the draft on screen through the late refusals of earlier ones, with Publish off until the check approves', async () => {
+    await write('all');
+    await drafts.press();
+    await drafts.discard();
+    await drafts.open();
+    await waitFor(() => expect(drafts.publishButton()).toBeEnabled());
+    await drafts.press();
+    await drafts.discard();
+    await drafts.publishes[0]?.answer('refuse');
+    drafts.server.access[MS_A] = 'hold';
+    const editor = await drafts.open();
+    drafts.type(TEXT);
+    expect(drafts.publishButton()).toBeDisabled();
+    await drafts.publishes[1]?.answer('refuse');
+    expect(drafts.editor()).toBe(editor);
+    expect(drafts.publishButton()).toBeDisabled();
+    expect(drafts.recheckButton()).toBeNull();
+    drafts.server.access[MS_A] = 'allow';
+    await drafts.releaseReads();
+    await waitFor(() => expect(drafts.publishButton()).toBeEnabled());
+    expect(drafts.editor()).toBe(editor);
+    expect(editor).toHaveValue(TEXT);
+  });
+
+  it.each(['A', 'all'] as const)('keeps an armed draft open through the refusal of an earlier one (address %s)', async (address) => {
+    await write(address);
+    await drafts.press();
+    await drafts.discard();
+    const editor = await drafts.open();
+    drafts.type(TEXT);
+    await waitFor(() => expect(drafts.publishButton()).toBeEnabled());
+    drafts.server.access[MS_A] = 'hold';
+    await drafts.publishes[0]?.answer('refuse');
+    expect(drafts.editor()).toBe(editor);
+    expect(drafts.publishButton()).toBeDisabled();
+    expect(drafts.recheckButton()).toBeNull();
+    drafts.server.access[MS_A] = 'allow';
+    await drafts.releaseReads();
+    await waitFor(() => expect(drafts.publishButton()).toBeEnabled());
+    expect(editor).toHaveValue(TEXT);
+  });
+
+  it('lets a refusal from before a role change only ask again for the draft of the new session', async () => {
+    await write();
+    await drafts.press();
+    await drafts.promote();
+    const editor = await drafts.open();
+    drafts.type(TEXT);
+    await waitFor(() => expect(drafts.publishButton()).toBeEnabled());
+    const asked = drafts.checksOf(MS_A);
+    drafts.server.access[MS_A] = 'hold';
+    await drafts.publishes[0]?.answer('refuse');
+    expect(drafts.checksOf(MS_A)).toBe(asked + 1);
+    expect(drafts.editor()).toBe(editor);
+    expect(drafts.publishButton()).toBeDisabled();
+    drafts.server.access[MS_A] = 'allow';
+    await drafts.releaseReads();
+    await waitFor(() => expect(drafts.publishButton()).toBeEnabled());
+    expect(editor).toHaveValue(TEXT);
+  });
+
+  it('leaves the check to the next draft when nobody reads it at the refusal', async () => {
+    await write('all');
+    await drafts.press();
+    await drafts.discard();
+    const asked = drafts.checksOf(MS_A);
+    drafts.server.access[MS_A] = 'hold';
+    await drafts.publishes[0]?.answer('refuse');
+    expect(drafts.checksOf(MS_A)).toBe(asked);
+    await drafts.open();
+    expect(drafts.checksOf(MS_A)).toBe(asked + 1);
+    expect(drafts.publishButton()).toBeDisabled();
+    drafts.server.access[MS_A] = 'allow';
+    await drafts.releaseReads();
+    await waitFor(() => expect(drafts.publishButton()).toBeEnabled());
   });
 
   it('asks the check of its own System once when no System is selected', async () => {

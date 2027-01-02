@@ -57,7 +57,8 @@ vi.mock('../../../../../lib/api/me', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../../lib/api/me')>()),
   useMeBridge: vi.fn(),
 }));
-vi.mock('../../../../../lib/cross-system/usePermissionCheckBridge', () => ({
+vi.mock('../../../../../lib/cross-system/usePermissionCheckBridge', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
   usePermissionCheckBridge: vi.fn(),
 }));
 vi.mock('@ap/ui', async (importOriginal) => {

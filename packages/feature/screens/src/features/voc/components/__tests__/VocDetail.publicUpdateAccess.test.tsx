@@ -57,6 +57,11 @@ beforeEach(() => {
       check = afterPublish;
       return problem(403, 'permission.denied');
     }
+    if (url.pathname === '/attachments' && init?.method === 'POST') {
+      return Response.json({
+        id: '66666666-6666-4666-8666-666666666666', name: 'note.txt', size_bytes: 5, mime_type: 'text/plain', uploaded_by_actor_id: ME, created_at: AT,
+      }, { status: 201 });
+    }
     return Response.json({ items: [], actors: [], teams: [], page: { has_more: false }, total: 0 });
   }));
 });
@@ -128,6 +133,32 @@ it('stays off after its own refused write until a check that started later answe
   expect(editor).toHaveValue(TEXT);
   answer(ALLOW());
   await waitFor(() => expect(publish()).toBeEnabled());
+});
+
+it('keeps the file of an unsent internal comment through a refused publish and its check', async () => {
+  const editor = await write();
+  await waitFor(() => expect(publish()).toBeEnabled());
+  fireEvent.click(screen.getByRole('tab', { name: '내부 코멘트' }));
+  fireEvent.change(screen.getByTestId('internal-comment-attachment-dropzone-input'), {
+    target: { files: [new File(['hello'], 'note.txt', { type: 'text/plain' })] },
+  });
+  const file = await screen.findByTestId('attachment-row');
+  await screen.findByTestId('attachment-row-check');
+  fireEvent.click(screen.getByRole('tab', { name: '담당자 답변' }));
+  let answer!: (response: Response) => void;
+  const held = new Promise<Response>((resolve) => { answer = resolve; });
+  afterPublish = () => held.then((response) => response.clone());
+  fireEvent.click(publish());
+  await waitFor(() => expect(publishes).toBe(1));
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  expect(publish()).toBeDisabled();
+  expect(screen.getByRole('tab', { name: '내부 코멘트' })).toBeInTheDocument();
+  expect(screen.getByTestId('attachment-row') === file).toBe(true);
+  answer(ALLOW());
+  await waitFor(() => expect(publish()).toBeEnabled());
+  expect(screen.getByTestId('attachment-row') === file).toBe(true);
+  expect(file).toHaveTextContent('업로드 완료');
+  expect(editor).toHaveValue(TEXT);
 });
 
 it('offers the failed check again beside Publish, also in the preview and after a refused write', async () => {

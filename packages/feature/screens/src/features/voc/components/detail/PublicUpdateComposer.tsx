@@ -67,7 +67,7 @@ import {
   isForbiddenTransition,
   useReporterStatusTransitions,
 } from '../../hooks/useReporterStatusTransitions';
-import { type PublishAccess, recordPublishRefusal } from '../../hooks/usePublicUpdateAccess';
+import { type PublishAccess, recheckPublishAccess } from '../../hooks/usePublicUpdateAccess';
 import { useVocPublicUpdateMutation } from '../../hooks/useVocPublicUpdateMutation';
 import { vocConversationPrefixKey, vocDetailQueryKey } from '../../../../lib/cross-system/vocQueryKeys';
 import { mapUnknownError } from '../../../../lib/api/errorMapper';
@@ -117,6 +117,8 @@ export interface PublicUpdateComposerProps {
   onPosted?: (tab: 'public') => void;
   /** Reports whether a successful post cleared the draft or preserved newer edits (#4801, C5). */
   onPublishSettled?: (result: { draftCleared: boolean }) => void;
+  /** The server refused the publish this composer sent. */
+  onPublishRefused?: () => void;
   /** Reports whether a publish request from this composer is currently in flight. */
   onSendingChange?: (sending: boolean) => void;
   /** Reports user edits so a parent close action can ask before discarding. */
@@ -170,6 +172,7 @@ export function PublicUpdateComposer({
   onDraftChange,
   onPosted,
   onPublishSettled,
+  onPublishRefused,
   onSendingChange,
   onDirtyChange,
   guardedByParent = false,
@@ -213,7 +216,7 @@ export function PublicUpdateComposer({
     status: voc.reporter_facing_status,
     updatedAt: voc.updated_at,
   });
-  const sentToRef = useRef<{ vocId: string; managedSystemId: string; actorId: string | undefined } | null>(null);
+  const sentVocIdRef = useRef<string | null>(null);
   useLayoutEffect(() => {
     latestVocRef.current = {
       id: voc.id,
@@ -361,7 +364,7 @@ export function PublicUpdateComposer({
       submitInFlightRef.current = false;
       draftRevision.markSucceeded(vars.idempotencyKey);
       const sameGeneration = draftRevision.isSentGenerationCurrent();
-      const sentVocId = sentToRef.current?.vocId ?? null;
+      const sentVocId = sentVocIdRef.current;
       const latestVoc = latestVocRef.current;
       const sameVoc = sentVocId !== null && sentVocId === latestVoc.id;
       const receiptStatus =
@@ -410,8 +413,9 @@ export function PublicUpdateComposer({
       if (getComposerErrorTone(error.code) == null) {
         notifyError(mapUnknownError(error).message);
       }
-      if (isPermissionDenied(error) && sentToRef.current !== null) {
-        recordPublishRefusal(queryClient, sentToRef.current.actorId, sentToRef.current.managedSystemId, error);
+      if (isPermissionDenied(error)) {
+        recheckPublishAccess(queryClient);
+        onPublishRefused?.();
       }
     },
   });
@@ -436,7 +440,7 @@ export function PublicUpdateComposer({
     submitInFlightRef.current = true;
     setHasStartedSend(true);
     onSendingChange?.(true);
-    sentToRef.current = { vocId: voc.id, managedSystemId: voc.primary_managed_system_id, actorId: me?.actor.id };
+    sentVocIdRef.current = voc.id;
     const snapshot = {
       body: draftDoc,
       status: nextStatus,

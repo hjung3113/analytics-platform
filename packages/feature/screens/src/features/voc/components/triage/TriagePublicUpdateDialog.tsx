@@ -175,7 +175,7 @@ export function TriagePublicUpdateDialog({
   const readResult = useQueryReadResult(detailQuery, { queryKey: vocDetailQueryKey(publicUpdateId) });
   const voc = detailQuery.data !== undefined && 'description_rich_content' in detailQuery.data ? (detailQuery.data as VocDetailEnvelope) : null;
   const managedSystemId = session === null ? undefined : voc?.primary_managed_system_id ?? session.managedSystemId;
-  const access = usePublicUpdateAccess({ managedSystemId, opening: session?.id ?? 0, me, confirmedMe, sessionFailure });
+  const access = usePublicUpdateAccess({ managedSystemId, me, confirmedMe, sessionFailure });
   const activeComposer = session?.composer ?? null;
   const keepOnStatusChange = activeComposer !== null && (activeComposer.sending || activeComposer.dirty || activeComposer.keptAfterSuccess);
   const dialogOpen =
@@ -220,6 +220,7 @@ export function TriagePublicUpdateDialog({
         initialDraftDoc={initialPublicUpdateDoc()}
         focusOnOpen
         onPublishSettled={(result) => settle(sessionId, composerId, result)}
+        onPublishRefused={() => closeComposer(sessionId, composerId)}
         onDirtyChange={(dirty) => patchComposer(sessionId, composerId, { dirty })}
         onSendingChange={(sending) => patchComposer(sessionId, composerId, { sending })}
         onRouteDiscard={() => closeComposer(sessionId, composerId)}
