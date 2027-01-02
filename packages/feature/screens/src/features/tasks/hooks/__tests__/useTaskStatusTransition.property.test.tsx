@@ -640,6 +640,95 @@ describe('useTaskStatusTransition mounted board property tests', () => {
     );
   }, 60_000);
 
+  it('settles gestures across lost answers, intervening writes and reconnect', async () => {
+    await fc.assert(fc.asyncProperty(
+      fc.constantFrom('doing', 'review'),
+      fc.boolean(),
+      fc.boolean(),
+      async (otherStatus, loseReplay, replaceDuringReplay) => {
+        updateTaskStatusMock.mockReset();
+        const real = await mountBoardPropertyHarness();
+        const { hook, client, serverTasks, pendingWrites } = real;
+        const lost = new Error('Connection lost');
+        const outcomes = new Map<string, 'pending' | 'done' | 'error'>();
+        const press = async (name: string, status: TaskStatus) => {
+          outcomes.set(name, 'pending');
+          await act(async () => {
+            void hook.result.current.transition.mutateAsync({ task: serverTasks.c1, status })
+              .then(() => outcomes.set(name, 'done'), () => outcomes.set(name, 'error'));
+          });
+        };
+        const take = () => {
+          const write = pendingWrites.shift();
+          if (!write) throw new Error('Expected a dispatched request');
+          return write;
+        };
+        const confirm = (status: TaskStatus, day: number) => {
+          serverTasks.c1 = { ...serverTasks.c1, status, updated_at: `2026-12-0${day}T00:00:00.000Z` };
+          return { ...serverTasks.c1, source: null };
+        };
+        const readBoard = async () => {
+          await act(async () => {
+            await Promise.all(hook.result.current.board.columns.map((column) => column.query.refetch()));
+          });
+        };
+        try {
+          await press('first', 'todo');
+          const first = take();
+          const receipt = confirm('todo', 2);
+          await act(async () => { first.reject(lost); });
+          expect(outcomes.get('first')).toBe('error');
+
+          const colleague = confirm(otherStatus, 3);
+          await act(async () => {
+            await client.fetchQuery({ queryKey: ['task', colleague.id], queryFn: async () => colleague });
+          });
+          await press('queued', 'reopened');
+          const replay = take();
+          expect(updateTaskStatusMock.mock.calls[1]).toEqual(updateTaskStatusMock.mock.calls[0]);
+          if (replaceDuringReplay) {
+            await press('same-target', 'todo');
+            expect(outcomes.get('queued')).toBe('done'); // Superseded.
+            expect(outcomes.get('same-target')).toBe('pending');
+          }
+          const latest = replaceDuringReplay ? 'same-target' : 'queued';
+          const target = replaceDuringReplay ? 'todo' : 'reopened';
+          if (loseReplay) {
+            await act(async () => { replay.reject(lost); });
+            expect(outcomes.get(latest)).toBe('error');
+            expect(hook.result.current.board.statusView.moves.get(colleague.id)?.at).not.toBe(Infinity);
+            await readBoard();
+            expect(hook.result.current.board.loaded.find(({ id }) => id === colleague.id)?.status).toBe(otherStatus);
+            await press('online', target);
+            const onlineReplay = take();
+            expect(updateTaskStatusMock.mock.calls[2]).toEqual(updateTaskStatusMock.mock.calls[0]);
+            await act(async () => { onlineReplay.resolve(receipt); });
+          } else {
+            await act(async () => { replay.resolve(receipt); });
+          }
+
+          const fresh = take();
+          const active = loseReplay ? 'online' : latest;
+          expect(outcomes.get(active)).toBe('pending');
+          expect(fresh.target).toBe(target);
+          const options = updateTaskStatusMock.mock.lastCall?.[2];
+          expect(options?.ifMatch).toBe(colleague.updated_at);
+          expect(options?.idempotencyKey).not.toBe(updateTaskStatusMock.mock.calls[0]?.[2]?.idempotencyKey);
+          const saved = confirm(target, 4);
+          await act(async () => { fresh.resolve(saved); });
+          expect(outcomes.get(active)).toBe('done');
+          expect([...outcomes.values()]).not.toContain('pending');
+          expect(hook.result.current.board.statusView.moves.get(saved.id)?.at).not.toBe(Infinity);
+          await readBoard();
+          expect(hook.result.current.board.loaded.find(({ id }) => id === saved.id)?.status).toBe(saved.status);
+          expect(pendingWrites).toEqual([]);
+        } finally {
+          await real.dispose();
+        }
+      },
+    ), { seed: 5005, numRuns: 16 });
+  });
+
   it('measures one projectStatusColumns call for 7 columns of 200 cards and 5 intents', () => {
     const cols: ColumnServerInput[] = TASK_BOARD_STATUS_COLUMNS.map((status, ci) => ({
       status,

@@ -78,7 +78,7 @@ export function projectStatusColumns(
     source.placement = destination;
     if (target && destination === status && !target.rows.has(id)) {
       target.incoming.push(projectTaskDetail(source.task, () => status));
-      if (!move || target.column.at <= (move.sentAt ?? move.at) ||
+      if ((move && target.column.at <= (move.sentAt ?? move.at)) ||
           !target.column.data?.pages.at(-1)?.page?.has_more) target.added++;
     }
   }

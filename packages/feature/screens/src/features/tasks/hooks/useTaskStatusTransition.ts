@@ -12,7 +12,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import * as React from 'react';
-import { taskWriteBasis, useTaskStatusSubmit } from './taskStatusAnswers';
+import { useTaskStatusSubmit } from './taskStatusAnswers';
 import {
   TASK_BOARD_SUMMARY_KINDS,
   type TaskBoardScope,
@@ -150,7 +150,7 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
     mutationKey: ['task-status-transition'],
     mutationFn: async ({ id, target, version, key, current }: {
       id: string; target: TaskStatus; version: string; key: string;
-      context: MoveContext; saved: (version: string) => void; failed: () => void; current: () => boolean;
+      context: MoveContext; saved: (version: string) => void; failed: (error: unknown) => void; current: () => boolean;
     }) => {
       if (!isSessionCurrent() || !current()) throw new Error('Task status move ended before dispatch');
       const receipt = await updateTaskStatus(id, target, { ifMatch: version, idempotencyKey: key });
@@ -162,7 +162,7 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
     onError: (error, { context, failed }) => {
       pendingReads.current.delete(context);
       if (!isSessionCurrent()) return;
-      failed();
+      failed(error);
       if (isStaleWrite(error)) queueReconciliation(context, true);
       if (caches.mode !== 'detail' || !mounted.current) notifyError(mapUnknownError(error).message);
     },
@@ -189,19 +189,14 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
     if (caches.mode === 'open') readKeys.push(caches.openKey);
     if (caches.mode === 'status') readKeys.push(caches.columnKey(previousStatus), caches.columnKey(target));
     const context = { scopeKey, previousStatus, target, readKeys };
-    let version: string | undefined;
-    return submit(id, target, async (key, receipt, saved, failed, current) => {
+    return submit(id, target, { version: updated_at, target: previousStatus }, async (key, basis, saved, failed, current) => {
       if (!isSessionCurrent()) return;
-      if (version === undefined) {
-        const basis = taskWriteBasis(client, id, receipt && receipt.version >= updated_at
-          ? { version: receipt.version, target: receipt.target }
-          : { version: updated_at, target: previousStatus });
-        version = basis.version;
+      if (context.previousStatus !== basis.target) {
         context.previousStatus = basis.target;
         if (caches.mode === 'status') readKeys.push(caches.columnKey(basis.target));
       }
       pendingReads.current.add(context);
-      await sendMutation({ id, target, version, key, context, saved, failed, current });
+      await sendMutation({ id, target, version: basis.version, key, context, saved, failed, current });
     });
   }
 

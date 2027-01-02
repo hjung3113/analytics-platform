@@ -20,6 +20,11 @@ type Pending = {
   generation: number;
 };
 
+function canRecoverFocus(doc: Document, taskId: string) {
+  return isFocusUnclaimed(doc) ||
+    doc.activeElement?.closest('[data-task-board-card-id]')?.getAttribute('data-task-board-card-id') === taskId;
+}
+
 // Mount at route lifetime: loading/error/empty branches may remove the DnD subtree.
 export function useTaskBoardKeyboardFocus({
   scope,
@@ -40,13 +45,22 @@ export function useTaskBoardKeyboardFocus({
   const keyboardFocusTask = React.useRef<string | null>(null);
   const [pendingKeyboardFocus, setPendingKeyboardFocus] = React.useState<Pending | null>(null);
   const focusScope = React.useRef(scope);
-  React.useLayoutEffect(
-    () => () => {
+  React.useLayoutEffect(() => {
+    const doc = boardScroller.current?.ownerDocument ?? document;
+    function retireOnFocusChange() {
+      const taskId = keyboardFocusTask.current;
+      if (!taskId || canRecoverFocus(doc, taskId)) return;
       dragGeneration.current += 1;
       keyboardFocusTask.current = null;
-    },
-    [],
-  );
+      setPendingKeyboardFocus(null);
+    }
+    doc.addEventListener('focusin', retireOnFocusChange);
+    return () => {
+      doc.removeEventListener('focusin', retireOnFocusChange);
+      dragGeneration.current += 1;
+      keyboardFocusTask.current = null;
+    };
+  }, [boardScroller]);
   React.useLayoutEffect(() => {
     const previousScope = focusScope.current;
     if (
@@ -91,7 +105,7 @@ export function useTaskBoardKeyboardFocus({
       setPendingKeyboardFocus(null);
     }
     // Optimistic cache writes can commit after drag end. Respect focus moved elsewhere meanwhile.
-    if (isFocusUnclaimed() || board.contains(document.activeElement)) {
+    if (canRecoverFocus(card.ownerDocument, pending.taskId)) {
       card.focus();
     }
   }, [tasks, scope, pendingKeyboardFocus, boardScroller, isFetching, isReconciling, queryClient]);
@@ -103,6 +117,7 @@ export function useTaskBoardKeyboardFocus({
 
   function requestMove(taskId: string, destinationStatus: TaskStatus) {
     const generation = dragGeneration.current;
+    if (!canRecoverFocus(boardScroller.current?.ownerDocument ?? document, taskId)) return () => {};
     keyboardFocusTask.current = taskId;
     setPendingKeyboardFocus({ taskId, destinationStatus, generation });
     // Each mutateAsync invocation retains its own generation, even after a newer move.

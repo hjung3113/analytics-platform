@@ -817,6 +817,27 @@ describe('TaskBoardRoute keyboard dragging', () => {
     expect(columnCount('대기')).toHaveTextContent('0');
   });
 
+  it('C11 leaves focus on another card when the held destination loads', async () => {
+    const otherTask = { ...task, id: '10000000-0000-0000-0000-000000000002', display_id: 'TASK-1001' };
+    let releaseDoing!: () => void;
+    const doingGate = new Promise<void>((resolve) => { releaseDoing = resolve; });
+    const list = boardList([task, otherTask]);
+    vi.mocked(listTasks).mockImplementation(async (options) => {
+      if (options?.status === 'doing') await doingGate;
+      return list(options);
+    });
+    renderWithReadRetention();
+    const card = await screen.findByRole('button', { name: /TASK-1000:/ });
+    const otherCard = screen.getByRole('button', { name: /TASK-1001:/ });
+    await keyboardMove(card, 2);
+    await waitFor(() => expect(updateTaskStatus).toHaveBeenCalledOnce());
+    otherCard.focus();
+    expect(otherCard).toHaveFocus();
+    await act(async () => { releaseDoing(); });
+    await within(screen.getByLabelText('진행 중 열')).findByRole('button', { name: /TASK-1000:/ });
+    expect(otherCard).toHaveFocus();
+  });
+
   it('does not pull focus when later data returns the card after its move settled', async () => {
     const otherTask = {
       ...task,

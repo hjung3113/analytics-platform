@@ -10,24 +10,21 @@ import { refreshSaveRead } from '../../../lib/query/use-save-frame';
 
 export type TaskStatusIntent = { id: string; target: TaskStatus; at: number; sentAt?: number; retired?: boolean };
 type Basis = { version: string; target: TaskStatus };
-type Send = (key: string, receipt: Basis | undefined, saved: (version: string) => void, failed: () => void, current: () => boolean) => Promise<void>;
-type Job = {
+type Send = (key: string, basis: Basis, saved: (version: string) => void, failed: (error: unknown) => void, current: () => boolean) => Promise<void>;
+type Gesture = {
   target: TaskStatus;
-  key: string;
+  initial: Basis;
   send: Send;
-  sentAt: number;
-  done: Promise<void>;
+  at: number;
   resolve: () => void;
   reject: (error: unknown) => void;
-  failed?: boolean;
-  refused?: boolean;
 };
+type Request = Pick<Gesture, 'target' | 'send'> & { basis: Basis; key: string; sentAt: number };
 type Entry = {
-  running?: Job | undefined;
-  wish?: Job | undefined;
-  uncertain?: Job | undefined;
-  saved?: TaskStatusIntent | undefined;
-  receipt?: Basis | undefined;
+  running?: (() => void) | undefined;
+  wish?: Gesture | undefined;
+  unknown?: Request | undefined;
+  confirmed?: (Basis & { projection?: TaskStatusIntent }) | undefined;
 };
 type Answer = { task: TaskDto; at: number };
 
@@ -44,8 +41,8 @@ function readAnswer(client: QueryClient, query: Query) {
 }
 
 function latestAnswer(previous: Answer | undefined, next: Answer) {
-  return !previous || next.at > previous.at ||
-    (next.at === previous.at && next.task.updated_at > previous.task.updated_at) ? next : previous;
+  return !previous || next.task.updated_at > previous.task.updated_at ||
+    (next.task.updated_at === previous.task.updated_at && next.at > previous.at) ? next : previous;
 }
 
 /** Views supply population separately. Only the winning answer or an active move supplies status. */
@@ -63,16 +60,20 @@ function createQueue(client: QueryClient) {
     revision++;
     for (const notify of listeners) notify();
   }
-  function drop(id: string, error: ApiError) {
-    const entry = entries.get(id);
-    if (!entry) return;
-    if (entry.running) entry.running.refused = true;
-    entry.wish?.reject(error);
-    entry.wish = entry.saved = entry.uncertain = entry.receipt = undefined;
-    if (!entry.running) entries.delete(id);
+  function recordRead(entry: Entry, task: TaskDto, at: number) {
+    const confirmed = entry.confirmed;
+    if (confirmed && task.updated_at < confirmed.version) return;
+    const projection = confirmed?.projection;
+    if (projection && !projection.retired && confirmed?.version === task.updated_at && at <= projection.at) {
+      return;
+    }
+    entry.confirmed = projection
+      ? { version: task.updated_at, target: task.status, projection: { ...projection, retired: true } }
+      : { version: task.updated_at, target: task.status };
   }
   const unsubscribe = client.getQueryCache().subscribe(({ type, query, ...event }) => {
     if (!ownsSession()) {
+      for (const entry of entries.values()) entry.wish?.resolve();
       entries.clear();
       refusals.clear();
       unsubscribe();
@@ -87,31 +88,30 @@ function createQueue(client: QueryClient) {
       if (typeof id === 'string' && error instanceof ApiError && (error.status === 403 || error.status === 404) &&
           (action.type === 'error' || action.type === 'setState') && refusals.get(id)?.error !== error) {
         refusals.set(id, { error, at: nextReadOrder() });
-        drop(id, error);
+        const entry = entries.get(id);
+        entry?.running?.();
+        entry?.wish?.reject(error);
+        if (entry) entry.wish = entry.unknown = entry.confirmed = undefined;
         queueMicrotask(() => { if (ownsSession()) refreshSaveRead(client, ['tasks', 'board']); });
       } else if (action.type !== 'success' && action.type !== 'setState' && action.type !== 'error') return;
       if (action.type === 'success' && !action.manual && entries.size > 0) {
         const answer = readAnswer(client, query);
         for (const task of answer?.tasks ?? []) {
           const entry = entries.get(task.id);
-          if (entry && (!entry.receipt || task.updated_at > entry.receipt.version)) {
-            entry.receipt = { target: task.status, version: task.updated_at };
-          }
-          if (entry?.saved && !entry.saved.retired && answer && answer.at > entry.saved.at) {
-            entry.saved = { ...entry.saved, retired: true };
-          }
+          if (entry && answer && answer.at > (refusals.get(task.id)?.at ?? -1)) recordRead(entry, task, answer.at);
         }
       }
     } else if (type !== 'removed') return;
     let oldest: number | undefined;
     for (const [id, entry] of entries) {
-      if (!entry.running && !entry.uncertain && !entry.wish &&
-          (!entry.saved || (oldest ??= taskAnswers().oldest) > entry.saved.at)) entries.delete(id);
+      const projection = entry.confirmed?.projection;
+      if (!entry.running && !entry.unknown && !entry.wish &&
+          (!projection || (oldest ??= taskAnswers().oldest) > projection.at)) entries.delete(id);
     }
     publish();
   });
 
-  function taskAnswers() {
+  function taskAnswers(onlyId?: string) {
     const latest = new Map<string, Answer>();
     let oldest = Infinity;
     for (const query of client.getQueryCache().getAll()) {
@@ -120,7 +120,7 @@ function createQueue(client: QueryClient) {
       if (!answer) continue;
       oldest = Math.min(oldest, answer.at);
       for (const task of answer.tasks) {
-        if (refusals.has(task.id) && answer.at <= (refusals.get(task.id)?.at ?? 0)) continue;
+        if ((onlyId !== undefined && task.id !== onlyId) || answer.at <= (refusals.get(task.id)?.at ?? -1)) continue;
         latest.set(task.id, latestAnswer(latest.get(task.id), { task, at: answer.at }));
       }
     }
@@ -129,93 +129,103 @@ function createQueue(client: QueryClient) {
 
   function view() {
     const { latest } = taskAnswers();
+    const confirmedById = new Map<string, Basis>();
     const moves = new Map<string, TaskStatusIntent>();
     for (const [id, entry] of entries) {
-      const job = entry.wish ?? entry.running;
-      if (job && !job.failed && !job.refused && entry.saved?.sentAt !== job.sentAt) {
-        moves.set(id, { id, target: job.target, at: Infinity, sentAt: job.sentAt });
-      }
-      else if (entry.saved) moves.set(id, entry.saved);
+      const { wish, confirmed } = entry;
+      if (confirmed) confirmedById.set(id, confirmed);
+      if (wish) moves.set(id, { id, target: wish.target, at: Infinity, sentAt: wish.at });
+      else if (confirmed?.projection) moves.set(id, confirmed.projection);
     }
     return {
       moves,
-      status: (task: TaskDto) => resolveTaskStatus(task, latest.get(task.id), moves.get(task.id)),
+      status: (task: TaskDto) => {
+        const answer = latest.get(task.id);
+        const confirmed = confirmedById.get(task.id);
+        const move = moves.get(task.id);
+        if (move?.at === Infinity) return move.target;
+        if (confirmed && confirmed.version > (answer?.task ?? task).updated_at) return confirmed.target;
+        return resolveTaskStatus(task, answer, move);
+      },
       refused: (id: string) => refusals.has(id) && !latest.has(id),
     };
   }
 
-  function submit(id: string, target: TaskStatus, send: Send): Promise<void> {
+  function submit(id: string, target: TaskStatus, initial: Basis, send: Send): Promise<void> {
     if (!ownsSession()) return Promise.resolve();
     const refusal = refusals.get(id);
-    if (refusal && !taskAnswers().latest.has(id)) return Promise.reject(refusal.error);
+    if (refusal && !taskAnswers(id).latest.has(id)) return Promise.reject(refusal.error);
     const entry = entries.get(id) ?? {};
     entries.set(id, entry);
-    if (entry.running && entry.wish?.target === target) return entry.wish.done;
-    if (entry.running?.target === target && !entry.running.refused) {
+    return new Promise<void>((resolve, reject) => {
       entry.wish?.resolve();
-      entry.wish = undefined;
-      publish();
-      return entry.running.done;
-    }
+      entry.wish = { target, initial, send, at: nextReadOrder(), resolve, reject };
+      advance(id, entry);
+    });
+  }
 
-    let resolve!: Job['resolve'];
-    let reject!: Job['reject'];
-    const done = new Promise<void>((yes, no) => { resolve = yes; reject = no; });
-    const retry = entry.uncertain;
-    const job = { target, send, key: mintIdempotencyKey(), sentAt: nextReadOrder(), done, resolve, reject };
-    if (entry.wish?.target !== target) {
-      entry.wish?.resolve();
-      entry.wish = job;
-    }
-    const wanted = entry.wish ?? job;
-    if (!entry.running) {
-      if (retry) {
-        entry.uncertain = undefined;
-        if (retry.target === target) entry.wish = undefined;
-        void run({
-          ...retry,
-          done: wanted.done,
-          resolve: retry.target === target ? wanted.resolve : () => {},
-          reject: retry.target === target ? wanted.reject : () => {},
-        }, true);
-      } else advance();
-    } else publish();
-    return wanted.done;
-
-    function advance() {
-      const next = entry.wish;
-      entry.wish = undefined;
-      if (next) void run(next);
-      else publish();
-    }
-
-    async function run(job: Job, replay = false): Promise<void> {
-      job.failed = false;
-      entry.running = job;
-      publish();
-      const current = () => ownsSession() && !job.refused;
-      try {
-        await job.send(job.key, entry.receipt, (version) => {
-          if (!current()) return;
-          if (!entry.receipt || version >= entry.receipt.version) entry.receipt = { target: job.target, version };
-          entry.saved = { id, target: job.target, at: nextReadOrder(), sentAt: job.sentAt };
-        }, () => {
-          if (!current()) return;
-          job.failed = true;
-          publish();
-        }, current);
-        job.resolve();
-      } catch (error) {
-        if (current() && !isFinalAnswer(error)) {
-          if (entry.wish && !replay) return run(job, true);
-          entry.uncertain = job;
-        }
-        job.reject(error);
+  function advance(id: string, entry: Entry) {
+    const wish = entry.wish;
+    if (!entry.running && wish) {
+      const read = taskAnswers(id).latest.get(id);
+      if (read) recordRead(entry, read.task, read.at);
+      if (entry.unknown) return void run(id, entry, entry.unknown, true);
+      const confirmed = entry.confirmed;
+      const basis = confirmed && confirmed.version >= wish.initial.version ? confirmed : wish.initial;
+      if (basis.target !== wish.target) {
+        return void run(id, entry, { target: wish.target, send: wish.send, basis, key: mintIdempotencyKey(), sentAt: wish.at }, false);
       }
+      entry.wish = undefined;
+      wish.resolve();
+    }
+    if (!entry.running && !entry.unknown && !entry.confirmed?.projection) entries.delete(id);
+    publish();
+  }
+
+  async function run(id: string, entry: Entry, request: Request, replay: boolean) {
+    const refusal = refusals.get(id);
+    const current = () => ownsSession() && refusals.get(id) === refusal;
+    const ownWish = () => !replay && entry.wish?.at === request.sentAt ? entry.wish : undefined;
+    let withdrawn: Gesture | undefined;
+    entry.running = function withdrawWish() {
+      // A refusal revokes projection while the dispatched write still owns its outcome.
+      const wish = ownWish();
+      if (!wish) return;
+      withdrawn = wish;
+      entry.wish = undefined;
+    };
+    entry.unknown = undefined;
+    publish();
+    let rejected: Gesture | undefined;
+    let failed = false;
+    function fail(error: unknown) {
+      if (failed || !current()) return;
+      failed = true;
+      const unknown = !isFinalAnswer(error);
+      if (unknown) entry.unknown = request;
+      // Roll back before reconciliation, but settle the gesture after the mutation finishes.
+      rejected = replay && unknown ? entry.wish : ownWish();
+      if (rejected) entry.wish = undefined;
+      publish();
+    }
+    try {
+      await request.send(request.key, request.basis, (version) => {
+        if (!current()) return;
+        const { target, sentAt } = request;
+        if (!entry.confirmed || version >= entry.confirmed.version) {
+          entry.confirmed = { version, target, projection: { id, target, at: nextReadOrder(), sentAt } };
+        }
+      }, fail, current);
+      const wish = ownWish();
+      if (wish) entry.wish = undefined;
+      (wish ?? withdrawn)?.resolve();
+    } catch (error) {
+      fail(error);
+      (rejected ?? withdrawn)?.reject(error);
+    } finally {
       entry.running = undefined;
-      if (!ownsSession()) entry.wish?.resolve();
-      else if (entry.uncertain) publish();
-      else advance();
+      if (ownsSession()) advance(id, entry);
+      else entry.wish?.resolve();
     }
   }
 
@@ -252,15 +262,4 @@ export function useTaskStatusView() {
 
 export function taskQueueSize(client: QueryClient) {
   return queues.get(client)?.size() ?? 0;
-}
-
-export function taskWriteBasis(client: QueryClient, id: string, initial: Basis) {
-  let basis = initial;
-  for (const query of client.getQueryCache().getAll()) {
-    if (!isTaskAnswer(query)) continue;
-    for (const task of readAnswer(client, query)?.tasks ?? []) {
-      if (task.id === id && task.updated_at >= basis.version) basis = { version: task.updated_at, target: task.status };
-    }
-  }
-  return basis;
 }
