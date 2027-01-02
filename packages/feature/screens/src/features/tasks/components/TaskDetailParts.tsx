@@ -57,8 +57,12 @@ import { useTaskManagedSystems } from '../adapters/taskDisplayAdapters';
 import { ResponsibilityEditor } from './ResponsibilityEditor';
 import { TaskMilestoneEditor } from './TaskMilestoneEditor';
 import { TaskOutcomeSurveysSection } from './TaskOutcomeSurveysSection';
+import { projectTaskDetail } from '../hooks/projectTaskBoard';
+import { useTaskStatusView } from '../hooks/taskStatusAnswers';
 import { TASK_BOARD_STATUS_COLUMNS } from '../hooks/useTaskBoardData';
 import { useTaskStatusTransition } from '../hooks/useTaskStatusTransition';
+
+const SELECT_OPEN_KEYS = [' ', 'Enter', 'ArrowUp', 'ArrowDown'];
 
 const PRIORITY_SEVERITY: Record<TaskDetailDto['priority'], 'low' | 'medium' | 'high' | 'critical'> =
   {
@@ -235,6 +239,7 @@ export function useTaskDetailParts({
     { mode: 'detail', detailKey: ['task', taskId] },
     `task-detail:${taskId}`,
   );
+  const statusView = useTaskStatusView();
 
   const base = { requestClose: onClose };
 
@@ -303,7 +308,10 @@ export function useTaskDetailParts({
     };
   }
 
-  const task: TaskDetailDto = taskQuery.shown;
+  const task: TaskDetailDto = projectTaskDetail(taskQuery.shown, statusView.status);
+  // Any control of the session can be saving this Task. Its status controls wait in place, so focus stays.
+  const statusSaving = statusView.saving(task.id);
+  const waitWhileSaving = (event: React.SyntheticEvent) => { if (statusSaving) event.preventDefault(); };
   const source = task.source;
   const sourceFinding = source?.finding;
   const sourceVoc = source?.voc;
@@ -366,37 +374,44 @@ export function useTaskDetailParts({
             <FieldList>
               <FieldRow label={TASK_STATUS_CONTROL_COPY.select}>
                 <div className="flex flex-col gap-1">
-                  <Select
-                    value={task.status}
-                    disabled={!statusTarget || statusTransition.isPending}
-                    onValueChange={(status) => {
-                      if (statusTarget) statusTransition.mutate({ task: statusTarget.value, status: status as TaskStatus });
-                    }}
-                  >
-                    <SelectTrigger
-                      className="w-fit"
-                      aria-label={TASK_STATUS_CONTROL_COPY.select}
-                      data-testid="task-status-select"
-                      {...(showStatusPermissionReason
-                        ? { 'aria-describedby': statusPermissionReasonId }
-                        : {})}
+                  {/* The trigger owns its own effects, so the frame dims it while it waits. */}
+                  <div className={statusSaving ? 'w-fit opacity-50' : 'w-fit'}>
+                    <Select
+                      value={task.status}
+                      disabled={!statusTarget}
+                      onValueChange={(status) => {
+                        if (statusTarget) statusTransition.mutate({ task: statusTarget.value, status: status as TaskStatus });
+                      }}
                     >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {TASK_BOARD_STATUS_COLUMNS.map((status) => (
-                        <SelectItem key={status} value={status}>
-                          {TASK_STATUS_LABELS[status]}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                      <SelectTrigger
+                        className="w-fit aria-disabled:cursor-not-allowed"
+                        aria-label={TASK_STATUS_CONTROL_COPY.select}
+                        data-testid="task-status-select"
+                        aria-disabled={statusSaving || undefined}
+                        onPointerDown={waitWhileSaving}
+                        onClick={waitWhileSaving}
+                        onKeyDown={(event) => { if (SELECT_OPEN_KEYS.includes(event.key)) waitWhileSaving(event); }}
+                        {...(showStatusPermissionReason
+                          ? { 'aria-describedby': statusPermissionReasonId }
+                          : {})}
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {TASK_BOARD_STATUS_COLUMNS.map((status) => (
+                          <SelectItem key={status} value={status}>
+                            {TASK_STATUS_LABELS[status]}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
                   {showStatusPermissionReason && (
                     <span id={statusPermissionReasonId} className="text-xs text-text-muted">
                       {TASK_STATUS_CONTROL_COPY.permissionRequired}
                     </span>
                   )}
-                  {statusTransition.isPending && (
+                  {statusSaving && (
                     <span role="status" className="text-xs text-text-muted">
                       {TASK_STATUS_CONTROL_COPY.updating}
                     </span>
@@ -589,15 +604,16 @@ export function useTaskDetailParts({
         </ReadContentRegion>
       </>
     ),
-    ...(view === 'board' && task.status !== 'released' && onMoveToNextStatus
+    ...(view === 'board' && statusView.hasNext(task) && onMoveToNextStatus
       ? {
           footer: (
             <div className="border-t border-border-subtle p-3">
               <Button
                 type="button"
                 variant="primary"
-                className="w-full"
-                onClick={() => onMoveToNextStatus(task.id)}
+                className="w-full aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+                aria-disabled={statusSaving || undefined}
+                onClick={() => { if (!statusSaving) onMoveToNextStatus(task.id); }}
               >
                 <ArrowRight className="h-4 w-4" />
                 다음 상태로 이동

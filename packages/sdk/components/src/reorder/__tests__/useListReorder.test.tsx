@@ -501,6 +501,79 @@ describe('useListReorder', () => {
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'up b' }));
   });
 
+  it('keeps the moved row in sight when a move by key leaves the focus on it (#4694)', () => {
+    render(<ReorderHarness />);
+    const checkB = screen.getByRole('checkbox', { name: 'check b' });
+    const reveal = vi.fn();
+    checkB.scrollIntoView = reveal;
+    checkB.focus();
+    fireEvent.keyDown(checkB, { key: 'ArrowUp', altKey: true });
+    expect(document.activeElement).toBe(checkB);
+    expect(reveal).toHaveBeenCalledExactlyOnceWith({ block: 'nearest' });
+  });
+
+  describe('a new order that the list did not ask for, in a 33 px scroll area (#4694)', () => {
+    /** Rows of their own heights, laid out from the DOM order; `scrollIntoView` scrolls as little as the browser does. */
+    function renderPane(heights: Record<string, number>, first: readonly string[]) {
+      function Rows({ ids }: { ids: readonly string[] }) {
+        const reorder = useListReorder({ ids, onMove: () => {} });
+        return <ul data-testid="pane" style={{ overflowY: 'auto' }}>{ids.map(id => {
+          const row = reorder.row(id);
+          return <li key={id} ref={row.rowProps.ref} onKeyDown={row.rowProps.onKeyDown} tabIndex={0} aria-label={id} />;
+        })}</ul>;
+      }
+      const { rerender } = render(<Rows ids={first} />);
+      const pane = screen.getByTestId('pane');
+      Object.defineProperty(pane, 'clientHeight', { value: 33 });
+      pane.getBoundingClientRect = () => new DOMRect(0, 0, 200, 33);
+      const rows = screen.getAllByRole('listitem');
+      const heightOf = (row: Element) => heights[row.getAttribute('aria-label')!]!;
+      const boxOf = (row: Element) => {
+        const above = [...pane.children].slice(0, [...pane.children].indexOf(row)).reduce((sum, each) => sum + heightOf(each), 0);
+        return new DOMRect(0, above - pane.scrollTop, 200, heightOf(row));
+      };
+      for (const row of rows) {
+        row.getBoundingClientRect = () => boxOf(row);
+        row.scrollIntoView = () => {
+          const { top, bottom } = boxOf(row);
+          if (top < 0) pane.scrollTop += top;
+          else if (bottom > 33) pane.scrollTop += bottom - 33;
+        };
+      }
+      const row = (id: string) => screen.getByRole('listitem', { name: id });
+      return { pane, row, order: (ids: readonly string[]) => rerender(<Rows ids={ids} />), box: (id: string) => boxOf(row(id)) };
+    }
+
+    it('keeps a focused row in sight whose place in the order changes', () => {
+      const { pane, row, order, box } = renderPane({ a: 32, b: 32, c: 32 }, ['b', 'c', 'a']);
+      row('a').focus();
+      pane.scrollTop = 64;
+      order(['b', 'a', 'c']);
+      expect(document.activeElement).toBe(row('a'));
+      expect(box('a')).toMatchObject({ top: 0, bottom: 32 });
+      order(['a', 'b', 'c']);
+      expect(box('a')).toMatchObject({ top: 0, bottom: 32 });
+    });
+
+    it('keeps a focused row in sight that taller rows push down at the same place in the order', () => {
+      const { pane, row, order, box } = renderPane({ a: 32, b: 32, c: 80 }, ['a', 'b', 'c']);
+      row('b').focus();
+      pane.scrollTop = 32;
+      order(['c', 'b', 'a']);
+      expect(document.activeElement).toBe(row('b'));
+      expect(box('b')).toMatchObject({ top: 1, bottom: 33 });
+    });
+
+    it('leaves the scroll alone when the person had scrolled the focused row away', () => {
+      const { pane, row, order } = renderPane({ a: 32, b: 32, c: 80 }, ['a', 'b', 'c']);
+      row('b').focus();
+      pane.scrollTop = 95;
+      order(['b', 'a', 'c']);
+      expect(document.activeElement).toBe(row('b'));
+      expect(pane.scrollTop).toBe(95);
+    });
+  });
+
   it('moves up and down by Alt+ArrowUp / Alt+ArrowDown with focus retention and ignores text inputs', () => {
     const onMove = vi.fn();
     render(<ReorderHarness onMoveSpy={onMove} withTextInput />);

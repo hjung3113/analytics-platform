@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from 'react';
+import { useLayoutEffect, useState, useSyncExternalStore } from 'react';
 import { useTabDisplay } from '@ap/kernel/host';
 import { WHEEL_REST_MS } from './timelineGestures';
 import { rowsChanged, stepFor, timeChanged, ViewSteps, type ViewRows, type ViewStep } from './viewSteps';
@@ -735,6 +735,12 @@ function useKeptTimelineView<T>({ initial, tabKey, tabRevision, timeOf }: Timeli
   useLayoutEffect(() => { owner?.(tabRevision === null ? undefined : kept.value); }, [owner, tabRevision, kept.value]);
   return kept.value;
 }
+/** Whether the view's existing history can take a step back. */
+export function useTimelineCanUndo(view: TimelineView): boolean {
+  const { steps } = storeOf(view);
+  return useSyncExternalStore(steps.subscribe, steps.canGoBack, steps.canGoBack);
+}
+
 export function storeOf(view: TimelineView): TimelineViewStore {
   if (view instanceof TimelineViewStore) return view;
   if (view instanceof SharingView) return view.store;

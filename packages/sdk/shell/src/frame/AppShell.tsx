@@ -2,7 +2,7 @@ import { AlertTriangle, Info, X, XCircle } from 'lucide-react';
 import { Suspense, memo, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { formatText, useEquipmentAxes, useI18n, useMessages, type Text, type Toast } from '@ap/kernel';
 import { recordPlace, sidePlace, registerMainScrollReset, SavedViewPreview, useMainTabOptional, useHostPlatformSelector, useReadHostPlatform, useReadLiveScreenScope, useSubscribeScreen, useToastList, type HostPlatform, type Place } from '@ap/kernel/host';
-import { KernelFormSurfaceHost, PlatformPageHeadCorner, PlatformPageMenuGroup, PlatformPageOneLineHead, PlatformPageTitleLead, useCollapsePreference } from '@ap/components';
+import { KernelFormSurfaceHost, PlatformPageHeadCorner, PlatformPageMenuGroup, PlatformPageOneLineHead, PlatformPageTitleLead, VocComposeActionContext, useCollapsePreference, type VocComposeScreen } from '@ap/components';
 import { cn, useFocusHome, DetailPanelFullscreenContext, DetailPanelSlotProvider, isFocusUnclaimed, motionScroll, TransientOverlayScope, useDetailPanelSlotHost } from '@ap/ui';
 import { CommandPalette } from '../routing/CommandPalette';
 import { LeaveConfirmDialog } from '../routing/LeaveConfirmDialog';
@@ -169,11 +169,12 @@ function ShellLayout({ children }: { children: ReactNode }) {
   const setCollapsed = useCallback((next: boolean) => { if (beside) setSplitSidebar(!next); else storeCollapsed(next); }, [beside, storeCollapsed]);
   // The VOC drawer and the detail aside share one right position; a newly visible detail (activation) takes it from the drawer (06 §13).
   const axes = useEquipmentAxes();
-  const freezeVoc = useCallback(() => {
-    const { route, platformScreen, global, page, absoluteUrl, registry } = readPlatform();
+  const freezeVoc = useCallback((screen: VocComposeScreen = readPlatform()) => {
+    const { route, platformScreen, global, page, absoluteUrl, registry } = screen;
     return { route, platformScreen, global, page, absoluteUrl, registry, lang, axes, asOf: t('membershipAsOf') };
   }, [readPlatform, lang, axes, t]);
   const voc = useVocDrawer(slots.vocCompose, freezeVoc, detail.activation, session, canOpen);
+  const { panelId: vocPanelId, openFrom: openVocFrom } = voc ?? {};
   const detailShown = !review && detail.open && !voc?.visible;
   const surfaceOpen = detailShown || (!review && voc?.visible === true);
   const expanded = surfaceOpen && detail.expanded;
@@ -181,6 +182,13 @@ function ShellLayout({ children }: { children: ReactNode }) {
   const { expanded: slotExpanded, toggle: toggleExpanded, setSurfaceVisible } = detail;
   // The VOC drawer registers no detail, so the slot learns its visibility here (in-memory expansion on the board).
   const vocVisible = !review && voc?.visible === true;
+  const vocComposeAction = useMemo(() => !review && vocPanelId && openVocFrom
+    ? {
+      panelId: vocPanelId,
+      visible: vocVisible,
+      openFrom: (source: HTMLButtonElement, screen: VocComposeScreen) => openVocFrom(source, () => freezeVoc(screen)),
+    }
+    : null, [review, vocPanelId, openVocFrom, vocVisible, freezeVoc]);
   useLayoutEffect(() => { setSurfaceVisible(vocVisible); }, [setSurfaceVisible, vocVisible]);
   const wasOpen = useRef(false);
   useLayoutEffect(() => {
@@ -252,7 +260,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
   }, [toggle]);
 
   // The provider wraps the whole layout (not only the rail), so a screen's error view can open the drawer too (#606).
-  return <UndeclaredProvider><MenuTabsProvider value={menuTabs.value}><DetailPanelFullscreenContext.Provider value={fullscreen}><VocDrawerContext.Provider value={voc}><div className="flex h-full overflow-hidden" onFocus={panes.onFocus}>
+  return <UndeclaredProvider><MenuTabsProvider value={menuTabs.value}><DetailPanelFullscreenContext.Provider value={fullscreen}><VocDrawerContext.Provider value={voc}><VocComposeActionContext.Provider value={vocComposeAction}><div className="flex h-full overflow-hidden" onFocus={panes.onFocus}>
     <a href="#platform-main" onClick={event => { event.preventDefault(); panes.skipToContent(loadingCover.current); }}
       className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded-sm focus:bg-surface-card focus:px-3 focus:py-2">{t('skipToContent')}</a>
     {/* The menu is the second stop after the content link: Enter focuses the first menu link (the nav itself is not a focus stop). */}
@@ -325,7 +333,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
     </div>
     <CommandPalette />
     <LeaveConfirmDialog />
-  </div></VocDrawerContext.Provider></DetailPanelFullscreenContext.Provider></MenuTabsProvider></UndeclaredProvider>;
+  </div></VocComposeActionContext.Provider></VocDrawerContext.Provider></DetailPanelFullscreenContext.Provider></MenuTabsProvider></UndeclaredProvider>;
 }
 
 /** Measure the actual header and content box; the page owns inert below its header. */

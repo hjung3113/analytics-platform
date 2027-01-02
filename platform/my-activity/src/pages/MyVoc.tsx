@@ -1,8 +1,8 @@
 import { useMessages, PlatformLink, usePlatform } from '@ap/kernel';
 import { MY_ACTIVITY_MESSAGES } from '../messages';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { TriangleAlert } from 'lucide-react';
-import { PlatformPage, StateMessage } from '@ap/components';
+import { Plus, TriangleAlert } from 'lucide-react';
+import { PlatformPage, StateMessage, useVocCompose } from '@ap/components';
 import { Button, isFocusUnclaimed, useFocusHome } from '@ap/ui';
 import { PublicVocListScreen, VocReadingPane, type PublicVocInitialFocus, type PublicVocQuery } from '@ap/feature-screens/global-screens';
 import { FeatureBridge } from '@ap/feature-bridge';
@@ -37,6 +37,7 @@ function PaneActions({ focusedIndex, paneRef, children }: { focusedIndex: RefObj
  */
 export default function MyVoc() {
   const m = useMessages(MY_ACTIVITY_MESSAGES);
+  const compose = useVocCompose();
   const { pageParam, setPage, linkTo, canOpen } = usePlatform();
   const parsed = parseVocPage(pageParam);
   const onQueryChange = useCallback((patch: Partial<PublicVocQuery>) => setPage(pagePatch(patch)), [setPage]);
@@ -101,7 +102,10 @@ export default function MyVoc() {
     {canOpen('inbox') && <Button asChild size="sm" variant="secondary"><PlatformLink href={linkTo('inbox', { page: { focus: vocId }, returnTo: true })}>{m('myVocHandleInWorkflow')}</PlatformLink></Button>}
     {fullPage && <Button asChild size="sm" variant="secondary"><PlatformLink href={linkTo('voc-detail', { params: { vocId }, returnTo: true })}>{m('myVocFullPage')}</PlatformLink></Button>}
   </PaneActions>;
-  return <PlatformPage layout="fill" bodyInset="none">
+  return <PlatformPage layout="fill" bodyInset="none" primaryAction={compose ? <Button type="button" size="sm"
+    aria-controls={compose.panelId} aria-expanded={compose.visible} onClick={event => compose.openFrom(event.currentTarget)}>
+    <Plus className="size-3.5" aria-hidden />{m('myVocCompose')}
+  </Button> : undefined}>
     <div ref={viewRef} tabIndex={-1} className="h-full outline-hidden">
       <FeatureBridge>
         {/* The absolute layer keeps the list's height out of the fill box's intrinsic size, so the list and reading pane

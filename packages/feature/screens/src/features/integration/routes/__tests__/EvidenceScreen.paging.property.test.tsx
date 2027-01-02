@@ -129,7 +129,8 @@ function pageOf(read: Read) {
   };
 }
 
-async function checkTimeline(timeline: Command[]) {
+/** Runs the events and checks the rules after each one; `atEnd` looks at the screen that is left. */
+async function checkTimeline(timeline: Command[], atEnd?: () => Promise<void>) {
   server.generation = 1;
   server.rows = items.map((_, n) => n + 1);
   reads = [];
@@ -147,6 +148,8 @@ async function checkTimeline(timeline: Command[]) {
   /** The chain as it was before a re-read from its root began: what stays on screen when that re-read fails. */
   let beforeReread: { cursor: string | null; read: Read; rows: number[] }[] | null = null;
   let after: string | null = null;
+  /** The reads the server answered with a page. */
+  const served = new Set<Read>();
   let seen = 0;
   let anchor: { n: number; node: HTMLElement } | null = null;
   const rowButton = (n: number) => screen.queryByRole('button', { name: new RegExp(`행 ${n}\\b`) });
@@ -168,6 +171,7 @@ async function checkTimeline(timeline: Command[]) {
     const link = chain.find((page) => page.read === read);
     if (link) link.rows = body.items.map((item) => numberText(item.quote_or_summary ?? null));
     after = next;
+    served.add(read);
     answer(read, json(body));
   };
   /** Answers the open reads with the pages the server holds, until the screen is at rest. */
@@ -214,9 +218,13 @@ async function checkTimeline(timeline: Command[]) {
           break;
         case 'more': {
           const rows = drawn().length;
+          const here = chain.findIndex((page) => page.cursor === (current().cursor ?? null));
+          const next = chain[here + 1];
           pressed = await click(/^더 보기$/);
-          // A press brings the next page or asks for it: an earlier failure is not its answer.
-          if (pressed) expect(pending().length === 1 || drawn().length > rows).toBe(true);
+          // A press brings the next page or asks for it: an earlier failure is not its answer. A list that became shorter may have answered
+          // that page without rows; then the press adds none and ends the list.
+          const answeredEmpty = next !== undefined && served.has(next.read) && next.rows.length === 0;
+          if (pressed) expect(pending().length === 1 || drawn().length > rows || (answeredEmpty && !screen.queryByRole('button', { name: /^더 보기$/ }))).toBe(true);
           break;
         }
         case 'retry': pressed = await click(/^다시 시도$/); break;
@@ -265,6 +273,7 @@ async function checkTimeline(timeline: Command[]) {
         expect(drawn()).toEqual(chain.slice(0, named + 1).flatMap((page) => page.rows));
       }
     }
+    await atEnd?.();
   } finally {
     view.unmount();
     client.clear();
@@ -302,7 +311,7 @@ afterEach(() => {
 
 it('keeps the address and the drawn page one over any sequence of cursor rotation, shorter lists, failed extensions and Back', async () => {
   await fc.assert(
-    fc.asyncProperty(fc.array(fc.constantFrom(...commands), { maxLength: 10 }), checkTimeline),
+    fc.asyncProperty(fc.array(fc.constantFrom(...commands), { maxLength: 10 }), (timeline) => checkTimeline(timeline)),
     { numRuns: 60, examples: [[['more', 'answer', 'refresh', 'rotate', 'answer']], [['more', 'fail', 'back', 'more', 'answer']]] },
   );
 });
@@ -320,6 +329,23 @@ it('after a re-read finds a shorter list, the address returns to the first page,
 
 it('a failed next page keeps the drawn pages and its own retry, and the address waits for that page', () =>
   checkTimeline(['more', 'fail', 'retry', 'answer']));
+
+it('더 보기 after Back onto a page that became empty ends the list', () =>
+  checkTimeline(['more', 'short', 'back', 'more'], async () => {
+    // The press takes a history entry of its own for the page the server already answered, and asks nothing again.
+    expect([history.length, index, reads.length]).toEqual([2, 1, 2]);
+    expect(current()).toMatchObject({ source: 'note', cursor: '1:1' });
+    expect(drawn()).toEqual([1, 2, 3]);
+    expect(screen.queryByRole('button', { name: /^더 보기$/ })).toBeNull();
+    // Back returns the first page with its control.
+    index -= 1;
+    act(() => { for (const listener of listeners) listener(); });
+    await flush();
+    expect(current()).toEqual({ source: 'note' });
+    expect(drawn()).toEqual([1, 2, 3]);
+    expect(screen.getByRole('button', { name: /^더 보기$/ })).toBeEnabled();
+    expect(reads).toHaveLength(2);
+  }));
 
 it('Back to the first page draws it from the start, and 더 보기 asks the page after it again', () =>
   checkTimeline(['more', 'answer', 'back', 'more', 'answer']));

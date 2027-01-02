@@ -441,27 +441,26 @@ function listPredicates(input: ListInput) {
   return predicates;
 }
 
-export async function listTasksByWorkspace(db: Db | Tx, input: ListPageInput): Promise<TaskRow[]> {
-  const predicates = listPredicates(input);
-  if (input.cursor !== undefined)
-    predicates.push(
-      sql`(updated_at, id) < (${input.cursor.timestamp}::timestamptz, ${input.cursor.id}::uuid)`,
-    );
-  const result = await (db as Db).execute<TaskRowSql>(sql`
+/** One statement reads the first page and the total, so a commit cannot fall between them. Later pages carry no total. */
+export async function listTasksByWorkspace(
+  db: Db | Tx,
+  input: ListPageInput,
+): Promise<{ rows: TaskRow[]; total: number | undefined }> {
+  const population = sql.join(listPredicates(input), sql` AND `);
+  const first = input.cursor === undefined;
+  const result = await (db as Db).execute<TaskRowSql & { list_total?: number }>(sql`
     SELECT ${TASK_SELECT}, updated_at::text AS cursor_timestamp
+           ${first ? sql`, (SELECT count(*)::int FROM task.tasks WHERE ${population}) AS list_total` : sql``}
       FROM task.tasks
-     WHERE ${sql.join(predicates, sql` AND `)}
+     WHERE ${population}
+           ${input.cursor === undefined ? sql`` : sql`AND (updated_at, id) < (${input.cursor.timestamp}::timestamptz, ${input.cursor.id}::uuid)`}
      ORDER BY updated_at DESC, id DESC
     LIMIT ${input.limit + 1}
   `);
-  return result.rows.map(mapTaskRow);
-}
-export async function countListRows(db: Db | Tx, input: ListInput): Promise<number> {
-  const result = await (db as Db).execute<{ total: number }>(sql`
-    SELECT count(*)::int AS total FROM task.tasks 
-    WHERE ${sql.join(listPredicates(input), sql` AND `)}
-  `);
-  return Number(result.rows[0]?.total ?? 0);
+  return {
+    rows: result.rows.map(mapTaskRow),
+    total: first ? Number(result.rows[0]?.list_total ?? 0) : undefined,
+  };
 }
 
 export async function listPrimaryManagedSystemIds(

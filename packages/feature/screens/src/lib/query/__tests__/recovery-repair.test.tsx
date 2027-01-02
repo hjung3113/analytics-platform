@@ -217,7 +217,7 @@ it.each(repairs)(
   },
 );
 
-it('a superseded successful Task status transition still invalidates recovery', async () => {
+it('every successful Task status transition invalidates recovery', async () => {
   const pending: ((response: Response) => void)[] = [];
   vi.stubGlobal(
     'fetch',
@@ -238,14 +238,14 @@ it('a superseded successful Task status transition still invalidates recovery', 
   );
   act(() => result.current.mutate({ task, status: 'doing' }));
   await waitFor(() => expect(pending).toHaveLength(1));
-  act(() => result.current.mutate({ task, status: 'released' }));
-  await waitFor(() => expect(pending).toHaveLength(2));
   await act(async () =>
     pending[0]?.(new Response(JSON.stringify({ ...task, status: 'doing', source: null }))),
   );
   await waitFor(() =>
     expect(keys.map((key) => client.getQueryState(key)?.isInvalidated)).toEqual([true, true]),
   );
+  act(() => result.current.mutate({ task, status: 'released' }));
+  await waitFor(() => expect(pending).toHaveLength(2));
   for (const key of keys) client.setQueryData(key, { value: 'between' });
   await act(async () =>
     pending[1]?.(new Response(JSON.stringify({ ...task, status: 'released', source: null }))),

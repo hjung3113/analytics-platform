@@ -741,20 +741,6 @@ describe('TaskBoardRoute', () => {
     await waitFor(() => expect(screen.getByLabelText('대기 열')).toHaveTextContent('TASK-1000'));
   });
 
-  it('does not allow an older failed mutation to clobber a newer optimistic move', async () => {
-    const first = deferred<never>();
-    const second = deferred<never>();
-    api.listTasks.mockImplementation(boardList([task]));
-    api.updateTaskStatus.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
-    renderBoard();
-    await screen.findByText('TASK-1000');
-    fireEvent.click(screen.getByRole('button', { name: 'simulate drag to doing' }));
-    await waitFor(() => expect(screen.getByLabelText('진행 중 열')).toHaveTextContent('TASK-1000'));
-    fireEvent.click(screen.getByRole('button', { name: 'simulate drag to doing' }));
-    first.reject(new Error('first failed'));
-    await waitFor(() => expect(screen.getByLabelText('진행 중 열')).toHaveTextContent('TASK-1000'));
-  });
-
   it('rolls back and refetches after a stale-write conflict', async () => {
     const update = deferred<never>();
     api.listTasks.mockImplementation(boardList([task]));
@@ -928,18 +914,24 @@ describe('TaskBoardRoute', () => {
 
   it('refreshes the selected detail after moving a task from done to released', async () => {
     const doneTask = { ...task, status: 'done' as const };
-    const releasedTask = { ...doneTask, status: 'released' as const };
+    const releasedTask = { ...doneTask, status: 'released' as const, updated_at: '2026-12-31T00:00:00.000Z' };
     api.listTasks.mockImplementation(boardList([doneTask]));
     api.getTask
       .mockResolvedValueOnce({ ...doneTask, source: null })
       .mockResolvedValueOnce({ ...releasedTask, source: null });
-    api.updateTaskStatus.mockResolvedValue(releasedTask);
+    let save!: (result: typeof releasedTask) => void;
+    api.updateTaskStatus.mockReturnValue(new Promise((resolve) => { save = resolve; }));
 
     renderBoard(doneTask.id, undefined, true);
     const footerAction = await screen.findByRole('button', { name: '다음 상태로 이동' });
     expect(screen.getAllByText('완료').length).toBeGreaterThan(0);
 
+    footerAction.focus();
     fireEvent.click(footerAction);
+    await waitFor(() => expect(footerAction).toHaveAttribute('aria-disabled', 'true'));
+    // The last step removes the button: it stays until the server answers. Then the drawer, a focus home, takes the focus.
+    expect(footerAction).toHaveFocus();
+    await act(async () => { save(releasedTask); });
 
     await waitFor(() => expect(api.getTask).toHaveBeenCalledTimes(2));
     await waitFor(() =>

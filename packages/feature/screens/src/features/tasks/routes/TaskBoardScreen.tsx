@@ -47,7 +47,7 @@ import {
   useSensor,
   useSensors,
 } from '@dnd-kit/core';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -67,8 +67,6 @@ import { useTaskBoardDragGeometry } from '../components/task-board/useTaskBoardD
 import {
   type TaskBoardServerFilters,
   taskBoardColumnKey,
-  taskBoardColumnOptions,
-  taskMatchesBoardPopulation,
   useTaskBoardData,
   useTaskBoardSummary,
 } from '../hooks/useTaskBoardData';
@@ -222,7 +220,6 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
   );
   const requestsHref = searchHref('/tasks', { view: REQUESTS_VIEW, managedSystem });
   const requestsLinkable = canLink(requestsHref);
-  const queryClient = useQueryClient();
   const writeSearch = React.useCallback(
     (draft: string) => {
       const next = draft.trim();
@@ -237,7 +234,7 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
     committed: q ?? '',
     write: writeSearch,
   });
-  const [activeTask, setActiveTask] = React.useState<TaskDto | null>(null);
+  const [dragTask, setActiveTask] = React.useState<TaskDto | null>(null);
   const [dropAnimation, setDropAnimation] = React.useState<DropAnimation | null>(null);
   const geometry = useTaskBoardDragGeometry();
   const { boardScroller } = geometry;
@@ -263,46 +260,6 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
     () => ({ managedSystem, q, publicUpdate }),
     [managedSystem, q, publicUpdate],
   );
-  const data = useTaskBoardData({ scope, filters: serverFilters, statusGrouping });
-  const summary = useTaskBoardSummary(scope);
-  const caches = React.useMemo(
-    () =>
-      statusGrouping
-        ? ({
-            mode: 'status',
-            summaryScope: scope,
-            includesFallback: (task: TaskDto) =>
-              taskMatchesBoardPopulation(task, scope, serverFilters),
-            columnKey: (status: TaskStatus) => taskBoardColumnKey(scope, serverFilters, status),
-            ensureColumn: (status: TaskStatus) =>
-              queryClient.ensureInfiniteQueryData(
-                taskBoardColumnOptions(scope, serverFilters, status),
-              ),
-          } as const)
-        : ({ mode: 'open', openKey: data.openKey, summaryScope: scope } as const),
-    [statusGrouping, scope, serverFilters, queryClient, data.openKey],
-  );
-  const mutation = useTaskStatusTransition(
-    caches,
-    JSON.stringify({ groupBy, ...scope, filters: serverFilters }),
-  );
-  const { actors, error: actorsError, isPending: actorsPending } = useWorkspaceActors();
-  const unknownActorLabel = readErrorMessage(actorsError, personFallbackLabel({ pending: actorsPending }));
-  const systemNames = useTaskManagedSystemNames();
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
-    useSensor(KeyboardSensor, {
-      coordinateGetter: geometry.coordinateGetter,
-      scrollBehavior: 'auto',
-    }),
-  );
-  const actorNames = React.useMemo(
-    () => actorLabelsById(actors),
-    [actors],
-  );
-  const items = data.loaded;
-  const teamNames = useTaskTeamNames(items);
-
   // Selection: URL param or a click only (no first-item auto-selection); a Task that no loaded
   // page contains resolves through GET /tasks/:id.
   const onSelectionChange = React.useCallback(
@@ -336,6 +293,43 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
       markLinkMissing();
     }
   }, [detailQuery.data, detailQuery.error, selectedId, managedSystem, markLinkMissing]);
+
+  const transitionScopeKey = JSON.stringify({ groupBy, ...scope, filters: serverFilters });
+  const data = useTaskBoardData({
+    scope,
+    filters: serverFilters,
+    statusGrouping,
+    detail: linkMissing ? undefined : detailQuery.data,
+  });
+  const summary = useTaskBoardSummary(scope);
+  const caches = React.useMemo(
+    () =>
+      statusGrouping
+        ? ({
+            mode: 'status',
+            summaryScope: scope,
+            columnKey: (status: TaskStatus) => taskBoardColumnKey(scope, serverFilters, status),
+          } as const)
+        : ({ mode: 'open', openKey: data.openKey, summaryScope: scope } as const),
+    [statusGrouping, scope, serverFilters, data.openKey],
+  );
+  const mutation = useTaskStatusTransition(caches, transitionScopeKey);
+  const { actors, error: actorsError, isPending: actorsPending } = useWorkspaceActors();
+  const unknownActorLabel = readErrorMessage(actorsError, personFallbackLabel({ pending: actorsPending }));
+  const systemNames = useTaskManagedSystemNames();
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: geometry.coordinateGetter,
+      scrollBehavior: 'auto',
+    }),
+  );
+  const actorNames = React.useMemo(
+    () => actorLabelsById(actors),
+    [actors],
+  );
+  const items = data.loaded;
+  const teamNames = useTaskTeamNames(items);
 
   const focusScope = React.useMemo(
     () => ({ groupBy, managedSystem, publicUpdate, q, filters: filtersKey }),
@@ -459,7 +453,7 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
     const task = event.active.data.current?.task as TaskDto | undefined;
     const target = event.over?.id;
     const willMove =
-      groupBy === 'status' && task && typeof target === 'string' && task.status !== target;
+      groupBy === 'status' && task && !data.statusView.saving(task.id) && !data.statusView.refused(task.id) && typeof target === 'string' && task.status !== target;
     // dnd-kit reads this state after the end-event commit.
     setDropAnimation(willMove ? null : taskDropAnimation());
     setActiveTask(null);
@@ -468,7 +462,6 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
         event.activatorEvent instanceof KeyboardEvent
           ? keyboardFocus.requestMove(task.id, target as TaskStatus)
           : null;
-      // Per-invocation promises also settle when a newer mutation supersedes this one.
       void mutation.mutateAsync({ task, status: target as TaskStatus }).catch(() => {
         recoverRejection?.();
       });
@@ -476,13 +469,14 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
   }
   const selected =
     !linkMissing && selectedId
-      ? (items.find((item) => item.id === selectedId) ?? detailQuery.data ?? null)
+      ? (items.find((item) => item.id === selectedId) ?? data.selectedTask ?? null)
       : null;
   const openDetailId = !linkMissing ? selectedId : null;
   function moveToNextStatus(taskId: string) {
+    if (data.statusView.saving(taskId)) return;
     const task =
       items.find((item) => item.id === taskId) ??
-      (detailQuery.data?.id === taskId ? detailQuery.data : undefined);
+      (data.selectedTask?.id === taskId ? data.selectedTask : undefined);
     const nextStatus: Partial<Record<TaskStatus, TaskStatus>> = {
       backlog: 'todo',
       todo: 'doing',
@@ -491,7 +485,7 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
       done: 'released',
       reopened: 'todo',
     };
-    const next = task && nextStatus[task.status];
+    const next = task && !data.statusView.refused(task.id) && nextStatus[data.statusView.status(task)];
     if (task && next) {
       keyboardFocus.replaceTask(taskId);
       mutation.mutate({ task, status: next });
@@ -503,8 +497,7 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
     pending: query.isPending,
     errored: query.isError && query.data === undefined,
   }));
-  const primaryEmpty =
-    items.length === 0 && queryStates.every((query) => query.isSuccess && !query.isPlaceholderData);
+  const primaryEmpty = data.serverEmpty;
   const summaryEmpty = summary.empty.all || summary.empty.unassigned || summary.empty.doing;
   const milestoneChoicesEmpty =
     milestoneChoices.isSuccess &&
@@ -581,11 +574,14 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
       />
     );
   }
+  // A card to draw needs no answer of a list: each column then tells its own loading or failure beside it. Empty answers of a
+  // system are different: whether the person may still read it has to be known first.
+  const nothingDrawn = data.loaded.length === 0;
   const boardLoading =
     (primaryEmpty && scopedPermission.state === 'checking') ||
-    states.every(({ pending }) => pending);
+    (nothingDrawn && states.every(({ pending }) => pending));
   const scopeCheckFailed = primaryEmpty && scopedPermission.state === 'error';
-  const boardError = scopeCheckFailed || states.every(({ errored }) => errored);
+  const boardError = scopeCheckFailed || (nothingDrawn && states.every(({ errored }) => errored));
   const firstError = states.find(({ errored }) => errored)?.query.error;
   const settled = queryStates.every(
     (query) =>
@@ -600,6 +596,7 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
       ? data.openItems.length
       : undefined;
   const boardEmpty = settled && totalCount === 0 && !hasPersonalFilters;
+  const activeTask = dragTask && !data.statusView.refused(dragTask.id) ? dragTask : null;
   const activeAssignee = activeTask
     ? resolveTaskAssignee(activeTask.assignee_actor_id, actorNames)
     : null;
@@ -658,7 +655,8 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
             actorNamesById: actorNames,
             actorsPending,
             managedSystemNamesById: systemNames,
-            hasActionFooter: selected !== null && selected.status !== 'released',
+            hasActionFooter: selected !== null && !data.statusView.refused(selected.id) &&
+              data.statusView.hasNext(selected),
             onMoveToNextStatus: moveToNextStatus,
             onClose: closePanel,
           })
@@ -809,6 +807,7 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
                         names={{ systems: systemNames, actors: actorNames, teams: teamNames }}
                         unknownActorLabel={unknownActorLabel}
                         enabled={statusGrouping}
+                        isSaving={data.statusView.saving}
                       />
                     );
                   })}

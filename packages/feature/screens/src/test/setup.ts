@@ -54,3 +54,10 @@ if (typeof globalThis.ResizeObserver === 'undefined') {
   }
   globalThis.ResizeObserver = ResizeObserverStub as unknown as typeof ResizeObserver;
 }
+
+// jsdom lays out no text, so a Range has neither rectangle method. ProseMirror asks a Range where the selection is when it scrolls to it,
+// one frame after a focus: the throw then belongs to no test and fails the whole run.
+if (typeof Range !== 'undefined' && typeof Range.prototype.getClientRects !== 'function') {
+  Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
+  Range.prototype.getBoundingClientRect = () => new DOMRect();
+}

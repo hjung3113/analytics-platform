@@ -9,6 +9,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { isFocusUnclaimed, readMotionTiming, subscribeMotion } from '@ap/ui';
+import { parseTranslateY, revealInScroll, showsInScroll } from '../visibleArea';
 import { clampReorderOffset, computeReorderOffsets, pickReorderSlot, type ReorderRowGeometry } from './reorderLayout';
 import { useHandleDrag } from './useHandleDrag';
 
@@ -84,18 +85,6 @@ function isPermutation(a: readonly string[], b: readonly string[]): boolean {
   return set.size === b.length && b.every(id => set.has(id));
 }
 
-function parseTranslateY(transform: string | undefined): number {
-  if (!transform || transform === 'none') return 0;
-  const m = /^matrix(3d)?\(([^)]+)\)$/.exec(transform);
-  if (m?.[2]) {
-    const ty = Number(m[2].split(',')[m[1] ? 13 : 5]);
-    return Number.isFinite(ty) ? ty : 0;
-  }
-  const t = /(?:translate3d\([^,]+,|translateY\()\s*([+-]?\d*\.?\d+)px/.exec(transform);
-  const ty = t?.[1] !== undefined ? Number(t[1]) : 0;
-  return Number.isFinite(ty) ? ty : 0;
-}
-
 const seenTransformY = (node: HTMLElement) =>
   parseTranslateY(node.ownerDocument.defaultView?.getComputedStyle(node).transform);
 
@@ -145,6 +134,14 @@ function edgeScrollDelta(scroller: HTMLElement, clientY: number): number {
     return Math.max(1, Math.ceil(Math.min(1, Math.max(0, (clientY - (rect.bottom - edge)) / edge)) * EDGE_SCROLL_MAX_STEP_PX));
   }
   return 0;
+}
+
+function focusedInRows(rows: Iterable<HTMLElement>): Element | null {
+  for (const row of rows) {
+    const focused = row.ownerDocument.activeElement;
+    if (focused && row.contains(focused)) return focused;
+  }
+  return null;
 }
 
 /** Shared pointer-drag, button, and Alt+ArrowUp/Down reordering mechanics for an ordered list of ids. */
@@ -326,6 +323,10 @@ export function useListReorder({ ids, onMove, animate = false }: ListReorderOpti
     ? new Map([...rowNodes.current].map(([id, node]) => [id, node.offsetTop + seenTransformY(node)]))
     : null;
 
+  // The focused element in a row that the person has in sight, before the new order is in the DOM. It only reads, as above.
+  const seenFocus = sameIds(prevIdsRef.current, ids) ? null : focusedInRows(rowNodes.current.values());
+  const keepInSight = seenFocus && showsInScroll(seenFocus) ? seenFocus : null;
+
   useLayoutEffect(() => {
     const idsChanged = !sameIds(prevIdsRef.current, ids);
     prevIdsRef.current = ids;
@@ -350,6 +351,14 @@ export function useListReorder({ ids, onMove, animate = false }: ListReorderOpti
         raisedIdRef.current = null;
       }
       place(undefined, undefined, seenTops);
+    }
+
+    // The browser does not scroll after a row that moves under its own focus. What the person saw before the new order stays in sight after it,
+    // whoever changed the order, and so does what they move by key. Anything else they had scrolled away from, and it stays away.
+    // This comes last: an ended drag and the placement above have then settled where each row comes to rest.
+    if (idsChanged) {
+      const focused = focusedInRows(rowNodes.current.values());
+      if (focused && (focused === keepInSight || focusPlan.current?.held)) revealInScroll(focused);
     }
   });
 
