@@ -26,6 +26,7 @@ const clients: QueryClient[] = [];
 function mount(state: string, queueDenied = false, requestableSystem: string | null = B) {
   vi.mocked(usePermissionCheck).mockImplementation(({ capability, managedSystemId }) => ({
     isPending: false,
+    fetchStatus: 'idle',
     data: capability === 'voc.read' && managedSystemId === requestableSystem
       ? { state: 'request_access', decision: { allow: false } }
       : { state, decision: { allow: state === 'approved' } },

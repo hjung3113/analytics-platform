@@ -264,7 +264,7 @@ export function TriageScreen(): React.ReactElement {
     const check = queueDenied ? hintedCheck : capCheck;
     const checkStatus = queueDenied && queueRequest === undefined ? 'success' : permissionCheckStatus({
       isPending: check.isPending, isError: check.isError,
-      isFetching: check.isFetching || (queueDenied && isFetching),
+      fetchStatus: queueDenied && isFetching ? 'fetching' : check.fetchStatus,
     });
     const permissionState = checkStatus === 'success' &&
       (!queueDenied || (queueRequest && check.data?.decision.allow === false)) ? check.data?.state : undefined;
