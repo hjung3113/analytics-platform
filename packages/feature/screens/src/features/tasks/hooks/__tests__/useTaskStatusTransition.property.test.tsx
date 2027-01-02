@@ -178,7 +178,9 @@ describe('projectStatusColumns pure invariants', () => {
           backlog.ids = ['stays'];
           backlog.total = sourceUnloaded + 1;
           todo.ids = event === 'unanswered' ? ['moving'] : ['moving', 'other'];
-          todo.total = event === 'unanswered' ? undefined : targetUnloaded + 2;
+          // An earlier search with unread pages may already count the card.
+          const counted = event === 'placeholder' && targetUnloaded > 0;
+          todo.total = event === 'unanswered' ? undefined : targetUnloaded + (counted ? 1 : 2);
         }
         if (event === 'partial-after-send') {
           target.at = 4;

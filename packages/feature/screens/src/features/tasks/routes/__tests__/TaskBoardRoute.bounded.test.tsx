@@ -454,6 +454,49 @@ describe('bounded Task board (#1178)', () => {
     await act(async () => model.holds.release.get(moving.id)?.(false));
   });
 
+  it('C24 draws a pressed card while every column of its own system loads, and after all of them failed', async () => {
+    const moving = makeTask('backlog');
+    const model = startServer([moving]);
+    const { rerenderBoard } = mount();
+    await waitFor(() => expect(cardsIn('backlog')).toHaveLength(1));
+    model.hold(moving.id);
+    await drag(moving, 'todo');
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    for (const status of STATUSES) { model.holds.read.set(status, gate); model.holds.failColumn.add(status); }
+    rerenderBoard({ managedSystem: MS });
+    expect(cardsIn('todo')).toHaveLength(1);
+    expect(headerCount('todo')).toHaveTextContent(/^—$/);
+    await act(async () => release());
+    for (const status of STATUSES) await within(column(status)).findByRole('button', { name: HOME_INBOX_COPY.retry });
+    expect(cardsIn('todo')).toHaveLength(1);
+    model.holds.failColumn.clear();
+    // The end of the save reads the lists again.
+    await act(async () => model.holds.release.get(moving.id)?.(false));
+    await waitFor(() => expect(headerCount('todo')).toHaveTextContent(/^1$/));
+    expect(cardsIn('todo')).toHaveLength(1);
+  });
+
+  it('C25 does not add a moved card to an earlier search that already counts it in an unread page', async () => {
+    const moving = makeTask('backlog', { title: 'Matching moved' });
+    const model = startServer([moving]);
+    const { rerenderBoard, client } = mount({}, createFeatureQueryClient());
+    await waitFor(() => expect(cardsIn('backlog')).toHaveLength(1));
+    await drag(moving, 'todo');
+    await waitFor(() => expect(model.patches).toHaveLength(1));
+    model.tasks.unshift(...many('todo', 50, { title: 'Matching other', updated_at: '2026-09-01T00:00:00.000Z' }));
+    await act(() => client.invalidateQueries({ queryKey: ['tasks', 'board'] }));
+    await waitFor(() => expect(headerCount('todo')).toHaveTextContent(/^51$/));
+    let release!: () => void;
+    model.holds.read.set('todo', new Promise<void>((resolve) => { release = resolve; }));
+    rerenderBoard({ q: 'Matching' });
+    await waitFor(() => expect(client.isFetching({ queryKey: ['tasks', 'board'] })).toBe(1));
+    expect(headerCount('todo')).toHaveTextContent(/^51$/);
+    await act(async () => release());
+    await waitFor(() => expect(client.isFetching({ queryKey: ['tasks', 'board'] })).toBe(0));
+    expect(headerCount('todo')).toHaveTextContent(/^51$/);
+  });
+
   it('drops a Released card and its source count when its wanted status leaves the public-update filter', async () => {
     const moving = makeTask('released');
     const stays = makeTask('released');

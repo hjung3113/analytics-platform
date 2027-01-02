@@ -6,6 +6,7 @@ import type { Placement } from './taskStatusAnswers';
 export type ColumnServerInput = {
   status: TaskStatus;
   data: InfiniteData<ListTasksResponse, unknown> | undefined;
+  /** The order in which this answer started to be read, or -1 for one of an earlier search. */
   at: number;
 };
 
@@ -82,8 +83,9 @@ export function projectStatusColumns(
     source.placement = status;
     if (target.rows.has(id)) continue;
     target.incoming.push(projectTaskDetail(source.task, () => status));
-    // A partial answer that started after the press may already count the card in its unread pages.
-    if (target.column.at < (view.placements.get(id)?.at ?? -1) || !target.column.data?.pages.at(-1)?.page?.has_more) target.added++;
+    // A partial answer may already count the card in its unread pages, unless it is known to have started before the press.
+    const { at, data } = target.column;
+    if ((at >= 0 && at < (view.placements.get(id)?.at ?? -1)) || !data?.pages.at(-1)?.page?.has_more) target.added++;
   }
 
   return [...answers.values()].map(({ column, rows, incoming: items, added }) => {
