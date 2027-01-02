@@ -246,9 +246,9 @@ export function CreateFindingDraftPanel({
 }
 
 function followUpFindingError(error: Error): string {
-  if (error instanceof ApiError && error.status === 409 && error.code === 'conflict.stale_write' &&
-    (error.detail?.failure_code === 'recovery_item_resolved' || error.detail?.failure_code === 'action_no_longer_available')) {
-    return SURVEY_RESULTS_COPY.followUpFindingHandled.ko;
+  if (error instanceof ApiError && error.status === 409 && error.code === 'conflict.stale_write') {
+    if (error.detail?.failure_code === 'recovery_item_resolved') return SURVEY_RESULTS_COPY.followUpFindingHandled.ko;
+    if (error.detail?.failure_code === 'action_no_longer_available') return SURVEY_RESULTS_COPY.followUpFindingUnavailable.ko;
   }
   if (!(error instanceof ApiError) || error instanceof ApiParseError || error.status >= 500) {
     return SURVEY_RESULTS_COPY.followUpFindingUnknown.ko;

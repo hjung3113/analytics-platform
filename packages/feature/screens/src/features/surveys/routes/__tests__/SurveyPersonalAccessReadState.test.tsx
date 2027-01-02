@@ -10,7 +10,7 @@ import { ApiError } from '../../../../lib/api/types';
 import { StrictMode, useLayoutEffect, useState } from 'react';
 import { findingDtoSchema, type OutcomeFollowUpReadDto, type SurveyResultDto } from '@ap/feature-shared';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
-import { QueryClientProvider, focusManager, useIsFetching } from '@tanstack/react-query';
+import { QueryClientProvider, focusManager, onlineManager, useIsFetching } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -1850,6 +1850,51 @@ function mountWriteCase(
 }
 
 describe('Guarded Follow-up Finding creation', () => {
+  async function openDraft(post: () => Promise<Response>) {
+    const client = createFeatureQueryClient();
+    seedWarmSession(client);
+    const baseFetch = globalThis.fetch;
+    const posts = vi.fn(post);
+    globalThis.fetch = vi.fn(async (input, init) => {
+      const path = new URL(String(input), 'http://localhost').pathname;
+      if (path === `/surveys/${S1_ID}`) return json(outcomeSurvey);
+      if (path === `/surveys/${S1_ID}/results`) return json(holderResults);
+      if (path === `/surveys/${S1_ID}/outcome-follow-up`) return json(holderFollowUp);
+      if (path === `/survey-responses/${RESPONSE_A}/create-finding`) return posts();
+      return baseFetch(input, init);
+    });
+    const user = userEvent.setup();
+    mountScreen(client, <SurveyFollowUpScreen surveyId={S1_ID} />);
+    await user.click(await screen.findByRole('button', { name: 'Finding 생성' }));
+    await user.click(screen.getByTestId(`survey-finding-excerpt-${EXCERPT_A1}`));
+    return { client, posts, user };
+  }
+
+  it('does not send a draft that was cancelled without a connection once the connection returns', async () => {
+    const { client, posts, user } = await openDraft(async () => {
+      if (!onlineManager.isOnline()) throw new TypeError('offline');
+      return json(findingDetail, 201);
+    });
+    try {
+      act(() => onlineManager.setOnline(false));
+      await user.click(screen.getByTestId('survey-create-finding-submit'));
+      await user.click(screen.getByRole('button', { name: '취소' }));
+      await waitFor(() => expect(client.isMutating()).toBe(0));
+      const sent = posts.mock.calls.length;
+      await act(async () => { onlineManager.setOnline(true); await Promise.resolve(); });
+      await waitFor(() => expect(client.isFetching()).toBe(0));
+      expect(posts).toHaveBeenCalledTimes(sent);
+    } finally { act(() => onlineManager.setOnline(true)); }
+  });
+
+  it('says that a response no longer needs follow-up instead of calling it handled', async () => {
+    const { user } = await openDraft(async () => json({
+      code: 'conflict.stale_write', message: 'stale', detail: { failure_code: 'action_no_longer_available' },
+    }, 409));
+    await user.click(screen.getByTestId('survey-create-finding-submit'));
+    expect(await screen.findByText('이 응답은 더 이상 후속 조치 대상이 아닙니다.')).toBeInTheDocument();
+  });
+
   it.each(['committed', 'uncommitted', '409', '429', 'unreadable'] as const)(
     'refreshes both reads after a %s answer and follows the refreshed resolution',
     async (outcome) => {
@@ -1917,8 +1962,8 @@ describe('Guarded Follow-up Finding creation', () => {
         expect(await screen.findByRole('alert')).toHaveTextContent('요청이 너무 많습니다.');
       } else {
         await screen.findByText(outcome === '409'
-          ? '이미 처리된 응답으로, 새로 불러온 목록에서 처리 상태를 확인할 수 있습니다.'
-          : 'Finding이 생성되었는지 확인하지 못했습니다. 목록을 다시 불러왔습니다.');
+          ? '이미 처리된 응답입니다.'
+          : 'Finding이 생성되었는지 확인하지 못했습니다. 목록의 처리 상태를 확인해 주세요.');
       }
       if (resolved) {
         expect(screen.queryByRole('button', { name: 'Finding 생성' })).not.toBeInTheDocument();

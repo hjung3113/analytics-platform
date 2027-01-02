@@ -28,6 +28,8 @@ export function useCreateFindingFromSurveyResponse(
 
   const mutation = useMutation<FindingDto, Error, CreateFindingFromSurveyResponseVariables>({
     ...(mutationKey === undefined ? {} : { mutationKey }),
+    // A guarded press is sent now or fails now: a closed draft must not be sent when the connection returns.
+    ...(mutationKey === undefined ? {} : { networkMode: 'always' as const }),
     mutationFn: async ({ responseId, body, idempotencyKey, isSessionCurrent }) => {
       if (isSessionCurrent && !isSessionCurrent()) {
         throw new ApiError(401, { code: 'auth.session_invalid', message: 'The session of this page is over' });
@@ -74,7 +76,6 @@ export function useCreateFindingFromSurveyResponse(
       ]);
       if (isSessionCurrent && !isSessionCurrent()) return;
       invalidateNavCounts(queryClient);
-      // The message names the list that was read again.
       if (error) variables.onFailure?.(error);
     },
   });
