@@ -2,8 +2,6 @@ import type { DashboardSummary } from '@ap/feature-shared';
 
 import { GLOSSARY } from './glossary';
 
-import { DASHBOARD_QUEUE_ACTION_LABELS } from './dashboard-actions';
-
 export const HOME_COPY = {
   title: (name: string) => `안녕하세요, ${name}님`,
   subtitle: (
@@ -20,10 +18,6 @@ export const HOME_COPY = {
     if (!queues.some((queue) => queue.count > 0)) return '현재 확인할 운영 큐가 없습니다.';
     return '오늘 확인할 운영 큐가 있습니다. 우선순위가 높은 큐부터 확인하세요.';
   },
-  // #280: the "My work" heading pointed at a My Work screen that is out of the
-  // MVP. The rows below it are live (assigned Tasks + pending Task Requests),
-  // so the panel stays and only the promise of a destination goes away.
-  queueHeading: '복구 · 후속 조치 큐',
   noZeroQueueItems: '처리할 항목 없음',
   summaryError: '홈 요약을 불러올 수 없습니다.',
   assignedToYou: '내게 배정됨',
@@ -50,7 +44,6 @@ export const HOME_QUEUE_COPY: Record<
     title: string;
     sidebarLabel: string;
     detail: string;
-    primaryAction: string;
     secondaryAction?: string;
   }
 > = {
@@ -58,7 +51,6 @@ export const HOME_QUEUE_COPY: Record<
     title: '미배정 VOC',
     sidebarLabel: '미배정 VOC',
     detail: '담당자가 지정되지 않은 VOC가 누적되어 있습니다. 우선 분류와 담당 배정이 필요합니다.',
-    primaryAction: 'VOC 검토',
     secondaryAction: '미배정 VOC 보기',
   },
   'high-severity-unlinked': {
@@ -66,41 +58,52 @@ export const HOME_QUEUE_COPY: Record<
     sidebarLabel: GLOSSARY.highNoLink,
     detail:
       '높음·심각 VOC 중 Finding, Task 요청, Task 연결이 없고, 소속 반복 VOC의 Finding 또는 Task 요청 연결도 없는 항목입니다.',
-    primaryAction: '높은 심각도 VOC 검토',
-    secondaryAction: '큐 열기',
   },
   'actionable-finding-no-execution': {
     title: '실행 계획 없는 Finding',
     sidebarLabel: '실행 계획 없는 Finding',
     detail: '진행 중 상태의 Finding 중 Task 요청 또는 Task 링크가 없는 항목입니다.',
-    // #1179: the link opens the Findings list, so it keeps the Integration
-    // wording for the same destination instead of promising a Task Request.
-    primaryAction: DASHBOARD_QUEUE_ACTION_LABELS['actionable-finding-no-execution'],
-    secondaryAction: '큐 열기',
   },
   'released-task-unresolved-voc': {
     title: '배포된 Task · 미해결 VOC',
     sidebarLabel: '배포된 Task · 미해결 VOC',
     detail: 'Task는 배포됨 상태지만 연결된 공개 상태가 해결됨이 아닙니다.',
-    primaryAction: '업데이트 검토',
-    secondaryAction: '큐 열기',
   },
   'bad-outcome-no-followup': {
     title: '후속 조치 없는 부정 성과 설문',
     sidebarLabel: '후속 조치 없는 부정 성과 설문',
     detail: '부정 성과 설문 결과에 대한 후속 Finding/Task가 구성되어 있지 않습니다.',
-    // #1179: the link opens the outcome Surveys review, so it keeps the
-    // Integration wording instead of promising to create the follow-up.
-    primaryAction: DASHBOARD_QUEUE_ACTION_LABELS['bad-outcome-no-followup'],
-    secondaryAction: '설문 보기',
   },
   'permission-requests-pending': {
     title: '검토 중인 권한 요청',
     sidebarLabel: '검토 중인 권한 요청',
     detail: '관리자 검토를 기다리는 상위 권한 요청입니다.',
-    primaryAction: '요청 열기',
   },
 };
+
+export const DASHBOARD_QUEUE_COPY_EN = {
+  'unassigned-voc': { title: 'Unassigned VOC', detail: 'VOC that still needs triage and assignment.' },
+  'high-severity-unlinked': {
+    title: 'High severity · No link',
+    detail: 'High or critical VOC with no linked Finding, Task request, or Task, and no Finding or Task request linked to its recurring VOC group.',
+  },
+  'actionable-finding-no-execution': {
+    title: 'Findings without an execution plan',
+    detail: 'Active Findings without a linked Task request or Task.',
+  },
+  'released-task-unresolved-voc': {
+    title: 'Released Tasks · Unresolved VOC',
+    detail: 'Released Tasks with linked VOC whose public status is still unresolved.',
+  },
+  'bad-outcome-no-followup': {
+    title: 'Negative outcome surveys without follow-up',
+    detail: 'Negative outcome surveys without a follow-up Finding or Task.',
+  },
+  'permission-requests-pending': {
+    title: 'Permission requests pending review',
+    detail: 'Elevated permission requests awaiting administrator review.',
+  },
+} satisfies Record<keyof typeof HOME_QUEUE_COPY, { title: string; detail: string }>;
 
 export const HOME_INBOX_COPY = {
   tabs: {
@@ -141,12 +144,6 @@ export const HOME_INBOX_COPY = {
   railNotificationsLabel: (unreadCount: number | undefined) =>
     unreadCount !== undefined && unreadCount > 0 ? `알림, 읽지 않음 ${unreadCount}건` : '알림',
 } as const;
-
-export function homeSeverityLabel(
-  severity: DashboardSummary['action_queues'][number]['severity'],
-): string {
-  return severity === 'urgent' ? '복구' : severity === 'warn' ? '후속 조치' : '검토';
-}
 
 export const HOME_PERMISSION_COPY = {
   title: '내 권한 요청',

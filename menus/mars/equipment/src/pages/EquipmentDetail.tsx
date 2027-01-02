@@ -80,9 +80,8 @@ export default function EquipmentDetail({ params }: PageProps) {
   const validTab = tabs.some(t => t.id === requestedTab);
   const header = useEntityQuery<Equipment>({ type: EQUIPMENT_ENTITY_TYPE, id, scopeId: global.scopeId }, null, scope.status === 'valid');
   return <PlatformPage title={<span className="t-mono">{id}</span>}
-    description={m('equipmentDetailThisEquipmentIsSeparateFromTheEquipment')}
     secondaryActions={<ReturnLink />}>
-    <QueryView widgetName={m('equipmentDetailEquipmentSummary')} query={header}>{e => e && <div className="mb-4 flex items-center gap-3"><EquipmentStatus equipment={e} /><span className="t-mono text-sm text-text-secondary">{e.equipmentId}</span></div>}</QueryView>
+    <QueryView widgetName={m('equipmentDetailEquipmentSummary')} query={header}>{e => e && <div className="mb-4"><div className="flex items-center gap-3"><EquipmentStatus equipment={e} /><span className="t-mono text-sm text-text-secondary">{e.equipmentId}</span></div><p className="mt-1 text-xs text-text-muted">{m('equipmentDetailThisEquipmentIsSeparateFromTheEquipment')}</p></div>}</QueryView>
     {!validTab ? <StateMessage tone="danger" icon={<AlertTriangle className="size-4" aria-hidden />} title={m('equipmentDetailThisTabIsNotRegistered')} body={m('equipmentDetailGoBackToTheAttributesTab')} action={<Button size="sm" variant="secondary" onClick={() => setPage({ tab: 'attributes' })}>{m('equipmentDetailOpenAttributes')}</Button>} /> :
       <Tabs value={requestedTab} onValueChange={tab => setPage({ tab })}>
         <TabsList aria-label={m('equipmentDetailEquipmentDetailTabs')} className="max-w-4xl">{tabs.map(t => <TabsTrigger key={t.id} value={t.id}>{t.label}</TabsTrigger>)}</TabsList>

@@ -13,7 +13,7 @@ const meta = {
   title: '템플릿/Overview',
   component: PlatformPage,
   parameters: { layout: 'fullscreen', docs: { page: templatePage('12.1 Overview', 'Overview', {
-    'Page Header': 'PlatformPage — title · description · primaryAction(Button)',
+    'Page Header': 'PlatformPage — title · primaryAction(Button)',
     'Global Context': '셸의 Context 바(§8 셸 슬롯). Storybook에는 셸이 없어 그리지 않는다',
     'Primary KPI / Summary': 'StatCard 넷(4열 grid)',
     'Main Trend or Status': 'AnalysisChartFrame 단독 카드(시간축 선, 증착 이틀 미측정)',
@@ -25,7 +25,7 @@ export default meta;
 
 /** 1440px 공장 가동 현황: KPI 넷, 공정별 가동률 추이, 알람이 많은 설비 목록, 머리의 데이터 신뢰. */
 export const FabStatus: StoryObj = {
-  render: () => <Frame><PlatformPage title="가동 현황" description="공장 전체 가동 상태를 요약하고 먼저 볼 설비로 들어간다."
+  render: () => <Frame><PlatformPage title="가동 현황"
     primaryAction={<Button size="sm">알람 설비 보기</Button>} dataTrustSummary={<DataTrustIndicator trust={TRUST} assessments={[]} />}>
     <div className="space-y-3">
       <div className="grid grid-cols-4 gap-3">

@@ -70,7 +70,7 @@ export default function RegistryCatalog() {
         title={m('registryCatalogThisMenuIsNotRegistered')}
         body={m('registryCatalogIsNotARegisteredMenuPick', { focus })}
         action={<Button size="sm" variant="secondary" onClick={() => setPage({ focus: null })}>{m('registryCatalogClose')}</Button>} />) : null;
-  return <PlatformPage description={m('registryCatalogRegisteredMenuDeclarationsReadOnly')}>
+  return <PlatformPage readOnly>
     {/* #1167 B-1: the page head already shows this title; keep it for the outline only, the table's name is ariaLabel. */}
     {tableInvalid ? <TableUrlWarning sentences={invalidTableSentences} />
       : <PlatformDataTable<RegistryRow>

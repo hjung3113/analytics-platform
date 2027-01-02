@@ -103,9 +103,6 @@ export default function MetricDetailPage({ params }: PageProps) {
 
   return <PlatformPage
     title={metric ? tx(metric.name) : metricId}
-    description={metric
-      ? <span><span className="t-mono">{metric.metricId}</span> · {tx(metric.description)}</span>
-      : <span className="t-mono">{metricId}</span>}
     // While the definition is refreshing, `selected` is still the previous version: offering it as the analysis Context would apply the wrong version.
     primaryAction={selected && definition.status !== 'refreshing' && (selected.state === 'draft'
       // B-13: aria-disabled, not native disabled — the primary stays focusable and the reason is text,
@@ -163,6 +160,10 @@ export default function MetricDetailPage({ params }: PageProps) {
             action={<PlatformLink href={linkTo('metric-catalog')} className="text-xs font-medium text-accent-primary hover:underline">{m('metricDetailBackToTheCatalog')}</PlatformLink>} />
         ) : (
           <div className="space-y-3">
+            <p className="wrap-anywhere text-sm text-text-secondary">
+              {!data.version && <span className="mr-2 t-mono">{data.metric.metricId}</span>}
+              <span>{tx(data.metric.description)}</span>
+            </p>
             {data.problem === 'version-not-member' && <StateMessage tone="danger" icon={<span className="t-mono">v{data.requestedVersion}</span>}
               title={m('metricDetailChooseAVersionOfThisMetric')}
               body={m('metricDetailCheckTheMetricVersionPickAVersion', { metricId: String(metricId), requestedVersion: String(data.requestedVersion) })} />}

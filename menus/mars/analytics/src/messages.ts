@@ -39,7 +39,7 @@ export const ANALYTICS_MESSAGES = {
   cycleTimeDrilldownHistogram3: { ko: "분포 구간", en: "Histogram" },
   cycleTimeDrilldownPage3: { ko: "페이지", en: "Page" },
   cycleTimeDrilldownResetPageFilters: { ko: "페이지 조건 기본값", en: "Reset page filters" },
-  cycleTimeDrilldownCycleTimeForTheAppliedPeriodAnd: { ko: "적용된 기간·설비의 사이클타임입니다. 점·분포 선택은 목록만 줄입니다.", en: "Cycle time for the applied period and equipment. Point and histogram choices filter only the list." },
+  cycleTimeDrilldownCycleTimeForTheAppliedPeriodAnd: { ko: "점·분포 선택은 목록만 줄입니다.", en: "Point and histogram choices filter only the list." },
   cycleTimeDrilldownRefresh: { ko: "새로고침", en: "Refresh" },
   cycleTimeDrilldownTheDefaultGrainIsHoursWhenThe: { ko: "집계 기본값은 기간이 48시간 이하면 시간, 그보다 길면 일입니다. 느린 실행은 표시된 P95 이상(같은 값 포함)이며 요약 모집단은 줄이지 않습니다.", en: "The default grain is hours when the period is 48 hours or less, otherwise days. Slow means at or above the displayed P95, including ties, and does not shrink the summary population." },
   cycleTimeDrilldownCycleTimeWorkspace: { ko: "사이클타임 분석 영역", en: "Cycle time workspace" },

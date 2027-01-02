@@ -12,7 +12,7 @@ const meta = {
   title: '템플릿/Management',
   component: ManagementLayout,
   parameters: { layout: 'fullscreen', docs: { page: templatePage('12.3 Management', 'Management', {
-    'Page Header': 'PlatformPage — title · description · primaryAction(Button)',
+    'Page Header': 'PlatformPage — title · primaryAction(Button)',
     'Search + Filter': 'PlatformDataTable search ← TableQuickSearch(page key q), 열 필터는 표가 소유',
     'Data Table': 'ManagementLayout table ← PlatformDataTable(activeRowId로 열린 행 표시)',
     'Selection Actions': 'PlatformDataTable bulkActions(선택 열과 선택 막대의 동작)',
@@ -27,7 +27,7 @@ export const EquipmentMaster: StoryObj = {
   render: function EquipmentMasterStory() {
     const [tab, setTab] = useState('history');
     return <DetailPanelSlotProvider><Frame><div className="flex h-screen">
-      <div className="min-w-0 flex-1"><PlatformPage title="설비 기준정보" description="설비의 공정·기준값을 찾고 고친다." primaryAction={<Button size="sm">설비 추가</Button>}>
+      <div className="min-w-0 flex-1"><PlatformPage title="설비 기준정보" primaryAction={<Button size="sm">설비 추가</Button>}>
         <ManagementLayout
           table={<div className="flex h-[560px] flex-col"><PlatformDataTable<Eq> title="설비" ariaLabel="설비 기준정보 표" columns={COLUMNS} rows={EQUIPMENT} getRowId={e => e.id} fill
             preferenceKey="storybook:management:v1" activeRowId={eq.id} search={<TableQuickSearch pageKey="q" label="설비 ID 검색" />}

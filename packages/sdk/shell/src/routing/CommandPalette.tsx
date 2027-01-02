@@ -67,33 +67,58 @@ export function CommandPalette() {
       return {
         names: [m.label.ko, m.label.en],
         keywords: [...(m.keywords?.ko ?? []), ...(m.keywords?.en ?? []), ...(m.searchAliases ?? [])],
-        context: [...names, group.label.ko, group.label.en, ...(!isImplementedMenu(m) ? [plannedLabel.ko, plannedLabel.en] : [])],
+        context: [...names, group.label.ko, group.label.en, m.description.ko, m.description.en,
+          ...(m.paletteDescription ? [m.paletteDescription.ko, m.paletteDescription.en] : []),
+          ...(!isImplementedMenu(m) ? [plannedLabel.ko, plannedLabel.en] : [])],
       };
     };
-    const build = (pick: (m: MenuEntry, target: PaletteTarget) => number | null) => {
-      // Rank by match and recency within each section.
-      const sort = (menus: readonly MenuEntry[], names: readonly string[]) => menus.filter(m => !m.navHidden)
-        .flatMap(m => { const rank = pick(m, targetOf(m, names)); return rank === null ? [] : [{ m, rank }]; })
-        .sort((a, b) => a.rank - b.rank
-          || recentRank(a.m.id) - recentRank(b.m.id))
-        .map(entry => entry.m);
-      const bundles: { key: string; label: Text; items: MenuEntry[] }[] = [];
+    const byRank = (a: { menu: MenuEntry; rank: number }, b: { menu: MenuEntry; rank: number }) =>
+      a.rank - b.rank || recentRank(a.menu.id) - recentRank(b.menu.id);
+    const collect = (pick: (m: MenuEntry, target: PaletteTarget) => number | null) => {
+      const entries: { menu: MenuEntry; rank: number }[] = [];
       for (const space of accessibleSpaces) {
-        const items = sort(menusInSpace(space.id), [space.label.ko, space.label.en]);
-        if (items.length) bundles.push({ key: space.id, label: space.label, items });
+        for (const m of menusInSpace(space.id)) {
+          if (m.navHidden) continue;
+          const rank = pick(m, targetOf(m, [space.label.ko, space.label.en]));
+          if (rank !== null) entries.push({ menu: m, rank });
+        }
       }
-      const globals = sort(platformMenus, [platformLabel.ko, platformLabel.en]);
-      if (globals.length) bundles.push({ key: 'platform', label: platformLabel, items: globals });
-      const planned = bundles.flatMap(bundle => bundle.items.filter(menu => !isImplementedMenu(menu)));
-      const implemented = bundles.map(bundle => ({ ...bundle, items: bundle.items.filter(isImplementedMenu) })).filter(bundle => bundle.items.length);
-      if (planned.length) implemented.push({ key: '@planned', label: plannedLabel, items: planned });
-      return implemented;
+      for (const m of platformMenus) {
+        if (m.navHidden) continue;
+        const rank = pick(m, targetOf(m, [platformLabel.ko, platformLabel.en]));
+        if (rank !== null) entries.push({ menu: m, rank });
+      }
+      return entries;
     };
-    const found = build((_m, target) => searching ? matchRank(words, target) : MATCH_NAME);
-    if (found.length || !searching) return { sections: found, suggested: false };
-    // Nothing matched: offer menus one letter away from the query.
-    const near = build((_m, target) => isNearMiss(q, target) ? MATCH_NAME : null);
-    return { sections: near, suggested: near.length > 0 };
+    const typedSections = (entries: { menu: MenuEntry; rank: number }[]) => {
+      const implemented = entries.filter(({ menu }) => isImplementedMenu(menu)).sort(byRank).map(({ menu }) => menu);
+      const planned = entries.filter(({ menu }) => !isImplementedMenu(menu)).sort(byRank).map(({ menu }) => menu);
+      return [
+        ...(implemented.length ? [{ key: 'search-results', label: null as Text | null, items: implemented }] : []),
+        ...(planned.length ? [{ key: '@planned', label: plannedLabel as Text | null, items: planned }] : []),
+      ];
+    };
+    if (!searching) {
+      const bundles: { key: string; label: Text | null; entries: { menu: MenuEntry; rank: number }[] }[] = [];
+      const groupEntries = (menus: readonly MenuEntry[]) => menus.filter(m => !m.navHidden)
+        .map(menu => ({ menu, rank: MATCH_NAME }))
+        .sort(byRank);
+      for (const space of accessibleSpaces) {
+        const entries = groupEntries(menusInSpace(space.id));
+        if (entries.length) bundles.push({ key: space.id, label: space.label, entries });
+      }
+      const globals = groupEntries(platformMenus);
+      if (globals.length) bundles.push({ key: 'platform', label: platformLabel, entries: globals });
+      const planned = bundles.flatMap(bundle => bundle.entries.filter(({ menu }) => !isImplementedMenu(menu)));
+      const implemented = bundles.map(bundle => ({ ...bundle, entries: bundle.entries.filter(({ menu }) => isImplementedMenu(menu)) })).filter(bundle => bundle.entries.length);
+      if (planned.length) implemented.push({ key: '@planned', label: plannedLabel, entries: planned });
+      return { sections: implemented.map(({ key, label, entries }) => ({ key, label, items: entries.map(({ menu }) => menu) })), suggested: false };
+    }
+    const found = collect((_m, target) => matchRank(words, target));
+    if (found.length) return { sections: typedSections(found), suggested: false };
+    // Nothing matched: offer menus one letter away from the query in the same typed ordering.
+    const near = collect((_m, target) => isNearMiss(q, target) ? MATCH_NAME : null);
+    return { sections: typedSections(near), suggested: near.length > 0 };
   }, [accessibleSpaces, menusInSpace, platformMenus, recent, q, registry, platformLabel, plannedLabel]);
 
   const items = sections.flatMap(section => section.items);
@@ -157,27 +182,28 @@ export function CommandPalette() {
           {items.length === 0 && <li className="px-3 py-6 text-center text-sm text-text-muted">{t('paletteEmpty')}</li>}
           {suggested && <li role="presentation" className="px-3 pb-1 pt-2 text-sm text-text-muted">{t('paletteDidYouMean')}</li>}
           {sections.map(section => {
+            const renderItems = () => section.items.map(m => {
+              const i = index++;
+              const Icon = m.icon;
+              const description = tx(m.paletteDescription ?? m.description);
+              // <system> › <section> › <menu> (15 §3.2); a name repeated right after itself is written once.
+              const base = [tx(registry.spaceOf(m)?.label ?? platformLabel), tx(registry.groupById(m.group).label), tx(m.label)].filter((name, at, names) => at === 0 || name !== names[at - 1]).join(' › ');
+              return <li key={m.id} id={`palette-${m.id}`} role="option" aria-selected={i === active} data-list-row data-selected={i === active ? '' : undefined} onMouseEnter={() => setActive(i)} onClick={() => go(i)}
+                className={cn('flex cursor-pointer items-center gap-3 rounded-md px-3 py-2', i === active && 'bg-accent-primary-soft forced-active-outline')}>
+                <Icon className="size-4 text-text-muted" aria-hidden />
+                <span className="min-w-0 flex-1 break-keep">
+                  <span className="block text-sm font-medium">{tx(m.label)}</span>
+                  {description && <span className="block truncate text-tiny text-text-secondary" title={description}>{description}</span>}
+                  <span className={cn('block text-tiny row-meta', i === active && 'text-text-secondary')}>{!isImplementedMenu(m) ? `${base} · ${t('planned')}` : base}</span>
+                </span>
+                {i === active && <CornerDownLeft className="size-3.5 text-text-muted" aria-hidden />}
+              </li>;
+            });
+            if (!section.label) return renderItems();
             const headingId = `palette-heading-${section.key}`;
             return <li key={section.key} role="presentation">
               <p id={headingId} role="presentation" className="px-3 pb-1 pt-2 t-nav-group text-text-muted">{tx(section.label)}</p>
-              <ul role="group" aria-labelledby={headingId}>
-                {section.items.map(m => {
-                  const i = index++;
-                  const Icon = m.icon;
-                  // <system> › <section> › <menu> (15 §3.2); a name repeated right after itself is written once.
-                  const base = [tx(registry.spaceOf(m)?.label ?? platformLabel), tx(registry.groupById(m.group).label), tx(m.label)].filter((name, at, names) => at === 0 || name !== names[at - 1]).join(' › ');
-                  return <li key={m.id} id={`palette-${m.id}`} role="option" aria-selected={i === active} data-list-row data-selected={i === active ? '' : undefined} onMouseEnter={() => setActive(i)} onClick={() => go(i)}
-                    className={cn('flex cursor-pointer items-center gap-3 rounded-md px-3 py-2', i === active && 'bg-accent-primary-soft forced-active-outline')}>
-                    <Icon className="size-4 text-text-muted" aria-hidden />
-                    <span className="min-w-0 flex-1 break-keep">
-                      <span className="block text-sm font-medium">{tx(m.label)}</span>
-                      {m.paletteDescription && <span className="block truncate text-tiny text-text-secondary" title={tx(m.paletteDescription)}>{tx(m.paletteDescription)}</span>}
-                      <span className={cn('block text-tiny row-meta', i === active && 'text-text-secondary')}>{!isImplementedMenu(m) ? `${base} · ${t('planned')}` : base}</span>
-                    </span>
-                    {i === active && <CornerDownLeft className="size-3.5 text-text-muted" aria-hidden />}
-                  </li>;
-                })}
-              </ul>
+              <ul role="group" aria-labelledby={headingId}>{renderItems()}</ul>
             </li>;
           })}
         </ul>

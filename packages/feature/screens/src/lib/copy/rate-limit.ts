@@ -5,26 +5,14 @@
 // Rendered strings must stay byte-identical.
 
 import { isRateLimited, retryAfterSeconds } from '../api/types';
+import { formatRetryAfterSeconds, rateLimitedMessage } from '@ap/ui';
 
-export const RATE_LIMIT_TITLE = '요청이 너무 많습니다';
+export { rateLimitedMessage, RATE_LIMIT_TITLE } from '@ap/ui';
 type RateLimitLang = 'ko' | 'en';
-
-/**
- * Full rate-limit message: names the wait when the server sent a
- * Retry-After value, the generic form otherwise.
- */
-export function rateLimitedMessage(wait?: string, lang: RateLimitLang = 'ko'): string {
-  if (lang === 'en') {
-    const tail = wait ? `Try again in ${wait}.` : 'Try again shortly.';
-    return `Too many requests. ${tail}`;
-  }
-  const tail = wait ? `${wait} 후 다시 시도해 주세요.` : '잠시 후 다시 시도해 주세요.';
-  return `${RATE_LIMIT_TITLE}. ${tail}`;
-}
 
 export function readErrorMessage(error: unknown, fallback: string, lang: RateLimitLang = 'ko'): string {
   if (!isRateLimited(error)) return fallback;
-  return rateLimitedMessage(formatRetryAfter({ retry_after_seconds: retryAfterSeconds(error) }, lang), lang);
+  return rateLimitedMessage(formatRetryAfterSeconds(retryAfterSeconds(error), lang), lang);
 }
 
 /**
@@ -46,16 +34,7 @@ export function ipRateLimitedMessage(wait?: string, lang: RateLimitLang = 'ko'):
  * Missing, non-finite, or non-positive values return undefined.
  */
 export function formatRetryAfter(detail?: Record<string, unknown>, lang: RateLimitLang = 'ko'): string | undefined {
-  const raw = detail?.retry_after_seconds;
-  const secs = typeof raw === 'number' && Number.isFinite(raw) ? raw : undefined;
-  if (secs === undefined || secs <= 0) return undefined;
-  if (lang === 'en') {
-    if (secs < 60) return `${secs} ${secs === 1 ? 'second' : 'seconds'}`;
-    const mins = Math.ceil(secs / 60);
-    return `${mins} ${mins === 1 ? 'minute' : 'minutes'}`;
-  }
-  if (secs < 60) return `${secs}초`;
-  return `${Math.ceil(secs / 60)}분`;
+  return formatRetryAfterSeconds(detail?.retry_after_seconds, lang);
 }
 
 export function previewRateLimitedMessage(

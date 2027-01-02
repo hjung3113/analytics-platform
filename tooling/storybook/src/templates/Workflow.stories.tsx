@@ -28,7 +28,7 @@ export default meta;
 
 /** 1440px 설비 VOC 처리: 상태 탭이 있는 큐, VOC-311의 상세·전이 이력·댓글·관련 맥락. */
 export const VocQueue: StoryObj = {
-  render: () => <Frame><PlatformPage title="설비 VOC" description="접수된 설비 VOC를 담당자에게 넘기고 처리 상태를 바꾼다.">
+  render: () => <Frame><PlatformPage title="설비 VOC">
     <div className="grid grid-cols-[420px_1fr] items-start gap-3">
       <div className="relative overflow-hidden rounded-lg border border-border-subtle bg-surface-card">
         <ListToolbar tabsAriaLabel="처리 상태" activeTab="open" tabs={[{ value: 'open', label: '처리 중', badgeCount: 3 }, { value: 'new', label: '접수', badgeCount: 5 }, { value: 'done', label: '완료', badgeCount: 41 }]} />

@@ -25,7 +25,9 @@ optional breadcrumb는 nested page의 ancestor link와 current page를 구별하
 - 첫 카드의 ×와 옆 카드의 ×는 같은 버튼을 쓴다. 첫 카드의 버튼은 본문 위에 고정하고, 머리의 끝에 버튼 폭을 비워 «더보기»와 최대화를 가리지 않는다. [첫 화면 닫기](../../../docs/contract/layout/07-side-screen.md)
 - hover는 공유 row-hover, focus는 opaque 2px outline과 offset을 사용한다. hover/selected 안의 작은 필수 글자(‘예정’, Scope 상태·room)는 secondary 또는 허용 label로 유지한다.
 - 접으면 사이드바 전체가 사라지고 레일만 남는다(06 §7). Scope 선택·검증 상태는 페이지 제목 줄의 Scope 칩이 늘 보인다. 칩의 Tooltip과 accessible description은 이름·상태·room을 보존하고 live announcement는 상태 문자열만 전달한다.
-- 펼친 사이드바는 즐겨찾기·최근 section과 빈 안내를 유지한다. 빈 안내는 가짜 링크가 아니다.
+- 즐겨찾기가 생기면 펼친 사이드바에 그 구역을 보인다. 최근 방문은 빈 안내를 유지한다.
+- 탭의 `⋯` 자리는 늘 확보한다. 포인터를 올리거나 포커스를 받으면 보이고, hover가 없는 화면에서는 활성 탭에 보인다.
+- «이 조건을 모든 칸에 적용»의 날짜는 메뉴 행 오른쪽에 보조 글자로 표시하고, 길면 줄을 바꿔 모두 읽을 수 있게 한다.
 - 언어는 개인 설정 창의 radio 묶음에서 고른다. 각 언어 이름은 그 언어로 쓰고, 켜진 radio가 현재 언어를 알린다. 번역 범위와 Context 보존은 06 §23을 따른다.
 
 | token | 역할·사용 | 값 출처 |

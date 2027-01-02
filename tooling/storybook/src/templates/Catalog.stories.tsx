@@ -26,7 +26,7 @@ export default meta;
 
 /** 1440px 지표 카탈로그: 왼쪽 지표 목록, 오른쪽 «가동률» 지표의 정의·버전·담당·커버리지·사용처·이력. */
 export const MetricCatalog: StoryObj = {
-  render: () => <Frame><PlatformPage title="지표 카탈로그" description="지표의 정의와 버전, 쓰는 곳을 한 쪽에서 본다.">
+  render: () => <Frame><PlatformPage title="지표 카탈로그">
     <div className="grid grid-cols-[320px_1fr] items-start gap-3">
       <Panel title="지표" bodyClassName="px-0 pb-2">{METRICS.map(([id, name, version]) => <ObjectRow key={id} id={id} title={name} meta={version} selected={id === 'M-UTIL'} onClick={() => {}} />)}</Panel>
       <div className="grid grid-cols-3 gap-3">
