@@ -514,6 +514,8 @@ describe('apply conditions across tab panes with real PlatformProvider (#4523)',
         await act(async () => { main.setSide({ menuId: 'b', params: {}, query: `${queryOf(PERIODS[sidePeriod]!)}&scopeId=MEM` }, { replace: true }); });
         await settle();
         const ofSide = pendingScopes.splice(ofMain);
+        // The side has its ⋯ once the code of the tabs is there.
+        await within(document.getElementById(`platform-side-${readSideId()}`)!).findByRole('button', { name: '더보기' });
         await openMenu('side');
         expect(openPane).toBe(readSideId());
         await waitFor(() => { expect(activeRow).toHaveAccessibleDescription('이 칸의 조건이 확인되지 않았습니다'); });
@@ -562,6 +564,8 @@ describe('apply conditions across tab panes with real PlatformProvider (#4523)',
             const sid = readSideId();
             if (step.open && !sid) {
               await act(async () => { main.setSide({ menuId: step.menuId, params: {}, query: queryOf(PERIODS[step.idx]!) }); });
+              expect(main.sides.map(one => one.screen.menuId)).toEqual([step.menuId]);
+              expect(parseQuery(main.sides[0]!.screen.query, []).global).toMatchObject(PERIODS[step.idx]!);
             } else if (!step.open && sid) {
               if (openPane !== null && openPane !== MAIN_PANE) await closeMenu();
               await act(async () => { main.closeSide(sid); });
@@ -575,6 +579,7 @@ describe('apply conditions across tab panes with real PlatformProvider (#4523)',
             await act(async () => { host.retryScope(); });
             const waiters = pendingScopes;
             pendingScopes = [];
+            expect(waiters.length, 'a retry asks for the Scope again').toBeGreaterThan(0);
             await act(async () => { for (const resolve of waiters) resolve({ status: 'valid', grantedRooms: [] }); });
           } else if (step.kind === 'toggleMenu') {
             if (step.open) await openMenu(step.target);

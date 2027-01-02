@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { card, cards, eachTabsApp, open, settle, start } from './test-support';
 
 eachTabsApp();
@@ -23,6 +23,25 @@ describe('TabStrip context menu focus (#5024)', () => {
     expect(await screen.findByRole('menuitem', { name: '복제' })).toBeTruthy();
     await user.keyboard('{Escape}');
     await waitFor(() => { expect(button).toHaveFocus(); });
+  });
+
+  it('has a Tab stop at once when the card with the focus is closed, before the focus is handed on', async () => {
+    await start('/mars/a?v=1');
+    await open('b');
+    await open('c');
+    act(() => card('메뉴 a').focus());
+    const stops: number[] = [];
+    const focus = vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(function (this: HTMLElement) {
+      if (cards().length === 2) stops.push(cards().filter(tab => tab.tabIndex === 0).length);
+    });
+    try {
+      await act(async () => { fireEvent.keyDown(card('메뉴 a'), { key: 'Delete' }); });
+      await settle();
+    } finally {
+      focus.mockRestore();
+    }
+    expect(stops.length).toBeGreaterThan(0);
+    expect(new Set(stops)).toEqual(new Set([1]));
   });
 
   it('returns focus to the menu button when the context menu opens on the button itself', async () => {

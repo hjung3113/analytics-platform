@@ -74,6 +74,8 @@ export function TabStrip({ ref, sheets, entryId, onScreen, names, marks, flash, 
   /** The tab first gets the focus that a refused question gives back. */
   const closeFrom = (id: string) => { tabOf(id)?.focus({ preventScroll: true }); onClose(id); };
   const stopId = stopOf(sheets, entryId);
+  /** In the row, the stop is the card with the focus, as long as it is there. */
+  const tabStop = sheets.some(({ id }) => id === focusedCard) ? focusedCard : stopId;
   const menuIndex = sheets.findIndex(({ id }) => id === menuAt?.id);
   const menuSheet = menuIndex === -1 ? null : sheets[menuIndex];
   const canOfferPut = menuSheet !== null && menuSheet.id !== entryId;
@@ -103,7 +105,7 @@ export function TabStrip({ ref, sheets, entryId, onScreen, names, marks, flash, 
             shown ? 'border-border-subtle bg-surface-card' : 'border-transparent hover:bg-surface-row-hover', flash === id && 'bg-accent-primary-soft', dragging === id && 'opacity-50')}>
           <FocusTooltip label={label ?? ''}><button type="button" role="tab" id={`live-tab-${id}`} data-sheet-id={id} aria-selected={shown} aria-controls="platform-main" aria-label={label}
             onFocus={event => { if (event.currentTarget.matches(':focus-visible')) event.currentTarget.parentElement?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }}
-            tabIndex={id === (focusedCard ?? stopId) ? 0 : -1} {...dragProps(id)} onClick={() => { onShow(id); }}
+            tabIndex={id === tabStop ? 0 : -1} {...dragProps(id)} onClick={() => { onShow(id); }}
             className={cn('flex h-full flex-1 items-center gap-1.5 rounded-md pl-3 pr-1 text-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring', shown ? 'font-semibold text-text-primary' : 'text-text-secondary')}>
             {name?.parts.map((part, at) => {
               const Icon = part.menu?.icon;
