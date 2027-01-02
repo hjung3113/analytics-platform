@@ -28,7 +28,7 @@ vi.mock('@ap/ui', async (importActual) => {
 import { type HostSeam, HostSeamProvider } from '../../../../lib/host/host-seam';
 import { tanstackHost } from '../../../../test/host-adapters/lib/host/tanstack-host';
 import { VocDetailPanel } from '../../../../test/host-adapters/features/voc/components/detail/VocDetailPanel';
-import { useVocList } from '../../hooks/useVocList';
+import { useTriagePages } from '../../hooks/useTriagePages';
 import { useVocListPages } from '../../hooks/useVocListPages';
 import { runTriageCompensation } from '../../lib/triage-compensation';
 import type { TriageSnapshot } from '../../lib/triage-types';
@@ -136,7 +136,7 @@ function mount(element: React.ReactElement) {
 
 function ListsAndOperatorDetail({ vocId }: { vocId: string }) {
   const inbox = useVocListPages({ view: 'inbox' });
-  const triage = useVocList({ view: 'triage' });
+  const triage = useTriagePages({ view: 'triage' });
   const my = useVocListPages({ view: 'my' });
   const inboxItems = inbox.data?.pages.flatMap((p) => p.items) ?? [];
   const triageItems = triage.data?.items ?? [];
@@ -386,7 +386,7 @@ describe('triage-compensation shares the detail options factory', () => {
 
     function ListsOnly() {
       const inbox = useVocListPages({ view: 'inbox' });
-      const triage = useVocList({ view: 'triage' });
+      const triage = useTriagePages({ view: 'triage' });
       const inboxItems = inbox.data?.pages.flatMap((p) => p.items) ?? [];
       const triageItems = triage.data?.items ?? [];
       return (

@@ -25,6 +25,7 @@ export function useListScope(): { value: string | undefined; change: (id: string
     const patch: Record<string, string | null> = { [SCOPE_KEY]: id ?? null };
     if (clears.area) patch['area'] = null;
     if (clears.cursor) patch['cursor'] = null;
+    if (clears.cursor && declares('pagePosition')) patch['pagePosition'] = null;
     setPage(patch, { replace: true });
   };
   return { value, change };

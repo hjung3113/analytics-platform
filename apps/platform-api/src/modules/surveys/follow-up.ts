@@ -1,5 +1,10 @@
 import { lockRecoveryCommand } from '../../db/recovery-command-lock.js';
-import { captureOutcomeRecovery, finishOutcomeRecovery } from './recovery-presentation.js';
+import {
+  assertOpenPoorOutcome,
+  captureOutcomeRecovery,
+  finishOutcomeRecovery,
+  staleOutcomeWrite,
+} from './recovery-presentation.js';
 // Outcome follow-up decisions (FO ADR-0055, issue #510 part B). The surveys
 // module owns the mark-no-follow-up / reopen-follow-up commands; the
 // classification itself runs inside the SECURITY DEFINER function
@@ -47,17 +52,9 @@ import { resolveSurveyResponseEvidenceAccess } from './evidence-access.js';
 import { findSurvey } from './repo-read.js';
 import {
   readOutcomeFollowUpItemsPersonal,
-  readOutcomeFollowUpState,
   readOutcomeFollowUpSurveyState,
 } from './repo-results.js';
 import type { SurveysActor, SurveysServiceDeps } from './service.js';
-
-function staleWrite(
-  failureCode: 'action_no_longer_available' | 'recovery_item_resolved',
-  message: string,
-) {
-  return new HttpError('conflict.stale_write', message, { failure_code: failureCode });
-}
 
 export function createSurveyFollowUp(deps: SurveysServiceDeps) {
   async function markNoFollowUp(args: {
@@ -102,18 +99,7 @@ export function createSurveyFollowUp(deps: SurveysServiceDeps) {
           );
           if (!manage.allow)
             throw new HttpError('permission.denied', 'finding.manage capability required');
-          const state = await readOutcomeFollowUpState(tx, actor.workspace_id, responseId);
-          if (!state) throw new HttpError('not_found.record', 'survey response not found');
-          if (!state.is_poor)
-            throw staleWrite(
-              'action_no_longer_available',
-              'survey response is not classified as a poor outcome requiring follow-up',
-            );
-          if (state.resolution !== 'open')
-            throw staleWrite(
-              'recovery_item_resolved',
-              'survey response follow-up is already resolved',
-            );
+          await assertOpenPoorOutcome(tx, actor.workspace_id, responseId);
           const rows = await tx
             .insert(outcomeFollowUpDecisions)
             .values({
@@ -231,7 +217,7 @@ export function createSurveyFollowUp(deps: SurveysServiceDeps) {
             .for('update');
           const current = locked[0];
           if (!current || current.state !== 'no_follow_up')
-            throw staleWrite(
+            throw staleOutcomeWrite(
               'action_no_longer_available',
               'no current no-follow-up decision to reopen',
             );

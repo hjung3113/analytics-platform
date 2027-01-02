@@ -17,9 +17,6 @@ vi.mock('../VocTriageScreen', () => ({
     return <div data-testid="triage-screen-stub" />;
   },
 }));
-vi.mock('../../../hooks/useVocList', () => ({
-  useVocList: () => ({ data: { items: [] }, isLoading: false, error: null, refetch: vi.fn() }),
-}));
 vi.mock('../../../../../lib/api/nav', () => ({
   fetchNavCounts: vi.fn(async () => ({ counts: {} })),
 }));

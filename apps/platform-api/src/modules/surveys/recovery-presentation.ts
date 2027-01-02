@@ -82,6 +82,25 @@ async function state(
     return 'withdrawn';
   return current.resolution === 'open' ? 'active' : 'resolved';
 }
+export function staleOutcomeWrite(
+  failureCode: 'action_no_longer_available' | 'recovery_item_resolved',
+  message: string,
+) {
+  return new HttpError('conflict.stale_write', message, { failure_code: failureCode });
+}
+
+export async function assertOpenPoorOutcome(tx: Tx, workspaceId: string, responseId: string) {
+  const state = await readOutcomeFollowUpState(tx, workspaceId, responseId);
+  if (!state) throw new HttpError('not_found.record', 'survey response not found');
+  if (!state.is_poor)
+    throw staleOutcomeWrite(
+      'action_no_longer_available',
+      'survey response is not classified as a poor outcome requiring follow-up',
+    );
+  if (state.resolution !== 'open')
+    throw staleOutcomeWrite('recovery_item_resolved', 'survey response follow-up is already resolved');
+}
+
 /** Private recorder seam. It discloses nothing; public callers must cross the personal gate. */
 export async function captureOutcomeRecovery(
   tx: Tx,

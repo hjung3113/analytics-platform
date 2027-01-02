@@ -16,6 +16,7 @@ export const createFindingFromSurveyResponseRequestSchema = z
     analytics_area_id: z.string().uuid().optional(),
     primary_managed_system_id: z.string().uuid().optional(),
     approved_excerpt_ids: z.array(z.string().uuid()),
+    only_if_open: z.literal(true).optional(),
   })
   .strict();
 export type CreateFindingFromSurveyResponseRequest = z.infer<

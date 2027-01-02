@@ -150,6 +150,17 @@ describe('confirmed list + right drawer (#1473, synthetic)', () => {
     fireEvent.click(screen.getAllByRole('button', { name: '조사 만들기' }).at(-1)!);
     expect(await screen.findByRole('dialog', { name: '조사 만들기' })).toBeTruthy();
   });
+  it('connects both view tabs to their panels and labels the active result', async () => {
+    mount();
+    await screen.findByRole('table', { name: '원본 이벤트 목록' });
+    for (const name of ['원본', '시퀀스']) {
+      const tab = screen.getByRole('tab', { name });
+      const panel = document.getElementById(tab.getAttribute('aria-controls') ?? '');
+      expect(panel?.getAttribute('role')).toBe('tabpanel');
+      expect(panel?.getAttribute('aria-labelledby')).toBe(tab.id);
+    }
+    expect(screen.getByRole('tabpanel', { name: '원본' }).contains(screen.getByRole('table', { name: '원본 이벤트 목록' }))).toBe(true);
+  });
   it('keeps selection across raw/sequence tabs and renders source text without executing HTML', async () => {
     mount();
     fireEvent.click(await screen.findByRole('button', { name: 'source-b:1 상세' }));

@@ -851,7 +851,7 @@ export function Timeline(props: TimelineProps) {
             {props.rowHeader && <div className="absolute start-0 top-0 z-10 flex h-(--timeline-axis-height) w-(--timeline-gutter) items-center px-2" style={{ '--timeline-gutter': `${plot?.gutter ?? NAME_GUTTER}px`, '--timeline-axis-height': `${HEADER_HEIGHT}px` } as CSSProperties}>{props.rowHeader}</div>}
             {props.timeMark && <TimelineMark ref={mark} root={root} view={attachedStore} domain={data.domain} input={markInput} watchGroup={watchMark} />}
             <canvas ref={axis} aria-hidden className="block w-full cursor-ew-resize touch-pan-y" />
-            <div ref={scroll} onScroll={() => { clearGutterName(canvas.current); engine.current?.clearPointedRow(); }} className="relative scrollbar-panel overflow-y-auto overscroll-contain">
+            <div ref={scroll} data-timeline-rows onScroll={() => { clearGutterName(canvas.current); engine.current?.clearPointedRow(); }} className="relative scrollbar-panel overflow-y-auto overscroll-contain">
               <div className="sticky top-0 h-0"><canvas ref={canvas} role="img" aria-label={props.ariaLabel} className="block w-full touch-pan-y"
                 onDoubleClick={event => {
                   const at = engine.current, places = at?.barsAtPoint(event.clientX, event.clientY);

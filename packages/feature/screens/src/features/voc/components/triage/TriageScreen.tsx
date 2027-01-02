@@ -5,7 +5,7 @@ import { permissionCardExitAction } from '../../../../components/permission-card
 // TriageScreen — the triage workbench (queue, tabs with counts, selection, advance, inline panel, undo) over the host seam.
 //
 // Reads URL state (tab, managedSystem, selected) from the route search.
-// Owns data fetching via useTriagePages over useVocList({ view: 'triage', tab }).
+// useTriagePages shares a cursor chain per scope and reads a missing selection separately.
 //
 // Architecture (from PLAN-21 §Architecture sketch):
 //   No new route file-route. /vocs?view=triage mounts TriageRoute from vocs.tsx
@@ -14,7 +14,7 @@ import { permissionCardExitAction } from '../../../../components/permission-card
 //   notices go through the seam, never TanStack Router or sonner.
 //
 // Decision D-1.2: Triage view does NOT read sort= from URL (server-pinned per #15).
-// Decision D-1.3: useVocList reused (not forked) — backend differentiates shape.
+// Decision D-1.3: useVocList's transport reused (not forked) — backend differentiates shape.
 //
 // The point check gates a selected Managed System. At the default scope,
 // capability scope can admit scoped actors; the queue enforces read ∩ triage.
@@ -150,7 +150,7 @@ export function TriageScreen(): React.ReactElement {
   // target as `selected`. Already-triaged VOCs are excluded by the queue
   // predicate, so the target must be pinned explicitly or the queue cannot show
   // it. Out-of-scope / unknown ids are dropped server-side.
-  const { data, isSuccess, isFetching, fetchStatus, isPlaceholderData, isError, error, refetch, markedStale, hasMore, morePending, moreError, loadMore } =
+  const { data, selectionRead, isSuccess, isFetching, fetchStatus, isError, error, refetch, markedStale, hasMore, pageError, isFetchingNextPage, loadMore, retryPage } =
     useTriagePages({
       view: 'triage',
       ...(search.managedSystem !== undefined ? { managedSystemId: search.managedSystem } : {}),
@@ -161,20 +161,19 @@ export function TriageScreen(): React.ReactElement {
     });
 
   const queueContext = JSON.stringify([activeTab, search.managedSystem, area]);
-  const queueKey = JSON.stringify([queueContext, search.selected]);
   const instance = useId();
-  const [lastDenial, setLastDenial] = useState<{ queueKey: string; error: typeof error; generation: number }>({
-    queueKey, error: null, generation: 0,
+  const [lastDenial, setLastDenial] = useState<{ queueContext: string; error: typeof error; generation: number }>({
+    queueContext, error: null, generation: 0,
   });
   // No answer and no failure: the first read runs, or waits for the network (`isLoading` is false while it waits).
   const unanswered = data === undefined && !isError;
   // A retry of an empty query temporarily drops its error. Keep the denial card in place, also while the retry waits for the network.
-  const heldError = (isFetching || unanswered) && lastDenial.queueKey === queueKey ? lastDenial.error : null;
+  const heldError = (isFetching || unanswered) && lastDenial.queueContext === queueContext ? lastDenial.error : null;
   const denialError = isPermissionDenied(error) ? error : heldError;
-  const denialChanged = denialError !== lastDenial.error || queueKey !== lastDenial.queueKey;
+  const denialChanged = denialError !== lastDenial.error || queueContext !== lastDenial.queueContext;
   const generation = lastDenial.generation + Number(denialChanged);
   if (denialChanged) {
-    setLastDenial({ queueKey, error: denialError, generation });
+    setLastDenial({ queueContext, error: denialError, generation });
   }
   const { denied: queueDenied, requestable: queueHint, request: deniedRequest } = useListDenial({
     error: denialError,
@@ -201,10 +200,6 @@ export function TriageScreen(): React.ReactElement {
     enabled: queueRequest !== undefined,
   });
   const items = data?.items ?? [];
-  // #935: a failed queue read shows the load-error state only when there are
-  // no rows to show — a failed background refetch over cached rows keeps
-  // showing them (same rule as VocList).
-  const queueError = isError && items.length === 0;
   // The nav-count endpoint ignores Analytics Area, so its numbers would not match a
   // filtered queue: omit them (unknown-total presentation) until the filter is cleared.
   const areaFiltered = area !== undefined;
@@ -367,44 +362,44 @@ export function TriageScreen(): React.ReactElement {
   // state — that unmounts the tablist and drops focus. The pending state is
   // handed to the screen and rendered inside the queue column instead; the
   // route-level loading state above stays only for the first answers of the gate.
-  const queueReading = isFetching || fetchStatus === 'fetching' || fetchStatus === 'paused';
-  const queuePending = unanswered || (items.length === 0 && queueReading);
+  const queueReading = fetchStatus !== 'idle';
   return (
     <VocTriageScreen
       panelDrafts={panelDrafts}
       ownWrites={ownWrites}
       items={items}
       hasMore={hasMore}
-      queueFooter={hasMore && !queuePending ? (
-        <div className="p-3 text-xs text-text-muted">
-          <p>{VOC_TRIAGE_PAGING_COPY.partial(items.length)}</p>
-          {moreError && <p role="alert">{VOC_TRIAGE_PAGING_COPY.error}</p>}
+      queueFooter={hasMore || pageError ? (
+        <>
+          {pageError && <p role="alert">{VOC_TRIAGE_PAGING_COPY.error}</p>}
           <Button
             ref={moreButtonRef}
             variant="secondary"
             size="sm"
-            aria-disabled={morePending || isFetching}
+            aria-disabled={queueReading}
             // eslint-disable-next-line shadcn/no-restyle -- keeps the variant's own resting fill while busy: the button must stay a pointer target so a second press keeps focus (#4819)
             className="aria-disabled:opacity-50 aria-disabled:hover:bg-surface-raised aria-disabled:on-canvas-band:hover:bg-transparent"
             onClick={() => {
-              if (!(morePending || isFetching)) loadMore();
+              if (queueReading) return;
+              if (pageError) retryPage();
+              else loadMore();
             }}
           >
-            {morePending ? VOC_TRIAGE_PAGING_COPY.loading : moreError ? VOC_TRIAGE_PAGING_COPY.retry : VOC_TRIAGE_PAGING_COPY.more}
+            {isFetchingNextPage ? VOC_TRIAGE_PAGING_COPY.loading : pageError ? VOC_TRIAGE_PAGING_COPY.retry : VOC_TRIAGE_PAGING_COPY.more}
           </Button>
-        </div>
+        </>
       ) : null}
       selectedId={search.selected ?? null}
+      {...(selectionRead !== undefined ? { selectionRead } : {})}
       activeTab={activeTab}
-      queuePending={queuePending}
+      queueRead={{ unanswered, reading: queueReading, failed: isError }}
       queueAnswered={data !== undefined}
-      {...(queueError ? { queueError } : {})}
       onRetryQueue={handleRetryQueue}
       queueContext={queueContext}
       {...(search.managedSystem !== undefined ? { managedSystemId: search.managedSystem } : {})}
       {...(area !== undefined ? { areaFilter: area } : {})}
       onAreaChange={handleAreaChange}
-      queueSettled={isSuccess && !markedStale && !queueReading && !isPlaceholderData}
+      queueSettled={isSuccess && !markedStale && !queueReading}
       {...(queueTotal !== undefined ? { queueTotal } : {})}
       {...(queueTotal === undefined ? { queueTotalUnavailableState } : {})}
       {...(tabCounts !== undefined ? { tabCounts } : {})}

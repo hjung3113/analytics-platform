@@ -37,7 +37,7 @@ export function TimelineHelp({ keymap, lang, descriptionId, overview, timeMark, 
     ] },
   ];
   return <InfoTip label={m('laneHowToInteract')} descriptionId={descriptionId}>
-    <div className="max-h-[calc(var(--radix-tooltip-content-available-height,100dvh)-1rem)] space-y-2 overflow-auto">
+    <div className="space-y-2">
       {groups.map(({ heading, lines }) => <div key={heading}>
         <p className="font-semibold">{heading}</p>
         {lines.filter(Boolean).map(text => <p key={text}>{text}</p>)}

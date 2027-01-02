@@ -1,10 +1,36 @@
 import { expect, test } from './origin-guard';
 import { evidence } from './support';
+import { expectNoAxeViolations } from './axe';
 
 const SCREEN = '/mars/mcc?v=1&scopeId=MEM&selectedEquipmentIds=PHOTO0108&from=2026-12-27T00:00:00&to=2026-12-28T00:00:00';
 
 test('MCC restores its highlight and undo after a live tab round trip', async ({ page }, testInfo) => {
   await page.goto(SCREEN);
+  const help = page.getByRole('button', { name: '조작 방법', exact: true }).first();
+  // The help scrolls only in a low window.
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: size.width, height: 480 });
+  await help.hover();
+  const helpRegion = page.locator('[data-scrolled-by-button]');
+  await expect(helpRegion).toBeVisible();
+  await expect.poll(() => helpRegion.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
+  await expectNoAxeViolations(page, 'scrollable-region-focusable');
+  await help.focus();
+  await page.keyboard.press('End');
+  await expect.poll(() => helpRegion.evaluate(el => Math.ceil(el.scrollTop + el.clientHeight) >= el.scrollHeight)).toBe(true);
+  await page.keyboard.press('Home');
+  await expect.poll(() => helpRegion.evaluate(el => el.scrollTop)).toBe(0);
+  await expect(help).toBeFocused();
+  // Reading changes nothing about how the help closes: leaving it does, and so does Escape.
+  await page.mouse.move(size.width - 1, 1, { steps: 10 });
+  await expect(helpRegion).toBeHidden();
+  await expect(help).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(helpRegion).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(helpRegion).toBeHidden();
+  await expect(help).toBeFocused();
+  await page.setViewportSize(size);
   const highlight = page.getByRole('button', { name: /^강조(?:\s+\d+)?$/ });
   await highlight.click();
   const search = page.getByRole('combobox', { name: '강조할 이름' });

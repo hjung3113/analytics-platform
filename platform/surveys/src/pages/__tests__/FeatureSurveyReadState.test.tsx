@@ -672,7 +672,7 @@ describe('FeatureSurvey bridge shared Outcome read state and denial barriers', (
     await waitFor(() => expect(requests).toHaveLength(1));
     expect(requests[0]?.key).toMatch(/^[a-f\d-]{36}$/);
     expect(JSON.parse(String(requests[0]?.body))).toEqual(finding
-      ? { severity: 'medium', approved_excerpt_ids: [excerptId] } : { reason: '승인 철회 중 후속 검토' });
+      ? { severity: 'medium', approved_excerpt_ids: [excerptId], only_if_open: true } : { reason: '승인 철회 중 후속 검토' });
 
     activeExcerpts = activeExcerpts.filter((approval) => approval.id !== excerptId);
     await act(refreshOutcome);
@@ -693,7 +693,7 @@ describe('FeatureSurvey bridge shared Outcome read state and denial barriers', (
       else if (spec.outcome === '409') complete(json({ code: 'conflict.idempotency_key_reuse', message: 'wrong key' }, 409));
       else complete(json(finding ? {
         id: '77777777-7777-4777-8777-777777777779',
-        workspace_id: 'w1',
+        workspace_id: '55555555-5555-4555-8555-555555555555',
         display_id: 'FND-77',
         primary_managed_system_id: survey.primary_managed_system_id,
         title: '연결된 Finding',
@@ -711,7 +711,7 @@ describe('FeatureSurvey bridge shared Outcome read state and denial barriers', (
         created_at: timestamp,
         updated_at: timestamp,
         source_type: 'survey_response',
-      } : { response_id: responseId, resolution: spec.resolution, updated_at: timestamp }));
+      } : { response_id: responseId, resolution: spec.resolution, updated_at: timestamp }, finding ? 201 : 200));
     });
     if (spec.outcome === 'success') {
       expect(await toasts.findAllByText(spec.success)).toHaveLength(1);
@@ -720,7 +720,7 @@ describe('FeatureSurvey bridge shared Outcome read state and denial barriers', (
       expect(original.isConnected).toBe(false);
     } else {
       const copy = spec.outcome === '409' ? '요청 키가 만료되었습니다. 다시 시도해 주세요.'
-        : finding ? '일시적 오류가 발생했습니다.' : '요청을 처리하지 못했습니다.';
+        : finding ? 'Finding이 생성되었는지 확인하지 못했습니다. 목록의 처리 상태를 확인해 주세요.' : '요청을 처리하지 못했습니다.';
       const options = { exact: !finding || spec.outcome === '409' };
       expect(await screen.findAllByText(copy, options)).toHaveLength(1);
       expect(toasts.queryByText(spec.success)).toBeNull();

@@ -67,12 +67,18 @@ const MOCK_TRIAGE_VOCS = [
   },
 ];
 
-vi.mock('../../hooks/useVocList', () => ({
-  useVocList: () => ({
+vi.mock('../../hooks/useTriagePages', () => ({
+  useTriagePages: () => ({
     data: { items: MOCK_TRIAGE_VOCS, page: { has_more: false } },
     isLoading: false,
     error: null,
     refetch: vi.fn(),
+    isFetching: false,
+    markedStale: false,
+    hasMore: false,
+    isFetchingNextPage: false,
+    isFetchNextPageError: false,
+    loadMore: vi.fn(),
   }),
 }));
 

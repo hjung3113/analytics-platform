@@ -267,8 +267,8 @@ it('offers a fresh later-page URL a first-page action that pushes and keeps filt
   await act(async () => history.back());
   await screen.findByRole('button', { name: /월간 다운로드/ });
   expect(router.state.location.search.cursor).toBe('next');
-  expect(screen.queryByRole('button', { name: '처음부터 보기' })).toBeNull();
-  expect(screen.getByRole('button', { name: /첫 페이지 다운로드 메모/ })).toBeVisible();
+  expect(screen.getByRole('button', { name: '처음부터 보기' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: /첫 페이지 다운로드 메모/ })).toBeNull();
 });
 it.each(['success', 'failure'] as const)(
   'keeps a fresh page-two chain while loading page three (%s)',

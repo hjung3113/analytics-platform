@@ -1,5 +1,6 @@
 import { expect, test } from './origin-guard';
 import { evidence, signInAs } from './support';
+import { expectNoAxeViolations } from './axe';
 
 const investigation = (n: number) => `/log/explorer/14730000-0000-4000-8000-00000000000${n}?v=1`;
 test.describe('로그 탐색 합성 Consumer (§13·§15·§16·§22, #1473)', () => {
@@ -10,6 +11,8 @@ test.describe('로그 탐색 합성 Consumer (§13·§15·§16·§22, #1473)', (
     await expect(page.getByRole('button', { name: /페이지 머리/ })).toHaveCount(0);
     await expect(page.getByText('합성 데이터', { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: /^조회 조건/ })).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.getByRole('table', { name: '원본 이벤트 목록', exact: true })).toBeVisible();
+    await expectNoAxeViolations(page, 'aria-valid-attr-value');
     await page.getByRole('button', { name: 'source-b:1 상세', exact: true }).click();
     await expect(page.getByRole('heading', { name: '원문 줄', exact: true })).toBeVisible();
     await expect(page.getByText(/payload="<script>synthetic<\/script>"/).first()).toBeVisible();

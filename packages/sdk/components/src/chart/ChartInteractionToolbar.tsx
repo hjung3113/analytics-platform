@@ -100,7 +100,7 @@ export function ChartInteractionToolbar(p: Props) {
           p.onSecondaryOpenChange?.(open);
         }}>
           {moreLabel?.text}{dialogLabel?.text}
-          <PopoverTrigger asChild><Button ref={moreTrigger} type="button" variant={chartToolVariant(!!p.compact)} size={p.compact ? 'icon-xs' : 'icon-sm'} data-dock-group-menu={p.dockLayoutActions ? '' : undefined} aria-labelledby={moreLabel?.ids} aria-label={more} title={more}><MoreHorizontal className="size-3.5" aria-hidden /></Button></PopoverTrigger>
+          <PopoverTrigger asChild><Button ref={moreTrigger} type="button" variant={chartToolVariant(!!p.compact)} size={p.compact ? 'icon-xs' : 'icon-sm'} className="shrink-0" data-dock-group-menu={p.dockLayoutActions ? '' : undefined} aria-labelledby={moreLabel?.ids} aria-label={more} title={more}><MoreHorizontal className="size-3.5" aria-hidden /></Button></PopoverTrigger>
           <PopoverContent align="end" aria-labelledby={dialogLabel?.ids} aria-label={more} className="max-h-96 w-80 overflow-auto break-keep"
             onCloseAutoFocus={event => {
               if (handedOffFocus.current) event.preventDefault();

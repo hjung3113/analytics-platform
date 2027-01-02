@@ -1,7 +1,7 @@
 import { type HostNotice, HostSeamProvider } from '../../../../lib/host/host-seam';
 import { tanstackHost } from '../../../../test/host-adapters/lib/host/tanstack-host';
 import { routeTree } from '../../../../test/surveys-host/tree';
-import { outcomeFollowUpMarkedResultSchema } from '@ap/feature-shared';
+import { findingDtoSchema, outcomeFollowUpMarkedResultSchema } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { RouterProvider, createMemoryHistory, createRouter } from '@tanstack/react-router';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
@@ -577,17 +577,19 @@ describe('/surveys/:surveyId/follow-up route', () => {
 
     expect(screen.queryByText('응답 선택')).not.toBeInTheDocument();
     await user.click(screen.getByTestId(`survey-finding-excerpt-${secondExcerptId}`));
-    apiClient.mockResolvedValue({
+    apiRequest.mockResolvedValue({
+      status: 201,
       data: { id: '99999999-9999-4999-8999-999999999999', display_id: 'FND-424' },
     });
     await user.click(screen.getByRole('button', { name: '선택한 응답으로 Finding 생성' }));
 
     await waitFor(() =>
-      expect(apiClient).toHaveBeenCalledWith(
+      expect(apiRequest).toHaveBeenCalledWith(
         'POST',
         `/survey-responses/${responseOpenSecond}/create-finding`,
+        findingDtoSchema,
         {
-          body: { severity: 'medium', approved_excerpt_ids: [secondExcerptId] },
+          body: { severity: 'medium', approved_excerpt_ids: [secondExcerptId], only_if_open: true },
           idempotencyKey: expect.any(String),
         },
       ),

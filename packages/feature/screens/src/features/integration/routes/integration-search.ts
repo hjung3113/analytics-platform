@@ -32,6 +32,7 @@ export const evidenceSearchSchema = z
       .optional(),
     selected: z.string().uuid().optional(),
     cursor: z.string().min(1).optional(),
+    pagePosition: z.string().regex(/^[1-9]\d*:/).refine((value) => Number.isSafeInteger(Number(value.split(':', 1)[0]))).optional(),
   })
   .strict();
 
