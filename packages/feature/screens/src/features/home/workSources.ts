@@ -10,10 +10,11 @@
 // 5. Denial card or reporter layout only when every source is refused, or the scope check says denied for an otherwise empty panel.
 
 export type WorkSourceOutcome = 'pending' | 'failed' | 'refused' | 'answered';
+type RetryRead = () => unknown;
 
 export type WorkFailedRead = {
   id: string;
-  retry: () => void;
+  retry?: RetryRead | undefined;
 };
 
 export type WorkSource<TRow = unknown> =
@@ -33,22 +34,25 @@ export type WorkSource<TRow = unknown> =
 export type WorkPrerequisiteInput = {
   id: string;
   pending: boolean;
+  /** A read is on its way or paused, also over an earlier answer: until it settles nothing may say «empty». */
+  fetching: boolean;
   failed: boolean;
   refused: boolean;
   /** True while the prerequisite holds an approved/valid cached answer (including during a transient refresh failure). */
   approved: boolean;
   errorMessage?: string | undefined;
-  retry: () => void;
+  retry?: RetryRead | undefined;
 };
 
 export type WorkSourceInput<TRow> = {
   id: string;
   rows: readonly TRow[];
   pending: boolean;
+  fetching: boolean;
   failed: boolean;
   refused: boolean;
   errorMessage?: string | undefined;
-  retry: () => void;
+  retry?: RetryRead | undefined;
   prerequisite?: WorkPrerequisiteInput | undefined;
 };
 
@@ -59,6 +63,7 @@ export type WorkScopeCheck =
 export type WorkPanelFailure = {
   messages: readonly string[];
   failedIds: readonly string[];
+  retryReads: readonly RetryRead[];
   retry: () => void;
 };
 
@@ -110,9 +115,8 @@ export function describeWorkSource<TRow>(input: WorkSourceInput<TRow>): WorkSour
         failedReads,
       };
     }
-    if (prerequisite.pending) {
-      const keptRows = prerequisite.approved ? input.rows : [];
-      return { id, rows: keptRows, outcome: 'pending' };
+    if (prerequisite.pending || prerequisite.fetching) {
+      return { id, rows: prerequisite.approved ? input.rows : [], outcome: 'pending' };
     }
     if (!prerequisite.approved) {
       return { id, rows: [], outcome: 'refused' };
@@ -128,7 +132,7 @@ export function describeWorkSource<TRow>(input: WorkSourceInput<TRow>): WorkSour
       failedReads: [{ id, retry: input.retry }],
     };
   }
-  if (input.pending) {
+  if (input.pending || input.fetching) {
     return { id, rows: input.rows, outcome: 'pending' };
   }
   return { id, rows: input.rows, outcome: 'answered' };
@@ -139,7 +143,7 @@ export function joinWorkSources<TRow>(
   scopeCheck: WorkScopeCheck = { state: 'unchecked' },
 ): JoinedWorkPanel<TRow> {
   const rows: TRow[] = [];
-  const failedReads = new Map<string, () => void>();
+  const failedReads = new Map<string, WorkFailedRead>();
   const messages: string[] = [];
   let anyFailedSource = false;
   let anyPendingSource = false;
@@ -157,7 +161,7 @@ export function joinWorkSources<TRow>(
     } else if (source.outcome === 'failed') {
       anyFailedSource = true;
       for (const read of source.failedReads) {
-        if (!failedReads.has(read.id)) failedReads.set(read.id, read.retry);
+        if (!failedReads.has(read.id)) failedReads.set(read.id, read);
       }
       for (const message of source.messages) {
         if (message.length > 0 && !messages.includes(message)) {
@@ -177,7 +181,9 @@ export function joinWorkSources<TRow>(
     nonRefusedAnsweredCount === nonRefusedCount;
 
   if (otherwiseEmpty && scopeCheck.state === 'failed') {
-    if (!failedReads.has('scope-check')) failedReads.set('scope-check', scopeCheck.retry);
+    if (!failedReads.has('scope-check')) {
+      failedReads.set('scope-check', { id: 'scope-check', retry: scopeCheck.retry });
+    }
     if (scopeCheck.message.length > 0 && !messages.includes(scopeCheck.message)) {
       messages.push(scopeCheck.message);
     }
@@ -185,12 +191,14 @@ export function joinWorkSources<TRow>(
 
   let failure: WorkPanelFailure | null = null;
   if (failedReads.size > 0) {
-    const retryList = [...failedReads.values()];
+    const readList = [...failedReads.values()];
+    const retryReads = readList.flatMap(read => read.retry ? [read.retry] : []);
     failure = {
       messages,
       failedIds: [...failedReads.keys()],
+      retryReads,
       retry: () => {
-        for (const fn of retryList) fn();
+        for (const retry of retryReads) void retry();
       },
     };
   }

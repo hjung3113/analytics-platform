@@ -2,7 +2,7 @@ import {
   DASHBOARD_HOP_ROUTES,
   type DashboardSummary,
 } from '@ap/feature-shared';
-import { Button, ProgressMeter, SkeletonRows } from '@ap/ui';
+import { Button, cn, InfoTip, ProgressMeter, SkeletonRows } from '@ap/ui';
 import { type QueryClient, useQuery } from '@tanstack/react-query';
 import { ArrowRight, ChevronRight } from 'lucide-react';
 import * as React from 'react';
@@ -27,12 +27,12 @@ import {
   permissionRequestStatusLabel,
 } from '../../lib/copy/enum-labels';
 import { GLOSSARY } from '../../lib/copy/glossary';
-import { HOME_COPY, HOME_KPI_COPY, HOME_QUEUE_COPY, homeSeverityLabel } from '../../lib/copy/home';
+import { DASHBOARD_QUEUE_COPY_EN, HOME_COPY, HOME_KPI_COPY, HOME_QUEUE_COPY } from '../../lib/copy/home';
 import { PERMISSION_BLOCKED_REASONS } from '../../lib/copy/permission-reasons';
 import { readErrorMessage } from '../../lib/copy/rate-limit';
 import { useListDenial, useScopedEmptyListPermission } from '../../lib/cross-system/useListDenial';
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
-import { HostLink, useHostSeam } from '../../lib/host/host-seam';
+import { HostLink, useHostLang, useHostSeam } from '../../lib/host/host-seam';
 import { AnswerableSurveysSection } from './AnswerableSurveysSection';
 import { OwnerPermissionRequestDialog } from './OwnerPermissionRequestDialog';
 import { hrefWithManagedSystem } from './href';
@@ -94,6 +94,7 @@ type MyWorkRow = {
 type MeQueryState = {
   data?: { actor: { id: string } } | undefined;
   isPending: boolean;
+  fetchStatus: 'fetching' | 'paused' | 'idle';
   isError: boolean;
   error: unknown;
   refetch: () => Promise<unknown>;
@@ -155,6 +156,7 @@ export function useDashboardData(me: MeQueryState, managedSystemId?: string) {
   const mePrereq: WorkPrerequisiteInput = {
     id: 'me',
     pending: me.isPending,
+    fetching: me.fetchStatus !== 'idle',
     failed: me.isError && !meRefused,
     refused: meRefused,
     approved: actorId !== undefined,
@@ -180,6 +182,7 @@ export function useDashboardData(me: MeQueryState, managedSystemId?: string) {
     id: 'task-requests',
     rows: requestRows,
     pending: pendingRequests.isPending,
+    fetching: pendingRequests.fetchStatus !== 'idle',
     failed: pendingRequests.isError && !requestsRefused,
     refused: requestsRefused,
     errorMessage: readErrorMessage(pendingRequests.error, HOME_COPY.assignedWorkLoadError),
@@ -190,6 +193,7 @@ export function useDashboardData(me: MeQueryState, managedSystemId?: string) {
     id: 'tasks',
     rows: taskRows,
     pending: myTasks.isPending,
+    fetching: myTasks.fetchStatus !== 'idle',
     failed: myTasks.isError && !tasksRefused,
     refused: tasksRefused,
     errorMessage: readErrorMessage(myTasks.error, HOME_COPY.assignedWorkLoadError),
@@ -540,9 +544,9 @@ function HomeSummary({
 }): React.ReactElement {
   const kpis = summary?.kpis;
   const queues = summary?.action_queues ?? [];
-  const activeQueues = queues.filter((queue) => queue.count > 0);
-  const zeroQueues = queues.filter((queue) => queue.count === 0);
-  const { canLink } = useHostSeam();
+  const lang = useHostLang();
+  const countLabel = lang === 'ko' ? '건수' : 'Count';
+  const queueLabel = lang === 'ko' ? '확인할 항목' : 'Items to review';
   const kpiKeys = Object.keys(HOME_KPI_COPY) as Array<keyof typeof HOME_KPI_COPY>;
   const visibleKpiKeys = kpiKeys.filter((key) => kpis?.[key] !== undefined);
   return (
@@ -572,43 +576,18 @@ function HomeSummary({
           })}
         </div>
       )}
-      {/* #521 follows empty-state AC over the populated docs/design/history/feedbackops-prototype/screen-home.jsx example. */}
-      {summary !== undefined && activeQueues.length > 0 && (
-        <>
-          <div className="mb-3 flex items-center justify-between">
-            <h2 className="text-xs font-semibold uppercase tracking-wide text-text-muted">
-              {HOME_COPY.queueHeading}
-            </h2>
+      {queues.length > 0 && (
+        <section aria-label={queueLabel} className="overflow-hidden rounded-md border border-border-subtle bg-surface-card">
+          <div aria-hidden="true" className="flex gap-4 border-b border-border-subtle bg-surface-sunken px-4 py-2 text-xs font-medium text-text-secondary">
+            <span className="w-12 shrink-0 text-right">{countLabel}</span>
+            <span>{queueLabel}</span>
           </div>
-          <div className="flex flex-col gap-2" data-testid="home-action-queues">
-            {activeQueues.map((queue) => (
-              <ActionQueueRow
-                key={queue.id}
-                queue={queue}
-                {...(managedSystemId !== undefined ? { managedSystemId } : {})}
-              />
+          <ul className="divide-y divide-border-subtle" data-testid="home-action-queues">
+            {queues.map((queue) => (
+              <ActionQueueRow key={queue.id} queue={queue} managedSystemId={managedSystemId} />
             ))}
-          </div>
-        </>
-      )}
-      {zeroQueues.length > 0 && (
-        <div className="mt-3 flex flex-wrap items-center gap-2" data-testid="home-zero-queues">
-          <span className="text-xs text-text-muted">{HOME_COPY.noZeroQueueItems}</span>
-          {zeroQueues.map((queue) => (
-            <HostLink
-              className={`inline-flex items-center rounded-full border border-border-subtle bg-surface-card px-2 py-1 text-xs text-text-secondary ${
-                canLink(hrefWithManagedSystem(queue.next_action.route, managedSystemId))
-                  ? 'hover:text-text-primary'
-                  : ''
-              }`}
-              data-testid={`home-zero-queue-${queue.id}`}
-              to={hrefWithManagedSystem(queue.next_action.route, managedSystemId)}
-              key={queue.id}
-            >
-              {HOME_QUEUE_COPY[queue.id].title} 0
-            </HostLink>
-          ))}
-        </div>
+          </ul>
+        </section>
       )}
     </>
   );
@@ -619,79 +598,44 @@ function ActionQueueRow({
   managedSystemId,
 }: {
   queue: DashboardSummary['action_queues'][number];
-  managedSystemId?: string;
+  managedSystemId: string | undefined;
 }): React.ReactElement {
-  const copy = HOME_QUEUE_COPY[queue.id];
   const { canLink } = useHostSeam();
-  const primaryHref = hrefWithManagedSystem(queue.next_action.route, managedSystemId);
-  const secondaryHref =
-    queue.secondary_action && hrefWithManagedSystem(queue.secondary_action.route, managedSystemId);
-  const countClass =
-    queue.severity === 'urgent'
-      ? 'text-accent-danger'
-      : queue.severity === 'warn'
-        ? 'text-accent-warn'
-        : 'text-accent-info';
-  const chipClass =
-    queue.severity === 'urgent'
-      ? 'bg-accent-danger/10 text-text-danger-label'
-      : queue.severity === 'warn'
-        ? 'bg-accent-warn/10 text-text-warning-label'
-        : 'bg-accent-info/10 text-text-info-label';
+  const lang = useHostLang();
+  const copy = lang === 'ko' ? HOME_QUEUE_COPY[queue.id] : DASHBOARD_QUEUE_COPY_EN[queue.id];
+  const href = hrefWithManagedSystem(queue.next_action.route, managedSystemId);
+  const allowed = canLink(href);
+  const secondaryHref = queue.secondary_action && hrefWithManagedSystem(queue.secondary_action.route, managedSystemId);
+  const secondary = secondaryHref && secondaryHref !== href && canLink(secondaryHref) ? secondaryHref : null;
+  const zero = queue.count === 0;
+  const rowClass = cn('flex min-w-0 items-baseline gap-4 py-2 font-medium', zero ? 'row-meta' : 'text-text-primary');
+  const label = <>
+    <span className={cn('w-12 shrink-0 text-right tabular-nums', !zero && 'font-semibold')} data-testid={`home-queue-count-${queue.id}`}>
+      {queue.count}
+    </span>
+    <span className="min-w-0 break-keep wrap-anywhere">{copy.title}</span>
+  </>;
   return (
-    <article
-      className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 rounded-md border border-border-subtle bg-surface-card px-3 py-2"
+    <li
       data-testid={`home-queue-${queue.id}`}
+      data-list-row
+      className={cn('relative flex min-h-11 items-center gap-2 px-4 text-sm', allowed && 'pr-10 hover:bg-surface-row-hover')}
     >
-      <div className="flex min-w-0 items-center gap-3">
-        <span
-          className={`shrink-0 text-2xl font-semibold tabular-nums ${countClass}`}
-          data-testid={`home-queue-count-${queue.id}`}
-        >
-          {queue.count}
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 items-center gap-2">
-            <h3 className="truncate text-sm font-semibold text-text-primary">{copy.title}</h3>
-            <span
-              className={`shrink-0 rounded px-1.5 py-0.5 text-caption font-medium uppercase tracking-wide ${chipClass}`}
-            >
-              {homeSeverityLabel(queue.severity)}
-            </span>
-          </div>
-          <p className="truncate text-xs leading-5 text-text-muted">{copy.detail}</p>
-        </div>
-      </div>
-      <footer
-        className={[
-          'flex flex-wrap items-center justify-end gap-3',
-          'max-sm:col-span-2 max-sm:justify-between',
-        ].join(' ')}
-      >
-        {queue.secondary_action && copy.secondaryAction ? (
-          <HostLink
-            className={`text-xs text-text-secondary ${
-              secondaryHref && canLink(secondaryHref) ? 'hover:text-text-primary' : ''
-            }`}
-            to={secondaryHref ?? ''}
-          >
-            {copy.secondaryAction}
-          </HostLink>
-        ) : (
-          <span />
-        )}
-        {canLink(primaryHref) ? (
-          <Button asChild variant="primary" size="sm" wrapText className="max-w-full">
-            <HostLink to={primaryHref}>
-              <span className="min-w-0 wrap-break-word">{copy.primaryAction}</span>
-              <ArrowRight className="h-3.5 w-3.5 shrink-0" />
-            </HostLink>
-          </Button>
-        ) : (
-          <span className="max-w-full text-xs text-text-muted">{copy.primaryAction}</span>
-        )}
-      </footer>
-    </article>
+      {allowed ? (
+        <HostLink to={href} className={cn(rowClass, 'after:absolute after:inset-0 focus-visible:outline-hidden focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-focus-ring')}>
+          {label}
+          <ChevronRight className="absolute right-4 top-1/2 size-4 -translate-y-1/2 text-text-muted" aria-hidden />
+        </HostLink>
+      ) : <span className={rowClass}>{label}</span>}
+      <InfoTip className="relative z-10" label={lang === 'ko' ? `${copy.title} 집계 기준` : `About ${copy.title}`}>
+        {copy.detail}
+      </InfoTip>
+      {secondary && (
+        <HostLink to={secondary} className="relative z-10 ml-auto text-xs text-text-link hover:underline">
+          {lang === 'ko' ? HOME_QUEUE_COPY[queue.id].secondaryAction ?? queue.secondary_action?.label : queue.secondary_action?.label}
+        </HostLink>
+      )}
+    </li>
   );
 }
 

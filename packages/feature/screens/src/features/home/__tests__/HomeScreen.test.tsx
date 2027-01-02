@@ -204,14 +204,14 @@ describe('HomeScreen route content', () => {
     toast.error.mockReset();
   });
 
-  it('keeps zero queues in the compact strip and omits absent queue cards', async () => {
+  it('keeps zero queues in the list and omits absent queues', async () => {
     installFetch();
     renderHome();
     await waitFor(() =>
-      expect(screen.getByTestId('home-zero-queue-unassigned-voc')).toBeInTheDocument(),
+      expect(screen.getByTestId('home-queue-unassigned-voc')).toBeInTheDocument(),
     );
-    expect(screen.queryByTestId('home-queue-unassigned-voc')).toBeNull();
-    expect(screen.getByRole('link', { name: '미배정 VOC 0' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: '0 미배정 VOC' })).toHaveClass('row-meta');
+    expect(screen.getByRole('link', { name: '0 미배정 VOC' })).toHaveAttribute(
       'href',
       '/vocs?view=triage',
     );
@@ -222,7 +222,7 @@ describe('HomeScreen route content', () => {
     expect(screen.queryByTestId('home-queue-high-severity-unlinked')).toBeNull();
   });
 
-  it('renders only the zero queue strip when every queue count is zero', async () => {
+  it('keeps every zero row readable and navigable when all counts are zero', async () => {
     const allZero = dashboardSummarySchema.parse({
       ...response,
       action_queues: response.action_queues.map((queue) => ({ ...queue, count: 0 })),
@@ -230,11 +230,11 @@ describe('HomeScreen route content', () => {
     installFetch(allZero);
     renderHome();
 
-    await screen.findByTestId('home-zero-queue-unassigned-voc');
+    await screen.findByTestId('home-queue-unassigned-voc');
     expect(screen.queryByRole('heading', { name: '복구 · 후속 조치 큐' })).toBeNull();
-    expect(screen.queryByTestId('home-action-queues')).toBeNull();
-    expect(screen.getByTestId('home-zero-queues')).toHaveTextContent('처리할 항목 없음');
-    expect(screen.getAllByRole('link', { name: / 0$/ })).toHaveLength(3);
+    const queues = within(screen.getByTestId('home-action-queues'));
+    expect(queues.getAllByRole('link', { name: /^0 / })).toHaveLength(3);
+    expect(queues.queryByText('처리할 항목 없음')).toBeNull();
     expect(screen.queryByRole('button', { name: /Review|Request|Open/ })).toBeNull();
     expect(screen.getByText('현재 확인할 운영 큐가 없습니다.')).toBeInTheDocument();
   });
@@ -403,7 +403,7 @@ describe('HomeScreen route content', () => {
     }
   });
 
-  it('keeps the selected managed system on queue card and zero-chip links (#1179)', async () => {
+  it('keeps the selected managed system on positive and zero queue links (#1179)', async () => {
     const systemId = '33333333-3333-4333-8333-333333333333';
     const summary = dashboardSummarySchema.parse({
       ...response,
@@ -432,31 +432,30 @@ describe('HomeScreen route content', () => {
     renderHome(`/home?managedSystem=${systemId}`);
 
     await screen.findByTestId('home-queue-actionable-finding-no-execution');
-    expect(screen.getByRole('link', { name: /Finding 검토/ })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: /실행 계획 없는 Finding/ })).toHaveAttribute(
       'href',
       `${DASHBOARD_ACTIONABLE_FINDINGS_ROUTE}&managedSystem=${systemId}`,
     );
-    expect(screen.getByTestId('home-zero-queue-unassigned-voc')).toHaveAttribute(
+    expect(within(screen.getByTestId('home-queue-unassigned-voc')).getByRole('link')).toHaveAttribute(
       'href',
       `${DASHBOARD_UNASSIGNED_VOC_ROUTE}&managedSystem=${systemId}`,
     );
   });
 
-  it.each([
-    ['unassigned-voc', '복구', 'bg-accent-danger/10', 'text-text-danger-label'],
-    ['actionable-finding-no-execution', '후속 조치', 'bg-accent-warn/10', 'text-text-warning-label'],
-    ['permission-requests-pending', '검토', 'bg-accent-info/10', 'text-text-info-label'],
-  ])('uses readable text on the %s queue badge without changing its tint', async (id, label, fill, text) => {
-    installFetch(dashboardSummarySchema.parse({
-      ...response,
-      action_queues: response.action_queues.map((queue) => ({ ...queue, count: 1 })),
-    }));
-    renderHome('/home');
-    const queue = await screen.findByTestId(`home-queue-${id}`);
-    expect(within(queue).getByText(label, { exact: true })).toHaveClass(fill, text);
-  });
+  it.each(['unassigned-voc', 'actionable-finding-no-execution', 'permission-requests-pending'])(
+    'keeps a positive %s count readable without the severity badge', async id => {
+      installFetch(dashboardSummarySchema.parse({
+        ...response,
+        action_queues: response.action_queues.map((queue) => ({ ...queue, count: 1 })),
+      }));
+      renderHome('/home');
+      const queue = await screen.findByTestId(`home-queue-${id}`);
+      expect(within(queue).getByTestId(`home-queue-count-${id}`)).toHaveClass('font-semibold');
+      expect(within(queue).queryByText(/^(복구|후속 조치|검토)$/)).toBeNull();
+    },
+  );
 
-  it('keeps queue card and zero-chip links bare without a selected managed system (#1179)', async () => {
+  it('keeps positive and zero queue links bare without a selected managed system (#1179)', async () => {
     const summary = dashboardSummarySchema.parse({
       ...response,
       action_queues: [
@@ -484,38 +483,17 @@ describe('HomeScreen route content', () => {
     renderHome('/home');
 
     await screen.findByTestId('home-queue-actionable-finding-no-execution');
-    expect(screen.getByRole('link', { name: /Finding 검토/ })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: /실행 계획 없는 Finding/ })).toHaveAttribute(
       'href',
       DASHBOARD_ACTIONABLE_FINDINGS_ROUTE,
     );
-    expect(screen.getByTestId('home-zero-queue-unassigned-voc')).toHaveAttribute(
+    expect(within(screen.getByTestId('home-queue-unassigned-voc')).getByRole('link')).toHaveAttribute(
       'href',
       DASHBOARD_UNASSIGNED_VOC_ROUTE,
     );
   });
 
-  it('maps urgent, warn, and info queues to their semantic color classes', async () => {
-    const summary = dashboardSummarySchema.parse({
-      ...response,
-      action_queues: response.action_queues.map((queue) =>
-        queue.id === 'unassigned-voc' ? { ...queue, count: 1 } : queue,
-      ),
-    });
-    installFetch(summary);
-    renderHome();
-    await waitFor(() =>
-      expect(screen.getByTestId('home-queue-unassigned-voc')).toBeInTheDocument(),
-    );
-    expect(screen.getByTestId('home-queue-count-unassigned-voc')).toHaveClass('text-accent-danger');
-    expect(screen.getByTestId('home-queue-count-actionable-finding-no-execution')).toHaveClass(
-      'text-accent-warn',
-    );
-    expect(screen.getByTestId('home-queue-count-permission-requests-pending')).toHaveClass(
-      'text-accent-info',
-    );
-  });
-
-  it('keeps the secondary queue link before the primary link in keyboard order', async () => {
+  it.each([true, false])('keeps only distinct queue destinations (same route: %s)', async sameRoute => {
     const summary = dashboardSummarySchema.parse({
       ...response,
       action_queues: response.action_queues.map((queue) =>
@@ -525,7 +503,7 @@ describe('HomeScreen route content', () => {
               count: 1,
               secondary_action: {
                 label: 'Bulk assign',
-                route: '/vocs?view=inbox&tab=unassigned',
+                route: sameRoute ? queue.next_action.route : '/vocs?view=inbox&tab=unassigned',
                 intent: 'bulk_assign',
               },
             }
@@ -537,14 +515,8 @@ describe('HomeScreen route content', () => {
 
     const card = await screen.findByTestId('home-queue-unassigned-voc');
     expect(
-      within(card)
-        .getAllByRole('link')
-        .map((link) => link.textContent?.trim()),
-    ).toEqual(['미배정 VOC 보기', 'VOC 검토']);
-    expect(within(card).getByRole('link', { name: '미배정 VOC 보기' })).toHaveAttribute(
-      'href',
-      '/vocs?view=inbox&tab=unassigned',
-    );
+      within(card).getAllByRole('link').map(link => link.getAttribute('href')),
+    ).toEqual(sameRoute ? ['/vocs?view=triage'] : ['/vocs?view=triage', '/vocs?view=inbox&tab=unassigned']);
   });
 
   it('refetches the strict summary when the scope selector changes', async () => {

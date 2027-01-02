@@ -48,6 +48,10 @@ shell structure and behavior remain owned by the platform UI contract.
 - 막힌 조작에는 이유를, 순서가 있는 선택에는 결과를 함께 쓴다(«A → B → C 선택 시 표시»). 지원하지 않는 것과 잠깐 실패한 것을 구분한다.
 - 줄일 때도 단위, 비교 기준, 되돌릴 수 없다는 경고는 남긴다. ‘~합니다’를 ‘~함’으로 바꾸기만 하지 않는다.
 
+## 홈과 업무 대시보드
+
+홈의 할 일은 최근 방문 옆에 행 전체가 링크인 한 목록으로 두고, 빈 최근 방문과 즐겨찾기 카드는 생략한다. 업무 대시보드에서는 건수와 이름을 같은 행 링크에 놓고, 0건은 읽을 수 있는 보조색으로 표시하며 설명은 링크 옆의 `InfoTip`에 둔다.
+
 ## Platform extension layer
 
 아래 `--*`는 CSS 변수명이다. 공유 palette 참조는 공유 원본을 따르며, literal은 플랫폼이 소유한다. raw palette를 컴포넌트에서 직접 쓰지 않는다. `tokens.css`는 RGB triple을 사용한다.

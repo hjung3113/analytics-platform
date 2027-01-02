@@ -70,8 +70,15 @@ export type VocAvailability = 'available' | 'denied' | 'off';
  * `availability` (optional, a plain function the shell calls while rendering an error view, never a hook) says what the app can know before submit; absent = `available`. A throw is read as `off`.
  */
 export type VocComposeSlot = { Compose: ComponentType<VocComposeProps>; availability?: (target: { spaceId: SpaceId | null; menuId: string | null }) => VocAvailability };
-/** The home `내 할 일` section (ADR-0070 decision 8, 15 §3.2): a component the app fills from another menu package, so one menu never imports another. It renders nothing when it has nothing to show. Absent slot → no section. The only slot a menu reads (`MenuPlatform.homeTodo`); the shell never reads it. */
-export type HomeTodoSlot = { Todo: ComponentType };
+/** What one Home task publisher tells Home: Home alone decides empty, loading, skeleton and hiding. */
+export type HomeTodoState = 'reading' | 'none' | 'empty' | 'shown';
+/** The home `내 할 일` section (ADR-0070 decision 8, 15 §3.2): publishers read and draw inside their own providers and report one word to Home. Absent slot → no section. The only slot a menu reads (`MenuPlatform.homeTodo`); the shell never reads it. */
+export type HomeTodoSlot = {
+  sources: readonly {
+    id: string;
+    Todo: ComponentType<{ onState: (state: HomeTodoState) => void }>;
+  }[];
+};
 /**
  * Slots the app fills at composition time (shell slots, plus `homeTodo`, which the home menu reads through `MenuPlatform`), so platform components never import the shell.
  * contextBar: rendered by PlatformPage above page content. topBarTools: extra controls at the bottom of the app rail (today the mock dev tools).

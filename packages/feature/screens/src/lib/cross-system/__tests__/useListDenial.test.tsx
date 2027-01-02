@@ -1,6 +1,6 @@
 import { setLastFocusHolder } from '@ap/ui';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, renderHook, screen, waitFor } from '@testing-library/react';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, render, renderHook, screen, waitFor } from '@testing-library/react';
 import type { PropsWithChildren } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -251,6 +251,25 @@ describe('useScopedEmptyListPermission', () => {
     const { result } = renderHook(() => useScopedEmptyListPermission({ capability: 'finding.read', managedSystemId, empty: true }), { wrapper });
     expect(result.current).toEqual({ state: 'unchecked' });
     expect(fetchCheck).not.toHaveBeenCalled();
+  });
+
+  it.each(['hold-request', 'retain-request'] as const)('does not let an earlier approval vouch for empty while it is asked again or waits offline (%s, #4694)', async (recheckPolicy) => {
+    const answers = [
+      Response.json({ state: 'approved', decision: { allow: true } }),
+      Response.json({ state: 'request_access', decision: { allow: false } }),
+    ];
+    vi.stubGlobal('fetch', vi.fn(async () => answers.shift()));
+    const client = new QueryClient();
+    const wrapper = ({ children }: PropsWithChildren) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    const { result } = renderHook(() => useScopedEmptyListPermission({ capability: 'finding.read', managedSystemId: SYSTEM, empty: true, recheckPolicy }), { wrapper });
+    await waitFor(() => expect(result.current.state).toBe('allowed'));
+    try {
+      onlineManager.setOnline(false);
+      act(() => { void client.refetchQueries(); });
+      await waitFor(() => expect(client.getQueryCache().getAll()[0]?.state.fetchStatus).toBe('paused'));
+      expect(result.current.state).toBe('checking');
+    } finally { act(() => onlineManager.setOnline(true)); }
+    await waitFor(() => expect(result.current.state).toBe('blocked'));
   });
 });
 
