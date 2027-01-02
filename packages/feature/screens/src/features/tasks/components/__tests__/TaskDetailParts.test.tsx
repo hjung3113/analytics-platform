@@ -518,6 +518,8 @@ describe('Task detail parts through the host seam', () => {
     ));
     expect(screen.getByText(TASK_STATUS_CONTROL_COPY.updating)).toBeVisible();
     expect(trigger).toBeEnabled();
+    expect(trigger).toHaveAttribute('aria-disabled', 'true');
+    expect(trigger).toHaveFocus();
 
     await act(async () => resolveStatus({ ...task, status: 'todo' }));
     await waitFor(() => expect(trigger).toHaveTextContent(TASK_STATUS_LABELS.todo));

@@ -2,7 +2,7 @@ import type { listTasks } from '../../../../lib/api/tasks';
 import { ApiError } from '../../../../lib/api/types';
 import { createFeatureQueryClient } from '../../../../lib/query/query-client';
 import type { ListTasksResponse, TaskDto } from '@ap/feature-shared';
-import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -116,73 +116,118 @@ describe('useTaskStatusTransition board reconciliation', () => {
     expect(result.current.board.columns[1].total).toBe(1);
   });
 
-  it('reserves one send per Task and dispatches the latest wanted status with the receipt version', async () => {
+  it('sends nothing for a second press while the save runs, and the next press uses the receipt version', async () => {
     const { result } = await setupBoard();
     let finish!: (value: TaskDto) => void;
     updateTaskStatusMock.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
     await act(async () => {
       result.current.mutation.mutate({ task: backlogTask, status: 'todo' });
       result.current.mutation.mutate({ task: backlogTask, status: 'doing' });
-      result.current.mutation.mutate({ task: backlogTask, status: 'doing' });
     });
     expect(updateTaskStatusMock).toHaveBeenCalledTimes(1);
-    expect(result.current.board.columns[2].items[0]?.id).toBe(backlogTask.id);
+    expect(result.current.board.columns[1].items.map(({ id }) => id)).toEqual([task.id]);
+    expect(result.current.board.statusView.saving(task.id)).toBe(true);
     await act(async () => finish({ ...backlogTask, status: 'todo', updated_at: '2026-12-01T00:00:00.000Z' }));
-    await waitFor(() => expect(updateTaskStatusMock).toHaveBeenCalledTimes(2));
+    expect(updateTaskStatusMock).toHaveBeenCalledTimes(1);
+    expect(result.current.board.statusView.saving(task.id)).toBe(false);
+    await act(async () => { await result.current.mutation.mutateAsync({ task: backlogTask, status: 'doing' }); });
     expect(updateTaskStatusMock.mock.calls[1]).toEqual([
-      backlogTask.id, 'doing', expect.objectContaining({ ifMatch: '2026-12-01T00:00:00.000Z' }),
+      task.id, 'doing', expect.objectContaining({ ifMatch: '2026-12-01T00:00:00.000Z' }),
     ]);
   });
 
-  it('replays an unknown outcome with the original request identity', async () => {
-    const { result } = await setupBoard();
-    updateTaskStatusMock.mockRejectedValueOnce(new Error('connection lost'));
-    const move = { task: backlogTask, status: 'todo' } as const;
-    await act(async () => { await result.current.mutation.mutateAsync(move).catch(() => undefined); });
-    await act(async () => { await result.current.mutation.mutateAsync(move); });
-    expect(updateTaskStatusMock).toHaveBeenCalledTimes(2);
-    expect(updateTaskStatusMock.mock.calls[1]).toEqual(updateTaskStatusMock.mock.calls[0]);
-  });
-
-  it('C8 ends the queued gesture when both answers are lost and the board reads again', async () => {
+  it.each([
+    ['a lost connection', new Error('connection lost')],
+    ['a server failure', writeError],
+  ])('ends the save as failed after %s, reads everything again and replays nothing', async (_label, error) => {
     const { result } = await setupBoard({ client: createFeatureQueryClient() });
-    let loseFirst!: (error: Error) => void;
-    const offline = new Error('Offline during replay');
-    updateTaskStatusMock
-      .mockImplementationOnce(() => new Promise((_resolve, reject) => { loseFirst = reject; }))
-      .mockRejectedValueOnce(offline);
-    const outcomes: unknown[] = [];
-    await act(async () => {
-      void result.current.mutation.mutateAsync({ task: backlogTask, status: 'todo' }).catch(() => {});
-      void result.current.mutation.mutateAsync({ task: backlogTask, status: 'doing' }).then(
-        () => outcomes.push('done'), (error) => outcomes.push(error),
-      );
-    });
-    await act(async () => { loseFirst(new Error('First answer lost')); });
-    expect(updateTaskStatusMock).toHaveBeenCalledTimes(2);
-    expect(updateTaskStatusMock.mock.calls[1]).toEqual(updateTaskStatusMock.mock.calls[0]);
-    await act(async () => { await result.current.board.columns[0].query.refetch(); });
-    expect(outcomes).toEqual([offline]);
-    expect(result.current.board.loaded).toContainEqual(backlogTask);
-    expect(result.current.board.columns[2].items).toEqual([]);
+    notifyErrorMock.mockClear();
+    updateTaskStatusMock.mockRejectedValueOnce(error);
+    const colleague = { ...backlogTask, status: 'review', updated_at: '2026-12-02T00:00:00.000Z' } as const;
+    detailRead.mockResolvedValueOnce(colleague);
+    const move = { task: backlogTask, status: 'todo' } as const;
+    await act(async () => { await expect(result.current.mutation.mutateAsync(move)).rejects.toBe(error); });
+    await waitFor(() => expect(result.current.mutation.isReconciling).toBe(false));
+    expect(notifyErrorMock).toHaveBeenCalledOnce();
+    expect(result.current.board.columns[1].items).toEqual([]);
+    expect(result.current.board.columns[3].items.map(({ id }) => id)).toEqual([task.id]);
+    expect(taskReads().filter(([limit]) => limit === 50).map(([, status]) => status)).toEqual(
+      expect.arrayContaining(['backlog', 'todo', 'doing', 'review', 'done', 'released', 'reopened']),
+    );
+    expect(detailRead).toHaveBeenCalledOnce();
+    expect(updateTaskStatusMock).toHaveBeenCalledTimes(1);
+    await act(async () => { await result.current.mutation.mutateAsync(move); });
+    const [first, second] = updateTaskStatusMock.mock.calls;
+    expect(second).toEqual([task.id, 'todo', expect.objectContaining({ ifMatch: colleague.updated_at })]);
+    expect(second?.[2].idempotencyKey).not.toBe(first?.[2].idempotencyKey);
+    expect(result.current.board.statusView.saving(task.id)).toBe(false);
   });
 
-  it('C9 sends a fresh same-target gesture against the newer read after a historical replay', async () => {
-    const { result, client } = await setupBoard({ client: createFeatureQueryClient() });
-    const receipt = { ...backlogTask, status: 'todo', updated_at: '2026-12-01T00:00:00.000Z' } as const;
-    const colleague = { ...receipt, status: 'doing', updated_at: '2026-12-02T00:00:00.000Z' } as const;
-    updateTaskStatusMock.mockRejectedValueOnce(new Error('First answer lost')).mockResolvedValueOnce(receipt);
-    const move = { task: backlogTask, status: 'todo' } as const;
-    await act(async () => { await result.current.mutation.mutateAsync(move).catch(() => {}); });
-    detailRead.mockResolvedValueOnce(colleague);
-    await act(async () => { await client.refetchQueries({ queryKey: detailKey, exact: true }); });
-    updateTaskStatusMock.mockResolvedValueOnce({ ...receipt, updated_at: '2026-12-03T00:00:00.000Z' });
-    await act(async () => { await result.current.mutation.mutateAsync(move); });
-    const [first, replay, fresh] = updateTaskStatusMock.mock.calls;
-    expect(replay).toEqual(first);
-    expect(fresh).toEqual([task.id, 'todo', expect.objectContaining({ ifMatch: colleague.updated_at })]);
-    expect(fresh?.[2].idempotencyKey).not.toBe(first?.[2].idempotencyKey);
+  it('sends at once offline, so a failed request cannot hold the Task until the connection is back', async () => {
+    const { result } = await setupBoard();
+    updateTaskStatusMock.mockRejectedValueOnce(new Error('offline'));
+    onlineManager.setOnline(false);
+    try {
+      await act(async () => { result.current.mutation.mutate({ task: backlogTask, status: 'todo' }); });
+      expect(updateTaskStatusMock).toHaveBeenCalledTimes(1);
+      expect(result.current.board.statusView.saving(task.id)).toBe(false);
+      expect(result.current.board.columns[0].items).toContainEqual(backlogTask);
+    } finally {
+      await act(async () => { onlineManager.setOnline(true); });
+    }
+    expect(updateTaskStatusMock).toHaveBeenCalledTimes(1);
   });
+
+  it('keeps a newer read over a receipt that arrives after it', async () => {
+    const { result, client } = await setupBoard({ client: createFeatureQueryClient() });
+    let finish!: (value: TaskDto) => void;
+    updateTaskStatusMock.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    act(() => result.current.mutation.mutate({ task: backlogTask, status: 'todo' }));
+    detailRead.mockResolvedValueOnce({ ...backlogTask, status: 'doing', updated_at: '2026-12-02T00:00:00.000Z' });
+    await act(async () => { await client.refetchQueries({ queryKey: detailKey, exact: true }); });
+    expect(result.current.board.columns[1].items.map(({ id }) => id)).toEqual([task.id]);
+    listTasksMock.mockImplementation(() => new Promise(() => {}));
+    detailRead.mockImplementationOnce(() => new Promise(() => {}));
+    await act(async () => finish({ ...backlogTask, status: 'todo', updated_at: '2026-12-01T00:00:00.000Z' }));
+    expect(result.current.board.columns[2].items.map(({ id }) => id)).toEqual([task.id]);
+    expect(result.current.board.columns[1].items).toEqual([]);
+  });
+
+  it('C12 a press during a save that ends stale is not completed later on the old status', async () => {
+    const { result } = await setupBoard({ client: createFeatureQueryClient() });
+    let rejectMove!: (error: Error) => void;
+    updateTaskStatusMock.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectMove = reject; }));
+    act(() => result.current.mutation.mutate({ task: backlogTask, status: 'todo' }));
+    await act(async () => { await result.current.mutation.mutateAsync({ task: backlogTask, status: 'backlog' }); });
+    expect(result.current.board.columns[1].items.map(({ id }) => id)).toEqual([task.id]);
+    let answer!: (value: TaskDto) => void;
+    detailRead.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    await act(async () => rejectMove(new ApiError(409, { code: 'conflict.stale_write', message: 'Stale' })));
+    expect(result.current.board.columns[0].items.map(({ id }) => id)).toEqual([task.id]);
+    await act(async () => answer({ ...backlogTask, status: 'doing', updated_at: '2026-12-02T00:00:00.000Z' }));
+    await waitFor(() => expect(result.current.board.columns[2].items.map(({ id }) => id)).toEqual([task.id]));
+    expect(updateTaskStatusMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([[false, 0, 1], [true, 51, 51]] as const)(
+    'C14 a save that ended leaves the card where a newer detail read says (partial destination: %s)',
+    async (hasMore, serverTotal, total) => {
+      const { result, client } = await setupBoard({ client: createFeatureQueryClient() });
+      updateTaskStatusMock.mockResolvedValueOnce({ ...backlogTask, status: 'todo', updated_at: '2026-12-01T00:00:00.000Z' });
+      // The source column keeps its old row: its refresh never answers.
+      listTasksMock.mockImplementation(async ({ status } = {}) => status === 'backlog' ? new Promise(() => {})
+        : { items: [], page: { total: status === 'doing' ? serverTotal : 0, has_more: status === 'doing' && hasMore, cursor: 'next' } });
+      await act(async () => { await result.current.mutation.mutateAsync({ task: backlogTask, status: 'todo' }); });
+      await act(async () => { await result.current.board.columns[2].query.refetch(); });
+      detailRead.mockResolvedValueOnce({ ...backlogTask, status: 'doing', updated_at: '2026-12-02T00:00:00.000Z' });
+      await act(async () => { await client.refetchQueries({ queryKey: detailKey, exact: true }); });
+      const { columns, statusView } = result.current.board;
+      expect(columns.map(({ items }) => items.length)).toEqual([0, 0, 1, 0, 0, 0, 0]);
+      expect(columns[2].total).toBe(total);
+      expect(statusView.saving(task.id)).toBe(false);
+      expect(statusView.moves.size).toBe(0);
+    },
+  );
 
   it('C10 draws the read-only correction without adding to a partial destination total', async () => {
     const { result, client } = await setupBoard({ client: createFeatureQueryClient() });
@@ -193,24 +238,6 @@ describe('useTaskStatusTransition board reconciliation', () => {
     await act(async () => { await client.refetchQueries({ queryKey: detailKey, exact: true }); });
     expect(result.current.board.columns[1].items).toEqual([{ ...backlogTask, status: 'todo' }]);
     expect(result.current.board.columns[1].total).toBe(51);
-  });
-
-  it('uses a confirmed read newer than the receipt to dispatch the queued gesture', async () => {
-    const { result, client } = await setupBoard({ client: createFeatureQueryClient() });
-    let finish!: (value: TaskDto) => void;
-    const receipt = { ...backlogTask, status: 'todo', updated_at: '2026-12-01T00:00:00.000Z' } as const;
-    const newest = { ...receipt, updated_at: '2026-12-02T00:00:00.000Z' };
-    updateTaskStatusMock.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
-    await act(async () => {
-      result.current.mutation.mutate({ task: backlogTask, status: 'todo' });
-      result.current.mutation.mutate({ task: backlogTask, status: 'doing' });
-    });
-    detailRead.mockResolvedValueOnce(newest);
-    await act(async () => { await client.refetchQueries({ queryKey: detailKey, exact: true }); });
-    await act(async () => { await client.refetchQueries({ queryKey: detailKey, exact: true }); });
-    await act(async () => finish(receipt));
-    await waitFor(() => expect(updateTaskStatusMock).toHaveBeenCalledTimes(2));
-    expect(updateTaskStatusMock.mock.calls[1]?.[2]).toMatchObject({ ifMatch: newest.updated_at });
   });
 
   it('shows a later answer even when the acknowledged move still governs an older column answer', async () => {

@@ -128,10 +128,8 @@ export function useTaskBoardData({
   });
   const statusView = useTaskStatusView();
   const started = useReadStarts(statusView.moves.size > 0);
-  const detailAt = detail && !statusView.refused(detail.id) ? started({ queryKey: ['task', detail.id], data: detail }) : undefined;
-  const population = React.useMemo(() => ({
-    scope, filters, detail: detailAt === undefined ? undefined : detail,
-  }), [scope, filters, detail, detailAt]);
+  const readableDetail = detail && !statusView.refused(detail.id) ? detail : undefined;
+  const population = React.useMemo(() => ({ scope, filters, detail: readableDetail }), [scope, filters, readableDetail]);
   const starts = rawColumns.map(({ query, queryKey }) =>
     query.isPlaceholderData || query.data === undefined ? -1 : started({ queryKey, data: query.data })).join();
   const projectedColumns = React.useMemo(
@@ -165,11 +163,10 @@ export function useTaskBoardData({
   ] as const;
 
   const rawOpenItems = openSet.data?.items ?? NO_TASKS;
-  const openAt = openSet.isPlaceholderData || !openSet.data
-    ? undefined : started({ queryKey: openKey, data: openSet.data });
+  const openPopulation = openSet.data && !openSet.isPlaceholderData ? population : undefined;
   const openItems = React.useMemo(
-    () => projectOpenItems(rawOpenItems, statusView, openAt, population),
-    [rawOpenItems, statusView, openAt, population],
+    () => projectOpenItems(rawOpenItems, statusView, openPopulation),
+    [rawOpenItems, statusView, openPopulation],
   );
   // Every Task the board has loaded, whichever grouping shows it.
   const loaded = React.useMemo(
@@ -183,8 +180,8 @@ export function useTaskBoardData({
     ? rawColumns.every(({ query }) => query.isSuccess && !query.isPlaceholderData &&
       query.data?.pages.every((page) => page.items.length === 0))
     : openSet.isSuccess && !openSet.isPlaceholderData && rawOpenItems.length === 0;
-  const selectedTask = React.useMemo(() => detailAt === undefined ? undefined
-    : projectTaskDetail(detail, statusView.status), [detail, detailAt, statusView]);
+  const selectedTask = React.useMemo(
+    () => projectTaskDetail(readableDetail, statusView.status), [readableDetail, statusView]);
   return { columns, openSet, openItems, openKey, loaded, serverEmpty, selectedTask, statusView };
 }
 

@@ -1,8 +1,6 @@
 import { type ListTasksResponse, type TaskDto, type TaskStatus, splitTaskListTokens } from '@ap/feature-shared';
 import type { InfiniteData } from '@tanstack/react-query';
 
-import type { TaskStatusIntent } from './taskStatusAnswers';
-
 export type ColumnServerInput = {
   status: TaskStatus;
   data: InfiniteData<ListTasksResponse, unknown> | undefined;
@@ -36,8 +34,9 @@ function taskMatchesBoardPopulation(task: TaskDto, scope: TaskBoardScope, filter
     matches(filters.milestone_id, task.milestone_id, task.milestone_id === null ? 'none' : 'any');
 }
 
-type StatusView = {
-  moves: ReadonlyMap<string, TaskStatusIntent>;
+export type StatusView = {
+  /** Moves being saved, and saved ones no read carries yet. `at` is the press. */
+  moves: ReadonlyMap<string, { at: number }>;
   status: (task: TaskDto) => TaskStatus;
   refused: (id: string) => boolean;
 };
@@ -66,21 +65,20 @@ export function projectStatusColumns(
     sources.set(detail.id, { task: detail, at: 0 });
   }
   for (const [id, source] of sources) {
-    const refused = view.refused(id);
-    const status = refused ? source.column : view.status(source.task);
+    const status = view.refused(id) ? source.column : view.status(source.task);
     if (status === undefined || (scope?.publicUpdate && status !== source.column && status !== 'released')) continue;
     const target = answers.get(status);
-    const move = view.moves.get(id);
-    const destination = target?.column.data && target.column.at >= 0 &&
-      (target.rows.has(id) || !move || target.column.at <= move.at)
-      ? status : source.column;
-    if (destination === undefined) continue;
-    source.placement = destination;
-    if (target && destination === status && !target.rows.has(id)) {
-      target.incoming.push(projectTaskDetail(source.task, () => status));
-      if ((move && target.column.at <= (move.sentAt ?? move.at)) ||
-          !target.column.data?.pages.at(-1)?.page?.has_more) target.added++;
+    // Without an answer for this search the column cannot draw the card, so it waits where it was read.
+    if (!target?.column.data || target.column.at < 0) {
+      if (source.column) source.placement = source.column;
+      continue;
     }
+    source.placement = status;
+    if (target.rows.has(id)) continue;
+    target.incoming.push(projectTaskDetail(source.task, () => status));
+    const move = view.moves.get(id);
+    // A partial answer that started after the press may already count the card in its unread pages.
+    if ((move && target.column.at <= move.at) || !target.column.data.pages.at(-1)?.page?.has_more) target.added++;
   }
 
   return [...answers.values()].map(({ column, rows, incoming: items, added }) => {
@@ -95,7 +93,7 @@ export function projectStatusColumns(
 }
 
 export function projectOpenItems(
-  items: TaskDto[], view: StatusView, at: number | undefined, population: Population | undefined,
+  items: TaskDto[], view: StatusView, population: Population | undefined,
 ) {
   const seen = new Set<string>();
   let projected: TaskDto[] | undefined;
@@ -110,9 +108,8 @@ export function projectOpenItems(
     }
   }
   const { detail, scope, filters } = population ?? {};
-  const move = detail && view.moves.get(detail.id);
-  if (detail && move && at !== undefined && at <= move.at && scope && filters &&
-      !seen.has(detail.id) && taskMatchesBoardPopulation(detail, scope, filters) && isOpen(view.status(detail))) {
+  if (detail && scope && filters && view.moves.has(detail.id) && !seen.has(detail.id) &&
+      taskMatchesBoardPopulation(detail, scope, filters) && isOpen(view.status(detail))) {
     return [projectTaskDetail(detail, view.status), ...(projected ?? items)];
   }
   return projected ?? items;

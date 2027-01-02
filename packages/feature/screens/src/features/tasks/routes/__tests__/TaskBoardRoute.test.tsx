@@ -741,20 +741,6 @@ describe('TaskBoardRoute', () => {
     await waitFor(() => expect(screen.getByLabelText('대기 열')).toHaveTextContent('TASK-1000'));
   });
 
-  it('does not allow an older failed mutation to clobber a newer optimistic move', async () => {
-    const first = deferred<never>();
-    const second = deferred<never>();
-    api.listTasks.mockImplementation(boardList([task]));
-    api.updateTaskStatus.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
-    renderBoard();
-    await screen.findByText('TASK-1000');
-    fireEvent.click(screen.getByRole('button', { name: 'simulate drag to doing' }));
-    await waitFor(() => expect(screen.getByLabelText('진행 중 열')).toHaveTextContent('TASK-1000'));
-    fireEvent.click(screen.getByRole('button', { name: 'simulate drag to doing' }));
-    first.reject(new Error('first failed'));
-    await waitFor(() => expect(screen.getByLabelText('진행 중 열')).toHaveTextContent('TASK-1000'));
-  });
-
   it('rolls back and refetches after a stale-write conflict', async () => {
     const update = deferred<never>();
     api.listTasks.mockImplementation(boardList([task]));

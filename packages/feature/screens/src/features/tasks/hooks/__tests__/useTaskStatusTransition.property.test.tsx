@@ -1,6 +1,6 @@
 import type { ListTasksResponse, TaskDetailDto, TaskDto, TaskStatus } from '@ap/feature-shared';
-import { QueryClientProvider } from '@tanstack/react-query';
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { act, renderHook } from '@testing-library/react';
 import fc from 'fast-check';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -8,10 +8,10 @@ import { configureApiClient } from '../../../../lib/api/client';
 import type { listTasks, updateTaskStatus } from '../../../../lib/api/tasks';
 import { ApiError } from '../../../../lib/api/types';
 import { createFeatureQueryClient } from '../../../../lib/query/query-client';
-import { resolveTaskStatus, taskQueueSize, type TaskStatusIntent } from '../taskStatusAnswers';
 import {
   projectStatusColumns,
   type ColumnServerInput,
+  type StatusView,
 } from '../projectTaskBoard';
 import {
   TASK_BOARD_STATUS_COLUMNS,
@@ -57,26 +57,19 @@ function makeTask(id: string, status: TaskStatus): TaskDto {
   return { ...BASE_TASK, id, display_id: `TASK-${id}`, title: `Task ${id}`, status };
 }
 
-const NEXT_STATUS: Partial<Record<TaskStatus, TaskStatus>> = {
-  backlog: 'todo',
-  todo: 'doing',
-  doing: 'review',
-  review: 'done',
-  done: 'released',
-  reopened: 'todo',
-};
+type FixtureMove = { id: string; target: TaskStatus; at: number; savedAt: number };
 
-function fixtureView(columns: ColumnServerInput[], intents: TaskStatusIntent[]) {
-  const moves = new Map(intents.map((intent) => [intent.id, intent]));
+/** The projector's view of moves that stand until a read starts after `savedAt`. */
+function fixtureView(columns: ColumnServerInput[], intents: FixtureMove[]): StatusView {
   const answers = new Map<string, { task: TaskDto; at: number }>();
   for (const { at, data } of columns) {
-    for (const page of data?.pages ?? []) {
-      for (const task of page.items) {
-        if (at > (answers.get(task.id)?.at ?? -1)) answers.set(task.id, { task, at });
-      }
+    for (const task of data?.pages.flatMap((page) => page.items) ?? []) {
+      if (at > (answers.get(task.id)?.at ?? -1)) answers.set(task.id, { task, at });
     }
   }
-  return { moves, status: (task: TaskDto) => resolveTaskStatus(task, answers.get(task.id), moves.get(task.id)),
+  const moves = new Map(intents.filter(({ id, savedAt }) => (answers.get(id)?.at ?? 0) <= savedAt)
+    .map((intent) => [intent.id, intent]));
+  return { moves, status: (task) => moves.get(task.id)?.target ?? answers.get(task.id)?.task.status ?? task.status,
     refused: () => false };
 }
 
@@ -131,11 +124,11 @@ describe('projectStatusColumns pure invariants', () => {
             : undefined,
         }));
 
-        const intents: TaskStatusIntent[] = rawIntents.map((intent) => ({
+        const intents: FixtureMove[] = rawIntents.map((intent) => ({
           id: intent.taskId,
           target: intent.status,
-          at: intent.sentAt + intent.confirmationDelay,
-          sentAt: intent.sentAt,
+          at: intent.sentAt,
+          savedAt: intent.sentAt + intent.confirmationDelay,
         }));
 
         const projected = projectStatusColumns(columns, fixtureView(columns, intents));
@@ -167,7 +160,7 @@ describe('projectStatusColumns pure invariants', () => {
         });
         const source = makeColumn('backlog', 1, ['moving', 'stays'], sourceUnloaded + 2);
         const target = makeColumn('todo', 2, ['other'], targetUnloaded + 1);
-        const move: TaskStatusIntent = { id: 'moving', target: 'todo', sentAt: 3, at: 5 };
+        const move: FixtureMove = { id: 'moving', target: 'todo', at: 3, savedAt: 5 };
         const backlog = { status: 'backlog', ids: ['moving', 'stays'], total: sourceUnloaded + 2 };
         const todo: { status: TaskStatus; ids: string[]; total: number | undefined } = {
           status: 'todo', ids: ['other'], total: targetUnloaded + 1,
@@ -205,197 +198,255 @@ describe('projectStatusColumns pure invariants', () => {
   });
 });
 
-type BoardEvent =
-  | 'move-1-todo'
-  | 'move-1-doing'
-  | 'next-1'
-  | 'move-2-doing'
-  | 'save-accept'
-  | 'save-refuse'
-  | 'save-stale'
-  | 'save-offline'
-  | 'reread-backlog-with-1'
-  | 'reread-backlog-without-1'
-  | 'reread-todo-with-1'
-  | 'reread-todo-without-1-partial'
-  | 'reread-todo-without-1-full'
-  | 'load-more-backlog'
-  | 'fail-full-backlog'
-  | 'toggle-filter'
-  | 'session-end';
+const SURFACES = ['drag', 'next', 'select'] as const;
+type TaskId = 'c1' | 'c2';
+type ModelEvent =
+  | { kind: 'press'; surface: (typeof SURFACES)[number]; id: TaskId; target: TaskStatus }
+  | { kind: 'commit' | 'answer' | 'lost' | 'lost after commit' | 'denied' | 'colleague'; id: TaskId; target: TaskStatus }
+  | { kind: 'read'; column: number; tail: boolean; hold: boolean }
+  | { kind: 'release' | 'read detail' | 'refuse detail' | 'session end' };
 
-const BOARD_EVENTS: readonly BoardEvent[] = [
-  'move-1-todo',
-  'move-1-doing',
-  'next-1',
-  'move-2-doing',
-  'save-accept',
-  'save-refuse',
-  'save-stale',
-  'save-offline',
-  'reread-backlog-with-1',
-  'reread-backlog-without-1',
-  'reread-todo-with-1',
-  'reread-todo-without-1-partial',
-  'reread-todo-without-1-full',
-  'load-more-backlog',
-  'fail-full-backlog',
-  'toggle-filter',
-  'session-end',
-];
+const statusArb = fc.constantFrom<TaskStatus>('backlog', 'todo', 'doing');
+const idArb = fc.constantFrom<TaskId>('c1', 'c2');
+const pressArb = fc.record({
+  kind: fc.constant('press' as const), surface: fc.constantFrom(...SURFACES), id: idArb, target: statusArb,
+});
+const eventArb: fc.Arbitrary<ModelEvent> = fc.oneof(
+  { weight: 5, arbitrary: pressArb },
+  { weight: 6, arbitrary: fc.record({
+    kind: fc.constantFrom('commit' as const, 'answer' as const, 'answer' as const, 'lost' as const, 'lost after commit' as const, 'denied' as const, 'colleague' as const),
+    id: idArb, target: statusArb,
+  }) },
+  { weight: 4, arbitrary: fc.record({
+    kind: fc.constant('read' as const), column: fc.nat({ max: 2 }), tail: fc.boolean(), hold: fc.boolean(),
+  }) },
+  { weight: 3, arbitrary: fc.record({ kind: fc.constantFrom('release' as const, 'read detail' as const, 'refuse detail' as const) }) },
+  { weight: 1, arbitrary: fc.record({ kind: fc.constant('session end' as const) }) },
+);
 
-type PendingWrite = {
-  taskId: string;
-  target: TaskStatus;
-  resolve: (value: TaskDetailDto) => void;
-  reject: (error: unknown) => void;
-};
+// Every server answer carries the order in which its read started, so the model can judge what the cache holds.
+type Stamped = { seq: number };
+/** `committed` is the receipt of a request the server handled while its answer is on the way, or null when it was stale. */
+type Write = { status: TaskStatus; ifMatch: string; committed?: TaskDto | null; resolve: (value: TaskDetailDto) => void; reject: (error: unknown) => void };
+const HIDDEN = 50;
 
-type BoardModel = {
-  presses: number;
-  sessionAlive: boolean;
-  filtered: boolean;
-  serverStatus: Record<'c1' | 'c2', TaskStatus>;
-};
-
-async function mountBoardPropertyHarness() {
+async function mountModel() {
   let currentSession = true;
   configureApiClient({ basePath: '', isSessionCurrent: () => currentSession });
   const client = createFeatureQueryClient();
-  client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, retryDelay: 0 } });
-  let manualCacheWrites = 0;
-  const setQueryDataSpy = vi.spyOn(client, 'setQueryData');
-  const setQueriesDataSpy = vi.spyOn(client, 'setQueriesData');
-  const unsubscribeCache = client.getQueryCache().subscribe((event) => {
-    if (event.type === 'updated' && event.action.type === 'success' && event.action.manual) {
-      manualCacheWrites += 1;
-    }
+  client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, retry: false } });
+  let manualWrites = 0;
+  const unsubscribe = client.getQueryCache().subscribe((event) => {
+    if (event.type === 'updated' && event.action.type === 'success' && event.action.manual) manualWrites += 1;
   });
-  const pendingWrites: PendingWrite[] = [];
-  const lastServerPages = new Map<string, ListTasksResponse>();
-  const serverTasks: Record<'c1' | 'c2', TaskDto> = {
-    c1: makeTask('c1', 'backlog'),
-    c2: makeTask('c2', 'todo'),
-  };
-  let nextResponseOverride: ((status: TaskStatus | undefined, cursor: string | undefined) => ListTasksResponse | 'fail') | null = null;
+  let seq = 0;
+  let day = 1;
+  let refuseDetail = false;
+  const server: Record<TaskId, TaskDto> = { c1: makeTask('c1', 'backlog'), c2: makeTask('c2', 'todo') };
+  const writes = new Map<string, Write[]>();
+  const tails = new Set<TaskStatus>();
+  const held = new Set<TaskStatus>();
+  let releases: (() => void)[] = [];
+  // What the model knows of a Task beside the reads in the cache.
+  const saving = new Map<string, { target: TaskStatus; seq: number }>();
+  const saved = new Map<string, { target: TaskStatus; seq: number; version: string }>();
+  const refusedAt = new Map<string, number>();
 
-  const defaultAnswer = (status: TaskStatus | undefined, cursor: string | undefined): ListTasksResponse => {
-    if (cursor) {
-      return { items: [], page: { total: status === 'backlog' ? 1 : status === 'todo' ? 1 : 0, has_more: false } };
-    }
-    const items = Object.values(serverTasks).filter((t) => t.status === status);
-    return {
-      items,
-      page: { total: items.length, has_more: false },
-    };
-  };
-
-  listTasksMock.mockImplementation(async ({ status, cursor } = {}) => {
-    const answer = nextResponseOverride?.(status, cursor) ?? defaultAnswer(status, cursor);
-    if (answer === 'fail') {
-      throw new ApiError(500, { code: 'internal.unexpected', message: 'full read failed' });
-    }
-    if (status) {
-      const key = `${status}:${cursor ?? '0'}`;
-      lastServerPages.set(key, answer);
-    }
+  listTasksMock.mockImplementation(async ({ status } = {}) => {
+    const items = Object.values(server).filter((task) => task.status === status);
+    // A long column counts its Tasks, and has them on a page that was not read.
+    const tail = status !== undefined && tails.has(status);
+    const answer = { seq: ++seq, items: tail ? [] : items, page: { total: items.length + (tail ? HIDDEN : 0), has_more: tail, cursor: 'next' } };
+    if (status && held.has(status)) await new Promise<void>((resolve) => { releases.push(resolve); });
     return answer;
   });
+  updateTaskStatusMock.mockImplementation((id, status, { ifMatch }) => new Promise((resolve, reject) => {
+    writes.set(id, [...(writes.get(id) ?? []), { status, ifMatch, resolve, reject }]);
+  }));
 
-  updateTaskStatusMock.mockImplementation((taskId, status) =>
-    new Promise<TaskDetailDto>((resolve, reject) => {
-      pendingWrites.push({ taskId, target: status, resolve, reject });
-    }),
-  );
-
-  const scopeRef: { current: TaskBoardScope } = {
-    current: { managedSystem: undefined, q: undefined, publicUpdate: undefined },
-  };
+  const scope: TaskBoardScope = { managedSystem: undefined, q: undefined, publicUpdate: undefined };
   const filters: TaskBoardServerFilters = {};
-
-  const wrapper = ({ children }: { children: ReactNode }) => (
+  const caches = { mode: 'status' as const, summaryScope: scope,
+    columnKey: (status: TaskStatus) => taskBoardColumnKey(scope, filters, status) };
+  const detailKey = ['task', 'c1'] as const;
+  const hook = renderHook(() => {
+    const detail = useQuery({ queryKey: detailKey, queryFn: async () => {
+      const answer = { ...server.c1, source: null, seq: ++seq };
+      if (!refuseDetail) return answer;
+      refuseDetail = false;
+      refusedAt.set('c1', ++seq);
+      throw new ApiError(403, { code: 'permission.denied', message: 'denied' });
+    } });
+    const board = useTaskBoardData({ scope, filters, statusGrouping: true, detail: detail.data });
+    return { board, moves: useTaskStatusTransition(caches), drawer: useTaskStatusTransition({ mode: 'detail', detailKey }) };
+  }, { wrapper: ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
-  );
+  ) });
+  // Query results reach React on a timer, and a reconciliation can start a read from a read.
+  const settle = async () => {
+    for (let turn = 0; turn < 4; turn += 1) await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  };
+  await settle();
 
-  const hook = renderHook(
-    ({ scope }: { scope: TaskBoardScope }) => {
-      const board = useTaskBoardData({ scope, filters, statusGrouping: true });
-      const caches = {
-        mode: 'status' as const,
-        summaryScope: scope,
-        columnKey: (status: TaskStatus) => taskBoardColumnKey(scope, filters, status),
-      };
-      const transition = useTaskStatusTransition(caches, JSON.stringify(scope));
-      return { board, transition, scope };
-    },
-    { wrapper, initialProps: { scope: scopeRef.current } },
-  );
-
-  await waitFor(() => {
-    expect(hook.result.current.board.columns.every((c) => c.query.isSuccess)).toBe(true);
-  });
-
-  function checkInvariants(model: BoardModel) {
-    // 1. At most one send per press.
-    expect(updateTaskStatusMock.mock.calls.length).toBeLessThanOrEqual(model.presses);
-
-    // 2. Each card appears at most once across all columns.
-    const seen = new Set<string>();
-    for (const col of hook.result.current.board.columns) {
-      for (const item of col.items) {
-        expect(seen.has(item.id)).toBe(false);
-        seen.add(item.id);
+  const columnAnswer = (status: TaskStatus) =>
+    client.getQueryData<{ pages: (ListTasksResponse & Stamped)[] }>(caches.columnKey(status))?.pages[0];
+  function reads() {
+    const columns = TASK_BOARD_STATUS_COLUMNS.flatMap((status) => {
+      const answer = columnAnswer(status);
+      return answer ? answer.items.map((task) => ({ task, seq: answer.seq })) : [];
+    });
+    const detail = client.getQueryData<TaskDetailDto & Stamped>(detailKey);
+    return detail ? [...columns, { task: detail, seq: detail.seq }] : columns;
+  }
+  function newestRead(id: string) {
+    return reads().filter((read) => read.task.id === id && read.seq > (refusedAt.get(id) ?? 0))
+      .sort((a, b) => a.task.updated_at.localeCompare(b.task.updated_at) || a.seq - b.seq).at(-1);
+  }
+  /** `saved` ends with a read of its version or a newer one, or with a refusal. */
+  function forgetCarried() {
+    for (const [id, save] of saved) {
+      if ((newestRead(id)?.task.updated_at ?? '') >= save.version || save.seq < (refusedAt.get(id) ?? 0)) saved.delete(id);
+    }
+  }
+  function check() {
+    forgetCarried();
+    const { board } = hook.result.current;
+    expect(manualWrites).toBe(0);
+    for (const id of ['c1', 'c2']) {
+      expect(writes.get(id)?.length ?? 0).toBeLessThanOrEqual(1);
+      expect(board.statusView.saving(id)).toBe(saving.has(id));
+      expect(saving.has(id)).toBe((writes.get(id)?.length ?? 0) === 1);
+    }
+    const expected = new Map(TASK_BOARD_STATUS_COLUMNS.map((status) => [status, { ids: [] as string[], total: columnAnswer(status)?.page?.total }]));
+    for (const id of ['c1', 'c2'] as const) {
+      const rows = TASK_BOARD_STATUS_COLUMNS.filter((status) => columnAnswer(status)?.items.some((task) => task.id === id));
+      const refusal = refusedAt.get(id) ?? 0;
+      const save = saving.get(id);
+      const move = save && save.seq > refusal ? save : saved.get(id);
+      const read = newestRead(id);
+      // The detail alone puts a card on the board only while the Task is being moved.
+      if (rows.length === 0 && !(move && id === 'c1' && read)) continue;
+      const source = rows.toSorted((a, b) => (columnAnswer(a)?.seq ?? 0) - (columnAnswer(b)?.seq ?? 0)).at(-1);
+      const drawn = refusal > 0 && !read ? source : move?.target ?? read?.task.status;
+      if (!drawn) throw new Error('A drawn card has a status');
+      for (const status of rows) {
+        const column = expected.get(status);
+        if (column && status !== drawn) column.total = (column.total ?? 0) - 1;
+      }
+      const destination = expected.get(drawn);
+      const answer = columnAnswer(drawn);
+      if (!destination || !answer) throw new Error('Every column has an answer');
+      destination.ids.push(id);
+      if (!rows.includes(drawn) && (!answer.page?.has_more || (move && answer.seq < move.seq))) {
+        destination.total = (destination.total ?? 0) + 1;
       }
     }
+    expect(board.columns.map(({ status, items, total }) => ({ status, ids: items.map(({ id }) => id).sort(), total })))
+      .toEqual([...expected].map(([status, { ids, total }]) => ({ status, ids, total })));
+  }
 
-    // 3. No write into the cache by the client: zero manual cache updates and exact server values.
-    expect(setQueryDataSpy).not.toHaveBeenCalled();
-    expect(setQueriesDataSpy).not.toHaveBeenCalled();
-    expect(manualCacheWrites).toBe(0);
-    if (!model.filtered) {
-      for (const status of TASK_BOARD_STATUS_COLUMNS) {
-        const data = client.getQueryData<{ pages: ListTasksResponse[]; pageParams: unknown[] }>(
-          taskBoardColumnKey(scopeRef.current, filters, status),
-        );
-        if (!data) continue;
-        for (const [pageIdx, page] of data.pages.entries()) {
-          const cursorKey = pageIdx === 0 ? '0' : String(data.pageParams[pageIdx] ?? pageIdx);
-          const serverRef = lastServerPages.get(`${status}:${cursorKey}`);
-          if (serverRef) {
-            expect(page).toEqual(serverRef);
+  const commit = (id: TaskId, status: TaskStatus) => {
+    day += 1;
+    server[id] = { ...server[id], status, updated_at: new Date(Date.UTC(2026, 11, day)).toISOString() };
+    return server[id];
+  };
+  // The server handles a request once; its answer can come later.
+  const handle = (id: TaskId, write: Write) =>
+    (write.committed ??= write.ifMatch === server[id].updated_at ? commit(id, write.status) : null);
+  const outcomes: { settled: boolean }[] = [];
+
+  async function run(next: ModelEvent) {
+    // An answer goes to an open request when there is one.
+    const open = [...writes].find(([, requests]) => requests.length > 0)?.[0] as TaskId | undefined;
+    const event = 'id' in next && next.kind !== 'press' && !writes.get(next.id)?.length && open ? { ...next, id: open } : next;
+    const { board, moves, drawer } = hook.result.current;
+    switch (event.kind) {
+      case 'press': {
+        const { id, target } = event;
+        const task = board.loaded.find((item) => item.id === id);
+        if (!task) break;
+        forgetCarried();
+        const known = saved.get(id)?.target ?? newestRead(id)?.task.status;
+        const sends = !saving.has(id) && known !== undefined && known !== target;
+        const before = updateTaskStatusMock.mock.calls.length;
+        if (sends) saving.set(id, { target, seq: ++seq });
+        const press = event.surface === 'select' ? drawer : moves;
+        const outcome = { settled: false };
+        outcomes.push(outcome);
+        await act(async () => {
+          // The second press of the same turn never counts.
+          for (const status of [target, 'review'] as const) {
+            if (status === 'review' && !sends) continue;
+            void press.mutateAsync({ task, status }).catch(() => undefined)
+              .finally(() => { if (status === target) outcome.settled = true; });
           }
-        }
+        });
+        expect(updateTaskStatusMock.mock.calls.length - before).toBe(sends ? 1 : 0);
+        expect(outcome.settled).toBe(!sends);
+        break;
       }
+      case 'commit': {
+        const write = writes.get(event.id)?.[0];
+        if (write) handle(event.id, write);
+        break;
+      }
+      case 'answer':
+      case 'lost':
+      case 'lost after commit':
+      case 'denied': {
+        const write = writes.get(event.id)?.shift();
+        const move = saving.get(event.id);
+        if (!write || !move) break;
+        saving.delete(event.id);
+        const receipt = event.kind === 'answer' || event.kind === 'lost after commit' ? handle(event.id, write) : undefined;
+        if (receipt && event.kind === 'answer' && move.seq > (refusedAt.get(event.id) ?? 0)) {
+          saved.set(event.id, { ...move, version: receipt.updated_at });
+        }
+        await act(async () => {
+          if (event.kind === 'denied') write.reject(new ApiError(403, { code: 'permission.denied', message: 'denied' }));
+          else if (event.kind !== 'answer') write.reject(new Error('connection lost'));
+          else if (receipt) write.resolve({ ...receipt, source: null });
+          else write.reject(new ApiError(409, { code: 'conflict.stale_write', message: 'stale' }));
+        });
+        break;
+      }
+      case 'colleague':
+        if (server[event.id].status !== event.target) commit(event.id, event.target);
+        break;
+      case 'read': {
+        const column = board.columns[event.column as 0 | 1 | 2];
+        tails[event.tail ? 'add' : 'delete'](column.status);
+        held[event.hold ? 'add' : 'delete'](column.status);
+        await act(async () => { void column.query.refetch(); });
+        break;
+      }
+      case 'release':
+        await act(async () => {
+          held.clear();
+          for (const release of releases) release();
+          releases = [];
+        });
+        break;
+      case 'refuse detail':
+      case 'read detail':
+        refuseDetail = event.kind === 'refuse detail';
+        await act(async () => { await client.refetchQueries({ queryKey: detailKey, exact: true }); });
+        break;
+      case 'session end':
+        await act(async () => {
+          currentSession = false;
+          client.clear();
+        });
     }
-
-    // 4. Session end leaves ledger empty.
-    if (!model.sessionAlive) {
-      expect(taskQueueSize(client)).toBe(0);
-    }
+    await settle();
   }
 
   return {
-    client,
-    hook,
-    pendingWrites,
-    serverTasks,
-    lastServerPages,
-    setNextOverride: (fn: typeof nextResponseOverride) => {
-      nextResponseOverride = fn;
-    },
-    endSession: () => {
-      currentSession = false;
-      client.clear();
-    },
-    switchScope: (q: string | undefined) => {
-      scopeRef.current = { managedSystem: undefined, q, publicUpdate: undefined };
-      hook.rerender({ scope: scopeRef.current });
-    },
-    checkInvariants,
+    hook, server, saving, writes, outcomes, run, check, settle,
+    readEverything: () => act(async () => { await client.refetchQueries({ queryKey: ['tasks', 'board'] }); }),
+    openLists: () => { tails.clear(); held.clear(); },
     dispose: async () => {
-      unsubscribeCache();
-      setQueryDataSpy.mockRestore();
-      setQueriesDataSpy.mockRestore();
+      unsubscribe();
       hook.unmount();
       await client.cancelQueries();
       client.clear();
@@ -404,330 +455,43 @@ async function mountBoardPropertyHarness() {
   };
 }
 
-type Real = Awaited<ReturnType<typeof mountBoardPropertyHarness>>;
+describe('one status save per Task', () => {
+  beforeEach(() => notifyErrorMock.mockReset());
 
-function commandFor(event: BoardEvent): fc.AsyncCommand<BoardModel, Real> {
-  return {
-    toString: () => event,
-    check: (model) => model.sessionAlive,
-    async run(model, real) {
-      const findTask = (id: 'c1' | 'c2') =>
-        real.hook.result.current.board.loaded.find((t) => t.id === id) ?? real.serverTasks[id];
-
-      switch (event) {
-        case 'move-1-todo':
-        case 'move-1-doing':
-        case 'move-2-doing': {
-          const id = event === 'move-2-doing' ? 'c2' : 'c1';
-          const status: TaskStatus = event === 'move-1-todo' ? 'todo' : 'doing';
-          model.presses += 1;
-          await act(async () => {
-            void real.hook.result.current.transition.mutateAsync({ task: findTask(id), status }).catch(() => undefined);
-          });
-          break;
-        }
-        case 'next-1': {
-          const task = findTask('c1');
-          const next = NEXT_STATUS[task.status];
-          if (next) {
-            model.presses += 1;
-            await act(async () => {
-              void real.hook.result.current.transition.mutateAsync({ task, status: next }).catch(() => undefined);
-            });
+  it('draws the newest known status and never holds a Task without an open request, in any order of events', async () => {
+    await fc.assert(fc.asyncProperty(fc.array(eventArb, { minLength: 3, maxLength: 14 }), async (events) => {
+      const model = await mountModel();
+      try {
+        model.check();
+        for (const event of events) {
+          await model.run(event);
+          if (event.kind !== 'session end') {
+            model.check();
+            continue;
           }
-          break;
+          const { statusView } = model.hook.result.current.board;
+          expect(statusView.moves.size).toBe(0);
+          expect(['c1', 'c2'].some(statusView.saving)).toBe(false);
+          return;
         }
-        case 'save-accept': {
-          const pending = real.pendingWrites.shift();
-          if (!pending) break;
-          const key = pending.taskId as 'c1' | 'c2';
-          model.serverStatus[key] = pending.target;
-          real.serverTasks[key] = { ...real.serverTasks[key], status: pending.target };
-          await act(async () => {
-            pending.resolve({ ...real.serverTasks[key], source: null });
-            await Promise.resolve();
-          });
-          break;
-        }
-        case 'save-refuse': {
-          const pending = real.pendingWrites.shift();
-          if (!pending) break;
-          await act(async () => {
-            pending.reject(new ApiError(403, { code: 'permission.denied', message: 'denied' }));
-            await Promise.resolve();
-          });
-          break;
-        }
-        case 'save-stale': {
-          const pending = real.pendingWrites.shift();
-          if (!pending) break;
-          await act(async () => {
-            pending.reject(new ApiError(409, { code: 'conflict.stale_write', message: 'stale' }));
-            await Promise.resolve();
-          });
-          break;
-        }
-        case 'save-offline': {
-          const pending = real.pendingWrites.shift();
-          if (!pending) break;
-          await act(async () => {
-            pending.reject(new Error('Network offline'));
-            await Promise.resolve();
-          });
-          break;
-        }
-        case 'reread-backlog-with-1': {
-          real.setNextOverride((status) =>
-            status === 'backlog'
-              ? { items: [makeTask('c1', 'backlog')], page: { total: 1, has_more: false } }
-              : { items: [], page: { total: 0, has_more: false } },
-          );
-          await act(async () => {
-            await real.hook.result.current.board.columns[0].query.refetch();
-          });
-          real.setNextOverride(null);
-          break;
-        }
-        case 'reread-backlog-without-1': {
-          real.setNextOverride((status) =>
-            status === 'backlog'
-              ? { items: [makeTask('stays', 'backlog')], page: { total: 1, has_more: false } }
-              : { items: [], page: { total: 0, has_more: false } },
-          );
-          await act(async () => {
-            await real.hook.result.current.board.columns[0].query.refetch();
-          });
-          real.setNextOverride(null);
-          break;
-        }
-        case 'reread-todo-with-1': {
-          real.setNextOverride((status) =>
-            status === 'todo'
-              ? { items: [makeTask('c1', 'todo')], page: { total: 1, has_more: false } }
-              : { items: [], page: { total: 0, has_more: false } },
-          );
-          await act(async () => {
-            await real.hook.result.current.board.columns[1].query.refetch();
-          });
-          real.setNextOverride(null);
-          break;
-        }
-        case 'reread-todo-without-1-partial': {
-          real.setNextOverride((status) =>
-            status === 'todo'
-              ? { items: [], page: { total: 5, has_more: true, cursor: 'p2' } }
-              : { items: [], page: { total: 0, has_more: false } },
-          );
-          await act(async () => {
-            await real.hook.result.current.board.columns[1].query.refetch();
-          });
-          real.setNextOverride(null);
-          break;
-        }
-        case 'reread-todo-without-1-full': {
-          real.setNextOverride((status) =>
-            status === 'todo'
-              ? { items: [], page: { total: 0, has_more: false } }
-              : { items: [], page: { total: 0, has_more: false } },
-          );
-          await act(async () => {
-            await real.hook.result.current.board.columns[1].query.refetch();
-          });
-          real.setNextOverride(null);
-          break;
-        }
-        case 'load-more-backlog': {
-          await act(async () => {
-            await real.hook.result.current.board.columns[0].query.fetchNextPage();
-          });
-          break;
-        }
-        case 'fail-full-backlog': {
-          real.setNextOverride(() => 'fail');
-          await act(async () => {
-            await real.hook.result.current.board.columns[0].query.refetch();
-          });
-          real.setNextOverride(null);
-          break;
-        }
-        case 'toggle-filter': {
-          model.filtered = !model.filtered;
-          real.switchScope(model.filtered ? 'Task' : undefined);
-          break;
-        }
-        case 'session-end': {
-          model.sessionAlive = false;
-          real.endSession();
-          break;
-        }
+        // Every request answers, and the board ends as the server.
+        model.openLists();
+        await model.run({ kind: 'release' });
+        for (const id of ['c1', 'c2'] as const) await model.run({ kind: 'answer', id, target: 'todo' });
+        await model.readEverything();
+        await model.settle();
+        model.check();
+        expect(model.outcomes.every(({ settled }) => settled)).toBe(true);
+        expect(model.hook.result.current.board.columns.map(({ status, items, total }) => [status, items.map(({ id }) => id).sort(), total]))
+          .toEqual(TASK_BOARD_STATUS_COLUMNS.map((status) => {
+            const ids = Object.values(model.server).filter((task) => task.status === status).map(({ id }) => id).sort();
+            return [status, ids, ids.length];
+          }));
+      } finally {
+        await model.dispose();
       }
-
-      real.checkInvariants(model);
-    },
-  };
-}
-
-describe('useTaskStatusTransition mounted board property tests', () => {
-  beforeEach(() => {
-    listTasksMock.mockReset();
-    updateTaskStatusMock.mockReset();
-    notifyErrorMock.mockReset();
-  });
-
-  it('preserves uniqueness, pure server cache references, send bounds, and convergence when settled', async () => {
-    await fc.assert(
-      fc.asyncProperty(
-        fc.commands(
-          BOARD_EVENTS.map((event) => fc.constant(commandFor(event))),
-          { maxCommands: 12 },
-        ),
-        async (commands) => {
-          listTasksMock.mockReset();
-          updateTaskStatusMock.mockReset();
-          notifyErrorMock.mockReset();
-          const real = await mountBoardPropertyHarness();
-          const model: BoardModel = {
-            presses: 0,
-            sessionAlive: true,
-            filtered: false,
-            serverStatus: { c1: 'backlog', c2: 'todo' },
-          };
-          try {
-            await fc.asyncModelRun(() => ({ model, real }), commands);
-
-            if (model.sessionAlive) {
-              // Settle every remaining write as accepted and re-read all columns from the server.
-              while (real.pendingWrites.length > 0) {
-                const pending = real.pendingWrites.shift();
-                if (!pending) break;
-                const key = pending.taskId as 'c1' | 'c2';
-                model.serverStatus[key] = pending.target;
-                real.serverTasks[key] = { ...real.serverTasks[key], status: pending.target };
-                await act(async () => {
-                  pending.resolve({ ...real.serverTasks[key], source: null });
-                  await Promise.resolve();
-                });
-              }
-              real.setNextOverride(null);
-              if (model.filtered) {
-                real.switchScope(undefined);
-              }
-              await act(async () => {
-                await Promise.all(
-                  real.hook.result.current.board.columns.map((c) => c.query.refetch()),
-                );
-              });
-
-              // Once everything is settled and re-read, board equals server exactly.
-              await waitFor(() => {
-                for (const col of real.hook.result.current.board.columns) {
-                  const expectedIds = Object.entries(model.serverStatus)
-                    .filter(([, status]) => status === col.status)
-                    .map(([id]) => id)
-                    .sort();
-                  const actualIds = col.items.map((t) => t.id).sort();
-                  expect(actualIds).toEqual(expectedIds);
-                  expect(col.total).toBe(expectedIds.length);
-                }
-              });
-            }
-          } finally {
-            await real.dispose();
-          }
-        },
-      ),
-      { seed: 5005, numRuns: 30 },
-    );
+    }), { seed: 5005, numRuns: 60 });
   }, 60_000);
-
-  it('settles gestures across lost answers, intervening writes and reconnect', async () => {
-    await fc.assert(fc.asyncProperty(
-      fc.constantFrom('doing', 'review'),
-      fc.boolean(),
-      fc.boolean(),
-      async (otherStatus, loseReplay, replaceDuringReplay) => {
-        updateTaskStatusMock.mockReset();
-        const real = await mountBoardPropertyHarness();
-        const { hook, client, serverTasks, pendingWrites } = real;
-        const lost = new Error('Connection lost');
-        const outcomes = new Map<string, 'pending' | 'done' | 'error'>();
-        const press = async (name: string, status: TaskStatus) => {
-          outcomes.set(name, 'pending');
-          await act(async () => {
-            void hook.result.current.transition.mutateAsync({ task: serverTasks.c1, status })
-              .then(() => outcomes.set(name, 'done'), () => outcomes.set(name, 'error'));
-          });
-        };
-        const take = () => {
-          const write = pendingWrites.shift();
-          if (!write) throw new Error('Expected a dispatched request');
-          return write;
-        };
-        const confirm = (status: TaskStatus, day: number) => {
-          serverTasks.c1 = { ...serverTasks.c1, status, updated_at: `2026-12-0${day}T00:00:00.000Z` };
-          return { ...serverTasks.c1, source: null };
-        };
-        const readBoard = async () => {
-          await act(async () => {
-            await Promise.all(hook.result.current.board.columns.map((column) => column.query.refetch()));
-          });
-        };
-        try {
-          await press('first', 'todo');
-          const first = take();
-          const receipt = confirm('todo', 2);
-          await act(async () => { first.reject(lost); });
-          expect(outcomes.get('first')).toBe('error');
-
-          const colleague = confirm(otherStatus, 3);
-          await act(async () => {
-            await client.fetchQuery({ queryKey: ['task', colleague.id], queryFn: async () => colleague });
-          });
-          await press('queued', 'reopened');
-          const replay = take();
-          expect(updateTaskStatusMock.mock.calls[1]).toEqual(updateTaskStatusMock.mock.calls[0]);
-          if (replaceDuringReplay) {
-            await press('same-target', 'todo');
-            expect(outcomes.get('queued')).toBe('done'); // Superseded.
-            expect(outcomes.get('same-target')).toBe('pending');
-          }
-          const latest = replaceDuringReplay ? 'same-target' : 'queued';
-          const target = replaceDuringReplay ? 'todo' : 'reopened';
-          if (loseReplay) {
-            await act(async () => { replay.reject(lost); });
-            expect(outcomes.get(latest)).toBe('error');
-            expect(hook.result.current.board.statusView.moves.get(colleague.id)?.at).not.toBe(Infinity);
-            await readBoard();
-            expect(hook.result.current.board.loaded.find(({ id }) => id === colleague.id)?.status).toBe(otherStatus);
-            await press('online', target);
-            const onlineReplay = take();
-            expect(updateTaskStatusMock.mock.calls[2]).toEqual(updateTaskStatusMock.mock.calls[0]);
-            await act(async () => { onlineReplay.resolve(receipt); });
-          } else {
-            await act(async () => { replay.resolve(receipt); });
-          }
-
-          const fresh = take();
-          const active = loseReplay ? 'online' : latest;
-          expect(outcomes.get(active)).toBe('pending');
-          expect(fresh.target).toBe(target);
-          const options = updateTaskStatusMock.mock.lastCall?.[2];
-          expect(options?.ifMatch).toBe(colleague.updated_at);
-          expect(options?.idempotencyKey).not.toBe(updateTaskStatusMock.mock.calls[0]?.[2]?.idempotencyKey);
-          const saved = confirm(target, 4);
-          await act(async () => { fresh.resolve(saved); });
-          expect(outcomes.get(active)).toBe('done');
-          expect([...outcomes.values()]).not.toContain('pending');
-          expect(hook.result.current.board.statusView.moves.get(saved.id)?.at).not.toBe(Infinity);
-          await readBoard();
-          expect(hook.result.current.board.loaded.find(({ id }) => id === saved.id)?.status).toBe(saved.status);
-          expect(pendingWrites).toEqual([]);
-        } finally {
-          await real.dispose();
-        }
-      },
-    ), { seed: 5005, numRuns: 16 });
-  });
 
   it('measures one projectStatusColumns call for 7 columns of 200 cards and 5 intents', () => {
     const cols: ColumnServerInput[] = TASK_BOARD_STATUS_COLUMNS.map((status, ci) => ({
@@ -743,10 +507,11 @@ describe('useTaskStatusTransition mounted board property tests', () => {
         pageParams: [undefined],
       },
     }));
-    const intents: TaskStatusIntent[] = Array.from({ length: 5 }, (_, i) => ({
+    const intents: FixtureMove[] = Array.from({ length: 5 }, (_, i) => ({
       id: `0-${i}`,
       target: 'todo',
       at: 2,
+      savedAt: 2,
     }));
     const view = fixtureView(cols, intents);
     for (let i = 0; i < 50; i += 1) projectStatusColumns(cols, view);

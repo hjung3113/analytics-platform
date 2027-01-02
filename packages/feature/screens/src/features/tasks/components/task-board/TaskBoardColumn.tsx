@@ -24,6 +24,7 @@ export function TaskBoardColumn({
   names,
   unknownActorLabel,
   enabled,
+  isSaving,
   waitingForColumn,
 }: {
   id: string;
@@ -45,6 +46,7 @@ export function TaskBoardColumn({
   };
   unknownActorLabel?: string | undefined;
   enabled: boolean;
+  isSaving?: (id: string) => boolean;
   waitingForColumn?: (task: TaskDto) => boolean;
 }) {
   const droppable = useDroppable({ id, disabled: groupBy !== 'status' });
@@ -83,7 +85,8 @@ export function TaskBoardColumn({
                 selected={task.id === selectedId}
                 onSelect={selectTask}
                 enabled={enabled}
-                pending={waitingForColumn?.(task) ?? false}
+                saving={isSaving?.(task.id) ?? false}
+                waiting={waitingForColumn?.(task) ?? false}
                 unknownActorLabel={unknownActorLabel}
                 managedSystemName={
                   names.systems.get(task.primary_managed_system_id) ?? '시스템'

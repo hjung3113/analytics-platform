@@ -5,9 +5,14 @@ import { RESPONSIBILITY_COPY } from '../../../../lib/copy/tasks';
 import type { TaskDto } from '@ap/feature-shared';
 import { SeverityBadge, UnassignedBadge } from '../../../../ui/index';
 import { useDraggable } from '@dnd-kit/core';
-import { memo, useId } from 'react';
+import { type KeyboardEvent, memo, useId } from 'react';
 
 import { taskPriorityToSeverity } from '../../adapters/taskDisplayAdapters';
+
+/** The pickup keys would click a card that cannot be picked up, and open it. */
+function preventPickupClick(event: KeyboardEvent) {
+  if (event.key === ' ' || event.key === 'Enter') event.preventDefault();
+}
 
 export const TaskBoardCard = memo(function TaskBoardCard({
   task,
@@ -17,7 +22,8 @@ export const TaskBoardCard = memo(function TaskBoardCard({
   assigneeName,
   unknownActorLabel,
   enabled,
-  pending,
+  saving,
+  waiting,
 }: {
   task: TaskDto;
   selected: boolean;
@@ -26,12 +32,15 @@ export const TaskBoardCard = memo(function TaskBoardCard({
   assigneeName?: string | undefined;
   unknownActorLabel?: string | undefined;
   enabled: boolean;
-  pending: boolean;
+  /** The Task's status is being saved: the card can be opened, not moved. */
+  saving: boolean;
+  /** It still stands in the column it leaves: only then a save shows, so a quick one does not make the card blink. */
+  waiting: boolean;
 }) {
   const draggable = useDraggable({
     id: task.id,
     data: { task },
-    disabled: !enabled,
+    disabled: !enabled || saving,
     attributes: { roleDescription: TASK_BOARD_COPY.roleDescription },
   });
   const disabledHintId = useId();
@@ -47,12 +56,12 @@ export const TaskBoardCard = memo(function TaskBoardCard({
       type="button"
       {...(enabled ? draggable.listeners : {})}
       {...(enabled ? draggable.attributes : {})}
+      {...(saving ? { 'aria-busy': true, 'aria-disabled': true, onKeyDown: preventPickupClick } : {})}
       aria-describedby={description || undefined}
       onClick={() => onSelect(task.id)}
       aria-label={`${task.display_id}: ${task.title}`}
-      aria-busy={pending || undefined}
       // eslint-disable-next-line shadcn/no-arbitrary-values -- Keep colour/shadow motion but restore source opacity immediately after the drop overlay leaves.
-      className={`w-full ${enabled ? 'cursor-grab' : 'cursor-pointer'} rounded-sm border border-border-subtle bg-surface-card p-3 text-left shadow-sm transition-[color,background-color,border-color,box-shadow] ${selected ? 'ring-1 ring-border-selected' : ''} ${draggable.isDragging || pending ? 'opacity-35' : ''}`}
+      className={`w-full ${enabled && !saving ? 'cursor-grab' : 'cursor-pointer'} rounded-sm border border-border-subtle bg-surface-card p-3 text-left shadow-sm transition-[color,background-color,border-color,box-shadow] ${selected ? 'ring-1 ring-border-selected' : ''} ${draggable.isDragging || waiting ? 'opacity-35' : ''}`}
     >
       <TaskBoardCardContent
         task={task}

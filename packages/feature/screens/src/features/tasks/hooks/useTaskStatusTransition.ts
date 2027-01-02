@@ -1,8 +1,10 @@
 import { captureApiSession } from '../../../lib/api/client';
 import { mapUnknownError } from '../../../lib/api/errorMapper';
+import { mintIdempotencyKey } from '../../../lib/api/idempotency';
 import { updateTaskStatus } from '../../../lib/api/tasks';
-import { ApiError } from '../../../lib/api/types';
+import { ApiError, isRateLimited } from '../../../lib/api/types';
 import { useHostSeam } from '../../../lib/host/host-seam';
+import { isFinalAnswer } from '../../../lib/query/read-retention';
 import { invalidateRecovery } from '../../../lib/query/recovery';
 import type { TaskDto, TaskStatus } from '@ap/feature-shared';
 import {
@@ -12,7 +14,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import * as React from 'react';
-import { useTaskStatusSubmit } from './taskStatusAnswers';
+import { useTaskStatusStore } from './taskStatusAnswers';
 import {
   TASK_BOARD_SUMMARY_KINDS,
   type TaskBoardScope,
@@ -46,14 +48,16 @@ function summaryKeys(scope?: TaskBoardScope) {
   return scope ? Object.values(TASK_BOARD_SUMMARY_KINDS).map((kind) => taskBoardSummaryKey(kind, scope)) : [];
 }
 
-function isStaleWrite(error: unknown) {
-  return error instanceof ApiError && error.code === 'conflict.stale_write';
+/** Another person moved the Task, or the answer to this save was lost: the board no longer knows what the server has. */
+function mayHaveChanged(error: unknown) {
+  return (error instanceof ApiError && error.code === 'conflict.stale_write') ||
+    (!isFinalAnswer(error) && !isRateLimited(error));
 }
 
 export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') {
   const client = useQueryClient();
   const { notifyError } = useHostSeam();
-  const submit = useTaskStatusSubmit();
+  const store = useTaskStatusStore();
   const isSessionCurrent = React.useMemo(() => captureApiSession(), []);
   const pendingReads = React.useRef(new Set<MoveContext>());
   const queued = React.useRef<Reconciliation | null>(null);
@@ -135,7 +139,7 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
         : [board.columnKey(context.previousStatus), board.columnKey(context.target)];
       for (const key of [...lists, ...summaryKeys(board.summaryScope)]) batch.keys.add(hashKey(key));
     }
-    // onSettled still counts this invocation. Never extend the oldest settlement's deadline.
+    // The mutation still counts this invocation. Never extend the oldest settlement's deadline.
     const overlapping = client.isMutating({ mutationKey: ['task-status-transition'] }) > 1;
     if (!overlapping || !mounted.current) {
       flush();
@@ -148,56 +152,45 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
 
   const mutation = useMutation({
     mutationKey: ['task-status-transition'],
-    mutationFn: async ({ id, target, version, key, current }: {
-      id: string; target: TaskStatus; version: string; key: string;
-      context: MoveContext; saved: (version: string) => void; failed: (error: unknown) => void; current: () => boolean;
+    // Offline, a paused request would hold the Task and go out later as a replay.
+    networkMode: 'always',
+    mutationFn: async ({ id, target, version }: {
+      id: string; target: TaskStatus; version: string; context: MoveContext;
     }) => {
-      if (!isSessionCurrent() || !current()) throw new Error('Task status move ended before dispatch');
-      const receipt = await updateTaskStatus(id, target, { ifMatch: version, idempotencyKey: key });
+      if (!isSessionCurrent()) throw new Error('Task status move ended before dispatch');
+      const receipt = await updateTaskStatus(id, target, { ifMatch: version, idempotencyKey: mintIdempotencyKey() });
       if (receipt.id !== id || typeof receipt.updated_at !== 'string') {
         throw new Error('Task status receipt did not identify the saved Task and version');
       }
       return receipt;
     },
-    onError: (error, { context, failed }) => {
+    onError: (error, { id, context }) => {
       pendingReads.current.delete(context);
       if (!isSessionCurrent()) return;
-      failed(error);
-      if (isStaleWrite(error)) queueReconciliation(context, true);
+      store.end(id);
+      queueReconciliation(context, caches.mode === 'detail' || mayHaveChanged(error));
       if (caches.mode !== 'detail' || !mounted.current) notifyError(mapUnknownError(error).message);
     },
-    onSuccess: (data, { context, saved }) => {
+    onSuccess: ({ id, updated_at }, { context }) => {
       pendingReads.current.delete(context);
       if (!isSessionCurrent()) return;
-      saved(data.updated_at);
+      store.end(id, updated_at);
       void invalidateRecovery(client);
-    },
-    onSettled: (_data, error, { context }) => {
-      if (!isSessionCurrent()) return;
-      const staleWrite = isStaleWrite(error);
-      if (!staleWrite || queued.current) {
-        queueReconciliation(context, caches.mode === 'detail' || staleWrite);
-      }
+      queueReconciliation(context, caches.mode === 'detail');
     },
   });
-  const sendMutation = mutation.mutateAsync;
 
-  function mutateAsync({ task: { id, status: previousStatus, updated_at }, status: target }: { task: TaskDto; status: TaskStatus }) {
-    if (!isSessionCurrent()) return Promise.resolve();
-    const readKeys: QueryKey[] = [['task', id]];
+  /** The promise is the request itself. A press on a Task that is being saved, or is there already, sends nothing. */
+  async function mutateAsync({ task, status: target }: { task: TaskDto; status: TaskStatus }) {
+    const known = store.begin(task, target);
+    if (!known) return;
+    const readKeys: QueryKey[] = [['task', task.id]];
     if (caches.mode !== 'detail') readKeys.push(...summaryKeys(caches.summaryScope));
     if (caches.mode === 'open') readKeys.push(caches.openKey);
-    if (caches.mode === 'status') readKeys.push(caches.columnKey(previousStatus), caches.columnKey(target));
-    const context = { scopeKey, previousStatus, target, readKeys };
-    return submit(id, target, { version: updated_at, target: previousStatus }, async (key, basis, saved, failed, current) => {
-      if (!isSessionCurrent()) return;
-      if (context.previousStatus !== basis.target) {
-        context.previousStatus = basis.target;
-        if (caches.mode === 'status') readKeys.push(caches.columnKey(basis.target));
-      }
-      pendingReads.current.add(context);
-      await sendMutation({ id, target, version: basis.version, key, context, saved, failed, current });
-    });
+    if (caches.mode === 'status') readKeys.push(...[task.status, known.status, target].map(caches.columnKey));
+    const context = { scopeKey, previousStatus: known.status, target, readKeys };
+    pendingReads.current.add(context);
+    await mutation.mutateAsync({ id: task.id, target, version: known.version, context });
   }
 
   return {

@@ -371,7 +371,7 @@ describe('bounded Task board (#1178)', () => {
     await waitFor(() => expect(model.patches.at(-1)?.body).toEqual({ status: 'review' }));
   });
 
-  it('sends a move before a first destination read fails and still sends the next gesture', async () => {
+  it('sends a move before a first destination read fails, and the next one after the save', async () => {
     const moving = makeTask('backlog');
     const model = startServer([moving]);
     let release!: () => void;
@@ -388,7 +388,11 @@ describe('bounded Task board (#1178)', () => {
     await within(column('todo')).findByRole('button', { name: HOME_INBOX_COPY.retry });
     expect(model.patches.map(({ body }) => body)).toEqual([{ status: 'todo' }]);
     await drag(moving, 'doing');
+    expect(model.patches).toHaveLength(1);
     await act(async () => model.holds.release.get(moving.id)?.(false));
+    await waitFor(() => expect(client.isMutating()).toBe(0));
+    expect(model.patches).toHaveLength(1);
+    await drag({ ...moving, status: 'todo' }, 'doing');
     await waitFor(() => expect(model.patches.map(({ body }) => body)).toEqual([
       { status: 'todo' }, { status: 'doing' },
     ]));
@@ -474,12 +478,11 @@ describe('bounded Task board (#1178)', () => {
         fireEvent.click(within(column('backlog')).getByRole('button', { name: HOME_INBOX_COPY.retry }));
         await check({ backlog: { cards: others, total: 50 }, todo: { cards: [moving], total: 1 } });
         fireEvent.click(next);
-        await check({ backlog: { cards: others, total: 50 }, doing: { cards: [moving], total: 1 } });
         const select = screen.getByRole('combobox', { name: '상태' });
-        expect(select).toHaveTextContent(TASK_STATUS_LABELS.doing);
+        expect(select).toHaveTextContent(TASK_STATUS_LABELS.todo);
         select.focus();
         await user.keyboard('{Enter}{ArrowDown}{Enter}');
-        await check({ backlog: { cards: others, total: 50 }, review: { cards: [moving], total: 1 } });
+        await check({ backlog: { cards: others, total: 50 }, todo: { cards: [moving], total: 1 } });
         expect(model.patches).toEqual([{ id: moving.id, body: { status: 'todo' } }]);
 
         rerenderBoard({ q: 'Other' });
@@ -493,14 +496,17 @@ describe('bounded Task board (#1178)', () => {
         });
         await changeView('상태 (기본)');
         rerenderBoard({});
-        await check({ backlog: { cards: others, total: 50 }, review: { cards: [moving], total: 1 } });
+        await check({ backlog: { cards: others, total: 50 }, todo: { cards: [moving], total: 1 } });
 
-        const releaseFirst = model.holds.release.get(moving.id);
-        model.hold(moving.id);
-        await act(async () => releaseFirst?.(false));
-        await waitFor(() => expect(model.patches.at(-1)).toEqual({ id: moving.id, body: { status: 'review' } }));
-        expect(model.versions).toEqual([initialVersion, moving.updated_at]);
         await act(async () => model.holds.release.get(moving.id)?.(false));
+        await waitFor(() => expect(client.isMutating()).toBe(0));
+        await check({ backlog: { cards: others, total: 50 }, todo: { cards: [moving], total: 1 } });
+        await waitFor(() => expect(client.isFetching({ queryKey: ['tasks'] })).toBe(0));
+        const savedVersion = moving.updated_at;
+        model.holds.patch.delete(moving.id);
+        await drag(moving, 'review');
+        await waitFor(() => expect(model.patches.at(-1)).toEqual({ id: moving.id, body: { status: 'review' } }));
+        expect(model.versions).toEqual([initialVersion, savedVersion]);
         await check({ backlog: { cards: others, total: 50 }, review: { cards: [moving], total: 1 } });
         await waitFor(() => expect(client.isFetching({ queryKey: ['tasks'] })).toBe(0));
 

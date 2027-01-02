@@ -104,7 +104,26 @@ describe('useTaskStatusTransition session lifecycle', () => {
     expect(invalidateRecoveryMock).not.toHaveBeenCalled();
   });
 
-  it('drops a queued board move when its captured feature session ends', async () => {
+  it('C13 gives the caller the outcome of its request, not of the session', async () => {
+    const { result, client } = setupDetail();
+    let rejectWrite!: (error: Error) => void;
+    updateTaskStatusMock.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectWrite = reject; }));
+    const outcomes: unknown[] = [];
+    await act(async () => {
+      void result.current.mutateAsync({ task, status: 'doing' }).then(() => outcomes.push('done'), (error) => outcomes.push(error));
+    });
+    await act(async () => {
+      sessionState.current = false;
+      client.clear();
+    });
+    expect(outcomes).toEqual([]);
+    const error = new Error('late rejection');
+    await act(async () => rejectWrite(error));
+    expect(outcomes).toEqual([error]);
+    expect(notifyErrorMock).not.toHaveBeenCalled();
+  });
+
+  it('never writes board cache when its captured feature session ends', async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const columnKey = (status: TaskDto['status']) => ['tasks', 'board-fixture', status] as const;
     client.setQueryData(columnKey('todo'), {
@@ -122,8 +141,6 @@ describe('useTaskStatusTransition session lifecycle', () => {
     let pending!: Promise<unknown>;
     act(() => { pending = hook.result.current.mutateAsync({ task, status: 'doing' }).catch(() => undefined); });
     await waitFor(() => expect(finishWrite).toBeTypeOf('function'));
-    let queued!: Promise<unknown>;
-    act(() => { queued = hook.result.current.mutateAsync({ task, status: 'review' }); });
 
     sessionState.current = false;
     client.clear();
@@ -137,7 +154,7 @@ describe('useTaskStatusTransition session lifecycle', () => {
 
     await act(async () => {
       finishWrite({ ...task, status: 'doing' });
-      await Promise.all([pending, queued]);
+      await pending;
     });
 
     expect(updateTaskStatusMock).toHaveBeenCalledOnce();

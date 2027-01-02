@@ -453,7 +453,7 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
     const task = event.active.data.current?.task as TaskDto | undefined;
     const target = event.over?.id;
     const willMove =
-      groupBy === 'status' && task && !data.statusView.refused(task.id) && typeof target === 'string' && task.status !== target;
+      groupBy === 'status' && task && !data.statusView.saving(task.id) && !data.statusView.refused(task.id) && typeof target === 'string' && task.status !== target;
     // dnd-kit reads this state after the end-event commit.
     setDropAnimation(willMove ? null : taskDropAnimation());
     setActiveTask(null);
@@ -462,7 +462,6 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
         event.activatorEvent instanceof KeyboardEvent
           ? keyboardFocus.requestMove(task.id, target as TaskStatus)
           : null;
-      // Per-invocation promises also settle when a newer mutation supersedes this one.
       void mutation.mutateAsync({ task, status: target as TaskStatus }).catch(() => {
         recoverRejection?.();
       });
@@ -474,6 +473,7 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
       : null;
   const openDetailId = !linkMissing ? selectedId : null;
   function moveToNextStatus(taskId: string) {
+    if (data.statusView.saving(taskId)) return;
     const task =
       items.find((item) => item.id === taskId) ??
       (data.selectedTask?.id === taskId ? data.selectedTask : undefined);
@@ -804,7 +804,8 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
                         names={{ systems: systemNames, actors: actorNames, teams: teamNames }}
                         unknownActorLabel={unknownActorLabel}
                         enabled={statusGrouping}
-                        waitingForColumn={(task) => statusGrouping && data.statusView.moves.has(task.id) &&
+                        isSaving={data.statusView.saving}
+                        waitingForColumn={(task) => statusGrouping && data.statusView.saving(task.id) &&
                           data.statusView.status(task) !== column.key}
                       />
                     );
