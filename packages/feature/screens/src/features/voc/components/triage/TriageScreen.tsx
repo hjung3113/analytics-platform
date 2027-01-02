@@ -200,10 +200,6 @@ export function TriageScreen(): React.ReactElement {
     enabled: queueRequest !== undefined,
   });
   const items = data?.items ?? [];
-  // #935: a failed queue read shows the load-error state only when there are
-  // no rows to show — a failed background refetch over cached rows keeps
-  // showing them (same rule as VocList).
-  const queueError = isError && items.length === 0;
   // The nav-count endpoint ignores Analytics Area, so its numbers would not match a
   // filtered queue: omit them (unknown-total presentation) until the filter is cleared.
   const areaFiltered = area !== undefined;
@@ -367,14 +363,13 @@ export function TriageScreen(): React.ReactElement {
   // handed to the screen and rendered inside the queue column instead; the
   // route-level loading state above stays only for the first answers of the gate.
   const queueReading = fetchStatus !== 'idle';
-  const queuePending = unanswered || (items.length === 0 && queueReading);
   return (
     <VocTriageScreen
       panelDrafts={panelDrafts}
       ownWrites={ownWrites}
       items={items}
       hasMore={hasMore}
-      queueFooter={(hasMore || pageError) && !queuePending && !queueError ? (
+      queueFooter={hasMore || pageError ? (
         <>
           {pageError && <p role="alert">{VOC_TRIAGE_PAGING_COPY.error}</p>}
           <Button
@@ -397,9 +392,8 @@ export function TriageScreen(): React.ReactElement {
       selectedId={search.selected ?? null}
       {...(selectionRead !== undefined ? { selectionRead } : {})}
       activeTab={activeTab}
-      queuePending={queuePending}
+      queueRead={{ unanswered, reading: queueReading, failed: isError }}
       queueAnswered={data !== undefined}
-      {...(queueError ? { queueError } : {})}
       onRetryQueue={handleRetryQueue}
       queueContext={queueContext}
       {...(search.managedSystem !== undefined ? { managedSystemId: search.managedSystem } : {})}

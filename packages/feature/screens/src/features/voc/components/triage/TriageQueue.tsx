@@ -125,7 +125,7 @@ export function TriageQueue({
             />
           ))
         )}
-        {children && (
+        {children && phase !== 'pending' && phase !== 'error' && (
           <div className="p-3 text-xs text-text-muted">
             {hasMore && <p>{VOC_TRIAGE_PAGING_COPY.partial(vocs.length)}</p>}
             {children}

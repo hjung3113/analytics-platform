@@ -793,6 +793,39 @@ describe('분류 flow — integration (C6.3)', () => {
     expect(noticeMessages('error')).toEqual(['이 항목은 보관되어 변경할 수 없습니다.']);
   });
 
+  it('does not call the queue empty while it is read again after its only row was refused', async () => {
+    globalThis.fetch = vi.fn((_input: RequestInfo | URL, init?: RequestInit) =>
+      init?.method === 'PATCH'
+        ? Promise.resolve(jsonResponse({ code: 'conflict.parent_archived' }, 409))
+        : Promise.reject(new Error('refresh unavailable')),
+    ) as typeof globalThis.fetch;
+    const ui = (queueRead: { reading: boolean; failed: boolean }) => (
+      <VocTriageScreen
+        items={MOCK_VOCS.slice(0, 1)}
+        queueRead={{ unanswered: false, ...queueRead }}
+        queueFooter={<button type="button">footer retry</button>}
+        onRetryQueue={vi.fn()}
+        selectedId={FIRST_VOC_ID}
+        activeTab="high"
+        onSelectVoc={vi.fn()}
+        onTabChange={vi.fn()}
+      />
+    );
+    const view = render(ui({ reading: true, failed: false }), { wrapper: makeQueryWrapper() });
+    const queue = () => screen.getByRole('region', { name: '분류 대기열' });
+    expect(within(queue()).getByRole('button', { name: /VOC-I-001/ })).toBeInTheDocument();
+    expect(within(queue()).getByRole('button', { name: 'footer retry' })).toBeInTheDocument();
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: '보류' })));
+    await waitFor(() => expect(within(queue()).queryByRole('button', { name: /VOC-I-001/ })).not.toBeInTheDocument());
+    expect(queue()).toHaveTextContent(/^불러오는 중…$/);
+    view.rerender(ui({ reading: false, failed: true }));
+    expect(within(queue()).getByText('불러오기 실패')).toBeInTheDocument();
+    expect(within(queue()).getAllByRole('button')).toHaveLength(1);
+    view.rerender(ui({ reading: false, failed: false }));
+    expect(within(queue()).queryByText('불러오기 실패')).not.toBeInTheDocument();
+    expect(within(queue()).queryByText('불러오는 중…')).not.toBeInTheDocument();
+  });
+
   it('946 FIX1 F3: archived mark keeps selection on the advanced VOC', async () => {
     let resolveForward: (response: Response) => void = () => {};
     globalThis.fetch = vi.fn((_input: RequestInfo | URL, init?: RequestInit) =>

@@ -10,25 +10,28 @@ import { removeVocFromLists } from '../../../../../lib/cross-system/vocListRemov
 import { createFeatureQueryClient } from '../../../../../lib/query/query-client';
 import { useTriagePages } from '../../../hooks/useTriagePages';
 import { TriageQueue } from '../TriageQueue';
+import type * as VocTriageScreenModule from '../VocTriageScreen';
 import type { VocTriageScreenProps } from '../VocTriageScreen';
 import type * as MeModule from '../../../../../lib/api/me';
 import type * as PermissionCheckModule from '../../../../../lib/cross-system/usePermissionCheckBridge';
 
-vi.mock('../VocTriageScreen', () => ({
-  VocTriageScreen: ({ items, queueFooter, hasMore, queuePending, queueError, onRetryQueue, onSelectVoc }: VocTriageScreenProps) => (
+vi.mock('../VocTriageScreen', async (original) => {
+  const { triageQueuePhase } = await original<typeof VocTriageScreenModule>();
+  return {
+  VocTriageScreen: ({ items, queueFooter, hasMore, queueRead, onRetryQueue, onSelectVoc }: VocTriageScreenProps) => (
     <TriageQueue
       vocs={items}
       {...(hasMore === true ? { hasMore } : {})}
       selectedId={null}
       onSelect={(id) => onSelectVoc(id)}
-      {...(queuePending === true ? { queuePending } : {})}
-      {...(queueError === true ? { queueError } : {})}
+      {...triageQueuePhase(queueRead, items.length)}
       {...(onRetryQueue !== undefined ? { onRetryQueue } : {})}
     >
       {queueFooter}
     </TriageQueue>
   ),
-}));
+  };
+});
 vi.mock('../../../../../lib/api/nav', () => ({ fetchNavCounts: async () => ({ counts: {} }) }));
 vi.mock('../../../../../lib/api/me', async (original) => ({
   ...(await original<typeof MeModule>()),
