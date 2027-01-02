@@ -99,6 +99,7 @@ export function SurveyFollowUpScreen({
   const review = (data: Extract<typeof state, { kind: 'agreed' }> | null) => framed(
     <OutcomeFollowUpReview
       key={reviewKey}
+      actorId={gate.actorId}
       followUpRead={data?.followUp ?? null}
       readFailure={data ? null : readFailure}
       results={data?.results ?? null}

@@ -36,6 +36,7 @@ import {
 import { and, eq, sql } from 'drizzle-orm';
 
 import { outcomeFollowUpDecisions } from '../../db/schema/survey.js';
+import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
 import {
   actorFindingReadScope,
@@ -57,6 +58,18 @@ function staleWrite(
   message: string,
 ) {
   return new HttpError('conflict.stale_write', message, { failure_code: failureCode });
+}
+
+export async function assertOpenPoorOutcome(tx: Tx, workspaceId: string, responseId: string) {
+  const state = await readOutcomeFollowUpState(tx, workspaceId, responseId);
+  if (!state) throw new HttpError('not_found.record', 'survey response not found');
+  if (!state.is_poor)
+    throw staleWrite(
+      'action_no_longer_available',
+      'survey response is not classified as a poor outcome requiring follow-up',
+    );
+  if (state.resolution !== 'open')
+    throw staleWrite('recovery_item_resolved', 'survey response follow-up is already resolved');
 }
 
 export function createSurveyFollowUp(deps: SurveysServiceDeps) {
@@ -102,18 +115,7 @@ export function createSurveyFollowUp(deps: SurveysServiceDeps) {
           );
           if (!manage.allow)
             throw new HttpError('permission.denied', 'finding.manage capability required');
-          const state = await readOutcomeFollowUpState(tx, actor.workspace_id, responseId);
-          if (!state) throw new HttpError('not_found.record', 'survey response not found');
-          if (!state.is_poor)
-            throw staleWrite(
-              'action_no_longer_available',
-              'survey response is not classified as a poor outcome requiring follow-up',
-            );
-          if (state.resolution !== 'open')
-            throw staleWrite(
-              'recovery_item_resolved',
-              'survey response follow-up is already resolved',
-            );
+          await assertOpenPoorOutcome(tx, actor.workspace_id, responseId);
           const rows = await tx
             .insert(outcomeFollowUpDecisions)
             .values({

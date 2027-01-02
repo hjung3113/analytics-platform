@@ -20,6 +20,7 @@ import {
   resolveSurveyResponseEvidenceAccess,
 } from '../surveys/evidence-access.js';
 import { captureOutcomeRecovery, finishOutcomeRecovery } from '../surveys/recovery-presentation.js';
+import { assertOpenPoorOutcome } from '../surveys/follow-up.js';
 import { canReadVocAsSource, selectVocForUpdate } from '../voc/index.js';
 import { incrementFindingEvidenceCount, insertEvidenceHighlight, insertFinding } from './repo.js';
 import { resolveOwner } from './responsibility.js';
@@ -247,6 +248,13 @@ export function createFindingCreation(deps: FindingsServiceDeps) {
             });
           if (!(await canManageFinding(deps, actor, targetManagedSystemId, { tx })))
             throw new HttpError('permission.denied', 'finding.manage capability required');
+          if (input.only_if_open) {
+            if (
+              targetManagedSystemId !== subject.primary_managed_system_id &&
+              !(await canManageFinding(deps, actor, subject.primary_managed_system_id, { tx }))
+            ) throw new HttpError('permission.denied', 'finding.manage capability required');
+            await assertOpenPoorOutcome(tx, actor.workspace_id, responseId);
+          }
           const area = input.analytics_area_id
             ? await assertActiveAnalyticsAreaForManagedSystem(
                 tx,

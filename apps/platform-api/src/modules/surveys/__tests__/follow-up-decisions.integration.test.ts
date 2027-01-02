@@ -11,7 +11,7 @@ import { deleteRecoveryFixtureParents } from '../../../test-support/recovery-fix
 import { insertSurveyFindingFixture } from '../../../test-support/survey-finding-fixtures.js';
 
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { loadConfig } from '../../../config.js';
 import { type DbHandle, createDb } from '../../../db/client.js';
@@ -618,6 +618,135 @@ describe.skipIf(!runIntegration)('POST /survey-responses/:id/mark-no-follow-up (
       occurrence: 2,
       presentation: { state: 'visible', snoozed_until: null },
     });
+  });
+
+  it.each([
+    { schedule: 'same actor', firstMarks: false, secondMarks: false, sameActor: true, rollback: false },
+    { schedule: 'two actors', firstMarks: false, secondMarks: false, sameActor: false, rollback: false },
+    { schedule: 'mark first', firstMarks: true, secondMarks: false, sameActor: false, rollback: false },
+    { schedule: 'create first', firstMarks: false, secondMarks: true, sameActor: false, rollback: false },
+    { schedule: 'first create rolls back', firstMarks: false, secondMarks: false, sameActor: false, rollback: true },
+  ])('serializes guarded Finding creation: $schedule', async ({
+    firstMarks, secondMarks, sameActor, rollback,
+  }) => {
+    const subject = await seedSubject();
+    const createActorWithAccess = () => createActor('admin', ['survey.read_personal_responses'], subject.msId);
+    const firstActor = await createActorWithAccess();
+    const secondActor = sameActor ? firstActor : await createActorWithAccess();
+    const firstKey = randomUUID();
+    const secondKey = randomUUID();
+    const url = (mark: boolean) =>
+      `/survey-responses/${subject.responseId}/${mark ? 'mark-no-follow-up' : 'create-finding'}`;
+    const firstBody = firstMarks ? { reason: 'No follow-up required' } : {
+      severity: 'low', approved_excerpt_ids: rollback ? [randomUUID()] : [], only_if_open: true,
+    };
+    const secondBody = secondMarks ? { reason: 'Already addressed' } : {
+      severity: 'high', approved_excerpt_ids: [], only_if_open: true,
+    };
+    const blocker = await db.pool.connect();
+    const pending: Promise<Awaited<ReturnType<typeof post>>>[] = [];
+    try {
+      await blocker.query('begin');
+      const held = await blocker.query<{ pid: number }>(
+        'select pg_backend_pid() as pid, pg_advisory_xact_lock(hashtextextended($1, 0))',
+        [subject.responseId],
+      );
+      async function waiter(blockingPid: number | undefined) {
+        return vi.waitFor(async () => {
+          const { rows } = await migrateDb.pool.query<{ pid: number }>(
+            'select pid from pg_locks where locktype = $2 and not granted and $1 = any(pg_blocking_pids(pid))',
+            [blockingPid, 'advisory'],
+          );
+          const pid = rows[0]?.pid;
+          if (pid === undefined) throw new Error('No lock waiter observed');
+          return pid;
+        });
+      }
+      const first = post(url(firstMarks), firstActor, firstBody, firstKey);
+      pending.push(first);
+      const firstPid = await waiter(held.rows[0]?.pid);
+      const second = post(url(secondMarks), secondActor, secondBody, secondKey);
+      pending.push(second);
+      await waiter(firstPid);
+      await blocker.query('commit');
+      const [firstResult, secondResult] = await Promise.all([first, second]);
+      for (const result of [firstResult, secondResult]) {
+        if (result.statusCode === 201) findingIds.push(result.json<{ id: string }>().id);
+      }
+      expect(firstResult.statusCode).toBe(rollback ? 422 : firstMarks ? 200 : 201);
+      expect(secondResult.statusCode).toBe(rollback ? 201 : 409);
+      if (!rollback) expect(secondResult.json()).toMatchObject({
+        code: 'conflict.stale_write', detail: { failure_code: 'recovery_item_resolved' },
+      });
+      const winnerKey = rollback ? secondKey : firstKey;
+      const winnerActor = rollback ? secondActor : firstActor;
+      const { rows: receipts } = await migrateDb.pool.query(
+        'select actor_id, key from core.idempotency_keys where key = any($1::uuid[])',
+        [[firstKey, secondKey]],
+      );
+      expect(receipts).toEqual([{ actor_id: winnerActor.id, key: winnerKey }]);
+      const winner = rollback ? secondResult : firstResult;
+      const replay = await post(
+        rollback ? url(secondMarks) : url(firstMarks),
+        winnerActor,
+        rollback ? secondBody : firstBody,
+        winnerKey,
+      );
+      expect(replay.statusCode).toBe(winner.statusCode);
+      expect(replay.json()).toEqual(winner.json());
+      const { rows: effects } = await migrateDb.pool.query(
+        `select
+           (select count(*)::int from survey.finding_response_bindings where response_id=$1) as findings,
+           (select count(*)::int from core.entity_links where source_id=$1 and relation_type='generated_finding') as links,
+           (select count(*)::int from core.audit_log where event_type='finding_created_from_survey_response'
+            and detail->>'source_survey_response_id'=$1::uuid::text) as creation_audits`,
+        [subject.responseId],
+      );
+      const expectedFindings = firstMarks ? 0 : 1;
+      expect(effects).toEqual([{ findings: expectedFindings, links: expectedFindings, creation_audits: expectedFindings }]);
+      expect(await auditRows(subject.responseId, 'survey_outcome_no_follow_up_marked'))
+        .toHaveLength(firstMarks ? 1 : 0);
+      if (firstMarks) expect(await decisionRow(subject.responseId)).toMatchObject({ state: 'no_follow_up' });
+      else expect(await decisionRow(subject.responseId)).toBeNull();
+      expect(await gapCount(subject.msId)).toBe(0);
+    } finally {
+      await blocker.query('rollback');
+      blocker.release();
+      const completed = await Promise.allSettled(pending);
+      for (const result of completed) {
+        if (result.status === 'fulfilled' && result.value.statusCode === 201) {
+          const id = result.value.json<{ id: string }>().id;
+          if (!findingIds.includes(id)) findingIds.push(id);
+        }
+      }
+    }
+  });
+
+  it('refuses guarded creation when an unreadable Finding has resolved the response', async () => {
+    const subject = await seedResolvedSubject();
+    const actor = await createActor('developer', [
+      'survey.read', 'survey.read_personal_responses', 'finding.manage',
+    ], subject.msId);
+    const followUp = await app.inject({
+      method: 'GET',
+      url: `/surveys/${subject.surveyId}/outcome-follow-up`,
+      headers: { cookie: `${SESSION_COOKIE_NAME}=${actor.cookie}` },
+    });
+    expect(followUp.statusCode).toBe(200);
+    expect(followUp.json().items).toEqual([
+      expect.objectContaining({ response_id: subject.responseId, resolution: 'finding', finding: null }),
+    ]);
+    const key = randomUUID();
+    const result = await post(`/survey-responses/${subject.responseId}/create-finding`, actor, {
+      severity: 'medium', approved_excerpt_ids: [], only_if_open: true,
+    }, key);
+    if (result.statusCode === 201) findingIds.push(result.json<{ id: string }>().id);
+    expect(result.statusCode).toBe(409);
+    expect(result.json()).toMatchObject({
+      code: 'conflict.stale_write', detail: { failure_code: 'recovery_item_resolved' },
+    });
+    const receipt = await migrateDb.pool.query('select key from core.idempotency_keys where key=$1', [key]);
+    expect(receipt.rows).toEqual([]);
   });
 
   it('marks a poor response, writes the state row and one audit row', async () => {

@@ -506,7 +506,7 @@ describe('Forced Outcome pair first-settlement access loss', () => {
 });
 
 describe('Shared Outcome survey read — projection, deduplication, reconciliation and drafts', () => {
-  it.each(['Results', 'Follow-up', 'Discovery'] as const)('reuses the Finding request key on %s after a lost POST and an ordinary read failure', async (route) => {
+  it.each(['Results', 'Discovery'] as const)('reuses the Finding request key on %s after a lost POST and an ordinary read failure', async (route) => {
     const queryClient = createFeatureQueryClient();
     const surveyData = route === 'Discovery' ? discoverySurvey : outcomeSurvey;
     seedWarmSession(queryClient, surveyData);
@@ -529,11 +529,10 @@ describe('Shared Outcome survey read — projection, deduplication, reconciliati
       return baseFetch(input, init);
     });
     const user = userEvent.setup();
-    const isFollowUp = route === 'Follow-up';
-    mountScreen(queryClient, isFollowUp ? <SurveyFollowUpScreen surveyId={S1_ID} /> : <SurveyResultsScreen surveyId={S1_ID} />);
+    mountScreen(queryClient, <SurveyResultsScreen surveyId={S1_ID} />);
     const selectFinding = async () => {
       await user.click(await screen.findByRole('button', { name: 'Finding 생성' }));
-      if (!isFollowUp) await user.click(screen.getByTestId('survey-finding-response-0'));
+      await user.click(screen.getByTestId('survey-finding-response-0'));
       await user.click(screen.getByTestId(`survey-finding-excerpt-${EXCERPT_A1}`));
     };
     const chooseHigh = async () => {
@@ -548,7 +547,7 @@ describe('Shared Outcome survey read — projection, deduplication, reconciliati
 
     failRead = true;
     triggerTabReturn();
-    await screen.findByText(isFollowUp ? '후속 검토를 불러오지 못했습니다.' : '결과를 불러오지 못했습니다.');
+    await screen.findByText('결과를 불러오지 못했습니다.');
     expect(screen.getByTestId('survey-create-finding-draft')).toBeInTheDocument();
     expect(screen.getByTestId('survey-create-finding-submit')).toBeDisabled();
     expect(screen.queryByTestId(`survey-finding-excerpt-${EXCERPT_A1}`)).not.toBeInTheDocument();
@@ -571,7 +570,6 @@ describe('Shared Outcome survey read — projection, deduplication, reconciliati
     expect(requests[2]?.key).not.toBe(requests[1]?.key);
     expect(requests[2]?.body).not.toBe(requests[1]?.body);
 
-    if (isFollowUp) await user.click(await screen.findByTestId('follow-up-row-4'));
     await selectFinding();
     await chooseHigh();
     await submit();
@@ -1748,7 +1746,7 @@ function mountWriteCase(
           response_id: spec.id,
           resolution: spec.editor === 'mark' ? 'no_follow_up' : 'open',
           updated_at: '2026-09-23T00:00:00.000Z',
-        }));
+        }, finding ? 201 : 200));
       }
     });
     await waitFor(() => expect(client.getMutationCache().getAll()[0]?.state.status)
@@ -1766,7 +1764,8 @@ function mountWriteCase(
       await waitFor(() => expect(editor()).toBeNull());
     } else if (finding) {
       expect(await within(currentEditor()).findByRole('alert')).toHaveTextContent(outcome === '409'
-        ? '요청 키가 만료되었습니다. 다시 시도해 주세요.' : '일시적 오류가 발생했습니다.');
+        ? '요청 키가 만료되었습니다. 다시 시도해 주세요.'
+        : spec.route === 'Follow-up' ? SURVEY_RESULTS_COPY.followUpFindingUnknown.ko : '일시적 오류가 발생했습니다.');
     } else {
       await screen.findByText(outcome === '409'
         ? '요청 키가 만료되었습니다. 다시 시도해 주세요.' : '요청을 처리하지 못했습니다.');
@@ -1849,6 +1848,168 @@ function mountWriteCase(
     switchSurvey: () => act(() => changeSurvey?.(S2_ID)),
   };
 }
+
+describe('Guarded Follow-up Finding creation', () => {
+  it.each(['committed', 'uncommitted', '409', '429', 'unreadable'] as const)(
+    'refreshes both reads after a %s answer and follows the refreshed resolution',
+    async (outcome) => {
+      const client = createFeatureQueryClient();
+      seedWarmSession(client);
+      const firstPost = createDeferred<Response>();
+      const refreshedFollowUp = createDeferred<Response>();
+      const requests: { body: unknown; key: string | null }[] = [];
+      const reads = { results: 0, followUp: 0 };
+      const baseFetch = globalThis.fetch;
+      globalThis.fetch = vi.fn(async (input, init) => {
+        const path = new URL(String(input), 'http://localhost').pathname;
+        if (path === `/surveys/${S1_ID}`) return json(outcomeSurvey);
+        if (path === `/surveys/${S1_ID}/results`) {
+          reads.results++;
+          return json(holderResults);
+        }
+        if (path === `/surveys/${S1_ID}/outcome-follow-up`) {
+          return ++reads.followUp === 2 ? refreshedFollowUp.promise : json(holderFollowUp);
+        }
+        if (path === `/survey-responses/${RESPONSE_A}/create-finding`) {
+          requests.push({
+            body: JSON.parse(String(init?.body)),
+            key: new Headers(init?.headers).get('Idempotency-Key'),
+          });
+          return requests.length === 1 ? firstPost.promise : json(findingDetail, 201);
+        }
+        return baseFetch(input, init);
+      });
+      const user = userEvent.setup();
+      const notify = vi.spyOn(seam, 'notify');
+      mountScreen(client, <SurveyFollowUpScreen surveyId={S1_ID} />);
+      await user.click(await screen.findByRole('button', { name: 'Finding 생성' }));
+      await user.click(screen.getByTestId(`survey-finding-excerpt-${EXCERPT_A1}`));
+      const submit = () => screen.getByTestId('survey-create-finding-submit');
+      await act(async () => {
+        fireEvent.click(submit());
+        fireEvent.click(submit());
+      });
+      await waitFor(() => expect(requests).toHaveLength(1));
+      expect(requests[0]?.body).toEqual({
+        severity: 'medium', approved_excerpt_ids: [EXCERPT_A1], only_if_open: true,
+      });
+
+      await act(async () => {
+        if (outcome === '409') firstPost.resolve(json({
+          code: 'conflict.stale_write', message: 'resolved', detail: { failure_code: 'recovery_item_resolved' },
+        }, 409));
+        else if (outcome === '429') firstPost.resolve(json({ code: 'rate_limited.actor', message: 'wait' }, 429));
+        else if (outcome === 'unreadable') firstPost.resolve(json({ display_id: 'FND-77' }, 201));
+        else firstPost.reject(new TypeError('POST response lost'));
+      });
+      await waitFor(() => expect(reads).toEqual({ results: 2, followUp: 2 }));
+      expect(submit()).toBeDisabled();
+      const resolved = outcome === 'committed' || outcome === '409';
+      await act(async () => refreshedFollowUp.resolve(json(resolved ? {
+        ...holderFollowUp,
+        items: holderFollowUp.items.map((entry) => entry.response_id === RESPONSE_A
+          ? { ...entry, resolution: 'finding', finding: null, next_actions: [] }
+          : entry),
+      } : holderFollowUp)));
+      await waitFor(() => expect(client.isMutating()).toBe(0));
+      expect(notify).not.toHaveBeenCalledWith(expect.objectContaining({ tone: 'success' }));
+      if (outcome === '429') {
+        expect(await screen.findByRole('alert')).toHaveTextContent('요청이 너무 많습니다.');
+      } else {
+        await screen.findByText(outcome === '409'
+          ? '이미 처리된 응답으로, 새로 불러온 목록에서 처리 상태를 확인할 수 있습니다.'
+          : 'Finding이 생성되었는지 확인하지 못했습니다. 목록을 다시 불러왔습니다.');
+      }
+      if (resolved) {
+        expect(screen.queryByRole('button', { name: 'Finding 생성' })).not.toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: '해소됨 1' }));
+        expect(await screen.findByTestId('follow-up-row-4')).toHaveTextContent('Finding');
+      } else {
+        await user.click(submit());
+        await waitFor(() => expect(requests).toHaveLength(2));
+        expect(requests[1]?.body).toEqual(requests[0]?.body);
+        expect(requests[1]?.key).not.toBe(requests[0]?.key);
+        await waitFor(() => expect(notify).toHaveBeenCalledWith(expect.objectContaining({ tone: 'success' })));
+      }
+    },
+  );
+
+  it('keeps the pending response blocked across Back and remount while another response can send', async () => {
+    const client = createFeatureQueryClient();
+    seedWarmSession(client);
+    const first = createDeferred<Response>();
+    const second = createDeferred<Response>();
+    const requests: string[] = [];
+    const interruptedRead = createDeferred<Response>();
+    const finalRead = createDeferred<Response>();
+    let followUpReads = 0;
+    const followUp = {
+      ...holderFollowUp,
+      items: holderFollowUp.items.map((entry) => entry.response_id === RESPONSE_B
+        ? { ...entry, resolution: 'open', decision: null, next_actions: [{ id: 'create_finding', availability: 'allowed' }] }
+        : entry),
+    };
+    const baseFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input, init) => {
+      const path = new URL(String(input), 'http://localhost').pathname;
+      if (path === `/surveys/${S1_ID}`) return json(outcomeSurvey);
+      if (path === `/surveys/${S1_ID}/results`) return json(holderResults);
+      if (path === `/surveys/${S1_ID}/outcome-follow-up`) {
+        followUpReads++;
+        if (followUpReads === 2) return interruptedRead.promise;
+        if (followUpReads === 3) return finalRead.promise;
+        return json(followUp);
+      }
+      if (path.endsWith('/create-finding')) {
+        requests.push(path);
+        return path.includes(RESPONSE_A) ? first.promise : second.promise;
+      }
+      return baseFetch(input, init);
+    });
+    const user = userEvent.setup();
+    const route = <SurveyFollowUpScreen surveyId={S1_ID} />;
+    const view = mountScreen(client, route);
+    const create = () => screen.findByRole('button', { name: 'Finding 생성' });
+    const selectAndSubmit = async (excerpt: string) => {
+      await user.click(await create());
+      await user.click(screen.getByTestId(`survey-finding-excerpt-${excerpt}`));
+      const submit = screen.getByTestId('survey-create-finding-submit');
+      await act(async () => {
+        fireEvent.click(submit);
+        fireEvent.click(submit);
+      });
+    };
+    await selectAndSubmit(EXCERPT_A1);
+    await waitFor(() => expect(requests).toHaveLength(1));
+    await user.click(screen.getByRole('button', { name: '취소' }));
+    expect(await create()).toBeDisabled();
+    await user.click(screen.getByTestId('follow-up-row-7'));
+    await user.click(screen.getByTestId('follow-up-row-4'));
+    expect(await create()).toBeDisabled();
+    view.unmount();
+    mountScreen(client, route);
+    expect(await create()).toBeDisabled();
+    await user.click(screen.getByTestId('follow-up-row-7'));
+    expect(await create()).toBeEnabled();
+    await selectAndSubmit(EXCERPT_B1);
+    await waitFor(() => expect(requests).toEqual([
+      `/survey-responses/${RESPONSE_A}/create-finding`,
+      `/survey-responses/${RESPONSE_B}/create-finding`,
+    ]));
+    await act(async () => first.reject(new TypeError('POST response lost')));
+    await waitFor(() => expect(followUpReads).toBe(2));
+    await act(async () => second.reject(new TypeError('POST response lost')));
+    await waitFor(() => expect(followUpReads).toBe(3));
+    // The read of the second answer replaces the first one; neither may leave a command pending for good.
+    await act(async () => {
+      interruptedRead.resolve(json(followUp));
+      finalRead.resolve(json(followUp));
+    });
+    await waitFor(() => expect(client.isMutating()).toBe(0));
+    await user.click(screen.getByTestId('follow-up-row-4'));
+    expect(await create()).toBeEnabled();
+  });
+});
 
 describe('Editor completion regressions', () => {
   it.each(editorCases.slice(0, 2).flatMap((spec) =>
@@ -2020,6 +2181,7 @@ describe('Survey write completion matrix', () => {
       else if (spec.timing === 'settlement while read failed') failure = 'Follow-up 500';
       const draft = mountWriteCase(spec, failure);
       const finding = spec.operation === 'create-finding';
+      const guarded = finding && spec.route === 'Follow-up';
       await draft.submitFirst();
       const instance = draft.editor();
       const submit = draft.submit();
@@ -2077,7 +2239,7 @@ describe('Survey write completion matrix', () => {
 
       expect(draft.requests[0]?.path).toBe(`/survey-responses/${spec.id}/${spec.operation}`);
       expect(JSON.parse(String(draft.requests[0]?.body))).toEqual(finding
-        ? { severity: 'medium', approved_excerpt_ids: [EXCERPT_A1] }
+        ? { severity: 'medium', approved_excerpt_ids: [EXCERPT_A1], ...(guarded ? { only_if_open: true } : {}) }
         : { reason: '재시도 사유' });
       expect(draft.requests[0]?.key).toMatch(/^[a-f\d-]{36}$/);
       if (spec.outcome === 'success') {
@@ -2090,7 +2252,7 @@ describe('Survey write completion matrix', () => {
         await draft.user.click(submit);
         await waitFor(() => expect(draft.requests).toHaveLength(2));
         expect(draft.requests[1]?.body).toBe(draft.requests[0]?.body);
-        if (spec.outcome === '409') expect(draft.requests[1]?.key).not.toBe(draft.requests[0]?.key);
+        if (spec.outcome === '409' || guarded) expect(draft.requests[1]?.key).not.toBe(draft.requests[0]?.key);
         else expect(draft.requests[1]).toEqual(draft.requests[0]);
       }
     },
@@ -2108,11 +2270,17 @@ describe('Survey write completion matrix', () => {
     // Exercise a different response, actor, or replacement draft before the old transport settles.
     draft.changeScope(spec.outcome === 'success' ? 'response' : spec.outcome === '409' ? 'actor' : 'draft');
     await draft.changeRead('holder');
+    const guarded = finding && spec.route === 'Follow-up';
+    const samePendingResponse = guarded && spec.outcome === 'lost response';
+    draft.invalidate.mockClear();
+    if (samePendingResponse) {
+      expect(await screen.findByRole('button', { name: spec.open })).toBeDisabled();
+      await draft.settle(spec.outcome);
+    }
     await draft.open('새 사유');
     const current = draft.currentEditor();
     expect(current).not.toBe(disposed);
-    draft.invalidate.mockClear();
-    await draft.settle(spec.outcome);
+    if (!samePendingResponse) await draft.settle(spec.outcome);
     expect(draft.editor()).toBe(current);
     expect(draft.submit()).toBeEnabled();
     expect(draft.onSelect).not.toHaveBeenCalled();
@@ -2121,7 +2289,7 @@ describe('Survey write completion matrix', () => {
     if (finding) expect(within(current).queryByRole('alert')).not.toBeInTheDocument();
     else expect(draft.reason()).toHaveValue('새 사유');
 
-    if (spec.outcome === 'success' || (spec.outcome === '409' && !finding)) {
+    if (guarded || spec.outcome === 'success' || (spec.outcome === '409' && !finding)) {
       const key = spec.route === 'Discovery' ? surveyKeys.results(S1_ID) : surveyKeys.outcomeRead(S1_ID);
       expect(draft.invalidate).toHaveBeenCalledWith(expect.objectContaining({ queryKey: key }));
     } else {
@@ -2238,6 +2406,7 @@ describe('Pending Survey write presentation', () => {
     const followUp = spec.route === 'Follow-up';
     const paired = spec.route !== 'Discovery';
     const finding = spec.operation === 'create-finding';
+    const guarded = followUp && finding;
     await draft.submitFirst();
     const originalEditor = draft.currentEditor();
     const before = { ...draft.reads };
@@ -2285,6 +2454,7 @@ describe('Pending Survey write presentation', () => {
       expect(draft.notify).toHaveBeenCalledTimes(1);
     } else {
       const copy = spec.outcome === '409' ? '요청 키가 만료되었습니다. 다시 시도해 주세요.'
+        : guarded ? SURVEY_RESULTS_COPY.followUpFindingUnknown.ko
         : finding ? '일시적 오류가 발생했습니다.' : '요청을 처리하지 못했습니다.';
       const feedback = finding && keepsEditor ? within(draft.currentEditor()) : screen;
       const options = { exact: !finding || spec.outcome === '409' };
@@ -2305,7 +2475,7 @@ describe('Pending Survey write presentation', () => {
         expect(draft.notify).toHaveBeenCalledBefore(draft.onSelect);
       }
     }
-    const writeRefresh = Number(spec.outcome === 'success' || (spec.outcome === '409' && !finding));
+    const writeRefresh = Number(guarded || spec.outcome === 'success' || (spec.outcome === '409' && !finding));
     await waitFor(() => expect(draft.reads).toEqual({
       results: beforeSettlement.results + writeRefresh,
       followUp: beforeSettlement.followUp + (paired ? writeRefresh : 0),
@@ -2343,7 +2513,7 @@ describe('Pending Survey write presentation', () => {
       await waitFor(() => expect(draft.submit()).toBeEnabled());
       await draft.user.click(draft.submit());
       await waitFor(() => expect(draft.requests).toHaveLength(2));
-      if (spec.outcome === 'lost response') expect(draft.requests[1]).toEqual(draft.requests[0]);
+      if (spec.outcome === 'lost response' && !guarded) expect(draft.requests[1]).toEqual(draft.requests[0]);
       else {
         expect(draft.requests[1]?.key).not.toBe(draft.requests[0]?.key);
         expect(draft.requests[1]?.body).toBe(draft.requests[0]?.body);
@@ -2366,6 +2536,24 @@ describe('Pending Survey write presentation', () => {
     expect(disposed).not.toBeInTheDocument();
     expect(screen.queryByText(/비밀 개인 발췌|최신 평점|최신 집계/)).not.toBeInTheDocument();
     await draft.refresh();
+    if (spec.operation === 'create-finding' && spec.route === 'Follow-up') {
+      if (spec.selectionMode === 'standalone') await draft.user.click(screen.getByTestId('follow-up-row-4'));
+      expect(await screen.findByRole('button', { name: spec.open })).toBeDisabled();
+      await draft.settle(spec.outcome);
+      expect(draft.onSelect).not.toHaveBeenCalled();
+      expect(draft.notify).not.toHaveBeenCalled();
+      expect(screen.queryByTestId('follow-up-decision-notice')).not.toBeInTheDocument();
+      await draft.open();
+      expect(within(draft.currentEditor()).queryByRole('alert')).not.toBeInTheDocument();
+      const finishReplacement = draft.deferReplacement();
+      await draft.user.click(draft.submit());
+      await waitFor(() => expect(draft.requests).toHaveLength(2));
+      expect(draft.requests[1]?.key).not.toBe(draft.requests[0]?.key);
+      draft.publish('removes action');
+      await finishReplacement();
+      await waitFor(() => expect(draft.editor()).toBeNull());
+      return;
+    }
     await draft.open('새 사유');
     const recovered = draft.currentEditor();
     const finishReplacement = draft.deferReplacement();

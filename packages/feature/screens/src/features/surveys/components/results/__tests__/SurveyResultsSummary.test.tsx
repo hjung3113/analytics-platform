@@ -19,7 +19,10 @@ vi.mock('../../../../../lib/api', async (importOriginal) => ({
 vi.mock('../../../../../lib/api/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../../lib/api/client')>()),
   apiClient,
-  apiRequest,
+  apiRequest: (method: string, path: string, parser: unknown, options?: unknown) =>
+    method === 'POST' && path.endsWith('/create-finding')
+      ? apiClient(method, path, options)
+      : apiRequest(method, path, parser, options),
 }));
 
 vi.mock('../../../../../components/request-access-button', () => ({
