@@ -2,11 +2,11 @@ import { listAllTasks } from '../../../lib/api/list-all';
 import { listTasks } from '../../../lib/api/tasks';
 import { concreteListSystemId } from '../../../lib/cross-system/useListDenial';
 import { placeholderDataForSearchOnly } from '../../../lib/query/placeholder-data-for-search';
-import { useReadStarts } from '../../../lib/query/use-read';
 import type { ListTasksResponse, TaskDto, TaskStatus } from '@ap/feature-shared';
-import { type QueryKey, useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { type QueryKey, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
-import { projectOpenItems, projectStatusColumns, useTaskStatusIntents } from './projectTaskBoard';
+import { projectOpenItems, projectStatusColumns, projectTaskDetail, type TaskBoardScope, type TaskBoardServerFilters } from './projectTaskBoard';
+import { taskAnswerStart, useTaskStatusSequence } from './taskStatusAnswers';
 
 export const TASK_BOARD_PAGE_SIZE = 50;
 export const TASK_BOARD_STATUS_COLUMNS: readonly TaskStatus[] = [
@@ -21,56 +21,7 @@ export const TASK_BOARD_STATUS_COLUMNS: readonly TaskStatus[] = [
 /** Prefix of every board list cache; sits under `['tasks']` so shared invalidations reach it. */
 export const TASK_BOARD_KEY = ['tasks', 'board'] as const;
 
-export type TaskBoardScope = {
-  managedSystem: string | undefined;
-  q: string | undefined;
-  publicUpdate: 'missing' | undefined;
-};
-/** Personal filters as GET /tasks tokens (comma lists); never part of the summary strip. */
-export type TaskBoardServerFilters = {
-  priority?: string;
-  milestone_id?: string;
-  assignee?: string;
-};
-/** Detail fallback membership, independent of status. Unknown server-only predicates stay unproven. */
-export function taskMatchesBoardPopulation(
-  task: TaskDto,
-  scope: TaskBoardScope,
-  filters: TaskBoardServerFilters,
-): boolean {
-  if (
-    scope.managedSystem &&
-    scope.managedSystem !== 'all' &&
-    task.primary_managed_system_id !== scope.managedSystem
-  )
-    return false;
-  // A detail DTO cannot establish linked VOC/public-update membership.
-  if (scope.publicUpdate) return false;
-  const q = scope.q?.toLowerCase();
-  if (q && !task.title.toLowerCase().includes(q) && !task.display_id.toLowerCase().startsWith(q)) {
-    return false;
-  }
-  if (filters.priority && !filters.priority.split(',').includes(task.priority)) return false;
-  if (filters.assignee) {
-    const tokens = filters.assignee.split(',');
-    const unassigned = task.assignee_actor_id === null && task.assignee_team_id === null;
-    if (
-      !(tokens.includes('unassigned') && unassigned) &&
-      !(task.assignee_actor_id && tokens.includes(task.assignee_actor_id))
-    )
-      return false;
-  }
-  if (filters.milestone_id) {
-    const tokens = filters.milestone_id.split(',');
-    if (
-      !(tokens.includes('any') && task.milestone_id !== null) &&
-      !(tokens.includes('none') && task.milestone_id === null) &&
-      !(task.milestone_id && tokens.includes(task.milestone_id))
-    )
-      return false;
-  }
-  return true;
-}
+export type { TaskBoardScope, TaskBoardServerFilters } from './projectTaskBoard';
 
 export type TaskBoardColumnId = TaskStatus | 'open';
 
@@ -149,13 +100,12 @@ export function useTaskBoardData({
   scope,
   filters,
   statusGrouping,
-  intentScopeKey,
+  detail,
 }: {
   scope: TaskBoardScope;
   filters: TaskBoardServerFilters;
   statusGrouping: boolean;
-  /** The `scopeKey` given to `useTaskStatusTransition`: only its moves are drawn. */
-  intentScopeKey: string;
+  detail?: TaskDto | undefined;
 }) {
   const backlog = useBoardColumn('backlog', scope, filters, statusGrouping);
   const todo = useBoardColumn('todo', scope, filters, statusGrouping);
@@ -175,27 +125,26 @@ export function useTaskBoardData({
       listAllTasks({ signal, status_group: 'open', ...scopeParams(scope), ...filters }),
     staleTime: 30_000,
   });
-  const readStarted = useReadStarts(true);
-  const statusReads = rawColumns.map((column) => ({ queryKey: column.queryKey, data: column.query.data }));
-  const openRead = { queryKey: openKey, data: openSet.data };
-  const intents = useTaskStatusIntents(statusGrouping ? statusReads : [openRead], intentScopeKey);
-
-  // When each read began only matters to a move: with none, a read that changed nothing redraws nothing.
-  const starts = intents.length === 0 ? '' : statusReads.map(readStarted).join();
+  const client = useQueryClient();
+  const { wanted } = useTaskStatusSequence();
+  const detailAt = detail ? taskAnswerStart(client, ['task', detail.id], detail) : undefined;
+  const population = React.useMemo(() => ({
+    scope, filters, detail: detailAt === undefined ? undefined : detail, detailAt,
+  }), [scope, filters, detail, detailAt]);
+  const starts = wanted.length === 0 ? '' : rawColumns.map(({ query, queryKey }) =>
+    query.isPlaceholderData ? undefined : taskAnswerStart(client, queryKey, query.data)).join();
   const projectedColumns = React.useMemo(
-    () =>
-      projectStatusColumns(
-        rawColumns.map(({ status, query }, index) => ({
-          status,
-          data: query.data,
-          readStartedAt: Number(starts.split(',')[index] ?? 0),
-          hasMore: query.hasNextPage,
-        })),
-        intents,
-        { scope, filters },
-      ),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- rawColumns is a new array each render: its seven reads are listed instead
-    [starts, intents, scope, filters, ...rawColumns.flatMap(({ query }) => [query.data, query.hasNextPage])],
+    () => projectStatusColumns(
+      rawColumns.map(({ status, query }, index) => ({
+        status,
+        data: query.data,
+        at: Number(starts.split(',')[index] || -1),
+      })),
+      wanted,
+      population,
+    ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- fixed columns: the seven data dependencies are listed in order
+    [starts, wanted, population, ...rawColumns.map(({ query }) => query.data)],
   );
 
   const withProjection = (column: typeof backlog, index: number) => ({
@@ -215,9 +164,11 @@ export function useTaskBoardData({
   ] as const;
 
   const rawOpenItems = openSet.data?.items ?? NO_TASKS;
+  const openAt = openSet.isPlaceholderData || wanted.length === 0
+    ? undefined : taskAnswerStart(client, openKey, openSet.data);
   const openItems = React.useMemo(
-    () => projectOpenItems(rawOpenItems, intents),
-    [rawOpenItems, intents],
+    () => projectOpenItems(rawOpenItems, wanted, openAt, population),
+    [rawOpenItems, wanted, openAt, population],
   );
   // Every Task the board has loaded, whichever grouping shows it.
   const loaded = React.useMemo(
@@ -227,7 +178,13 @@ export function useTaskBoardData({
         : openItems,
     [statusGrouping, projectedColumns, openItems],
   );
-  return { columns, openSet, openItems, openKey, loaded };
+  const serverEmpty = statusGrouping
+    ? rawColumns.every(({ query }) => query.isSuccess && !query.isPlaceholderData &&
+      query.data?.pages.every((page) => page.items.length === 0))
+    : openSet.isSuccess && !openSet.isPlaceholderData && rawOpenItems.length === 0;
+  const selectedTask = React.useMemo(() => detailAt === undefined ? undefined
+    : projectTaskDetail(detail, wanted.filter((intent) => intent.at >= detailAt)), [detail, detailAt, wanted]);
+  return { columns, openSet, openItems, openKey, loaded, serverEmpty, selectedTask };
 }
 
 /** Operational totals: board scope and `q` only, never the personal filters. */

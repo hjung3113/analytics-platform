@@ -68,7 +68,6 @@ import {
   type TaskBoardServerFilters,
   taskBoardColumnKey,
   taskBoardColumnOptions,
-  taskMatchesBoardPopulation,
   useTaskBoardData,
   useTaskBoardSummary,
 } from '../hooks/useTaskBoardData';
@@ -263,49 +262,6 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
     () => ({ managedSystem, q, publicUpdate }),
     [managedSystem, q, publicUpdate],
   );
-  const transitionScopeKey = JSON.stringify({ groupBy, ...scope, filters: serverFilters });
-  const data = useTaskBoardData({
-    scope,
-    filters: serverFilters,
-    statusGrouping,
-    intentScopeKey: transitionScopeKey,
-  });
-  const summary = useTaskBoardSummary(scope);
-  const caches = React.useMemo(
-    () =>
-      statusGrouping
-        ? ({
-            mode: 'status',
-            summaryScope: scope,
-            includesFallback: (task: TaskDto) =>
-              taskMatchesBoardPopulation(task, scope, serverFilters),
-            columnKey: (status: TaskStatus) => taskBoardColumnKey(scope, serverFilters, status),
-            ensureColumn: (status: TaskStatus) =>
-              queryClient.ensureInfiniteQueryData(
-                taskBoardColumnOptions(scope, serverFilters, status),
-              ),
-          } as const)
-        : ({ mode: 'open', openKey: data.openKey, summaryScope: scope } as const),
-    [statusGrouping, scope, serverFilters, queryClient, data.openKey],
-  );
-  const mutation = useTaskStatusTransition(caches, transitionScopeKey);
-  const { actors, error: actorsError, isPending: actorsPending } = useWorkspaceActors();
-  const unknownActorLabel = readErrorMessage(actorsError, personFallbackLabel({ pending: actorsPending }));
-  const systemNames = useTaskManagedSystemNames();
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
-    useSensor(KeyboardSensor, {
-      coordinateGetter: geometry.coordinateGetter,
-      scrollBehavior: 'auto',
-    }),
-  );
-  const actorNames = React.useMemo(
-    () => actorLabelsById(actors),
-    [actors],
-  );
-  const items = data.loaded;
-  const teamNames = useTaskTeamNames(items);
-
   // Selection: URL param or a click only (no first-item auto-selection); a Task that no loaded
   // page contains resolves through GET /tasks/:id.
   const onSelectionChange = React.useCallback(
@@ -339,6 +295,47 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
       markLinkMissing();
     }
   }, [detailQuery.data, detailQuery.error, selectedId, managedSystem, markLinkMissing]);
+
+  const transitionScopeKey = JSON.stringify({ groupBy, ...scope, filters: serverFilters });
+  const data = useTaskBoardData({
+    scope,
+    filters: serverFilters,
+    statusGrouping,
+    detail: linkMissing ? undefined : detailQuery.data,
+  });
+  const summary = useTaskBoardSummary(scope);
+  const caches = React.useMemo(
+    () =>
+      statusGrouping
+        ? ({
+            mode: 'status',
+            summaryScope: scope,
+            columnKey: (status: TaskStatus) => taskBoardColumnKey(scope, serverFilters, status),
+            ensureColumn: (status: TaskStatus) =>
+              queryClient.ensureInfiniteQueryData(
+                taskBoardColumnOptions(scope, serverFilters, status),
+              ),
+          } as const)
+        : ({ mode: 'open', openKey: data.openKey, summaryScope: scope } as const),
+    [statusGrouping, scope, serverFilters, queryClient, data.openKey],
+  );
+  const mutation = useTaskStatusTransition(caches, transitionScopeKey);
+  const { actors, error: actorsError, isPending: actorsPending } = useWorkspaceActors();
+  const unknownActorLabel = readErrorMessage(actorsError, personFallbackLabel({ pending: actorsPending }));
+  const systemNames = useTaskManagedSystemNames();
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: geometry.coordinateGetter,
+      scrollBehavior: 'auto',
+    }),
+  );
+  const actorNames = React.useMemo(
+    () => actorLabelsById(actors),
+    [actors],
+  );
+  const items = data.loaded;
+  const teamNames = useTaskTeamNames(items);
 
   const focusScope = React.useMemo(
     () => ({ groupBy, managedSystem, publicUpdate, q, filters: filtersKey }),
@@ -479,13 +476,13 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
   }
   const selected =
     !linkMissing && selectedId
-      ? (items.find((item) => item.id === selectedId) ?? detailQuery.data ?? null)
+      ? (items.find((item) => item.id === selectedId) ?? data.selectedTask ?? null)
       : null;
   const openDetailId = !linkMissing ? selectedId : null;
   function moveToNextStatus(taskId: string) {
     const task =
       items.find((item) => item.id === taskId) ??
-      (detailQuery.data?.id === taskId ? detailQuery.data : undefined);
+      (data.selectedTask?.id === taskId ? data.selectedTask : undefined);
     const nextStatus: Partial<Record<TaskStatus, TaskStatus>> = {
       backlog: 'todo',
       todo: 'doing',
@@ -506,8 +503,7 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
     pending: query.isPending,
     errored: query.isError && query.data === undefined,
   }));
-  const primaryEmpty =
-    items.length === 0 && queryStates.every((query) => query.isSuccess && !query.isPlaceholderData);
+  const primaryEmpty = data.serverEmpty;
   const summaryEmpty = summary.empty.all || summary.empty.unassigned || summary.empty.doing;
   const milestoneChoicesEmpty =
     milestoneChoices.isSuccess &&

@@ -170,7 +170,9 @@ describe('TaskBoardRoute keyboard recovery scope', () => {
                 : { publicUpdate: 'missing' },
           ),
         );
-        await screen.findByRole('button', { name: /TASK-1000:/ });
+        if (scope === 'publicUpdate') {
+          await waitFor(() => expect(screen.queryByRole('button', { name: /TASK-1000:/ })).toBeNull());
+        } else await screen.findByRole('button', { name: /TASK-1000:/ });
         view.rerender(board());
       }
       // Popover dismissal can focus its trigger; exercise the body-focus path.

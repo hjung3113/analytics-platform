@@ -93,6 +93,7 @@ describe('projectStatusColumns pure invariants', () => {
         taskId: idArb,
         status: statusArb,
         sentAt: fc.integer({ min: 1, max: 20 }),
+        confirmationDelay: fc.integer({ min: 0, max: 20 }),
       }),
       { maxLength: 5 },
     );
@@ -101,8 +102,7 @@ describe('projectStatusColumns pure invariants', () => {
       fc.property(columnsArb, intentsArb, (rawCols, rawIntents) => {
         const columns: ColumnServerInput[] = rawCols.map((col) => ({
           status: col.status,
-          readStartedAt: col.readStartedAt,
-          hasMore: col.hasMore,
+          at: col.readStartedAt,
           data: col.loaded
             ? {
                 pages: [
@@ -121,12 +121,10 @@ describe('projectStatusColumns pure invariants', () => {
         }));
 
         const intents: TaskStatusIntent[] = rawIntents.map((intent) => ({
-          kind: 'task-status',
-          taskId: intent.taskId,
-          task: makeTask(intent.taskId, 'backlog'),
-          status: intent.status,
+          id: intent.taskId,
+          target: intent.status,
+          at: intent.sentAt + intent.confirmationDelay,
           sentAt: intent.sentAt,
-          scopeKey: '',
         }));
 
         const projected = projectStatusColumns(columns, intents);
@@ -142,7 +140,7 @@ describe('projectStatusColumns pure invariants', () => {
 
         // 2. Count rule for every column.
         const latestIntent = new Map<string, TaskStatusIntent>();
-        for (const intent of intents) latestIntent.set(intent.taskId, intent);
+        for (const intent of intents) latestIntent.set(intent.id, intent);
 
         const colHas = new Map<TaskStatus, Set<string>>();
         for (const col of columns) {
@@ -165,20 +163,22 @@ describe('projectStatusColumns pure invariants', () => {
           const rawTotal = col.data.pages[0]?.page?.total;
           if (rawTotal === undefined) throw new Error(`Missing total for ${col.status}`);
           const ids = colHas.get(col.status) ?? new Set<string>();
-          let expectedDelta = 0;
-          for (const intent of latestIntent.values()) {
-            if (intent.status === col.status) {
-              if (!ids.has(intent.taskId) && (col.readStartedAt <= intent.sentAt || !col.hasMore)) {
-                expectedDelta += 1;
-              }
-            } else if (
-              ids.has(intent.taskId)
-              || (col.status === 'backlog' && col.hasMore && col.readStartedAt <= intent.sentAt
-                && ![...colHas.values()].some((held) => held.has(intent.taskId)))
-            ) {
-              expectedDelta -= 1;
-            }
+          const removed = [...ids].filter((id) => {
+            const intent = latestIntent.get(id);
+            if (!intent || intent.at < col.at) return false;
+            const newerRow = columns.some((other) => other.at > intent.at && colHas.get(other.status)?.has(id));
+            return newerRow || (intent.target !== col.status &&
+              columns.some((other) => other.status === intent.target && other.data !== undefined));
+          }).length;
+          const added = out.items.filter((item) => {
+            const intent = latestIntent.get(item.id);
+            return !ids.has(item.id) && intent &&
+              (col.at <= (intent.sentAt ?? intent.at) || !col.data?.pages.at(-1)?.page?.has_more);
+          }).length;
+          for (const item of out.items) {
+            expect([...colHas.values()].some((held) => held.has(item.id))).toBe(true);
           }
+          const expectedDelta = added - removed;
           expect(out.total).toBe(Math.max(0, rawTotal + expectedDelta));
         }
       }),
@@ -301,12 +301,11 @@ async function mountBoardPropertyHarness() {
 
   const hook = renderHook(
     ({ scope }: { scope: TaskBoardScope }) => {
-      const board = useTaskBoardData({ scope, filters, statusGrouping: true, intentScopeKey: JSON.stringify(scope) });
+      const board = useTaskBoardData({ scope, filters, statusGrouping: true });
       const caches = {
         mode: 'status' as const,
         summaryScope: scope,
-        includesFallback: () => true,
-        columnKey: (status: TaskStatus) => taskBoardColumnKey(scope, filters, status),
+          columnKey: (status: TaskStatus) => taskBoardColumnKey(scope, filters, status),
         ensureColumn: (status: TaskStatus) =>
           client.ensureInfiniteQueryData(taskBoardColumnOptions(scope, filters, status)),
       };
@@ -637,8 +636,7 @@ describe('useTaskStatusTransition mounted board property tests', () => {
   it('measures one projectStatusColumns call for 7 columns of 200 cards and 5 intents', () => {
     const cols: ColumnServerInput[] = TASK_BOARD_STATUS_COLUMNS.map((status, ci) => ({
       status,
-      readStartedAt: 1,
-      hasMore: false,
+      at: 1,
       data: {
         pages: [
           {
@@ -650,12 +648,9 @@ describe('useTaskStatusTransition mounted board property tests', () => {
       },
     }));
     const intents: TaskStatusIntent[] = Array.from({ length: 5 }, (_, i) => ({
-      kind: 'task-status',
-      taskId: `0-${i}`,
-      task: makeTask(`0-${i}`, 'backlog'),
-      status: 'todo',
-      sentAt: 2,
-      scopeKey: '',
+      id: `0-${i}`,
+      target: 'todo',
+      at: 2,
     }));
     for (let i = 0; i < 50; i += 1) projectStatusColumns(cols, intents);
     const runs = 1000;

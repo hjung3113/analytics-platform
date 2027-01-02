@@ -57,7 +57,8 @@ import { useTaskManagedSystems } from '../adapters/taskDisplayAdapters';
 import { ResponsibilityEditor } from './ResponsibilityEditor';
 import { TaskMilestoneEditor } from './TaskMilestoneEditor';
 import { TaskOutcomeSurveysSection } from './TaskOutcomeSurveysSection';
-import { projectTaskDetail, useTaskStatusIntents } from '../hooks/projectTaskBoard';
+import { projectTaskDetail } from '../hooks/projectTaskBoard';
+import { useTaskStatusIntents } from '../hooks/taskStatusAnswers';
 import { TASK_BOARD_STATUS_COLUMNS } from '../hooks/useTaskBoardData';
 import { useTaskStatusTransition } from '../hooks/useTaskStatusTransition';
 
@@ -236,7 +237,7 @@ export function useTaskDetailParts({
     { mode: 'detail', detailKey: ['task', taskId] },
     `task-detail:${taskId}`,
   );
-  const statusIntents = useTaskStatusIntents([{ queryKey: ['task', taskId], data: taskQuery.shown }]);
+  const statusIntents = useTaskStatusIntents(['task', taskId], taskQuery.shown);
 
   const base = { requestClose: onClose };
 
@@ -370,7 +371,7 @@ export function useTaskDetailParts({
                 <div className="flex flex-col gap-1">
                   <Select
                     value={task.status}
-                    disabled={!statusTarget || statusTransition.isPending}
+                    disabled={!statusTarget}
                     onValueChange={(status) => {
                       if (statusTarget) statusTransition.mutate({ task: statusTarget.value, status: status as TaskStatus });
                     }}

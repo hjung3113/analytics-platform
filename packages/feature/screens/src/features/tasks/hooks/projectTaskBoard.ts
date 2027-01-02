@@ -1,213 +1,147 @@
-import type { ListTasksResponse, TaskDetailDto, TaskDto, TaskStatus } from '@ap/feature-shared';
+import { type ListTasksResponse, type TaskDto, type TaskStatus, splitTaskListTokens } from '@ap/feature-shared';
 import type { InfiniteData } from '@tanstack/react-query';
-import { type GoverningRead } from '../../../lib/query/use-read';
-import { useSaveFrame } from '../../../lib/query/use-save-frame';
-import {
-  type TaskBoardScope,
-  type TaskBoardServerFilters,
-  taskMatchesBoardPopulation,
-} from './useTaskBoardData';
 
-export type TaskStatusIntent = {
-  kind: 'task-status';
-  taskId: string;
-  task: TaskDto;
-  status: TaskStatus;
-  /** Logical order captured when the move intent was created (`nextReadOrder()`). */
-  sentAt: number;
-  /** Board scope key where the move was initiated (keeps intents isolated across groupings/scopes). */
-  scopeKey: string;
-};
+export type TaskStatusIntent = { id: string; target: TaskStatus; at: number; sentAt?: number };
 
 export type ColumnServerInput = {
   status: TaskStatus;
   data: InfiniteData<ListTasksResponse, unknown> | undefined;
-  /** Logical start order of this column's current full read (`useReadStarts`). */
-  readStartedAt: number;
-  /** True when the server indicated more pages remain (`hasNextPage`). */
-  hasMore: boolean;
+  at: number;
 };
+type Population = { scope: TaskBoardScope; filters: TaskBoardServerFilters; detail?: TaskDto | undefined; detailAt?: number | undefined };
 
-export type ProjectedColumn = {
-  status: TaskStatus;
-  items: TaskDto[];
-  total: number | undefined;
+export type TaskBoardScope = {
+  managedSystem: string | undefined;
+  q: string | undefined;
+  publicUpdate: 'missing' | undefined;
 };
-
-const CLOSED: readonly TaskStatus[] = ['done', 'released'];
-/** One array while nothing moves, so the board's memos hold across renders. */
-const NO_INTENTS: TaskStatusIntent[] = [];
-
-export function isTaskStatusIntent(value: unknown): value is TaskStatusIntent {
-  return typeof value === 'object' && value !== null && (value as { kind?: unknown }).kind === 'task-status';
+/** Personal filters as GET /tasks tokens (comma lists); never part of the summary strip. */
+export type TaskBoardServerFilters = {
+  priority?: string;
+  milestone_id?: string;
+  assignee?: string;
+};
+function taskMatchesBoardPopulation(task: TaskDto, scope: TaskBoardScope, filters: TaskBoardServerFilters): boolean {
+  // A detail DTO cannot establish linked VOC/public-update membership.
+  if (scope.publicUpdate) return false;
+  if (scope.managedSystem && scope.managedSystem !== 'all' &&
+      task.primary_managed_system_id !== scope.managedSystem) return false;
+  const q = scope.q?.toLowerCase();
+  if (q && !task.title.toLowerCase().includes(q) && !task.display_id.toLowerCase().startsWith(q)) return false;
+  const matches = (filter: string | undefined, ...values: (string | null)[]) =>
+    !filter || splitTaskListTokens(filter).some((token) => values.includes(token));
+  const unassigned = task.assignee_actor_id === null && task.assignee_team_id === null;
+  return matches(filters.priority, task.priority) &&
+    matches(filters.assignee, task.assignee_actor_id, unassigned ? 'unassigned' : null) &&
+    matches(filters.milestone_id, task.milestone_id, task.milestone_id === null ? 'none' : 'any');
 }
 
-export function stripTaskDetail(task: TaskDto): TaskDto {
-  const { source: _source, ...rest } = task as TaskDto & { source?: unknown };
-  return rest;
+function statusFor(task: TaskDto, intents: ReadonlyMap<string, TaskStatusIntent>, at: number) {
+  const wanted = intents.get(task.id);
+  return wanted && at >= 0 && at <= wanted.at ? wanted.target : task.status;
 }
 
-function indexIntents(intents: readonly TaskStatusIntent[]): Map<string, TaskStatusIntent> {
-  const byId = new Map<string, TaskStatusIntent>();
-  for (const intent of intents) {
-    byId.set(intent.taskId, intent);
-  }
-  return byId;
-}
-
-/**
- * Pure projection of server status-column pages plus live move intents.
- * Never mutates `columns[i].data` or any Task object in the cache.
- *
- * Rules:
- * - A card appears on the board at most once across all columns and pages.
- * - A count changes when the answer it came with still says otherwise: its loaded pages do, or it was
- *   read before the move was sent. A later read that holds only some of the pages keeps its own total.
- */
 export function projectStatusColumns(
   columns: readonly ColumnServerInput[],
   intents: readonly TaskStatusIntent[],
-  population?: { scope: TaskBoardScope; filters: TaskBoardServerFilters },
-): ProjectedColumn[] {
-  const intentById = indexIntents(intents);
-  const totalDelta = new Map<TaskStatus, number>();
-  const serverTaskById = new Map<string, TaskDto>();
-  const columnHasCard = new Map<TaskStatus, Set<string>>();
-
-  for (const column of columns) {
-    totalDelta.set(column.status, 0);
-    const ids = new Set<string>();
-    columnHasCard.set(column.status, ids);
-    if (!column.data) continue;
-    for (const page of column.data.pages) {
-      for (const item of page.items) {
-        ids.add(item.id);
-        if (!serverTaskById.has(item.id)) serverTaskById.set(item.id, item);
-      }
-    }
-  }
-
-  // Group intents by destination column and compute total deltas.
-  const incomingByStatus = new Map<TaskStatus, TaskDto[]>();
-  const columnByStatus = new Map<TaskStatus, ColumnServerInput>();
-  for (const column of columns) columnByStatus.set(column.status, column);
-
-  for (const intent of intentById.values()) {
-    const loadedAnywhere = serverTaskById.has(intent.taskId);
-    const eligible =
-      loadedAnywhere ||
-      !population ||
-      taskMatchesBoardPopulation(intent.task, population.scope, population.filters);
-    const targetColumn = columnByStatus.get(intent.status);
-    const targetLoaded = targetColumn?.data !== undefined;
-    const targetIds = columnHasCard.get(intent.status);
-    const targetHasCard = targetIds?.has(intent.taskId) ?? false;
-
-    for (const column of columns) {
-      if (column.status === intent.status) continue;
-      // A matching card the column had not loaded is still in the total of a read from before the move.
-      const countedUnloaded = eligible && !loadedAnywhere && column.status === intent.task.status
-        && column.hasMore && column.readStartedAt <= intent.sentAt;
-      if (columnHasCard.get(column.status)?.has(intent.taskId) || countedUnloaded) {
-        totalDelta.set(column.status, (totalDelta.get(column.status) ?? 0) - 1);
-      }
-    }
-
-    if (eligible && targetLoaded && targetColumn && !targetHasCard) {
-      const incoming = incomingByStatus.get(intent.status) ?? [];
-      const base = serverTaskById.get(intent.taskId) ?? stripTaskDetail(intent.task);
-      incoming.push({ ...stripTaskDetail(base), status: intent.status });
-      incomingByStatus.set(intent.status, incoming);
-
-      if (targetColumn.readStartedAt <= intent.sentAt || !targetColumn.hasMore) {
-        totalDelta.set(intent.status, (totalDelta.get(intent.status) ?? 0) + 1);
-      }
-    }
-  }
-
+  population?: Population,
+) {
+  const wanted = new Map(intents.map((intent) => [intent.id, intent]));
+  const answers = new Map(columns.map((column) => [column.status, {
+    column,
+    rows: column.data?.pages.flatMap((page) => page.items) ?? [],
+    incoming: new Map<string, { task: TaskDto; addsToTotal: boolean }>(),
+  }]));
+  const { detail, detailAt, scope, filters } = population ?? {};
   const placed = new Set<string>();
-  return columns.map((column) => {
-    const rawTotal = column.data?.pages[0]?.page?.total;
-    const total =
-      rawTotal === undefined
-        ? undefined
-        : Math.max(0, rawTotal + (totalDelta.get(column.status) ?? 0));
-    if (!column.data) {
-      return { status: column.status, items: [], total };
-    }
+  const confirmed = new Map<string, ColumnServerInput>();
+  const sendTo = (task: TaskDto, status: TaskStatus) => {
+    const answer = answers.get(status);
+    const intent = wanted.get(task.id);
+    if (!answer?.column.data || !intent || confirmed.has(task.id) ||
+        answer.column.at < 0 || answer.column.at > intent.at) return;
+    answer.incoming.set(task.id, {
+      task: { ...task, status },
+      addsToTotal: answer.column.at <= (intent.sentAt ?? intent.at) || !answer.column.data.pages.at(-1)?.page?.has_more,
+    });
+  };
 
+  let detailInBoard = false;
+  for (const { column, rows } of answers.values()) {
+    for (const task of rows) {
+      if (task.id === detail?.id) detailInBoard = true;
+      const intent = wanted.get(task.id);
+      if (intent && column.at > intent.at && column.at > (confirmed.get(task.id)?.at ?? -1)) {
+        confirmed.set(task.id, column);
+      }
+    }
+  }
+  for (const { column, rows } of answers.values()) {
+    for (const task of rows) {
+      const status = statusFor(task, wanted, column.at);
+      if (status !== column.status && (!scope?.publicUpdate || status === 'released')) sendTo(task, status);
+    }
+  }
+  if (detail && !detailInBoard && detailAt !== undefined && scope && filters &&
+      taskMatchesBoardPopulation(detail, scope, filters)) {
+    const status = statusFor(detail, wanted, detailAt);
+    if (status === wanted.get(detail.id)?.target) sendTo(detail, status);
+  }
+
+  return [...answers.values()].map(({ column, rows, incoming }) => {
+    const counted = new Set(rows.map((task) => task.id));
+    let delta = 0;
     const items: TaskDto[] = [];
-    // Moved-in cards go at the top of the destination column (matches prior UX).
-    const incoming = incomingByStatus.get(column.status);
-    if (incoming) {
-      for (const task of incoming) {
-        if (placed.has(task.id)) continue;
+    for (const [id, { task, addsToTotal }] of incoming) {
+      if (counted.has(id) || placed.has(id)) continue;
+      placed.add(id);
+      items.push(task);
+      if (addsToTotal) delta++;
+    }
+    for (const task of rows) {
+      const status = statusFor(task, wanted, column.at);
+      const newer = confirmed.get(task.id);
+      if ((status !== column.status && (answers.get(status)?.column.data || scope?.publicUpdate)) ||
+          (newer && newer !== column && column.at <= (wanted.get(task.id)?.at ?? -1))) {
+        if (counted.delete(task.id)) delta--;
+      } else if ((!newer || newer === column) && !placed.has(task.id)) {
         placed.add(task.id);
         items.push(task);
       }
     }
-
-    for (const page of column.data.pages) {
-      for (const item of page.items) {
-        if (placed.has(item.id)) continue;
-        const intent = intentById.get(item.id);
-        if (intent && intent.status !== column.status) continue;
-        placed.add(item.id);
-        items.push(intent ? { ...item, status: intent.status } : item);
-      }
-    }
-
-    return { status: column.status, items, total };
+    const total = column.data?.pages[0]?.page?.total;
+    return { status: column.status, items, total: total === undefined ? undefined : Math.max(0, total + delta) };
   });
 }
 
-/** Pure projection of the open-tasks list using the same intent map and uniqueness rule. */
 export function projectOpenItems(
-  items: readonly TaskDto[],
-  intents: readonly TaskStatusIntent[],
-): TaskDto[] {
-  if (items.length === 0) return [];
-  const intentById = indexIntents(intents);
-  const placed = new Set<string>();
-  const result: TaskDto[] = [];
-  for (const item of items) {
-    if (placed.has(item.id)) continue;
-    placed.add(item.id);
-    const intent = intentById.get(item.id);
-    if (!intent) {
-      result.push(item);
-      continue;
+  items: TaskDto[], intents: readonly TaskStatusIntent[], at: number | undefined, population: Population | undefined,
+) {
+  const wanted = new Map(intents.map((intent) => [intent.id, intent]));
+  const seen = new Set<string>();
+  let projected: TaskDto[] | undefined;
+  for (const [index, task] of items.entries()) {
+    const status = statusFor(task, wanted, at ?? -1);
+    const duplicate = seen.has(task.id);
+    seen.add(task.id);
+    if (duplicate || status !== task.status) projected ??= items.slice(0, index);
+    if (!duplicate && (status === task.status || (status !== 'done' && status !== 'released'))) {
+      projected?.push(status === task.status ? task : { ...task, status });
     }
-    if (CLOSED.includes(intent.status)) continue;
-    result.push({ ...item, status: intent.status });
   }
-  return result;
+  const { detail, detailAt, scope, filters } = population ?? {};
+  const intent = detail && wanted.get(detail.id);
+  if (detail && intent && at !== undefined && at <= intent.at && detailAt !== undefined &&
+      scope && filters && !seen.has(detail.id) && taskMatchesBoardPopulation(detail, scope, filters)) {
+    const status = statusFor(detail, wanted, detailAt);
+    if (status === intent.target && status !== 'done' && status !== 'released') {
+      return [{ ...detail, status }, ...(projected ?? items)];
+    }
+  }
+  return projected ?? items;
 }
 
-/** Pure projection of a Task detail DTO using the same intent map. */
-export function projectTaskDetail<T extends TaskDetailDto | TaskDto | undefined>(
-  detail: T,
-  intents: readonly TaskStatusIntent[],
-): T {
-  if (!detail) return detail;
-  const intentById = indexIntents(intents);
-  const intent = intentById.get(detail.id);
-  if (!intent || intent.status === detail.status) return detail;
-  return { ...detail, status: intent.status };
-}
-
-/** Reads live Task status-move intents from the shared `useSaveFrame` ledger. */
-export function useTaskStatusIntents(
-  reads: readonly GoverningRead[],
-  scopeKey?: string,
-): TaskStatusIntent[] {
-  const frame = useSaveFrame<TaskStatusIntent>();
-  const entries = frame.on(...reads);
-  const result: TaskStatusIntent[] = [];
-  for (const entry of entries) {
-    if (!isTaskStatusIntent(entry.target)) continue;
-    if (scopeKey !== undefined && entry.target.scopeKey !== scopeKey) continue;
-    result.push(entry.target);
-  }
-  return result.length === 0 ? NO_INTENTS : result;
+export function projectTaskDetail<T extends TaskDto | undefined>(detail: T, intents: readonly TaskStatusIntent[]): T {
+  const intent = detail && intents.find(({ id }) => id === detail.id);
+  return detail && intent && intent.target !== detail.status ? { ...detail, status: intent.target } : detail;
 }

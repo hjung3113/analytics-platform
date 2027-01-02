@@ -79,7 +79,7 @@ export function TaskBoardColumn({
                 key={task.id}
                 task={task}
                 selected={task.id === selectedId}
-                onSelect={() => selectTask(task.id)}
+                onSelect={selectTask}
                 enabled={enabled}
                 unknownActorLabel={unknownActorLabel}
                 managedSystemName={

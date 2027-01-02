@@ -517,7 +517,7 @@ describe('Task detail parts through the host seam', () => {
       expect.any(Object),
     ));
     expect(screen.getByText(TASK_STATUS_CONTROL_COPY.updating)).toBeVisible();
-    expect(trigger).toBeDisabled();
+    expect(trigger).toBeEnabled();
 
     await act(async () => resolveStatus({ ...task, status: 'todo' }));
     await waitFor(() => expect(trigger).toHaveTextContent(TASK_STATUS_LABELS.todo));

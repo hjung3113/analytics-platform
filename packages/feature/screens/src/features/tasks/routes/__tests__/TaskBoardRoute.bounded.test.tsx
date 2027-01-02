@@ -1,8 +1,12 @@
 import { TASK_LINK_MISSING_MESSAGE } from '../../../../lib/copy/tasks';
+import { HOME_INBOX_COPY } from '../../../../lib/copy/home';
+import { createFeatureQueryClient } from '../../../../lib/query/query-client';
 import { TaskBoardRoute } from '../../../../test/screen-host/features/tasks/routes/TaskBoardRoute';
 import type { ListTasksQuery, TaskDto, TaskStatus } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import fc from 'fast-check';
 import type * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { listBoardTasks, parseBoardQuery } from '../taskBoardTestServer';
@@ -26,6 +30,7 @@ const STATUSES: TaskStatus[] = [
 
 const navigate = vi.hoisted(() => vi.fn());
 const dnd = vi.hoisted(() => ({
+  cardRendered: vi.fn(),
   onDragStart: null as null | ((event: unknown) => void),
   onDragEnd: null as null | ((event: unknown) => void),
 }));
@@ -53,7 +58,10 @@ vi.mock('@dnd-kit/core', () => ({
   DragOverlay: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   KeyboardSensor: class {},
   PointerSensor: class {},
-  useDraggable: () => ({ setNodeRef: vi.fn(), listeners: {}, attributes: {}, isDragging: false }),
+  useDraggable: () => {
+    dnd.cardRendered();
+    return { setNodeRef: vi.fn(), listeners: {}, attributes: {}, isDragging: false };
+  },
   useDroppable: () => ({ setNodeRef: vi.fn(), isOver: false }),
   useSensor: () => ({}),
   useSensors: () => [],
@@ -182,16 +190,21 @@ const many = (status: TaskStatus, count: number, over: Partial<TaskDto> = {}) =>
   Array.from({ length: count }, () => makeTask(status, over));
 
 type Server = ReturnType<typeof startServer>;
-function startServer(initial: TaskDto[]) {
+function startServer(initial: TaskDto[], { checkVersions = false } = {}) {
   const tasks = [...initial];
   const lists: ListTasksQuery[] = [];
   const patches: Array<{ id: string; body: unknown }> = [];
   const detailReads: string[] = [];
+  const versions: Array<string | null> = [];
+  const grants = new Set([MS, OTHER_MS]);
+  let version = 0;
   const holds = {
     lists: false,
     doingSummary: undefined as Promise<void> | undefined,
     patch: new Map<string, { gate: Promise<void>; fail: boolean }>(),
     release: new Map<string, (fail: boolean) => void>(),
+    read: new Map<TaskStatus, Promise<void>>(),
+    failPage: false,
   };
   const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -212,7 +225,10 @@ function startServer(initial: TaskDto[]) {
       if (url.pathname === '/tasks') {
         const query = parseBoardQuery(Object.fromEntries(url.searchParams));
         lists.push(query);
-        const body = listBoardTasks(tasks, Object.fromEntries(url.searchParams));
+        const body = listBoardTasks(tasks, Object.fromEntries(url.searchParams), (task, filters) =>
+          grants.has(task.primary_managed_system_id) && (!filters.public_update || task.status === 'released'));
+        if (holds.failPage && query.cursor) return json({ code: 'validation.invalid_input', message: 'invalid cursor' }, 400);
+        if (query.status && query.limit !== 1) await holds.read.get(query.status);
         if (holds.doingSummary && query.limit === 1 && query.status === 'doing') await holds.doingSummary;
         if (holds.lists) await new Promise(() => {});
         return json(body);
@@ -220,16 +236,25 @@ function startServer(initial: TaskDto[]) {
       const detail = /^\/tasks\/([^/]+)$/.exec(url.pathname);
       if (detail) {
         const id = detail[1] as string;
-        const found = tasks.find((task) => task.id === id);
+        const found = tasks.find((task) => task.id === id && grants.has(task.primary_managed_system_id));
         if (method === 'PATCH') {
           const body = JSON.parse(String(init?.body));
           patches.push({ id, body });
+          const ifMatch = new Headers(init?.headers).get('If-Match');
+          versions.push(ifMatch);
           const hold = holds.patch.get(id);
           if (hold) {
             await hold.gate;
             if (hold.fail) return json({ code: 'internal.unexpected', message: 'failed' }, 500);
           }
-          if (found) found.status = body.status;
+          if (!found || !grants.has(found.primary_managed_system_id)) {
+            return json({ code: 'permission.denied', message: 'missing grant' }, 403);
+          }
+          if (checkVersions && ifMatch !== found.updated_at) {
+            return json({ code: 'conflict.stale_write', message: 'stale version' }, 409);
+          }
+          found.status = body.status;
+          if (checkVersions) found.updated_at = new Date(Date.UTC(2026, 7, 1, 0, 0, ++version)).toISOString();
           return json({ ...found, source: null });
         }
         detailReads.push(id);
@@ -246,6 +271,8 @@ function startServer(initial: TaskDto[]) {
     lists,
     patches,
     detailReads,
+    grants,
+    versions,
     holds,
     boardLists: () => lists.filter((q) => q.limit !== 1),
     hold(id: string) {
@@ -263,8 +290,10 @@ function startServer(initial: TaskDto[]) {
   };
 }
 
-function mount(props: React.ComponentProps<typeof TaskBoardRoute> = {}) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function mount(
+  props: React.ComponentProps<typeof TaskBoardRoute> = {},
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
   const view = (next: React.ComponentProps<typeof TaskBoardRoute>) => (
     <QueryClientProvider client={client}>
       <TaskBoardRoute {...next} />
@@ -295,6 +324,134 @@ describe('bounded Task board (#1178)', () => {
   let server: Server;
   let backlog: TaskDto[];
   let done: TaskDto[];
+
+  it('drops a Released card and its source count when its wanted status leaves the public-update filter', async () => {
+    const moving = makeTask('released');
+    const stays = makeTask('released');
+    server = startServer([moving, stays]);
+    mount({ publicUpdate: 'missing' });
+    await waitFor(() => expect(headerCount('released')).toHaveTextContent('2'));
+    server.hold(moving.id);
+    await drag(moving, 'todo');
+    expect(cardsIn('todo')).toHaveLength(0);
+    expect(headerCount('todo')).toHaveTextContent('0');
+    expect(cardsIn('released')).toHaveLength(1);
+    expect(headerCount('released')).toHaveTextContent('1');
+  });
+
+  it('projects real board gestures, filters, pages and grant changes across either answer order', async () => {
+    await fc.assert(fc.asyncProperty(fc.boolean(), async (sourceFirst) => {
+      const moving = makeTask('backlog', { title: 'Move candidate' });
+      const others = many('backlog', 50, { primary_managed_system_id: OTHER_MS, title: 'Other task' });
+      const initialVersion = moving.updated_at;
+      const model = startServer([moving, ...others], { checkVersions: true });
+      const queryClient = createFeatureQueryClient();
+      queryClient.setDefaultOptions({ queries: { retry: false } });
+      const { client, container, rerenderBoard, unmount } = mount({ selectedParam: moving.id }, queryClient);
+      const user = userEvent.setup();
+      const firstPage = others.slice(0, 49);
+      const check = async (expected: Partial<Record<TaskStatus, { cards: TaskDto[]; total: number }>>) => {
+        await waitFor(() => {
+          for (const status of STATUSES) {
+            const { cards, total } = expected[status] ?? { cards: [], total: 0 };
+            const ids = [...column(status).querySelectorAll<HTMLElement>('[data-task-board-card-id]')]
+              .map((card) => card.dataset.taskBoardCardId).sort();
+            expect(ids).toEqual(cards.map((task) => task.id).sort());
+            expect(headerCount(status)).toHaveTextContent(new RegExp(`^${total}$`));
+          }
+        });
+      };
+      const changeView = async (name: string) => {
+        fireEvent.click(screen.getByRole('button', { name: '그룹화' }));
+        fireEvent.click(await screen.findByRole('radio', { name }));
+      };
+      try {
+        await check({ backlog: { cards: [moving, ...firstPage], total: 51 } });
+        const next = await screen.findByRole('button', { name: '다음 상태로 이동' });
+        model.hold(moving.id);
+        await drag(moving, 'todo');
+        const beforePage = { backlog: { cards: firstPage, total: 50 }, todo: { cards: [moving], total: 1 } };
+        await check(beforePage);
+        const more = within(column('backlog')).getByRole('button', { name: HOME_INBOX_COPY.loadMore });
+        model.holds.failPage = true;
+        fireEvent.click(more);
+        await within(column('backlog')).findByRole('button', { name: HOME_INBOX_COPY.retry });
+        await check(beforePage);
+        model.holds.failPage = false;
+        fireEvent.click(within(column('backlog')).getByRole('button', { name: HOME_INBOX_COPY.retry }));
+        await check({ backlog: { cards: others, total: 50 }, todo: { cards: [moving], total: 1 } });
+        fireEvent.click(next);
+        await check({ backlog: { cards: others, total: 50 }, doing: { cards: [moving], total: 1 } });
+        const select = screen.getByRole('combobox', { name: '상태' });
+        expect(select).toHaveTextContent(TASK_STATUS_LABELS.doing);
+        select.focus();
+        await user.keyboard('{Enter}{ArrowDown}{Enter}');
+        await check({ backlog: { cards: others, total: 50 }, review: { cards: [moving], total: 1 } });
+        expect(model.patches).toEqual([{ id: moving.id, body: { status: 'todo' } }]);
+
+        rerenderBoard({ q: 'Other' });
+        await check({ backlog: { cards: others.slice(0, 50), total: 50 } });
+        await changeView('우선순위');
+        await waitFor(() => {
+          const group = screen.getByLabelText('높음 열');
+          expect(group.querySelector('header span:last-child')).toHaveTextContent(/^50$/);
+          expect([...container.querySelectorAll<HTMLElement>('[data-task-board-card-id]')]
+            .map((card) => card.dataset.taskBoardCardId).sort()).toEqual(others.map(({ id }) => id).sort());
+        });
+        await changeView('상태 (기본)');
+        rerenderBoard({});
+        await check({ backlog: { cards: others, total: 50 }, review: { cards: [moving], total: 1 } });
+
+        const releaseFirst = model.holds.release.get(moving.id);
+        model.hold(moving.id);
+        await act(async () => releaseFirst?.(false));
+        await waitFor(() => expect(model.patches.at(-1)).toEqual({ id: moving.id, body: { status: 'review' } }));
+        expect(model.versions).toEqual([initialVersion, moving.updated_at]);
+        await act(async () => model.holds.release.get(moving.id)?.(false));
+        await check({ backlog: { cards: others, total: 50 }, review: { cards: [moving], total: 1 } });
+        await waitFor(() => expect(client.isFetching({ queryKey: ['tasks'] })).toBe(0));
+
+        // Keep the role and the other system's grant while another write is pending.
+        model.hold(moving.id);
+        await drag(moving, 'done');
+        await check({ backlog: { cards: others, total: 50 }, done: { cards: [moving], total: 1 } });
+        model.grants.delete(MS);
+        const order: TaskStatus[] = sourceFirst ? ['review', 'done'] : ['done', 'review'];
+        const release = new Map<TaskStatus, () => void>();
+        for (const status of order) model.holds.read.set(status, new Promise((resolve) => release.set(status, resolve)));
+        const refresh = client.refetchQueries({ queryKey: ['tasks', 'board'], type: 'active' });
+        let hasMoving = true;
+        for (const status of order) {
+          await act(async () => release.get(status)?.());
+          if (status === 'review') hasMoving = false;
+          await check({ backlog: { cards: others, total: 50 }, done: { cards: hasMoving ? [moving] : [], total: hasMoving ? 1 : 0 } });
+        }
+        await refresh;
+        await act(async () => model.holds.release.get(moving.id)?.(false));
+        await waitFor(() => expect(client.isMutating()).toBe(0));
+        await check({ backlog: { cards: others, total: 50 } });
+      } finally {
+        unmount();
+        await client.cancelQueries();
+        client.clear();
+      }
+    }), { seed: 5005, numRuns: 4, examples: [[true], [false]] });
+  }, 30_000);
+
+  it('renders only the moving card during a held move on a 200-card board', async () => {
+    const moving = makeTask('backlog');
+    server = startServer([moving, ...many('backlog', 49), ...many('todo', 50), ...many('doing', 50), ...many('review', 50)]);
+    const { container } = mount();
+    await waitFor(() => expect(container.querySelectorAll('[data-task-board-card-id]')).toHaveLength(200));
+    server.hold(moving.id);
+    dnd.cardRendered.mockClear();
+    await drag(moving, 'todo');
+    expect(container.querySelector('[data-task-board-card-id="' + moving.id + '"]')?.closest('section'))
+      .toBe(column('todo'));
+    console.info('Card renders for a single held move with 200 cards =', dnd.cardRendered.mock.calls.length);
+    expect(dnd.cardRendered.mock.calls.length).toBeLessThanOrEqual(2);
+  });
+
   beforeEach(() => {
     seq = 0;
     navigate.mockReset();
@@ -454,7 +611,8 @@ describe('bounded Task board (#1178)', () => {
       rerenderBoard({ managedSystem: MS });
     }
     const before = await screen.findByLabelText(grouped ? '높음 열' : '진행 중 열');
-    await within(before).findByRole('button', card);
+    await waitFor(() => expect(within(before).queryByRole('button', card)).not.toBeInTheDocument());
+    if (!grouped) expect(await within(column('done')).findByRole('button', card)).toBeInTheDocument();
     expect(stat('진행 중')).toHaveTextContent('2');
     await act(async () => server.holds.release.get(moved.id)?.(false));
     await waitFor(() => {
@@ -727,7 +885,7 @@ describe('bounded Task board (#1178)', () => {
 
   it.each([
     ['excluded', 0, '50', '2'],
-    ['matching but unloaded', 59, '50', '3'],
+    ['matching but unloaded', 59, '51', '3'],
   ] as const)(
     'moves the %s detail fallback without inventing filtered membership',
     async (_label, index, sourceTotal, targetTotal) => {

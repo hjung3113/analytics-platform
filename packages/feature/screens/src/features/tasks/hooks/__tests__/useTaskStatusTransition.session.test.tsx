@@ -5,7 +5,8 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { projectTaskDetail, useTaskStatusIntents } from '../projectTaskBoard';
+import { projectTaskDetail } from '../projectTaskBoard';
+import { useTaskStatusIntents } from '../taskStatusAnswers';
 import { useTaskStatusTransition } from '../useTaskStatusTransition';
 
 const { updateTaskStatusMock, notifyErrorMock, sessionState, captureApiSessionMock, invalidateRecoveryMock } = vi.hoisted(() => {
@@ -68,7 +69,7 @@ function setupDetail() {
   const hook = renderHook(
     () => {
       const transition = useTaskStatusTransition({ mode: 'detail', detailKey });
-      const intents = useTaskStatusIntents([{ queryKey: detailKey, data: task }]);
+      const intents = useTaskStatusIntents(detailKey, task);
       return { ...transition, projected: projectTaskDetail(task, intents) };
     },
     { wrapper: withClient(client) },
@@ -113,7 +114,6 @@ describe('useTaskStatusTransition session lifecycle', () => {
     let finishEnsure!: () => void;
     const hook = renderHook(() => useTaskStatusTransition({
       mode: 'status',
-      includesFallback: () => true,
       columnKey,
       ensureColumn: () => new Promise((resolve) => { finishEnsure = () => resolve(undefined); }),
     }), { wrapper: withClient(client) });
@@ -228,10 +228,10 @@ describe('useTaskStatusTransition session lifecycle', () => {
       await pending;
     });
 
-    expect(client.getQueryData(detailKey)).toEqual(returned);
+    expect(client.getQueryData(detailKey)).toEqual(task);
     expect(invalidateRecoveryMock).toHaveBeenCalledOnce();
     const reopened = renderHook(
-      () => projectTaskDetail(task, useTaskStatusIntents([{ queryKey: detailKey, data: task }])),
+      () => projectTaskDetail(task, useTaskStatusIntents(detailKey, task)),
       { wrapper: withClient(client) },
     );
     expect(reopened.result.current?.status).toBe('doing');
@@ -247,7 +247,7 @@ describe('useTaskStatusTransition session lifecycle', () => {
     let second!: Promise<unknown>;
     act(() => {
       first = result.current.mutateAsync({ task, status: 'doing' });
-      second = result.current.mutateAsync({ task, status: 'review' }).catch(() => undefined);
+      second = result.current.mutateAsync({ task: { ...task, id: 'another-task' }, status: 'review' }).catch(() => undefined);
     });
     await waitFor(() => expect(finishes).toHaveLength(2));
     const finishFirst = finishes[0];
@@ -288,7 +288,7 @@ describe('useTaskStatusTransition session lifecycle', () => {
       await result.current.mutateAsync({ task, status: 'doing' });
     });
 
-    expect(client.getQueryData(detailKey)).toEqual(returned);
+    expect(client.getQueryData(detailKey)).toEqual(task);
     expect(result.current.projected?.status).toBe('doing');
     expect(invalidateRecoveryMock).toHaveBeenCalledOnce();
   });

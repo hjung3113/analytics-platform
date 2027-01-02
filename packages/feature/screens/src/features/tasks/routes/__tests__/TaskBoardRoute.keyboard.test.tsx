@@ -236,10 +236,12 @@ describe('TaskBoardRoute keyboard dragging', () => {
   });
 
   it.each(['another card', 'the same card'] as const)(
-    'sends a second move for %s while the first save is pending',
+    'serializes a second move only when it is for the same card: %s',
     async (scenario) => {
       const other = { ...task, id: '10000000-0000-0000-0000-000000000002', display_id: 'TASK-1001' };
       vi.mocked(listTasks).mockImplementation(boardList([task, other]));
+      let acceptFirst!: (result: TaskDetailDto) => void;
+      vi.mocked(updateTaskStatus).mockImplementationOnce(() => new Promise((resolve) => { acceptFirst = resolve; }));
       const client = renderWithReadRetention();
 
       async function move(displayId: string, from: string, to: string) {
@@ -264,8 +266,13 @@ describe('TaskBoardRoute keyboard dragging', () => {
       const same = scenario === 'the same card';
       const next = same ? task : other;
       await move(next.display_id, same ? '할 일' : '대기', same ? '진행 중' : '할 일');
+      const receipt = { ...task, status: 'todo', source: null, updated_at: '2026-07-11T00:00:00.000Z' } as const;
+      if (same) {
+        expect(updateTaskStatus).toHaveBeenCalledTimes(1);
+        await act(async () => acceptFirst(receipt));
+      }
       await waitFor(() => expect(updateTaskStatus).toHaveBeenNthCalledWith(
-        2, next.id, same ? 'doing' : 'todo', expect.objectContaining({ ifMatch: next.updated_at }),
+        2, next.id, same ? 'doing' : 'todo', expect.objectContaining({ ifMatch: same ? receipt.updated_at : next.updated_at }),
       ), { timeout: 1000 });
     },
   );
@@ -1178,18 +1185,17 @@ describe('TaskBoardRoute keyboard dragging', () => {
     await within(screen.getByLabelText('진행 중 열')).findByRole('button', { name: /TASK-1000:/ });
     expect(next).toBeEnabled();
     fireEvent.click(next);
+    expect(client.isMutating()).toBe(1);
+    expect(updateTaskStatus).toHaveBeenCalledTimes(1);
+    await within(screen.getByLabelText('검토 열')).findByRole('button', { name: /TASK-1000:/ });
+    await act(async () => rejectDrag(new ApiError(409, { code: 'conflict.stale_write', message: 'Stale move' })));
     await waitFor(() => expect(updateTaskStatus).toHaveBeenNthCalledWith(
       2, task.id, review.status, expect.objectContaining({ ifMatch: task.updated_at }),
     ));
-    expect(client.isMutating()).toBe(2);
-    await within(screen.getByLabelText('검토 열')).findByRole('button', { name: /TASK-1000:/ });
 
     vi.mocked(listTasks).mockImplementation(boardList([review]));
     vi.mocked(getTask).mockResolvedValue(review);
-    await act(async () => {
-      resolveNext(review);
-      rejectDrag(new ApiError(409, { code: 'conflict.stale_write', message: 'Stale move' }));
-    });
+    await act(async () => resolveNext(review));
     await waitFor(() => expect(client.isMutating()).toBe(0));
     await waitFor(() => expect(client.isFetching({ queryKey: ['tasks'] })).toBe(0));
     expect(within(screen.getByLabelText('검토 열')).getByRole('button', { name: /TASK-1000:/ }))
@@ -1234,15 +1240,14 @@ describe('TaskBoardRoute keyboard dragging', () => {
     });
     await waitFor(() => expect(destination).toHaveFocus());
     fireEvent.click(next);
-    await waitFor(() =>
-      expect(updateTaskStatus).toHaveBeenCalledWith(task.id, 'review', expect.anything()),
-    );
+    expect(updateTaskStatus).toHaveBeenCalledTimes(1);
     const other = screen.getByRole('button', { name: /TASK-1001:/ });
     other.focus();
     await act(async () => {
-      rejectUpdate(new Error('Older move rejected'));
+      rejectUpdate(new ApiError(409, { code: 'conflict.stale_write', message: 'Older move rejected' }));
     });
     await waitFor(() => expect(client.isMutating()).toBe(1));
+    expect(updateTaskStatus).toHaveBeenCalledWith(task.id, 'review', expect.anything());
     expect(other).toHaveFocus();
     await act(async () => {
       await client.refetchQueries({ queryKey: ['tasks'] });
@@ -1323,7 +1328,11 @@ describe('TaskBoardRoute keyboard dragging', () => {
 
   it('abandons destination focus after rejection before the destination commits', async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    vi.mocked(updateTaskStatus).mockRejectedValueOnce(new Error('Move rejected'));
+    let rejectDestination!: (error: Error) => void;
+    const pending = new Promise<never>((_resolve, reject) => { rejectDestination = reject; });
+    const read = boardList([task]);
+    vi.mocked(listTasks).mockImplementation((options) =>
+      options?.status === 'doing' && options.limit === 50 ? pending : read(options));
     render(
       <QueryClientProvider client={client}>
         <TaskBoardRoute />
@@ -1341,7 +1350,12 @@ describe('TaskBoardRoute keyboard dragging', () => {
       fireEvent.keyDown(document, { key: 'ArrowRight', code: 'ArrowRight' });
     }
     fireEvent.keyDown(document, { key: ' ', code: 'Space' });
-    await waitFor(() => expect(updateTaskStatus).toHaveBeenCalled());
+    const destinationColumn = within(screen.getByLabelText('진행 중 열'));
+    expect(destinationColumn.queryByRole('button', { name: /TASK-1000:/ })).toBeNull();
+    expect(updateTaskStatus).not.toHaveBeenCalled();
+    await act(async () => rejectDestination(new Error('Destination read rejected')));
+    await destinationColumn.findByRole('alert');
+    expect(updateTaskStatus).not.toHaveBeenCalled();
     await waitFor(() => expect(client.isMutating()).toBe(0));
     await waitFor(() => expect(client.isFetching({ queryKey: ['tasks'] })).toBe(0));
     const returned = await within(screen.getByLabelText('대기 열')).findByRole('button', {
@@ -1406,10 +1420,11 @@ describe('TaskBoardRoute keyboard dragging', () => {
       ),
     );
     fireEvent.keyDown(document, { key: ' ', code: 'Space' });
-    await waitFor(() => expect(updateTaskStatus).toHaveBeenCalledTimes(2));
+    expect(updateTaskStatus).toHaveBeenCalledTimes(1);
     await act(async () => {
-      rejectOlder(new Error('Older move rejected'));
+      rejectOlder(new ApiError(409, { code: 'conflict.stale_write', message: 'Older move rejected' }));
     });
+    await waitFor(() => expect(updateTaskStatus).toHaveBeenCalledTimes(2));
     const destination = await within(screen.getByLabelText('할 일 열')).findByRole('button', {
       name: 'TASK-1000: Keyboard draggable Task',
     });

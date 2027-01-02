@@ -1,5 +1,6 @@
 import type { listTasks } from '../../../../lib/api/tasks';
 import { ApiError } from '../../../../lib/api/types';
+import { createFeatureQueryClient } from '../../../../lib/query/query-client';
 import type { ListTasksResponse, TaskDto } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
@@ -39,10 +40,12 @@ const writeError = new ApiError(500, {
 const backlogTask = { ...task, status: 'backlog' } as const;
 const boardScope = { managedSystem: undefined, q: undefined, publicUpdate: undefined };
 const filters = {};
-const detailRead = vi.fn(async () => backlogTask);
+const detailRead = vi.fn(async (): Promise<TaskDto> => backlogTask);
 
-async function setupBoard({ holdReview = false } = {}) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+async function setupBoard({
+  holdReview = false,
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+} = {}) {
   let finishReview!: (page: ListTasksResponse) => void;
   let reviewSignal: AbortSignal | undefined;
   listTasksMock.mockImplementation(async ({ status, limit, cursor, signal } = {}) => {
@@ -56,13 +59,12 @@ async function setupBoard({ holdReview = false } = {}) {
     };
   });
   const hook = renderHook(() => {
-    const board = useTaskBoardData({ scope: boardScope, filters, statusGrouping: true, intentScopeKey: '' });
+    const board = useTaskBoardData({ scope: boardScope, filters, statusGrouping: true });
     useTaskBoardSummary(boardScope);
     useQuery({ queryKey: detailKey, queryFn: detailRead, staleTime: 30_000 });
     const caches = {
       mode: 'status' as const,
       summaryScope: boardScope,
-      includesFallback: () => true,
       columnKey: (status: TaskDto['status']) => taskBoardColumnKey(boardScope, filters, status),
       ensureColumn: (status: TaskDto['status']) =>
         client.ensureInfiniteQueryData(taskBoardColumnOptions(boardScope, filters, status)),
@@ -104,6 +106,79 @@ describe('useTaskStatusTransition board reconciliation', () => {
     updateTaskStatusMock.mockReset().mockResolvedValue(backlogTask);
   });
   afterEach(() => vi.useRealTimers());
+
+  it('stops drawing a pending move when the board loses its last answer for the Task', async () => {
+    const { result } = await setupBoard();
+    updateTaskStatusMock.mockImplementationOnce(() => new Promise(() => {}));
+    act(() => result.current.mutation.mutate({ task: backlogTask, status: 'todo' }));
+    await waitFor(() => expect(result.current.board.columns[1].items).toHaveLength(1));
+    listTasksMock.mockResolvedValue({ items: [], page: { total: 0, has_more: false } });
+    await act(async () => { await result.current.board.columns[0].query.refetch(); });
+    await waitFor(() => expect(result.current.board.loaded).toHaveLength(0));
+    expect(result.current.board.columns[1].total).toBe(1);
+  });
+
+  it('reserves one send per Task and dispatches the latest wanted status with the receipt version', async () => {
+    const { result } = await setupBoard();
+    let finish!: (value: TaskDto) => void;
+    updateTaskStatusMock.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    await act(async () => {
+      result.current.mutation.mutate({ task: backlogTask, status: 'todo' });
+      result.current.mutation.mutate({ task: backlogTask, status: 'doing' });
+      result.current.mutation.mutate({ task: backlogTask, status: 'doing' });
+    });
+    expect(updateTaskStatusMock).toHaveBeenCalledTimes(1);
+    expect(result.current.board.columns[2].items[0]?.id).toBe(backlogTask.id);
+    await act(async () => finish({ ...backlogTask, status: 'todo', updated_at: '2026-12-01T00:00:00.000Z' }));
+    await waitFor(() => expect(updateTaskStatusMock).toHaveBeenCalledTimes(2));
+    expect(updateTaskStatusMock.mock.calls[1]).toEqual([
+      backlogTask.id, 'doing', expect.objectContaining({ ifMatch: '2026-12-01T00:00:00.000Z' }),
+    ]);
+  });
+
+  it('replays an unknown outcome with the original request identity', async () => {
+    const { result } = await setupBoard();
+    updateTaskStatusMock.mockRejectedValueOnce(new Error('connection lost'));
+    const move = { task: backlogTask, status: 'todo' } as const;
+    await act(async () => { await result.current.mutation.mutateAsync(move).catch(() => undefined); });
+    await act(async () => { await result.current.mutation.mutateAsync(move); });
+    expect(updateTaskStatusMock).toHaveBeenCalledTimes(2);
+    expect(updateTaskStatusMock.mock.calls[1]).toEqual(updateTaskStatusMock.mock.calls[0]);
+  });
+
+  it('uses a confirmed read newer than the receipt to dispatch the queued gesture', async () => {
+    const { result, client } = await setupBoard({ client: createFeatureQueryClient() });
+    let finish!: (value: TaskDto) => void;
+    const receipt = { ...backlogTask, status: 'todo', updated_at: '2026-12-01T00:00:00.000Z' } as const;
+    const newest = { ...receipt, updated_at: '2026-12-02T00:00:00.000Z' };
+    updateTaskStatusMock.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    await act(async () => {
+      result.current.mutation.mutate({ task: backlogTask, status: 'todo' });
+      result.current.mutation.mutate({ task: backlogTask, status: 'doing' });
+    });
+    detailRead.mockResolvedValueOnce(newest);
+    await act(async () => { await client.refetchQueries({ queryKey: detailKey, exact: true }); });
+    await act(async () => { await client.refetchQueries({ queryKey: detailKey, exact: true }); });
+    await act(async () => finish(receipt));
+    await waitFor(() => expect(updateTaskStatusMock).toHaveBeenCalledTimes(2));
+    expect(updateTaskStatusMock.mock.calls[1]?.[2]).toMatchObject({ ifMatch: newest.updated_at });
+  });
+
+  it('shows a later answer even when the acknowledged move still governs an older column answer', async () => {
+    const { result } = await setupBoard({ client: createFeatureQueryClient() });
+    const saved = { ...backlogTask, status: 'todo' } as const;
+    const later = { ...saved, status: 'doing', updated_at: '2026-12-03T00:00:00.000Z' } as const;
+    updateTaskStatusMock.mockResolvedValueOnce(saved);
+    listTasksMock.mockImplementation(async ({ status } = {}) => status === 'doing'
+      ? { items: [later], page: { total: 1, has_more: false } }
+      : new Promise(() => {}));
+    await act(async () => { await result.current.mutation.mutateAsync({ task: backlogTask, status: 'todo' }); });
+    expect(result.current.board.columns[1].items.map((item) => item.id)).toEqual([saved.id]);
+    await act(async () => { await result.current.board.columns[2].query.refetch(); });
+    await waitFor(() => expect(result.current.board.columns[2].items).toEqual([later]));
+    expect(result.current.board.columns[1].items).toHaveLength(0);
+    expect(result.current.board.columns[1].total).toBe(1);
+  });
 
   it('re-reads both touched columns, every summary, and the detail while marking other columns stale', async () => {
     const { result, client } = await setupBoard();
