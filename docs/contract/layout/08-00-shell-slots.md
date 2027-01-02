@@ -5,7 +5,6 @@
 ```text
 Page
 ├─ title
-├─ description
 ├─ primaryAction
 ├─ secondaryActions
 ├─ notice (조회 바 위에 그리는 페이지 수준 안내, 선택)
@@ -16,6 +15,8 @@ Page
 ├─ dataTrustSummary
 └─ detail (셸 소유 오른쪽 고정 슬롯, §13)
 ```
+
+메뉴 설명의 표시 위치는 [메뉴 검색](../kernel/10-command-palette.md)이다. 제목 옆의 읽기 전용 표식은 `PlatformPage`의 `readOnly`로 선언한다. 호환용 `description`은 받기만 하고 그리지 않는다.
 
 `contextNotes`(`ReactNode[]`, 요소 하나가 안내 하나; `null`·`false` 요소는 세지도 그리지도 않는다)는 `contextExtension` 위에 그리는 설명 안내 슬롯이다. 페이지가 필터 컨트롤(`contextExtension`)과 설명 문장을 한 덩어리로 섞어 넘기면 접힌 줄이 안내 개수를 알 수 없고 안내만 따로 위·아래로 둘 수도 없다 — 그래서 별도 슬롯으로 둔다([ADR-0075](../../adr/0075-page-head-one-line-fold-thin-outcome-strip.md)). 머리 영역은 `(contextNotes가 비어 있지 않음 || contextExtension) && 게이트 없음`일 때 그린다. flow 페이지는 안내를 확장 위에 항상 그리고(접기 없음), fill 페이지는 §12.8의 머리 접기를 쓴다.
 

@@ -14,115 +14,83 @@ const never = () => false;
 
 describe('nextHeaderYield', () => {
   it.each([
-    [1100, false],
-    [990, true],
-    [830, true],
-    [700, true],
-  ])('width %i with no overflow follows the fixed description threshold', (width, description) => {
-    expect(nextHeaderYield(width, openHeaderYield, 0).yielded).toEqual({ description });
+    1100, 990, 830, 700,
+  ])('width %i with no overflow keeps all stages open', width => {
+    expect(nextHeaderYield(width, openHeaderYield, 0).yielded).toEqual(openHeaderYield.yielded);
   });
 
   const trust = { name: 'Problem · Mixed · Provisional', parts: ['problem', 'mixed', 'provisional'] } as const;
-  const stages = (state: HeaderYieldState) => [
-    ...(state.yielded.description ? ['description'] : []),
-    ...(state.yielded.stages ?? []).map(fold => fold.stage),
-  ];
+  const stages = (state: HeaderYieldState) => (state.yielded.stages ?? []).map(fold => fold.stage);
 
-  it('folds description, title, problem, mixed and provisional in order, stopping when the band fits', () => {
-    const order = ['description', 'title', 'problem', 'mixed', 'provisional'];
+  it('folds title, problem, mixed and provisional in order, stopping when the band fits', () => {
+    const order = ['title', 'problem', 'mixed', 'provisional'];
     let state = openHeaderYield;
-    for (const [index, overflow] of [250, 220, 160, 90, 30].entries()) {
-      state = nextHeaderYield(650, state, overflow, undefined, trust);
+    for (const [index, overflow] of [220, 160, 90, 30].entries()) {
+      state = nextHeaderYield(650, state, overflow, trust);
       expect(stages(state)).toEqual(order.slice(0, index + 1));
-      expect(nextHeaderYield(650, state, 0, undefined, trust)).toEqual(state);
+      expect(nextHeaderYield(650, state, 0, trust)).toEqual(state);
     }
   });
 
   it('skips absent trust parts and keeps the last resort after every present stage is spent', () => {
     const badges = { name: 'Provisional', parts: ['provisional'] } as const;
     let state = openHeaderYield;
-    for (let i = 0; i < 3; i++) state = nextHeaderYield(300, state, 200, undefined, badges);
-    expect(stages(state)).toEqual(['description', 'title', 'provisional']);
-    expect(nextHeaderYield(300, state, 1, undefined, badges)).toEqual(state);
+    for (let i = 0; i < 2; i++) state = nextHeaderYield(300, state, 200, badges);
+    expect(stages(state)).toEqual(['title', 'provisional']);
+    expect(nextHeaderYield(300, state, 1, badges)).toEqual(state);
   });
 
   it('restores one step at a time in reverse order, even when the band widens in one jump', () => {
     let state = openHeaderYield;
-    for (const overflow of [250, 220, 160, 90, 30]) {
-      state = nextHeaderYield(650, state, overflow, undefined, trust);
+    for (const overflow of [220, 160, 90, 30]) {
+      state = nextHeaderYield(650, state, overflow, trust);
     }
     for (const remaining of [
-      ['description', 'title', 'problem', 'mixed'],
-      ['description', 'title', 'problem'],
-      ['description', 'title'],
-      ['description'],
+      ['title', 'problem', 'mixed'],
+      ['title', 'problem'],
+      ['title'],
       [],
     ]) {
-      state = nextHeaderYield(1400, state, 0, undefined, trust);
+      state = nextHeaderYield(1400, state, 0, trust);
       expect(stages(state)).toEqual(remaining);
     }
   });
 
   it('keeps the mixed badge folded until its measured reopening width, including slack', () => {
     let state = openHeaderYield;
-    for (const overflow of [250, 220, 160, 90]) {
-      state = nextHeaderYield(650, state, overflow, undefined, trust);
+    for (const overflow of [220, 160, 90]) {
+      state = nextHeaderYield(650, state, overflow, trust);
     }
     const release = 650 + 90 + YIELD_SLACK;
     for (const width of [release - 1, release - 2, release - 1]) {
-      state = nextHeaderYield(width, state, 0, undefined, trust);
-      expect(stages(state)).toEqual(['description', 'title', 'problem', 'mixed']);
+      state = nextHeaderYield(width, state, 0, trust);
+      expect(stages(state)).toEqual(['title', 'problem', 'mixed']);
     }
-    const restored = nextHeaderYield(release, state, 0, undefined, trust);
-    expect(stages(restored)).toEqual(['description', 'title', 'problem']);
-    expect(nextHeaderYield(release - 1, restored, 0, undefined, trust)).toEqual(restored);
+    const restored = nextHeaderYield(release, state, 0, trust);
+    expect(stages(restored)).toEqual(['title', 'problem']);
+    expect(nextHeaderYield(release - 1, restored, 0, trust)).toEqual(restored);
   });
 
-  it('does not reopen a forced description until the width is the slack above where it overflowed', () => {
-    const forcedState = nextHeaderYield(1024, openHeaderYield, 1);
-    expect(forcedState.yielded.description).toBe(true);
-    const forcedAt = forcedState.forced.description;
-    expect(forcedAt).toBe(1025);
-    expect(nextHeaderYield(forcedAt + YIELD_SLACK - 1, forcedState, 0).yielded.description).toBe(true);
-    expect(nextHeaderYield(forcedAt + YIELD_SLACK, forcedState, 0).yielded.description).toBe(false);
+  it('holds a folded title until the overflow and slack are recovered', () => {
+    const folded = nextHeaderYield(1024, openHeaderYield, 1);
+    expect(stages(folded)).toEqual(['title']);
+    expect(nextHeaderYield(1024 + YIELD_SLACK, folded, 0)).toEqual(folded);
+    expect(nextHeaderYield(1025 + YIELD_SLACK, folded, 0)).toEqual(openHeaderYield);
   });
 
-  it.each([{}, undefined])('expires only lead thresholds when the lead becomes %s', (replacementKey) => {
-    const width = 1150;
-    const key = {};
-    const clippedLead = { key, overflows: true };
-    const leadClosed = nextHeaderYield(width, openHeaderYield, 0, clippedLead);
-    expect(leadClosed.yielded).toEqual({ description: true });
-
-    const replacement = replacementKey && { key: replacementKey, overflows: false };
-    const settled = nextHeaderYield(width, leadClosed, 0, replacement);
-    expect(settled.yielded).toEqual(openHeaderYield.yielded);
+  it('measures a new Trust summary before using old release thresholds', () => {
+    const folded = nextHeaderYield(1024, openHeaderYield, 100, trust);
+    const changed = { name: 'Provisional', parts: ['provisional'] } as const;
+    expect(nextHeaderYield(1024, folded, 0, changed).yielded).toEqual(openHeaderYield.yielded);
   });
 
-  it('reopens the description for a fitting Scope after its earlier band closure cleared', () => {
-    const key = {};
-    const bandClosed = nextHeaderYield(1024, openHeaderYield, 1, { key, overflows: false });
-    expect(bandClosed.yielded.description).toBe(true);
-
-    const wide = nextHeaderYield(1150, bandClosed, 0, { key, overflows: false });
-    expect(wide.yielded.description).toBe(false);
-    const clipped = nextHeaderYield(1150, wide, 0, { key, overflows: true });
-    const narrow = nextHeaderYield(1050, clipped, 0, { key, overflows: false });
-    expect(narrow.yielded.description).toBe(true);
-
-    const fitting = nextHeaderYield(1050, narrow, 0, { key: {}, overflows: false });
-    expect(fitting.yielded).toEqual(openHeaderYield.yielded);
-  });
-
-  it('settles without oscillating when overflow depends on the yielded description', () => {
-    const overflowAt = (state: HeaderYieldState) => !state.yielded.description;
-    for (const width of [1024, 1030, 1040, 1056, 1057, 1058, 1100]) {
-      const fixed = settle(width, openHeaderYield, overflowAt);
-      expect(nextHeaderYield(width, fixed, Number(overflowAt(fixed)))).toEqual(fixed);
-      for (const wobble of [1, -1, 1, -1]) {
-        expect(settle(width + wobble, fixed, overflowAt).yielded.description).toBe(true);
-      }
+  it('settles around the title release boundary without oscillating', () => {
+    const overflowAt = (state: HeaderYieldState) => stages(state).length === 0;
+    const folded = settle(1024, openHeaderYield, overflowAt);
+    for (const width of [1024, 1055, 1056, 1055, 1056]) {
+      expect(settle(width, folded, overflowAt)).toEqual(folded);
     }
+    expect(settle(1057, folded, never)).toEqual(openHeaderYield);
   });
 
   it('leaves a header that fits open', () => {
@@ -133,9 +101,9 @@ describe('nextHeaderYield', () => {
 it('tightens a head beside another screen only after every other stage, and holds the release width against the room it frees', () => {
   const beside = { name: 'Provisional', parts: ['provisional', 'tight'] } as const;
   let state = openHeaderYield;
-  for (let step = 0; step < 4; step++) state = nextHeaderYield(300, state, 30, undefined, beside, 60);
+  for (let step = 0; step < 3; step++) state = nextHeaderYield(300, state, 30, beside, 60);
   expect(state.yielded.stages?.map(fold => fold.stage)).toEqual(['title', 'provisional', 'tight']);
   // The shorter title and the folded action leave 140 px more beside the chrome at the same width.
-  expect(nextHeaderYield(300, state, 0, undefined, beside, 200)).toEqual(state);
-  expect(nextHeaderYield(300 + 30 + YIELD_SLACK, state, 0, undefined, beside, 262).yielded.stages?.map(fold => fold.stage)).toEqual(['title', 'provisional']);
+  expect(nextHeaderYield(300, state, 0, beside, 200)).toEqual(state);
+  expect(nextHeaderYield(300 + 30 + YIELD_SLACK, state, 0, beside, 262).yielded.stages?.map(fold => fold.stage)).toEqual(['title', 'provisional']);
 });

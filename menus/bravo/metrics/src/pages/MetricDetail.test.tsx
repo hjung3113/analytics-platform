@@ -207,6 +207,12 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState(
 // trust describes the catalog mart read — so no version state (draft, published, deprecated) gets a trust claim there
 // (user decision 2026-10-13, #299 UX review).
 describe('MetricDetail pair and version notices above the fold (#2303)', () => {
+  it('shows the metric description in the page body', async () => {
+    renderDetail('/metrics/cycle_time', 'cycle_time');
+    const description = await screen.findByText(CYCLE_TIME.description.ko);
+    expect(description.closest('[data-platform-page-content]')).toBeTruthy();
+  });
+
   it('joins an absent pair and the version prompt on one status line', async () => {
     renderDetail('/metrics/cycle_time', 'cycle_time');
     const line = await screen.findByText(/발행 포인터는 v4/);

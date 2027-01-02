@@ -28,9 +28,11 @@ export function useTabRow({ ids, onMove }: { ids: readonly string[]; onMove: (id
   const dragProps = (id: string) => ({
     draggable: true,
     onDragStart: (event: DragEvent) => { setDragging(id); event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', id); },
-    onDragOver: (event: DragEvent) => { if (dragging !== null) event.preventDefault(); },
-    onDrop: (event: DragEvent) => { event.preventDefault(); if (dragging !== null && dragging !== id) onMove(dragging, ids.indexOf(id)); setDragging(null); },
     onDragEnd: () => { setDragging(null); },
   });
-  return { list, dragging, tabOf, onKeyDown, dragProps };
+  const dropProps = (id: string) => ({
+    onDragOver: (event: DragEvent) => { if (dragging !== null) event.preventDefault(); },
+    onDrop: (event: DragEvent) => { event.preventDefault(); if (dragging !== null && dragging !== id) onMove(dragging, ids.indexOf(id)); setDragging(null); },
+  });
+  return { list, dragging, tabOf, onKeyDown, dragProps, dropProps };
 }

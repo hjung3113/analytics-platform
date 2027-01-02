@@ -324,6 +324,7 @@ export default function CycleTimeDrilldown(_: PageProps) {
             },
             slow: { icon: ListFilter, height: 420, title: ANALYTICS_MESSAGES.cycleTimeDrilldownSlowExecutions2, render: () => <div className="flex h-full min-h-0 flex-col gap-3 p-3">
           {slowTable}
+          <p className="shrink-0 text-xs text-text-muted">{m('cycleTimeDrilldownCycleTimeForTheAppliedPeriodAnd')}</p>
           <p className="shrink-0 text-xs text-text-muted">{m('cycleTimeDrilldownUnconfirmedExecutionsWithoutVerdictEvidenceReviewFlags')}</p>
           {kpi.response && kpi.response.outcome === 'ok' && <div className="shrink-0"><DataTrustIndicator trust={kpi.response.trust} assessments={kpi.response.assessments} /></div>}
           </div> },
@@ -396,7 +397,6 @@ function CycleTimeFrame({ metric, queryResult, secondaryActions, dataTrustSummar
 
   return <PlatformPage layout="fill" queryResult={queryResult} secondaryActions={secondaryActions} dataTrustSummary={dataTrustSummary}
     queryBarExtension={{ pageSummary, appliedPageSummary, historyPageSummary, issues }}
-    description={m('cycleTimeDrilldownCycleTimeForTheAppliedPeriodAnd')}
     contextNotes={[
       <MetricBanner key="metric" metric={metric} />,
       <p key="grain" className="text-xs text-text-muted">

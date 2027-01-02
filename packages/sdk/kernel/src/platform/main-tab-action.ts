@@ -1,5 +1,6 @@
 import type { RefObject } from 'react';
-import type { AppValue, ChartKeysReader, ScreenState } from './contexts';
+import type { Place } from './tab-stamp';
+import type { AppValue, ChartKeysReader } from './contexts';
 import type { useMainAddress } from './main-address';
 import type { MainCommitOptions } from './main-address-plan';
 
@@ -14,8 +15,7 @@ export type MainTabPort = {
   readonly mainAddress: ReturnType<typeof useMainAddress>[0];
   readonly screenKey: () => string;
   readonly commit: (next: string, how: 'push' | 'replace', options?: MainCommitOptions) => boolean;
-  readonly mainState: RefObject<(() => { readonly screen: ScreenState }) | null>;
-  readonly sideChartKeys: RefObject<Map<string, ChartKeysReader>>;
+  readonly chartKeysFor: (screenKey: string) => (place: Place) => ChartKeysReader | undefined;
 };
 
 type MainTabRunner = (port: MainTabPort, screenKey: string) => boolean;

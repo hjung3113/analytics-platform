@@ -9,7 +9,7 @@ import { hasDotSegment } from './location';
 type ResetRule = Pick<MenuEntry, 'contextResetKeys'>;
 type ScreenQueryMenu = Pick<MenuEntry, 'pageKeys' | 'contextResetKeys' | 'repeatedPageKeys'>;
 
-export type AppliedGlobal = { global: GlobalContext; query: string; scopeChanged: boolean; changed: boolean };
+export type AppliedGlobal = { global: GlobalContext; query: string; scopeChanged: boolean; changed: boolean; periodChanged: boolean };
 
 /**
  * The one rule for a deliberate global-Context change (06 §6.4): the menu's `contextResetKeys` (e.g. the result-set page index) leave
@@ -36,10 +36,11 @@ export function applyGlobalPatch(
   const global: GlobalContext = scopeChanged ? { ...withoutSiteBound(current.global), ...patch } : { ...current.global, ...patch };
   if (global.condition === null && global.prcGroups === null) global.membershipBasis = null;
   const changed = !sameGlobal(current.global, global);
+  const periodChanged = current.global.from !== global.from || current.global.to !== global.to;
   const page = resetKeys && resetKeys.length > 0 && changed
     ? current.page.filter(([k]) => !resetKeys.includes(k))
     : current.page;
-  return { global, query: buildQuery(global, page, current.extras), scopeChanged, changed };
+  return { global, query: buildQuery(global, page, current.extras), scopeChanged, changed, periodChanged };
 }
 
 /** Parses `query` with `menu` and any person-made `chartKeys`, then applies `patch` with the one global-Context rule. */

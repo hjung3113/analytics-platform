@@ -142,7 +142,7 @@ describe('Log explorer English mode (#3722)', () => {
     expect(screen.getByRole('combobox', { name: 'Sample set' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'New investigation' })).toBeTruthy();
     expect(await screen.findByText('Synthetic data')).toBeTruthy();
-    expect(screen.getByText(/2 files · File order → Line number/)).toBeTruthy();
+    expect(screen.getByText('2 files · File order → Line number · Top View not linked').closest('[data-platform-page-content]')).toBeTruthy();
 
     const table = screen.getByRole('table', { name: 'Source events' });
     for (const col of ['Order', 'File', 'Line', 'Time', 'Type', 'Summary']) expect(within(table).getByRole('columnheader', { name: col })).toBeTruthy();

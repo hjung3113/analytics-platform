@@ -20,7 +20,7 @@ export const EQUIPMENT_MESSAGES = {
   equipmentDetailValidityHistory: { ko: "유효구간 이력", en: "Validity history" },
   equipmentDetailChangeHistory2: { ko: "변경 이력", en: "Change history" },
   equipmentDetailRelatedAnalysis: { ko: "관련 분석", en: "Related analysis" },
-  equipmentDetailThisEquipmentIsSeparateFromTheEquipment: { ko: "이 설비는 위에 전달된 설비 선택과 별개입니다. Scope와 설비 접근 권한은 다시 확인합니다.", en: "This equipment is separate from the equipment selection above. Scope and equipment access are checked again." },
+  equipmentDetailThisEquipmentIsSeparateFromTheEquipment: { ko: "이 설비는 위에 전달된 설비 선택과 별개입니다.", en: "This equipment is separate from the equipment selection above." },
   equipmentDetailEquipmentSummary: { ko: "설비 요약", en: "Equipment summary" },
   equipmentDetailThisTabIsNotRegistered: { ko: "등록되지 않은 탭입니다", en: "This tab is not registered" },
   equipmentDetailGoBackToTheAttributesTab: { ko: "속성 탭으로 돌아가세요.", en: "Go back to the attributes tab." },
@@ -29,7 +29,6 @@ export const EQUIPMENT_MESSAGES = {
 
   // EquipmentMaster
   equipmentMasterSearchEquipmentId: { ko: "설비 ID 검색", en: "Search equipment ID" },
-  equipmentMasterEquipmentAttributesValidityChangeHistoryReadOnly: { ko: "설비 속성 · 유효구간 · 변경 이력 (조회 전용)", en: "Equipment attributes · Validity · Change history (read-only)" },
   equipmentMasterEquipmentDetailsSyntheticData: { ko: "설비 상세 · 합성 데이터", en: "Equipment details · synthetic data" },
   equipmentMasterListFiltersAndTheEquipmentSelectionStay: { ko: "목록 필터와 설비 선택은 그대로입니다.", en: "List filters and the equipment selection stay as they are." },
   equipmentMasterFullPage: { ko: "전체 화면", en: "Full page" },

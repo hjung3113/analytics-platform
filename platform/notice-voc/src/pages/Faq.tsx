@@ -8,7 +8,7 @@ import { Button, EmptyState } from '@ap/ui';
 export default function Faq() {
   const m = useMessages(NOTICE_VOC_MESSAGES);
   const { canOpen, linkTo } = usePlatform();
-  return <PlatformPage description={m('faqFrequentlyAskedQuestions')}>
+  return <PlatformPage>
     <EmptyState
       icon={<HelpCircle className="size-6" />}
       title={m('faqComingSoon')}

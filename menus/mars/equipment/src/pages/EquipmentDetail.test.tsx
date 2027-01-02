@@ -180,3 +180,14 @@ it('shares the same entity read between summary and attributes (#2056)', async (
   await screen.findByText(/모든 필드 조회 전용/);
   expect(getEntity).toHaveBeenCalledTimes(1);
 });
+
+it('shows beside the summary ID that the viewed equipment is separate from the retained selection (#4694 C1)', async () => {
+  window.history.replaceState(null, '', '/mars/equipment-detail/PHOTO0103?v=1&scopeId=MEM&selectedEquipmentIds=PHOTO0105');
+  render(<I18nProvider><PlatformProvider adapter={testAdapter({
+    session: () => session,
+    getEntity: async () => ({ outcome: 'ok', data: { equipmentId: 'PHOTO0103', status: 'active' }, assessments: [], trust: null, correlationId: 'corr-c1' }),
+  })} registry={registry}><EquipmentDetail params={{ equipmentId: 'PHOTO0103' }} /></PlatformProvider></I18nProvider>);
+  const summary = await screen.findByText('이 설비는 위에 전달된 설비 선택과 별개입니다.');
+  expect(within(summary.parentElement!).getByText('PHOTO0103')).toBeTruthy();
+  expect(new URLSearchParams(window.location.search).get('selectedEquipmentIds')).toBe('PHOTO0105');
+});

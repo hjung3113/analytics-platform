@@ -1,0 +1,3 @@
+| 다음 릴리스 (#4694) | `@ap/kernel` | `@ap/kernel/host`에 조건 적용 미리보기와 실행이 공유하는 순수 계획 함수 `planConditions`와 타입 `ConditionsPlan`을 추가했습니다. | 기존 소비자는 변경이 필요 없습니다. |
+| 다음 릴리스 (#4694) | `@ap/components` | 페이지 제목 옆 설명을 없애고 `PlatformPage`에 명시적 `readOnly` boolean을 추가했습니다. `HeaderOverflowItem`은 선택적인 `detail`로 동작 옆의 보조 값과 전체 접근성 설명을 표시할 수 있습니다. | 기존 `PlatformPage.description` 타입은 유지되지만 화면에 그리지 않고 상태 판별에도 쓰지 않습니다. 메뉴 검색 설명은 Registry의 `description` 또는 `paletteDescription`에 선언하고, 읽기 전용 표시는 `readOnly`로 옮깁니다. |
+| 다음 릴리스 (#4694) | `@ap/shell` | 메뉴 설명은 메뉴 검색에 표시되고 검색 시 시스템 간 순위대로 정렬됩니다. 즐겨찾기가 있을 때만 사이드바에 그 구역을 표시합니다. 탭의 `⋯`로 탭 메뉴를 열 수 있고, «이 조건을 모든 칸에 적용»의 메뉴 행에서 실제 바뀔 적용 날짜(초 단위 포함)를 확인할 수 있습니다. | 기존 메뉴 선언과 링크를 그대로 사용합니다. |
