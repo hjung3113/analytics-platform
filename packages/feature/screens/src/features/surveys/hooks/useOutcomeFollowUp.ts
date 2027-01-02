@@ -237,14 +237,18 @@ interface OutcomeFollowUpDecisionVariables {
   idempotencyKey: string;
 }
 
-export function invalidateSurveyOutcomeRead(queryClient: QueryClient, surveyId: string) {
+export function invalidateSurveyOutcomeRead(
+  queryClient: QueryClient,
+  surveyId: string,
+  refetchType?: 'all',
+) {
   const filters = { queryKey: surveyKeys.outcomeRead(surveyId), exact: true };
   const state = queryClient.getQueryState(filters.queryKey);
   if (state && state.fetchStatus !== 'idle' && state.data === undefined) {
     // With no cached data, TanStack otherwise joins the pre-write or pre-Retry read.
     void queryClient.cancelQueries(filters);
   }
-  return queryClient.invalidateQueries(filters);
+  return queryClient.invalidateQueries(refetchType ? { ...filters, refetchType } : filters);
 }
 
 function invalidateOutcomeFollowUp(

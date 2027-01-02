@@ -1,4 +1,6 @@
 import { mapUnknownError } from '../../../../lib/api/errorMapper';
+import { ApiError, ApiParseError } from '../../../../lib/api/types';
+import { captureApiSession } from '../../../../lib/api/client';
 import { useLayoutEffect, useState } from 'react';
 import type { StartSurveyWrite } from '../../hooks/useSurveyWritePending';
 import { isSurveyWriteKeyConflict, useSurveyEditorAttempt } from '../../hooks/useSurveyEditorAttempt';
@@ -23,7 +25,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@ap/ui';
-import { useCreateFindingFromSurveyResponse } from '../../hooks/useCreateFindingFromSurveyResponse';
+import { type followUpFindingMutationKey, useCreateFindingFromSurveyResponse } from '../../hooks/useCreateFindingFromSurveyResponse';
 
 export type ResponseExcerpt = { id: string; text: string; response_id: string };
 
@@ -45,6 +47,8 @@ export function CreateFindingDraftPanel({
   surveyId,
   groups,
   scopedResponseId,
+  followUpMutationKey,
+  responsePending = false,
   readUnavailable = false,
   errorMessage,
   startWrite,
@@ -55,6 +59,8 @@ export function CreateFindingDraftPanel({
   surveyId: string;
   groups: ResponseExcerpt[][];
   scopedResponseId?: string | undefined;
+  followUpMutationKey?: ReturnType<typeof followUpFindingMutationKey> | undefined;
+  responsePending?: boolean;
   readUnavailable?: boolean;
   errorMessage: string | null;
   startWrite?: StartSurveyWrite | undefined;
@@ -71,7 +77,7 @@ export function CreateFindingDraftPanel({
     selectedGroup?.some((excerpt) => excerpt.id === id),
   );
   const writes = useSurveyEditorAttempt(startWrite);
-  const mutation = useCreateFindingFromSurveyResponse(surveyId);
+  const mutation = useCreateFindingFromSurveyResponse(surveyId, followUpMutationKey);
   const ineligible = !writes.pending && !readUnavailable && responseId !== undefined && !selectedGroup;
   // After an error, require a deliberate edit before submitting a selection a read has changed.
   const retrySelectionUnavailable = Boolean(errorMessage) && selectedExcerptIds.length !== excerptIds.length;
@@ -101,7 +107,12 @@ export function CreateFindingDraftPanel({
     if (!canSubmit || !selectedGroup) return;
     const first = selectedGroup[0];
     if (!first) return;
-    const body = { severity, approved_excerpt_ids: selectedExcerptIds };
+    if (followUpMutationKey && mutation.isResponsePending()) return;
+    const body = {
+      severity,
+      approved_excerpt_ids: selectedExcerptIds,
+      ...(followUpMutationKey ? { only_if_open: true as const } : {}),
+    };
     const write = writes.start(body);
     if (!write) return;
     onError(null);
@@ -109,11 +120,14 @@ export function CreateFindingDraftPanel({
       responseId: first.response_id,
       body,
       idempotencyKey: write.key,
+      ...(followUpMutationKey ? { isSessionCurrent: captureApiSession() } : {}),
       onCreated: (finding) => write.finish(false, () => onCreated?.(finding)),
       onFailure: (error) => {
         const keyConflict = isSurveyWriteKeyConflict(error);
-        write.finish(!keyConflict, () => {
-          onError(keyConflict ? SURVEY_RESULTS_COPY.writeKeyExpired : mapUnknownError(error).message);
+        write.finish(!followUpMutationKey && !keyConflict, () => {
+          onError(followUpMutationKey
+            ? followUpFindingError(error)
+            : keyConflict ? SURVEY_RESULTS_COPY.writeKeyExpired : mapUnknownError(error).message);
         });
       },
     });
@@ -218,7 +232,7 @@ export function CreateFindingDraftPanel({
       <div className="flex flex-wrap gap-2">
         <Button
           data-testid="survey-create-finding-submit"
-          disabled={!canSubmit}
+          disabled={!canSubmit || responsePending}
           loading={writes.pending}
           onClick={submit}
           type="button"
@@ -229,6 +243,19 @@ export function CreateFindingDraftPanel({
       </div>
     </section>
   );
+}
+
+function followUpFindingError(error: Error): string {
+  if (error instanceof ApiError && error.status === 409 && error.code === 'conflict.stale_write') {
+    if (error.detail?.failure_code === 'recovery_item_resolved') return SURVEY_RESULTS_COPY.followUpFindingHandled.ko;
+    if (error.detail?.failure_code === 'action_no_longer_available') return SURVEY_RESULTS_COPY.followUpFindingUnavailable.ko;
+  }
+  if (!(error instanceof ApiError) || error instanceof ApiParseError || error.status >= 500) {
+    return SURVEY_RESULTS_COPY.followUpFindingUnknown.ko;
+  }
+  return isSurveyWriteKeyConflict(error)
+    ? SURVEY_RESULTS_COPY.writeKeyExpired
+    : mapUnknownError(error).message;
 }
 
 export function FindingWriteError({ message }: { message: string }) {
