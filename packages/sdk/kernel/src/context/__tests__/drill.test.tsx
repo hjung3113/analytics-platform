@@ -398,7 +398,7 @@ describe('alternative drill bases', () => {
       ok: true, href: `${path}?v=1&drillRoom=A%2B&roomBasis=alt`,
     });
     const view = testSavedView({ id: 'alt', kind: 'menu-view', menuId: support.menuId, menuSchemaVersion: 1, ...captured });
-    expect(restoreSavedView({ view, support, current: { global: current.global, page: [] }, extras: [], pathname: path, anchor: null, source: 'selected' }))
+    expect(restoreSavedView({ view, support, current: { global: current.global, page: [] }, extras: [], pathname: path, anchor: null, source: 'selected', menu: null }))
       .toMatchObject({ href: `${path}?v=1&drillRoom=A%2B&roomBasis=alt` });
   });
 

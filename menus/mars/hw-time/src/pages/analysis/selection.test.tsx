@@ -378,7 +378,7 @@ it('holds the raw table to the equipment of that moment and follows again on req
 });
 
 // What the New Panel and panel settings paths save, written as constants so the reopen halves start from them.
-const heldPage: [string, string][] = [['drillModule', 'PM1'], ['drillMotion', 'Pump'], ['moduleType', 'PM']];
+const heldPage: [string, string][] = [['drillModule', 'PM1'], ['drillMotion', 'Pump'], ['moduleType', 'PM'], [MOTION_EQUIPMENT_KEY, 'PHOTO0105']];
 const heldValue = { shape: 'set', values: ['PHOTO0105'] } as const;
 const heldTableFrom = (source: PanelInstance): PanelInstance => ({ id: 'table', source: { kind: 'declared', panel: 'table' }, outputs: [],
   inputs: [{ key: heldOutput.key, from: `${source.id}.${heldOutput.key}`, mode: 'hold', value: heldValue }] });

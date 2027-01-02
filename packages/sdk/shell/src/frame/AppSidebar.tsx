@@ -79,13 +79,10 @@ const AppSidebarBody = memo(function AppSidebarBody({ onToggle }: { onToggle: ()
         </nav>}</CountsBoundary>}</UndeclaredBoundary>
         <ShellBoundary fallback={null}><MyMenusSection /></ShellBoundary>
         {slotSpaceId !== null && <ShellBoundary key={`section:${slotSpaceId}`}><SpaceNavSectionSlot spaceId={slotSpaceId} menu={slotMenu ?? null} /></ShellBoundary>}
-        {/* An empty list keeps its guidance (07 §3 empty state). */}
-        <section aria-label={t('favorites')}>
+        {favoriteMenus.length > 0 && <section aria-label={t('favorites')}>
           <p className={cn(SIDEBAR_GROUP_TITLE, 'mt-3.5 flex items-center gap-1')}><Star className="size-3" aria-hidden />{t('favorites')}</p>
-          {favoriteMenus.length > 0
-            ? <ul className="space-y-0.5">{favoriteMenus.map(menu => <li key={menu.id}><NavItem menu={menu} active={false} favorite /></li>)}</ul>
-            : <p className="break-keep px-3 py-1 text-xs leading-4 text-text-muted">{t('noFavorites')}</p>}
-        </section>
+          <ul className="space-y-0.5">{favoriteMenus.map(menu => <li key={menu.id}><NavItem menu={menu} active={false} favorite /></li>)}</ul>
+        </section>}
         <SidebarRecent />
       </div>
       <ShellBoundary key={`features:${sidebarSpace?.id ?? ''}`} fallback={null}><FeatureBlock /></ShellBoundary>

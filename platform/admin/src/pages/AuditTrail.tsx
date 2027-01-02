@@ -472,7 +472,7 @@ function AuditTrailView() {
       rowAction={renderAuditRowAction}
     />
   ), [m, columns, openRow?.id, selectedCell, selectCell, activateCell, urlState, loadPage, clearButton]);
-  return <PlatformPage description={m('auditTrailMasterChangeLogAcrossAllSitesRow')}>
+  return <PlatformPage contextNotes={[<p key="scope" className="text-xs text-text-muted">{m('auditTrailMasterChangeLogAcrossAllSitesRow')}</p>]}>
     <ManagementLayout
       drawer={drawer}
       table={invalid ? <TableUrlWarning sentences={sentences} recoverKeys={recoverKeys} cause={cause} /> : (

@@ -74,10 +74,8 @@ export const NOTICE_VOC_MESSAGES = {
   noticesEnded: { ko: '종료됨 {length}', en: 'Ended {length}' },
   noticesEndedNotices: { ko: '종료된 공지', en: 'Ended notices' },
   noticesNoticeContent: { ko: '공지 내용', en: 'Notice content' },
-  noticesActiveNoticesEndedNotices: { ko: '진행 중 공지 · 종료된 공지', en: 'Active notices · Ended notices' },
   noticesWriteNotice: { ko: '공지 작성', en: 'Write notice' },
   noticesNoticeListArea: { ko: '공지 목록 영역', en: 'Notice list area' },
   noticesNoNotices: { ko: '공지가 없습니다', en: 'No notices' },
-  noticesWriteNotice2: { ko: '공지 작성', en: 'Write notice' },
   noticesNotices: { ko: '공지', en: 'Notices' },
 } satisfies Record<string, Text>;

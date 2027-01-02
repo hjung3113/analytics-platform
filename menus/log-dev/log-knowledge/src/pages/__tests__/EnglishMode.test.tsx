@@ -137,7 +137,6 @@ describe('unified search in English mode (#3761)', () => {
     window.history.replaceState(null, '', '/log/knowledge/search?q=STEP_PROCESS');
     const results = render(treeWith({ registry: searchRegistry, adapter: one, ui: <KnowledgeSearch /> }));
     expect(await screen.findByRole('link', { name: '1 related Item' })).toBeTruthy();
-    expect(screen.getByText('Search released technical Items across models and software, with match reasons and Event order.')).toBeTruthy();
     expect(hangulIn(document.body)).toEqual([]);
     results.unmount();
     mount('');

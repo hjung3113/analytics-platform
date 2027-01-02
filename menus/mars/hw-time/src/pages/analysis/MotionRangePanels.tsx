@@ -7,7 +7,7 @@ import { Button, Table, TableBody, TableCaption, TableCell, TableHead, TableHead
 import { HW_TIME_UNIT, type HwTimeMotionDays, MOTION_EQUIPMENT_KEY, type HwTimeRunParams, type HwTimeRunSelection } from '../../endpoints';
 import { HW_TIME_OVERVIEW_MESSAGES as O, HW_TIME_RANGE_MESSAGES as R, HW_TIME_STEPPED_MESSAGES as S } from '../../messages';
 import { formatSeconds } from '../../shared/format';
-import { EmptyPanelNotice } from './PanelNotice';
+import { EmptyPanelNotice, PanelNotice } from './PanelNotice';
 import { isHwTimeMotionDays, summarizeMotionRange, type MotionDateRange } from './motionRangeData';
 import { useMotionRangeSelection, usePanelMotionLink, type MotionRangeLink } from './motionRangeSelection';
 
@@ -52,20 +52,22 @@ export function MotionDistributionLinkControl({ link }: { link: MotionRangeLink 
 type MotionDaysParams = HwTimeRunParams & Pick<HwTimeRunSelection, typeof MOTION_EQUIPMENT_KEY>;
 export type MotionDaysQuery = MenuQueryState<MotionDaysParams, HwTimeMotionDays>;
 
-export function useMotionPopulation(query: MotionDaysQuery, link?: MotionRangeLink) {
-  const { range, dragUpdate, waiting, failure } = useMotionRangeSelection(link);
+export function useMotionPopulation(query?: MotionDaysQuery, link?: MotionRangeLink) {
+  const { range, settled, dragUpdate, waiting, failure } = useMotionRangeSelection(link);
   const response = useMemo(() => {
-    const reply = query.response;
+    const reply = query?.response;
     if (reply?.outcome !== 'ok' || isHwTimeMotionDays(reply.data)) return reply;
     return { ...reply, outcome: 'error' as const, data: null, message: 'contract_violation: invalid HW Time motionDays' };
-  }, [query.response]);
-  const loading = waiting || query.showingPrevious || query.status === 'loading' || query.status === 'refreshing';
+  }, [query?.response]);
+  const loading = waiting || query?.showingPrevious === true || query?.status === 'loading' || query?.status === 'refreshing';
   const data = !loading && !failure && response?.outcome === 'ok' ? response.data : null;
   const full = useMemo(() => data ? summarizeMotionRange(data, null) : undefined, [data]);
   const { from, to } = range ?? {};
   const result = useMemo(() => from && to && data ? summarizeMotionRange(data, { from, to }, full) : full, [data, full, from, to]);
+  const { from: settledFrom, to: settledTo } = settled ?? {};
+  const settledResult = useMemo(() => settledFrom && settledTo && data ? summarizeMotionRange(data, { from: settledFrom, to: settledTo }, full) : full, [data, full, settledFrom, settledTo]);
   return {
-    range, dragUpdate, response: loading ? null : response, loading, failure, data, full, result,
+    range, settled, settledResult, dragUpdate, response: loading ? null : response, loading, failure, data, full, result,
     runs: result?.runs ?? (response?.outcome === 'empty' && !loading && !failure ? 0 : undefined),
     equipment: result?.rows.length ?? (response?.outcome === 'empty' && !loading && !failure ? 0 : undefined),
   };
@@ -83,12 +85,15 @@ export function MotionAnswer({ id, panel = id, inputs, link, query, color, focus
   focus: string | null;
   onOpen: (equipmentId: string) => void;
 }) {
+  const m = useMessages(R);
   const { response, loading, failure, data, result, full, dragUpdate } = useMotionPopulation(query, usePanelMotionLink(panel, link, inputs));
   if (failure) return <MotionRangeFailure failure={failure} />;
   if (loading) return <LoadingBlock />;
   if (!response) return <QueryView fill compact query={query}>{() => null}</QueryView>;
   return <OutcomeView compact response={response} onRetry={query.refetch}>{() => {
-    if (!result?.runs || !data || !full) return <EmptyPanelNotice />;
+    if (!full?.runs || !result || !data) return <EmptyPanelNotice />;
+    // The query returned runs and only the range has none, so the conditions are not what to change.
+    if (!result.runs) return <PanelNotice neutral title={m('rangeEmpty')} />;
     switch (id) {
       case 'motion-breakdown': return <EquipmentMeans rows={result.rows} color={color} />;
       case 'motion-distribution': return <RangeDistribution bins={result.bins} full={full.bins} bounds={data.bounds} />;

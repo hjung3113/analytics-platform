@@ -131,7 +131,7 @@ describe('confirmed list + right drawer (#1473, synthetic)', () => {
     const basket = await screen.findByRole('button', { name: '근거 위치 바구니 · 0' });
     expect(screen.getByRole('combobox', { name: '샘플 목록' }).classList.contains('h-8')).toBe(true);
     expect(await screen.findByText('합성 데이터')).toBeTruthy();
-    expect(screen.getByText('1파일 · 파일 순서 → 줄 번호 · Top View 미연결')).toBeTruthy();
+    expect(screen.getByText('1파일 · 파일 순서 → 줄 번호 · Top View 미연결').closest('[data-platform-page-content]')).toBeTruthy();
     const tools = basket.parentElement!;
     expect(tools.parentElement?.firstElementChild).toBe(tools);
     expect(tools.classList.contains('flex-nowrap')).toBe(true);

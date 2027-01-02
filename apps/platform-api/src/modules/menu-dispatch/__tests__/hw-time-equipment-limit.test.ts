@@ -123,3 +123,37 @@ describe('core menu-dispatch enforces HW Time overview maxEquipment: 64 (#4057)'
     },
   );
 });
+
+// #4764: a saved view keeps its equipment after the person lost the room it is in; the server refuses, and answers nothing that could be read as «no match».
+describe('a saved HW Time view opened after its room was taken from the person', () => {
+  const ids = [{ id: 'hwTime.hierarchy', params: {} }, ...HW_TIME_OVERVIEW_CAPPED];
+  const open = async (id: string, params: object, rooms: string[]) => {
+    const snapshot = menuSnapshot({
+      menus: [{ id: 'hw-time', space: 'mars', permission: 'analytics:view', requiresScope: true,
+        context: { time: 'apply', roomNames: 'apply', line: 'apply', prcGroup: 'apply', condition: 'apply', selection: 'apply' } }],
+      permissions: ['analytics:view'], endpoints: hwTimeSnapshotEndpoints, actions: [],
+    });
+    const forward = vi.fn(async () => ({ outcome: 'ok' as const, data: [], assessments: [], trust: null }));
+    const registry = createMenuDispatchRegistry([declaredContribution({
+      bundle: {
+        endpoints: hwTimeSnapshotEndpoints.map(entry => ({ id: entry.id })), actions: [],
+        permissions: [{ permission: 'analytics:view', capability: 'workspace.read' }],
+        endpointOwners: Object.fromEntries(hwTimeSnapshotEndpoints.map(entry => [entry.id, `/upstream/hw-time/${entry.id}`])),
+      },
+      snapshot, checkService: stubCheckService(true), forwarder: { forward },
+    })], { scopeResolver: { resolve: async () => [{ site: 'MEM', rooms }] }, timeDomainAssertions });
+    const shape = judgeQueryShape({ endpoint: id, params, context: {
+      scopeId: 'MEM', from: '2026-09-25T09:00:00', to: '2026-09-26T09:00:00', roomNames: ['PHOTO'],
+      lineNames: null, prcGroups: null, condition: null, membershipBasis: null, selection: ['PHOTO0105'],
+    } }, registry);
+    if (!shape.ok) throw new Error(shape.message);
+    return { answer: await runQuery(shape, actor, 'hw-time-room-cid'), forward };
+  };
+
+  it.each(ids)('$id is forbidden and never forwarded without the room, and answered with it', async ({ id, params }) => {
+    const refused = await open(id, params, ['ETCH']);
+    expect(refused.answer).toMatchObject({ outcome: 'forbidden', data: null });
+    expect(refused.forward).not.toHaveBeenCalled();
+    expect((await open(id, params, ['PHOTO'])).answer).toMatchObject({ outcome: 'ok' });
+  });
+});

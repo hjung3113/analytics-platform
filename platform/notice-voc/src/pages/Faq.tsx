@@ -9,7 +9,7 @@ export default function Faq() {
   const m = useMessages(NOTICE_VOC_MESSAGES);
   const { canOpen } = usePlatform();
   const compose = useVocCompose();
-  return <PlatformPage description={false}>
+  return <PlatformPage>
     <EmptyState
       icon={<HelpCircle className="size-6" />}
       title={m('faqComingSoon')}
