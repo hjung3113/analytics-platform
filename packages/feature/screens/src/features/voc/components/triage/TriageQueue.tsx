@@ -5,11 +5,11 @@
 // whole queue is known to be empty (queueTotal === 0), tab-scoped copy
 // otherwise (FIX1: an unknown total claims nothing about the whole queue).
 
+import { ListSection } from '../../../../components/ListFrame';
 import type { RereadFailure } from '../../../../components/RereadFailedNotice';
 import { GLOSSARY } from '../../../../lib/copy/glossary';
 import { VOC_LIST_LOAD_ERROR_LABELS } from '../../../../lib/copy/voc';
 import { VOC_TRIAGE_PAGING_COPY } from '../../../../lib/copy/voc-views';
-import { ListNotice } from '../../../../lib/query/ReadContent';
 import type { VocListItem } from '@ap/feature-shared';
 import { Button, EmptyState } from '@ap/ui';
 import type * as React from 'react';
@@ -17,9 +17,13 @@ import { useRef, useState } from 'react';
 import { TriageEmpty } from './TriageEmpty';
 import { TriageQueueLoading, TriageQueueTable } from './TriageQueueTable';
 
+/** The next page control of the queue is composed by its caller. */
+const NO_MORE = { hasMore: false, loadingMore: false, failed: false, unavailable: false };
+
 export interface TriageQueueProps {
   vocs: VocListItem[];
-  children?: React.ReactNode;
+  /** Under the rows. A function is asked in every state, so that a control in it can keep the focus; a node stands only under an answer. */
+  children?: React.ReactNode | ((drawn: boolean) => React.ReactNode);
   hasMore?: boolean;
   selectedId: string | null;
   activeTab?: string;
@@ -74,62 +78,68 @@ export function TriageQueue({
       ? 'error'
       : settledOnce ? 'rows' : 'cached';
   const tabScopedEmpty = queueTotal !== 0;
+  const drawn = phase !== 'pending' && phase !== 'error';
+  const footer = typeof children === 'function' ? children(drawn) : drawn && children;
   return (
-    <section
-      ref={retryFocusTarget}
-      aria-label={GLOSSARY.triageQueue}
-      tabIndex={-1}
-      className="flex h-full flex-col"
+    <ListSection
+      sectionRef={retryFocusTarget}
+      view={{
+        body: phase === 'pending' ? 'waiting' : phase === 'error' ? 'failed' : vocs.length === 0 && hasMore !== true ? 'empty' : 'rows',
+        notice: drawn ? reread : null,
+        error: null,
+        retry: () => onRetryQueue?.(),
+        paused: false,
+        more: NO_MORE,
+      }}
+      region={{ 'aria-label': GLOSSARY.triageQueue, className: 'flex h-full flex-col' }}
+      scroll={{ className: 'flex min-h-0 flex-1 flex-col overflow-y-auto bg-surface-card' }}
+      {...(context !== undefined ? { resetScroll: context } : {})}
+      waiting={
+        // #922 FIX1: <output> carries the implicit "status" role, so the
+        // pending cue reaches assistive tech when the tab changes but rows
+        // are still loading.
+        <>
+          <output className={queueFirstRead ? 'sr-only' : 'flex h-full items-center justify-center text-sm text-text-muted'}>불러오는 중…</output>
+          {queueFirstRead && <TriageQueueLoading />}
+        </>
+      }
+      failed={
+        // #935: a failed queue read with no rows must not pass for an empty
+        // queue; mirror VocList's error state so the failure is visible and
+        // retryable inside the queue column.
+        <div role="alert">
+          <EmptyState
+            title={VOC_LIST_LOAD_ERROR_LABELS.title}
+            body={VOC_LIST_LOAD_ERROR_LABELS.body}
+            action={
+              onRetryQueue !== undefined ? (
+                <Button
+                  onClick={() => {
+                    retryFocusTarget.current?.focus();
+                    onRetryQueue();
+                  }}
+                  type="button"
+                >
+                  {VOC_LIST_LOAD_ERROR_LABELS.retry}
+                </Button>
+              ) : undefined
+            }
+          />
+        </div>
+      }
+      empty={<TriageEmpty {...(tabScopedEmpty ? { tabScoped: true } : {})} />}
+      footer={footer && (
+        <div className="text-xs text-text-muted">
+          {drawn && hasMore && <p className="px-3 py-2">{VOC_TRIAGE_PAGING_COPY.partial(vocs.length)}</p>}
+          {footer}
+        </div>
+      )}
     >
-      {phase !== 'pending' && <ListNotice view={{ notice: reread }} detailRef={retryFocusTarget} />}
-      <div
-        key={JSON.stringify([context, phase])}
-        className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-surface-card"
-      >
-        {queuePending === true ? (
-          // #922 FIX1: <output> carries the implicit "status" role, so the
-          // pending cue reaches assistive tech when the tab changes but rows
-          // are still loading.
-          <>
-            <output className={queueFirstRead ? 'sr-only' : 'flex h-full items-center justify-center text-sm text-text-muted'}>불러오는 중…</output>
-            {queueFirstRead && <TriageQueueLoading />}
-          </>
-        ) : queueError === true ? (
-          // #935: a failed queue read with no rows must not pass for an empty
-          // queue; mirror VocList's error state so the failure is visible and
-          // retryable inside the queue column.
-          <div role="alert">
-            <EmptyState
-              title={VOC_LIST_LOAD_ERROR_LABELS.title}
-              body={VOC_LIST_LOAD_ERROR_LABELS.body}
-              action={
-                onRetryQueue !== undefined ? (
-                  <Button
-                    onClick={() => {
-                      retryFocusTarget.current?.focus();
-                      onRetryQueue();
-                    }}
-                    type="button"
-                  >
-                    {VOC_LIST_LOAD_ERROR_LABELS.retry}
-                  </Button>
-                ) : undefined
-              }
-            />
-          </div>
-        ) : vocs.length === 0 ? (
-          hasMore === true ? null : <TriageEmpty {...(tabScopedEmpty ? { tabScoped: true } : {})} />
-        ) : (
-          <TriageQueueTable vocs={vocs} selectedId={selectedId} showPostponed={activeTab !== 'waiting'} onSelect={onSelect} />
-        )}
-        {children && phase !== 'pending' && phase !== 'error' && (
-          <div className="text-xs text-text-muted">
-            {hasMore && <p className="px-3 py-2">{VOC_TRIAGE_PAGING_COPY.partial(vocs.length)}</p>}
-            {children}
-          </div>
-        )}
-      </div>
-    </section>
+      {vocs.length > 0 && (
+        // The rows of another answer are another list: nothing moves from one to the other.
+        <TriageQueueTable key={JSON.stringify([context, phase])} vocs={vocs} selectedId={selectedId} showPostponed={activeTab !== 'waiting'} onSelect={onSelect} />
+      )}
+    </ListSection>
   );
 }
 

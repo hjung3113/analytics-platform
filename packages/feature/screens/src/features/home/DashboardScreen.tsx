@@ -1,4 +1,3 @@
-import { behindGate } from '../../lib/query/read-retention';
 import {
   DASHBOARD_HOP_ROUTES,
   type DashboardSummary,
@@ -118,7 +117,6 @@ export function useDashboardData(me: MeQueryState, managedSystemId?: string) {
   });
   const myTasks = useQuery({
     queryKey: ['home-my-tasks', actorId, managedSystemId] as const,
-    meta: behindGate('tasks', managedSystemId),
     enabled: actorId !== undefined,
     queryFn: ({ signal }) =>
       listTasks({
@@ -132,7 +130,6 @@ export function useDashboardData(me: MeQueryState, managedSystemId?: string) {
   });
   const pendingRequests = useQuery({
     queryKey: ['home-pending-task-requests', actorId, managedSystemId] as const,
-    meta: behindGate('task-requests', managedSystemId),
     enabled: actorId !== undefined,
     queryFn: ({ signal }) =>
       fetchTaskRequests({

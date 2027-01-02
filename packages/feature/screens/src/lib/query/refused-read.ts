@@ -1,22 +1,8 @@
-import type { Query, QueryClient, QueryKey, QueryOptions } from '@tanstack/react-query';
+import type { QueryKey, QueryOptions } from '@tanstack/react-query';
 
 import { dropAnswer, withdrawsRecord, type CachedAnswer } from './read-retention';
 
-export { dropAnswer, hasFetchedAnswer, isFinalAnswer, ownsReadRetention, retireRefusedAnswers, settleRefused, withdrawsRecord } from './read-retention';
-
-/**
- * Clears a cached answer and ends any running or paused read on that query.
- * Observed queries are reset in place; unobserved queries are dropped, destroyed and removed from the cache.
- */
-export function clearAnswer(client: QueryClient, query: Query): void {
-  if (query.getObserversCount() > 0) {
-    query.reset();
-    return;
-  }
-  dropAnswer(query);
-  query.destroy();
-  client.getQueryCache().remove(query);
-}
+export { clearAnswer, dropAnswer, hasFetchedAnswer, isFinalAnswer, ownsReadRetention, retireRefusedAnswers, settleRefused, withdrawsRecord } from './read-retention';
 
 /**
  * Runs one read and, when it is refused, drops the answers `refused` names. Queries take it as `withdrawOnRefusal`; only a page read of an

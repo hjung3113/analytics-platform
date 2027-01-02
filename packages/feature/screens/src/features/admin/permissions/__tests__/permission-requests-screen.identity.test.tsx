@@ -38,7 +38,7 @@ vi.mock('@ap/ui', async () => {
   const actual = await vi.importActual<typeof import('@ap/ui')>('@ap/ui');
   return {
     ...actual,
-    ListShell: ({ list }: { list: ReactNode }) => <main>{list}</main>,
+    ListShell: ({ notice, list }: { notice?: ReactNode; list: ReactNode }) => <main>{notice}{list}</main>,
   };
 });
 

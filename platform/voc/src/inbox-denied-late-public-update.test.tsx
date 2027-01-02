@@ -113,6 +113,7 @@ it('keeps a late Public Update response out of the detail cache after an Inbox d
   await waitFor(() => expect(publicUpdateMutation()).toBe('success'));
 
   detailPending = true;
+  const readsBefore = detailReads().length;
   await reopen();
   await waitFor(() => expect(featureQueryClient.getQueryState(DETAIL_KEY)).toBeDefined());
   const assertNoFullDetail = () => {
@@ -122,7 +123,7 @@ it('keeps a late Public Update response out of the detail cache after an Inbox d
     expect(screen.queryByText(FULL_BODY)).toBeNull();
   };
   assertNoFullDetail();
-  await waitFor(() => expect(detailReads()).toHaveLength(2));
+  await waitFor(() => expect(detailReads()).toHaveLength(readsBefore + 1));
   expect(featureQueryClient.getQueryState(DETAIL_KEY)?.fetchStatus).toBe('fetching');
   assertNoFullDetail();
 });

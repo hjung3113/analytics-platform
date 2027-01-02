@@ -247,9 +247,19 @@ Rich content constraints:
 - Permission-limited states must show PermissionBlockedPanel or summary-visible content.
 ```
 
+### ListFrame and ListSection (application list composition)
+
+`packages/feature/screens/src/components/ListFrame.tsx` places the parts of a list. A screen hands over what
+`listView` said, its rows, one piece for each other state (waiting, failed, refused, empty) and the action of
+the next page. `ListFrame` fills a screen through `ListShell`; `ListSection` stands in a page or pane, with a
+scroll box of its own when it gets `scroll`. Both draw the same order: toolbar, tabs, `head`, the notice, then
+the body and `ListLoadMore` last. The notice stays outside the scroll box. The next page control stays mounted
+in every state but a refusal, so it can keep its focus when the rows are gone. A board column, a field of a form
+and a record feed place their parts themselves; `list-body-guard.node.test.ts` names each with its reason.
+
 ### ListLoadMore (application list composition)
 
-`packages/feature/screens/src/components/ListLoadMore.tsx` composes the existing ghost,
+`packages/feature/screens/src/ui/components/ListLoadMore.tsx` composes the existing ghost,
 small Button with the Entity Link inventory's centred footer placement. Finding,
 Task list, Task Request queue, Recovery queue, Evidence, Entity Link inventory, Task
 board columns, the Triage queue, the Add VOC dialog, the survey pickers, survey participation,
@@ -260,8 +270,8 @@ change of focus never changes the layout. It is absent without another page, bus
 while loading (`aria-disabled`, like the inventory's own control, so it keeps
 keyboard focus and a press does nothing; it stays a pointer target, so a second click keeps the focus too;
 a held Enter is one press), and offers
-retry after a next-page failure without replacing loaded rows or counts. While a
-failed re-read of the whole list waits for its own retry, it stays in place as
+retry after a next-page failure without replacing loaded rows or counts. While the
+whole list is read again, or has to be after a failure, it stays in place as
 `unavailable`. When there is no next page while
 the button has focus, it stays `aria-disabled` under the same name; switching to
 another window is not leaving, because `document.activeElement` stays on the

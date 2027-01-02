@@ -1,4 +1,3 @@
-import { behindGate } from '../../../../lib/query/read-retention';
 import { captureApiSession } from '../../../../lib/api/client';
 import { errorMapper } from '../../../../lib/api/errorMapper';
 import { listAllTasks } from '../../../../lib/api/list-all';
@@ -44,7 +43,6 @@ export function LinkTaskModal({ finding, open, onClose, canSubmit }: LinkTaskMod
   const { key: idempotencyKey, markConsumed } = useIdempotencyKey();
   const tasksQuery = useCheckQuery({
     queryKey: ['tasks', 'finding-link-picker', finding.primary_managed_system_id] as const,
-    meta: behindGate('tasks', finding.primary_managed_system_id),
     queryFn: ({ signal }) =>
       listAllTasks({ managed_system_id: finding.primary_managed_system_id, signal }),
     enabled: open,

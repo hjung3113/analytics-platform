@@ -293,6 +293,8 @@ interface ScreenCase {
   moreText?: string;
   /** The page scrolls, not the list: the notice stands in the flow above the rows. */
   pageScrolls?: boolean;
+  /** Further paths whose answer the list shows, such as its tab counts. */
+  alsoReads?: string[];
   /** Names a concrete Managed System, so that an empty answer needs the permission check. */
   scoped?: boolean;
   makeBody: (mode: 'ok' | 'empty' | 'more') => unknown;
@@ -436,6 +438,7 @@ const SCREENS: ScreenCase[] = [
   {
     name: 'VocClusterListShell',
     listPath: '/voc-clusters',
+    alsoReads: ['/voc-cluster-suggestions'],
     queryKeyPrefix: ['voc-clusters'],
     rowText: '보존할 Cluster 제목',
     emptyText: /생성된 반복 VOC가 없습니다/,
@@ -483,6 +486,7 @@ const SCREENS: ScreenCase[] = [
     listRegion: GLOSSARY.triageQueue,
     moreText: VOC_TRIAGE_PAGING_COPY.more,
     listPath: '/vocs',
+    alsoReads: ['/nav/counts'],
     queryKeyPrefix: ['vocs'],
     rowText: '보존할 VOC 제목',
     emptyText: VOC_TRIAGE_TAB_EMPTY_LABEL,
@@ -624,6 +628,7 @@ const SCREENS: ScreenCase[] = [
   {
     name: 'SurveyParticipationScreen',
     listPath: '/me/answerable-surveys',
+    alsoReads: ['/me/survey-responses'],
     queryKeyPrefix: ['surveys'],
     rowText: '보존할 응답 설문',
     emptyText: SURVEY_PARTICIPATION_COPY.noAnswerableSurveys,
@@ -649,8 +654,16 @@ function installServer(spec: ScreenCase) {
   let rule: Rule = () => 'ok';
   let allowed = true;
   const asked: URLSearchParams[] = [];
+  /** Every request, path and all. */
+  const requests: string[] = [];
+  let failing: string | null = null;
+  let held: Promise<void> | null = null;
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = new URL(String(input), 'http://localhost');
+    const request = url.pathname + url.search;
+    requests.push(request);
+    if (request === failing) return unavailable();
+    if (held !== null && url.pathname === spec.listPath) await held;
     if (url.pathname === '/me') {
       return json({
         actor: {
@@ -677,6 +690,8 @@ function installServer(spec: ScreenCase) {
     }
     if (url.pathname === '/actors') return json({ actors: [] });
     if (url.pathname === '/actors/resolve') return json({ actors: [], teams: [] });
+    if (url.pathname === '/voc-cluster-suggestions') return json({ available: true, items: [] });
+    if (url.pathname === '/nav/counts') return json({ counts: { 'voc.triage': 1 } });
     if (url.pathname === '/me/survey-responses') return json({ items: [], page: { has_more: false } });
     if (url.pathname === '/permission-requests/mine' && spec.listPath !== url.pathname) return json({ requests: [] });
 
@@ -705,6 +720,15 @@ function installServer(spec: ScreenCase) {
   vi.stubGlobal('fetch', fetchMock);
   return {
     asked,
+    requests,
+    /** One request fails, the others answer. */
+    fail(request: string | null) { failing = request; },
+    /** The list's requests wait until the returned function is called. */
+    hold() {
+      let release!: () => void;
+      held = new Promise<void>((resolve) => { release = () => { held = null; resolve(); }; });
+      return release;
+    },
     setMode(next: FailureMode) { rule = () => next; },
     /** Answers each request by its parameters. */
     setRule(next: Rule) { rule = next; },
@@ -746,6 +770,12 @@ const queryEmpty = ({ emptyText, ...spec }: ScreenCase): HTMLElement | null => e
     .flatMap((place) => within(place).queryAllByText(emptyText))[0] ?? null;
 const notices = () => screen.queryAllByText(REREAD_NOTICE_TEXT);
 const scroller = (element: HTMLElement | null) => element?.closest('.overflow-y-auto') ?? null;
+/** The box that scrolls the whole list, which a board's columns stand inside. */
+function outerScroller(row: HTMLElement): HTMLElement | null {
+  let found: HTMLElement | null = null;
+  for (let box = row.parentElement; box !== null; box = box.parentElement) if (/overflow(-y)?-auto/.test(box.className)) found = box;
+  return found;
+}
 
 async function reread(client: ReturnType<typeof createFeatureQueryClient>, spec: ScreenCase) {
   await act(() => client.invalidateQueries({ queryKey: spec.queryKeyPrefix }));
@@ -842,13 +872,13 @@ describe.each(SCREENS)('$name keeps what it was told (#5016)', (spec) => {
     server.setMode('503');
     const asked = server.asked.length;
     await reread(client, spec);
+    expect(server.asked.length, 'the list was asked again after the refusal').toBeGreaterThan(asked);
     expect(queryRow(spec)).toBeNull();
     expect(notices()).toHaveLength(0);
     onlineManager.setOnline(false);
     act(() => { void client.invalidateQueries({ queryKey: spec.queryKeyPrefix }); });
     expect(queryRow(spec)).toBeNull();
     expect(queryEmpty(spec)).toBeNull();
-    expect(asked).toBeGreaterThan(0);
   });
 
   if (spec.scoped) {
@@ -868,7 +898,78 @@ describe.each(SCREENS)('$name keeps what it was told (#5016)', (spec) => {
     });
   }
 
+  it('the notice stands under every toolbar and tab, above the rows and outside their scroll box', async () => {
+    const server = installServer(spec);
+    const { client } = renderScreen(spec);
+    const row = await findRow(spec);
+    server.setMode('503');
+    await reread(client, spec);
+    await waitFor(() => expect(notices()).toHaveLength(1));
+    const notice = notices()[0] as HTMLElement;
+    const frame = spec.pageScrolls ? null : outerScroller(row);
+    if (frame !== null) expect(frame.contains(notice), 'inside the scroll box of the rows').toBe(false);
+    const follows = (first: Element, second: Element) =>
+      (first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+    expect(follows(notice, row), 'the rows come after it').toBe(true);
+    const bars = [...document.querySelectorAll('[data-canvas-band], [role="tablist"]')]
+      .filter((bar) => !row.closest('[role="region"]')?.contains(bar) || bar.closest('[data-shell="list"]') !== null);
+    for (const bar of bars) expect(follows(bar, notice), `after ${bar.textContent ?? ''}`).toBe(true);
+  });
+
+  it('each read it shows can raise the notice, and «다시 시도» asks exactly that one again', async () => {
+    const server = installServer(spec);
+    const { client } = renderScreen(spec);
+    await findRow(spec);
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    const shown = [...new Set(server.requests)]
+      .filter((request) => [spec.listPath, ...(spec.alsoReads ?? [])].includes(new URL(request, 'http://localhost').pathname));
+    for (const path of [spec.listPath, ...(spec.alsoReads ?? [])]) expect(shown.some((request) => request.startsWith(path)), path).toBe(true);
+    for (const request of shown) {
+      server.fail(request);
+      await act(() => client.invalidateQueries());
+      await waitFor(() => expect(notices(), request).toHaveLength(1));
+      server.fail(null);
+      server.requests.length = 0;
+      await userEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+      await waitFor(() => expect(notices(), request).toHaveLength(0));
+      expect([...new Set(server.requests)]).toEqual([request]);
+      await waitFor(() => expect(client.isFetching()).toBe(0));
+    }
+  });
+
   if (spec.hasPaging) {
+    it('the next page waits while the whole list is read again', async () => {
+      const server = installServer(spec);
+      server.setMode('more');
+      const { client } = renderScreen(spec);
+      await findRow(spec);
+      const more = await screen.findByRole('button', { name: spec.moreText ?? '더 불러오기' });
+      const release = server.hold();
+      act(() => { void client.invalidateQueries({ queryKey: spec.queryKeyPrefix }); });
+      await waitFor(() => expect(more).toHaveAttribute('aria-disabled', 'true'));
+      server.asked.length = 0;
+      await userEvent.click(more);
+      expect(server.asked.some((query) => query.has('cursor'))).toBe(false);
+      release();
+      await waitFor(() => expect(more).not.toHaveAttribute('aria-disabled', 'true'));
+      expect(more.isConnected).toBe(true);
+    });
+
+    it('a focused next page control outlives the rows', async () => {
+      const server = installServer(spec);
+      server.setMode('more');
+      const { client } = renderScreen(spec);
+      await findRow(spec);
+      const more = await screen.findByRole('button', { name: spec.moreText ?? '더 불러오기' });
+      act(() => more.focus());
+      server.setMode('empty');
+      await reread(client, spec);
+      await waitFor(() => expect(queryRow(spec)).toBeNull());
+      await waitFor(() => expect(client.isFetching()).toBe(0));
+      expect(more.isConnected && document.activeElement === more).toBe(true);
+      expect(more).toHaveAttribute('aria-disabled', 'true');
+    });
+
     it('a failed next page keeps the rows and is asked again by its own control', async () => {
       const server = installServer(spec);
       server.setMode('more-503');
@@ -961,10 +1062,14 @@ it('Findings keeps the words of its filter when the filtered list cannot be read
   expect(screen.queryByText(spec.emptyText as RegExp)).not.toBeInTheDocument();
 });
 
+/** Only the column «진행 중» fails: the number over the board is a read of its own (`limit=1`). */
+const columnFails = (others: 'ok' | 'empty') => (query: URLSearchParams) =>
+  query.get('status') === 'doing' && query.get('limit') !== '1' ? '503' as const : others;
+
 it('Task board: a column that was never read says so itself; the kept ones share the notice', async () => {
   const spec = named('TaskBoardScreen');
   const server = installServer(spec);
-  server.setRule((query) => query.get('status') === 'doing' ? '503' : 'ok');
+  server.setRule(columnFails('ok'));
   const { client } = renderScreen(spec);
   await findRow(spec);
   await within(screen.getByLabelText('진행 중 열')).findByText('이 열을 불러오지 못했습니다.');
@@ -974,6 +1079,40 @@ it('Task board: a column that was never read says so itself; the kept ones share
   await waitFor(() => expect(notices()).toHaveLength(1));
   expect(screen.getAllByText('이 열을 불러오지 못했습니다.')).toHaveLength(1);
   expect(within(screen.getByLabelText('검토 열')).getByText('비어있음')).toBeVisible();
+});
+
+it('Milestones: a retry brings the counts back with the rows', async () => {
+  const spec = named('MilestonesScreen');
+  const server = installServer(spec);
+  const { client } = renderScreen(spec);
+  await findRow(spec);
+  const summary = screen.getByTestId('milestones-summary');
+  await waitFor(() => expect(summary).not.toHaveTextContent('—'));
+  server.setMode('503');
+  await reread(client, spec);
+  await act(() => client.invalidateQueries({ queryKey: ['milestones'] }));
+  await waitFor(() => expect(notices()).toHaveLength(1));
+  server.setMode('ok');
+  await userEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+  await waitFor(() => expect(notices()).toHaveLength(0));
+  await waitFor(() => expect(summary).not.toHaveTextContent('—'));
+});
+
+it('Task board: an empty column that could not be read again raises the one notice, beside a column that was never read', async () => {
+  const spec = named('TaskBoardScreen');
+  const server = installServer(spec);
+  server.setRule(columnFails('empty'));
+  const { client } = renderScreen(spec);
+  await within(await screen.findByLabelText('진행 중 열')).findByText('이 열을 불러오지 못했습니다.');
+  expect(notices()).toHaveLength(0);
+  server.setMode('503');
+  await reread(client, spec);
+  await waitFor(() => expect(notices()).toHaveLength(1));
+  server.setRule(columnFails('empty'));
+  server.asked.length = 0;
+  await userEvent.click(within(notices()[0]?.closest('[role="alert"]') as HTMLElement).getByRole('button', { name: '다시 시도' }));
+  await waitFor(() => expect(notices()).toHaveLength(0));
+  expect(server.asked.some((query) => query.get('status') === 'doing' && query.get('limit') !== '1')).toBe(false);
 });
 
 it('Triage panel: the analytics area options stay, and a first failure can be asked again', async () => {

@@ -2,6 +2,7 @@ import type { EntityLinkDto } from '@ap/feature-shared';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
+import { ListFrame } from '../../../../components/ListFrame';
 import { EntityLinksInventoryTable } from '../EntityLinksInventoryTable';
 
 const ALLOWED_LINK = {
@@ -141,6 +142,17 @@ describe('EntityLinksInventoryTable identity', () => {
 });
 
 describe('EntityLinksInventoryTable load-more focus continuity (#4819)', () => {
+  /** The table as the screen draws it: the frame of the list places the control under it. */
+  function PagedTable({ items, hasMore, loadingMore = false, onLoadMore }: { items: EntityLinkDto[]; hasMore: boolean; loadingMore?: boolean; onLoadMore: () => void }) {
+    return (
+      <ListFrame
+        view={{ body: 'rows', error: null, retry: vi.fn(), paused: false, notice: null, more: { hasMore, loadingMore, failed: false, unavailable: false } }}
+        more={{ label: '더 보기', onLoadMore }}
+      >
+        <EntityLinksInventoryTable items={items} hasMore={hasMore} />
+      </ListFrame>
+    );
+  }
   const makeLink = (id: string, displayId: string): EntityLinkDto => ({
     ...ALLOWED_LINK,
     id,
@@ -153,7 +165,7 @@ describe('EntityLinksInventoryTable load-more focus continuity (#4819)', () => {
   it('uses aria-disabled with a click guard while loadingMore is true', () => {
     const onLoadMore = vi.fn();
     render(
-      <EntityLinksInventoryTable
+      <PagedTable
         items={[ALLOWED_LINK]}
         hasMore
         loadingMore
@@ -173,7 +185,7 @@ describe('EntityLinksInventoryTable load-more focus continuity (#4819)', () => {
     const added1 = makeLink('10000000-0000-0000-0000-000000000002', 'FIN-13');
     const added2 = makeLink('10000000-0000-0000-0000-000000000003', 'FIN-14');
     const view = render(
-      <EntityLinksInventoryTable
+      <PagedTable
         items={[ALLOWED_LINK]}
         hasMore
         loadingMore={false}
@@ -186,7 +198,7 @@ describe('EntityLinksInventoryTable load-more focus continuity (#4819)', () => {
     expect(document.activeElement).toBe(button);
 
     view.rerender(
-      <EntityLinksInventoryTable
+      <PagedTable
         items={[ALLOWED_LINK]}
         hasMore
         loadingMore
@@ -196,7 +208,7 @@ describe('EntityLinksInventoryTable load-more focus continuity (#4819)', () => {
     expect(document.activeElement).toBe(button);
 
     view.rerender(
-      <EntityLinksInventoryTable
+      <PagedTable
         items={[ALLOWED_LINK, added1, added2]}
         hasMore={false}
         loadingMore={false}
@@ -209,9 +221,9 @@ describe('EntityLinksInventoryTable load-more focus continuity (#4819)', () => {
     expect(document.activeElement).toBe(button);
     expect(button).toHaveAttribute('aria-disabled', 'true');
 
-    view.rerender(<EntityLinksInventoryTable items={[]} hasMore onLoadMore={onLoadMore} />);
+    view.rerender(<PagedTable items={[]} hasMore onLoadMore={onLoadMore} />);
     expect(document.activeElement).toBe(button);
-    view.rerender(<EntityLinksInventoryTable items={[added1]} hasMore={false} onLoadMore={onLoadMore} />);
+    view.rerender(<PagedTable items={[added1]} hasMore={false} onLoadMore={onLoadMore} />);
     expect(document.activeElement).toBe(button);
   });
 
@@ -221,7 +233,7 @@ describe('EntityLinksInventoryTable load-more focus continuity (#4819)', () => {
     const view = render(
       <>
         <button type="button">outside</button>
-        <EntityLinksInventoryTable
+        <PagedTable
           items={[ALLOWED_LINK]}
           hasMore
           loadingMore
@@ -239,7 +251,7 @@ describe('EntityLinksInventoryTable load-more focus continuity (#4819)', () => {
     view.rerender(
       <>
         <button type="button">outside</button>
-        <EntityLinksInventoryTable
+        <PagedTable
           items={[ALLOWED_LINK, added1]}
           hasMore={false}
           loadingMore={false}

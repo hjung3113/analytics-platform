@@ -3,9 +3,8 @@
 // banners, VocList) and composes it with the detail the host renders for the selected VOC, so this
 // module never imports the detail tree. URL state: see useInboxState.
 
-import { ListLoadMore } from '../../../components/ListLoadMore';
+import { ListFrame } from '../../../components/ListFrame';
 import { ListDenialFocus } from '../../../components/ListAccessRequestPanel';
-import { ListNotice } from '../../../lib/query/ReadContent';
 import { MyVocsRecoveryLink } from '../../../components/MyVocsRecoveryLink';
 import { PermissionRecheckAction } from '../../../components/PermissionRecheckAction';
 import { permissionCardExitAction } from '../../../components/permission-card-actions';
@@ -23,7 +22,6 @@ import {
   ActiveFilterBar,
   Button,
   ListFilterButton,
-  ListShell,
   ListSortButton,
   ListToolbar,
   PermissionBlockedPanel,
@@ -31,7 +29,7 @@ import {
 } from '@ap/ui';
 import { Plus } from 'lucide-react';
 import type * as React from 'react';
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { VocAreaFilterSelect } from '../components/VocAreaFilterSelect';
 import { VocList } from '../components/list/VocList';
 import { DEFAULT_SORT, FILTER_CATEGORIES, SORT_OPTIONS, inboxTabStrip } from './inbox-config';
@@ -52,7 +50,6 @@ export interface InboxScreenProps {
 }
 
 export function InboxScreen({ view, renderDetail }: InboxScreenProps): React.ReactElement {
-  const listRegionRef = useRef<HTMLDivElement>(null);
   const { canLink, lang = 'ko' } = useHostSeam();
   const canCreate = canLink(CREATE_HREF);
   const primaryActionTarget = useHostPrimaryActionTarget();
@@ -169,7 +166,7 @@ export function InboxScreen({ view, renderDetail }: InboxScreenProps): React.Rea
   const mineEmptyTitle = mineFiltered
     ? VOC_AREA_FILTER_EMPTY_COPY.title
     : VOC_INBOX_ASSIGNMENT_COPY[lang].mineEmpty;
-  const list = (
+  const head = (
     <>
       {!showToolbar && deniedCreateAction}
       {showToolbar && <ListToolbar
@@ -242,6 +239,24 @@ export function InboxScreen({ view, renderDetail }: InboxScreenProps): React.Rea
           className="mx-4 my-2"
         />
       )}
+    </>
+  );
+
+  const detailPanel =
+    search.selected !== undefined
+      ? renderDetail(search.selected, {
+          managedSystemId: keptSystemId ?? search.managedSystem,
+          onClose: handlePanelClose,
+        })
+      : undefined;
+
+  return (
+    <ListFrame
+      view={listed}
+      head={head}
+      more={{ onLoadMore: () => void vocList.fetchNextPage() }}
+      {...(detailPanel !== undefined ? { detailPanel } : {})}
+    >
       {(permissionError !== null || requestTarget !== undefined) && (
         <ListDenialFocus container={deniedRef} {...(permissionError !== null ? { className: 'm-4 space-y-3' } : {})}>
           {requestTarget ? (
@@ -286,7 +301,6 @@ export function InboxScreen({ view, renderDetail }: InboxScreenProps): React.Rea
       {permissionError === null && (
         <>
           {outOfScopeBanner}
-          <div ref={listRegionRef} tabIndex={-1}>
           <VocList
             items={items}
             loading={listed.body === 'waiting'}
@@ -305,25 +319,8 @@ export function InboxScreen({ view, renderDetail }: InboxScreenProps): React.Rea
             onRetry={listed.retry}
             {...(canCreate ? { onCreate: handleCreate } : {})}
           />
-          </div>
-          <ListLoadMore
-            {...listed.more}
-            onLoadMore={() => {
-              void vocList.fetchNextPage();
-            }}
-          />
         </>
       )}
-    </>
+    </ListFrame>
   );
-
-  const detailPanel =
-    search.selected !== undefined
-      ? renderDetail(search.selected, {
-          managedSystemId: keptSystemId ?? search.managedSystem,
-          onClose: handlePanelClose,
-        })
-      : undefined;
-
-  return <ListShell notice={<ListNotice view={listed} detailRef={listRegionRef} />} list={list} {...(detailPanel !== undefined ? { detailPanel } : {})} />;
 }

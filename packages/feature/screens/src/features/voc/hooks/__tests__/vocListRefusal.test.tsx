@@ -1,4 +1,6 @@
-import { QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query';
+import type { QueryClient } from '@tanstack/react-query';
+import { QueryClientProvider, onlineManager } from '@tanstack/react-query';
+import { createFeatureQueryClient } from '../../../../lib/query/query-client';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -100,7 +102,8 @@ const respond = async (call: PendingCall | undefined, response: Response, waitMs
 
 beforeEach(() => {
   calls = [];
-  client = new QueryClient({ defaultOptions: { queries: { retryDelay: 1 } } });
+  client = createFeatureQueryClient();
+  client.setDefaultOptions({ queries: { retryDelay: 1 } });
   stubControllableFetch();
 });
 
@@ -134,7 +137,7 @@ describe('triage list refusal (useTriagePages)', () => {
         await new Promise((ok) => setTimeout(ok, 30));
       });
     };
-    return { hook, answerFirst, answerLast };
+    return { hook, hidden, answerFirst, answerLast };
   }
 
   it('B1: visible 403 first, older hidden 200 last shows no rows and reads fresh on switch', async () => {
@@ -162,10 +165,13 @@ describe('triage list refusal (useTriagePages)', () => {
   });
 
   it('B3: visible has rows, hidden 403 last clears and settles on the visible list own newest answer', async () => {
-    const { hook, answerFirst, answerLast } = await overlap();
+    const { hook, hidden, answerFirst, answerLast } = await overlap();
     await answerFirst('b', pageOf(['old-b']));
     expect(hook.result.current.data?.items.map((item) => item.id)).toEqual(['old-b']);
-    await answerFirst('a', forbidden());
+    await answerFirst('a', pageOf(['old-a']));
+    hidden.rerender({ enabled: true });
+    await act(async () => { void hidden.result.current.refetch(); });
+    await answerLast('a', forbidden());
     expect(hook.result.current.data?.items.length ?? 0).toBe(0);
     await waitFor(() => expect(calls.filter((c) => c.tab === 'b')).toHaveLength(2));
     await answerLast('b', pageOf(['fresh-b']));
@@ -230,7 +236,11 @@ describe('inbox list refusal (useVocListPages)', () => {
     const { hook, answerFirst, answerLast } = await overlapInbox();
     await answerFirst(MS_B, pageOf(['old-b'], { ms: MS_B }));
     expect(hook.result.current.data?.pages.flatMap((p) => p.items).map((i) => i.id)).toEqual(['old-b']);
-    await answerFirst(MS_A, forbidden(MS_A));
+    await answerFirst(MS_A, pageOf(['old-a'], { ms: MS_A }));
+    await act(async () => {
+      void client.getQueryCache().findAll({ queryKey: ['vocs', 'inbox'] }).find((query) => !query.isActive())?.fetch().catch(() => undefined);
+    });
+    await answerLast(MS_A, forbidden(MS_A));
     expect(hook.result.current.data?.pages.flatMap((p) => p.items).length ?? 0).toBe(0);
     await waitFor(() =>
       expect(calls.filter((c) => c.url.pathname === '/vocs' && c.managedSystemId === MS_B)).toHaveLength(2),
@@ -468,7 +478,8 @@ describe('[guard] C8: disabled list asks for itself once enabled', () => {
 
 describe('placeholder continuity across ordinary GC and refusal', () => {
   function shortGcWrapper() {
-    const shortClient = new QueryClient({ defaultOptions: { queries: { retryDelay: 1, gcTime: 10 } } });
+    const shortClient = createFeatureQueryClient();
+    shortClient.setDefaultOptions({ queries: { retryDelay: 1, gcTime: 10 } });
     return {
       shortClient,
       wrapper: ({ children }: { children: React.ReactNode }) => (

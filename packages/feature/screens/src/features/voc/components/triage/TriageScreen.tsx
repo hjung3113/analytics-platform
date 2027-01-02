@@ -24,7 +24,7 @@ import { type NavCounts, fetchNavCounts } from '../../../../lib/api/nav';
 import { isPermissionDenied } from '../../../../lib/api/types';
 import { createLabel } from '../../../../lib/copy/glossary';
 import { PERMISSION_BLOCKED_REASONS } from '../../../../lib/copy/permission-reasons';
-import { ListLoadMore } from '../../../../components/ListLoadMore';
+import { ListLoadMore } from '../../../../ui/components/ListLoadMore';
 import { ListStateMessage } from '../../../../components/ListStateMessage';
 import { useListDenial } from '../../../../lib/cross-system/useListDenial';
 import { permissionCheckStatus } from '../../../../lib/cross-system/permission-check-status';
@@ -364,32 +364,31 @@ export function TriageScreen(): React.ReactElement {
     // handed to the screen and rendered inside the queue column instead; the
     // route-level loading state above stays only for the first answers of the gate.
     const queueReading = fetchStatus !== 'idle';
-    const { loadingMore, unavailable } = queue.more;
     body = (
       <VocTriageScreen
         panelDrafts={panelDrafts}
         ownWrites={ownWrites}
         items={items}
         hasMore={hasMore}
-        queueFooter={
+        queueFooter={(drawn) => (
           <>
-            {pageError && <p role="alert" className="px-3 pb-2">{VOC_TRIAGE_PAGING_COPY.error}</p>}
+            {drawn && pageError && <p role="alert" className="px-3 pb-2">{VOC_TRIAGE_PAGING_COPY.error}</p>}
             <ListLoadMore
               buttonRef={moreButtonRef}
               label={VOC_TRIAGE_PAGING_COPY.more}
-              hasMore={hasMore}
-              loadingMore={loadingMore}
+              hasMore={drawn && hasMore}
+              loadingMore={queue.more.loadingMore}
               failed={pageError}
-              // After a failed re-read the notice above the rows holds the one retry: the next page waits for it.
-              unavailable={queueReading || unavailable}
+              unavailable={queue.more.unavailable}
               onLoadMore={pageError ? retryPage : loadMore}
             />
           </>
-        }
+        )}
         selectedId={search.selected ?? null}
         {...(selectionRead !== undefined ? { selectionRead } : {})}
         activeTab={activeTab}
         queueRead={queueRead}
+        {...(areaFiltered ? {} : { countsRead: navCountsQuery })}
         queueAnswered={data !== undefined}
         queueContext={queueContext}
         {...(search.managedSystem !== undefined ? { managedSystemId: search.managedSystem } : {})}

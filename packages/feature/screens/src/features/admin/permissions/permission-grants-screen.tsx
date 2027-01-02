@@ -1,8 +1,8 @@
-import { ListNotice } from '../../../lib/query/ReadContent';
+import { ListFrame } from '../../../components/ListFrame';
 import { PermissionListNotice, permissionListView } from './permission-list-notice';
 import { type PermissionGrantAdminItem, isDeclaredCapabilityId } from '@ap/feature-shared';
 import { OutlineBadge } from '../../../ui/index';
-import { Button, Callout, Card, ListShell, ListTabs, type ListToolbarTab, ObjectRow, isFocusUnclaimed } from '@ap/ui';
+import { Button, Callout, Card, ListTabs, type ListToolbarTab, ObjectRow, isFocusUnclaimed } from '@ap/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
@@ -157,7 +157,6 @@ export function PermissionGrantsScreen({
   const me = useMeBridge();
   const meId = me.data?.actor.id ?? null;
   const view = permissionListView(admin, listQuery, visiblePermissions.length);
-  const listRef = React.useRef<HTMLElement>(null);
   const [prefillTarget, setPrefillTarget] = React.useState<GrantTarget | null>(null);
   const pendingPrefill = admin.allowed && meId !== null && !directGrantOpen ? prefillTarget : null;
   const prefillOptions = useQuery({
@@ -368,7 +367,8 @@ export function PermissionGrantsScreen({
     />
   );
   const shell = (
-    <ListShell
+    <ListFrame
+      view={view}
       toolbar={{
         ...(hostOwnsTitle
           ? {}
@@ -411,77 +411,73 @@ export function PermissionGrantsScreen({
           </div>
         </>
       ) : tabList}
-      notice={<ListNotice view={view} detailRef={listRef} copy={lang === 'en' ? { message: copy.error, retry: copy.retry } : undefined} />}
-      list={
-        <section
-          ref={listRef}
-          tabIndex={-1}
-          id={PERMISSION_GRANTS_PANEL_ID}
-          role="tabpanel"
-          aria-labelledby={`permission-grant-tab-${activeTab}`}
-          data-testid="permission-grants-list"
-        >
-          {admin.allowed && grantNotice !== null && (
-            <div ref={captureBatchFocusOnDetach} role="status" className="p-4">
-              <Callout
-                tone="amber"
-                size="compact"
-                action={
-                  <div className="flex items-center gap-1">
-                    {grantNotice === 'unavailable' && pendingPrefill !== null ? (
-                      <NoticeButton
-                        returnFocus={prefillDismissRef}
-                        type="button"
-                        size="sm"
-                        variant="secondary"
-                        aria-disabled={prefillRetrying || undefined}
-                        aria-busy={prefillRetrying || undefined}
-                        onClick={() => {
-                          if (pendingPrefill === null || prefillRetrying) return;
-                          void prefillOptions.refetch({ cancelRefetch: false });
-                        }}
-                      >
-                        {copy.directGrant.retry}
-                      </NoticeButton>
-                    ) : null}
-                    <NoticeButton
-                      ref={prefillDismissRef}
-                      returnFocus={directGrantTriggerRef}
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => {
-                        endPrefill(null);
-                      }}
-                    >
-                      {copy.directGrant.prefillDismiss}
-                    </NoticeButton>
-                  </div>
-                }
-              >
-                {copy.directGrant.prefill[grantNotice]}
-              </Callout>
-            </div>
-          )}
-          <div className="p-4">
-            {/* Clip, not hidden: a hidden card scrolls by the 1px below when focus reaches the last row. */}
-            <Card className="overflow-clip">
-              <PermissionListNotice
-                layout="panel"
-                view={view}
-                copy={copy}
-                retry={copy.retry}
-              />
-              {/* The last row's line falls on the card's own border. */}
-              <div className="-mb-px">
-                {batch == null ? rows.map(row => row.content) : <div ref={captureBatchFocusOnDetach}>{batch}</div>}
-              </div>
-            </Card>
-          </div>
-        </section>
-      }
+      copy={lang === 'en' ? { message: copy.error, retry: copy.retry } : undefined}
+      region={{
+        id: PERMISSION_GRANTS_PANEL_ID,
+        role: 'tabpanel',
+        'aria-labelledby': `permission-grant-tab-${activeTab}`,
+        'data-testid': 'permission-grants-list',
+      }}
       {...(renderDetail ? {} : { detailPanel: detail })}
-    />
+    >
+      {admin.allowed && grantNotice !== null && (
+        <div ref={captureBatchFocusOnDetach} role="status" className="p-4">
+          <Callout
+            tone="amber"
+            size="compact"
+            action={
+              <div className="flex items-center gap-1">
+                {grantNotice === 'unavailable' && pendingPrefill !== null ? (
+                  <NoticeButton
+                    returnFocus={prefillDismissRef}
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    aria-disabled={prefillRetrying || undefined}
+                    aria-busy={prefillRetrying || undefined}
+                    onClick={() => {
+                      if (pendingPrefill === null || prefillRetrying) return;
+                      void prefillOptions.refetch({ cancelRefetch: false });
+                    }}
+                  >
+                    {copy.directGrant.retry}
+                  </NoticeButton>
+                ) : null}
+                <NoticeButton
+                  ref={prefillDismissRef}
+                  returnFocus={directGrantTriggerRef}
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    endPrefill(null);
+                  }}
+                >
+                  {copy.directGrant.prefillDismiss}
+                </NoticeButton>
+              </div>
+            }
+          >
+            {copy.directGrant.prefill[grantNotice]}
+          </Callout>
+        </div>
+      )}
+      <div className="p-4">
+        {/* Clip, not hidden: a hidden card scrolls by the 1px below when focus reaches the last row. */}
+        <Card className="overflow-clip">
+          <PermissionListNotice
+            layout="panel"
+            view={view}
+            copy={copy}
+            retry={copy.retry}
+          />
+          {/* The last row's line falls on the card's own border. */}
+          <div className="-mb-px">
+            {batch == null ? rows.map(row => row.content) : <div ref={captureBatchFocusOnDetach}>{batch}</div>}
+          </div>
+        </Card>
+      </div>
+    </ListFrame>
   );
 
   return renderDetail ? (

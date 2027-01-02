@@ -226,7 +226,7 @@ describe('TaskRequestsScreen temporary vs refused re-read while decision dialog 
     expect(screen.queryByText('Review the other candidate task')).toBeNull();
     expect(client.getQueriesData({ queryKey: ['task-requests'] }).every(([, data]) => data === undefined)).toBe(true);
   });
-  it('withdraws the refused summary with every answer behind the same role gate, the Dashboard included, through a later failure', async () => {
+  it('withdraws the refused summary with every answer from before it, the Dashboard included, through a later failure', async () => {
     const server = makeServer();
     const client = createFeatureQueryClient();
     client.setDefaultOptions({ queries: { retry: false } });
@@ -263,15 +263,14 @@ describe('TaskRequestsScreen temporary vs refused re-read while decision dialog 
     expect(client.getQueryData(summaryKey)).toBeUndefined();
     await waitFor(() => expect(screen.queryByText(/Visible dashboard request/)).toBeNull());
     expect(client.getQueriesData({ queryKey: ['task-requests'] }).every(([, data]) => data === undefined)).toBe(true);
-    expect(starts.get('filtered')).toBe(1);
-    expect(starts.get('pages')).toBe(1);
-    expect(starts.get('dashboard')).toBe(1);
+    // What is on the screen is asked again once.
+    await waitFor(() => expect(['filtered', 'pages', 'dashboard'].map((reader) => starts.get(reader))).toEqual([2, 2, 2]));
 
     await act(() => client.refetchQueries({ queryKey: ['task-requests'] }));
     await act(() => client.refetchQueries({ queryKey: ['home-pending-task-requests'] }));
     expect(screen.queryByText('Review the other candidate task')).toBeNull();
-    expect(starts.get('pages')).toBe(2);
-    expect(starts.get('dashboard')).toBe(2);
+    expect(starts.get('pages')).toBe(3);
+    expect(starts.get('dashboard')).toBe(3);
     expect(screen.queryByText(/Visible dashboard request/)).toBeNull();
   });
 

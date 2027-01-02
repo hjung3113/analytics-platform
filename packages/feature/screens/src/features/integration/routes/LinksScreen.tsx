@@ -1,8 +1,8 @@
+import { ListFrame } from '../../../components/ListFrame';
 import { resolveActors } from '../../../lib/api/actors';
 import { ENTITY_LINK_RELATION_LABELS } from '../../../lib/copy/enum-labels';
 import { GLOSSARY } from '../../../lib/copy/glossary';
 import { managedSystemsCatalogQuery } from '../../../lib/cross-system/useManagedSystemNames';
-import { ListNotice } from '../../../lib/query/ReadContent';
 import { answeredEmpty, listView } from '../../../lib/query/list-view';
 import { useHostSearchWriter } from '../../../lib/host/useHostSearchWriter';
 import { useCommittedSearchDraft } from '../../../lib/useCommittedSearchDraft';
@@ -10,7 +10,6 @@ import type { EntityLinkRelationType, EntityLinkStatus } from '@ap/feature-share
 import {
   Button,
   ListFilterButton,
-  ListShell,
   ListToolbar,
   type ListToolbarTab,
   SearchInput,
@@ -129,17 +128,16 @@ export function LinksScreen() {
     },
     needsUnfilteredCheck,
   );
-  const view = listView({
-    reads: [inventory],
-    companions: needsUnfilteredCheck ? [unfilteredInventory] : [],
-    rows: inventoryItems.length,
-  });
-  const listRegionRef = React.useRef<HTMLDivElement>(null);
-
   const countInventory = useEntityLinkInventory({
     ...(search.type !== undefined ? { relationType: search.type } : {}),
     ...(search.managedSystem !== undefined ? { managedSystemId: search.managedSystem } : {}),
     ...(search.q !== undefined ? { q: search.q } : {}),
+  });
+  const view = listView({
+    reads: [inventory],
+    companions: needsUnfilteredCheck ? [unfilteredInventory] : [],
+    beside: [countInventory],
+    rows: inventoryItems.length,
   });
 
   const managedSystemsQuery = useQuery(managedSystemsCatalogQuery());
@@ -282,46 +280,50 @@ export function LinksScreen() {
   const searchInputRef = React.useRef<HTMLInputElement>(null);
   const resetFocusTarget = () => searchInputRef.current;
 
-  const list = (
-    <>
-      <ListToolbar
-        tabs={statusTabs}
-        activeTab={activeTab}
-        onTabChange={handleStatusChange}
-        action={
-          <div className="flex items-center gap-2">
-            <SearchInput
-              inputRef={searchInputRef}
-              placeholder={`${GLOSSARY.entityLinks} 검색…`}
-              value={searchDraft}
-              onValueChange={(value) => setSearchDraft(value.slice(0, INTEGRATION_LINKS_SEARCH_MAX))}
-              onCommit={commitSearch}
-            />
-            <ListFilterButton
-              categories={FILTER_CATEGORIES}
-              values={currentFilters}
-              onChange={handleFiltersChange}
-            />
-            {search.managedSystem !== undefined && search.managedSystem !== 'all' && (
-              <span className="rounded border border-border-subtle px-2 py-1 font-mono text-xs text-text-muted">
-                {search.managedSystem.slice(0, 8)}
-              </span>
-            )}
-            <Button
-              variant="subtle"
-              size="sm"
-              spacing="compact"
-              onClick={() => {
-                void inventory.refetch();
-              }}
-            >
-              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-              {GLOSSARY.refresh}
-            </Button>
-          </div>
-        }
-      />
-      <div ref={listRegionRef} tabIndex={-1}>
+  return (
+    <ListFrame
+      view={view}
+      head={
+        <ListToolbar
+          tabs={statusTabs}
+          activeTab={activeTab}
+          onTabChange={handleStatusChange}
+          action={
+            <div className="flex items-center gap-2">
+              <SearchInput
+                inputRef={searchInputRef}
+                placeholder={`${GLOSSARY.entityLinks} 검색…`}
+                value={searchDraft}
+                onValueChange={(value) => setSearchDraft(value.slice(0, INTEGRATION_LINKS_SEARCH_MAX))}
+                onCommit={commitSearch}
+              />
+              <ListFilterButton
+                categories={FILTER_CATEGORIES}
+                values={currentFilters}
+                onChange={handleFiltersChange}
+              />
+              {search.managedSystem !== undefined && search.managedSystem !== 'all' && (
+                <span className="rounded border border-border-subtle px-2 py-1 font-mono text-xs text-text-muted">
+                  {search.managedSystem.slice(0, 8)}
+                </span>
+              )}
+              <Button
+                variant="subtle"
+                size="sm"
+                spacing="compact"
+                onClick={() => {
+                  void inventory.refetch();
+                }}
+              >
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                {GLOSSARY.refresh}
+              </Button>
+            </div>
+          }
+        />
+      }
+      more={{ label: '더 보기', onLoadMore: () => void inventory.fetchNextPage() }}
+    >
       <EntityLinksInventoryTable
         items={inventoryItems}
         loading={view.body === 'waiting'}
@@ -337,15 +339,7 @@ export function LinksScreen() {
         onResetFilters={handleResetFilters}
         resetFocusTarget={resetFocusTarget}
         hasMore={view.more.hasMore}
-        loadingMore={view.more.loadingMore}
-        loadMoreError={view.more.failed ? inventory.error : null}
-        loadMoreUnavailable={view.more.unavailable}
-        onLoadMore={() => {
-          void inventory.fetchNextPage();
-        }}
       />
-      </div>
-    </>
+    </ListFrame>
   );
-  return <ListShell notice={<ListNotice view={view} detailRef={listRegionRef} />} list={list} />;
 }

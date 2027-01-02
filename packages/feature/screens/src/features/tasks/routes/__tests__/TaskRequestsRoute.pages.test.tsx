@@ -29,9 +29,9 @@ function SlotContent() {
 
 vi.mock('@ap/ui', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@ap/ui')>()),
-  ListShell: ({ list, detailPanel }: { list: ReactNode; detailPanel?: ReactNode }) => (
+  ListShell: ({ notice, list, detailPanel }: { notice?: ReactNode; list: ReactNode; detailPanel?: ReactNode }) => (
     <main>
-      {list}
+      {notice}{list}
       <aside>
         {detailPanel}
         <SlotContent />

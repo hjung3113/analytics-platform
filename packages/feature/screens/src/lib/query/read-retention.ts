@@ -1,6 +1,7 @@
-import { isCancelledError, type Query, type QueryClient } from '@tanstack/react-query';
+import { isCancelledError, notifyManager, onlineManager, type Query, type QueryClient, type QueryKey } from '@tanstack/react-query';
 
 import type { MeResponse } from '../api/me-query';
+import { isApiPathId } from '../api/path-id';
 import { ApiError } from '../api/types';
 import { UnauthenticatedError } from '../api/unauthenticated';
 
@@ -49,27 +50,96 @@ export function isNextPageError(error: unknown): boolean {
   return error instanceof Error && nextPageErrors.has(error);
 }
 
+/** What the server calls a right the reader lacks. Any other reason, such as `not_reporter`, is about the record that was asked for. */
+const READER_REASONS: ReadonlySet<unknown> = new Set([
+  'role_required', 'no_grant', 'explicit_deny', 'grant_revoked', 'grant_expired', 'workspace_mismatch',
+]);
+
 /**
- * The permission gate a list read stands behind. Declare it as the `meta` of every query the server answers behind that gate, and on no
- * other: a 403 to one of them withdraws them all, mounted, cached or under way. A missing role closes the gate for every Managed System, any other refusal
- * only for the one that was asked. A detail read has a gate of its own.
+ * Whether a refusal says something about the reader, and so about every other answer, or only about one record. The reason decides. Without
+ * one, a path that names a record speaks of that record, and a read of a whole list speaks of the reader.
  */
-export function behindGate(gate: 'tasks' | 'task-requests' | 'findings' | 'milestones', managedSystemId: string | undefined) {
-  return { permissionGate: { gate, managedSystemId: managedSystemId ?? 'all' } };
+function refusesReader(error: unknown): boolean {
+  if (httpStatus(error) !== 403) return false;
+  if (!(error instanceof ApiError)) return true;
+  const reason = error.detail?.reason;
+  if (error.code === 'permission.scope_required' || READER_REASONS.has(reason)) return true;
+  return reason === undefined && !error.path?.split('/').some(isApiPathId);
 }
 
-type GateMeta = Partial<ReturnType<typeof behindGate>> | undefined;
+/**
+ * Cache entries no read filled: this browser wrote them, and a refusal takes none of them. They outlive their readers, which is how
+ * `own-entries.node.test.ts` finds one that is not named here.
+ */
+export const OWN_ENTRIES: readonly (readonly string[])[] = [
+  ['workspace-admin-session'], ['permission-grants-returned'], ['surveys', 'results-read-denial'], ['inbox-read-state'], ['task-request-read-denial'],
+];
 
-function withdrawGate(client: QueryClient, refused: Query, error: Error): void {
-  const closed = (refused.meta as GateMeta)?.permissionGate;
-  if (!closed) return;
-  const everySystem = isRoleRequired(error);
-  for (const query of client.getQueryCache().getAll()) {
-    const own = (query.meta as GateMeta)?.permissionGate;
-    if (query === refused || own?.gate !== closed.gate || query.state.error === error) continue;
-    // Nothing to withdraw. A refusal written here would count as asked and let a disabled query be refetched.
-    if (query.state.data === undefined && query.state.fetchStatus === 'idle') continue;
-    if (everySystem || own.managedSystemId === closed.managedSystemId) settleRefused(query, error);
+/** What a refusal does to a cache entry. The session identity has a check of its own; a permission decision is no content, so it is only asked again. */
+function afterRefusal({ meta, queryKey }: Query): 'keep' | 'ask' | 'withdraw' {
+  if (meta?.sessionIdentity === true || OWN_ENTRIES.some((key) => key.every((part, index) => queryKey[index] === part))) return 'keep';
+  return queryKey[0] === 'permission-check' ? 'ask' : 'withdraw';
+}
+
+/**
+ * How long an open record may wait for its own answer after a refusal. A form and its typed text live inside the record, so it is asked again
+ * in place. This is a judgement, not a measurement (reversible; room for one quick failure, its 1 s retry delay and a normal answer).
+ */
+export const RECORD_DECISION_LIMIT_MS = 5_000;
+
+/** One record, as a detail read answers it: bare, or with the order of its read. */
+function isRecord(data: unknown): boolean {
+  const record = (data as { data?: unknown } | undefined)?.data ?? data;
+  return typeof record === 'object' && record !== null && 'id' in record;
+}
+
+/** An answer of no rows holds nothing to take back. */
+function hasNoRows(data: unknown): boolean {
+  const pages = (data as { pages?: unknown[] } | undefined)?.pages ?? [data];
+  return pages.every((page) => (page as { items?: unknown[] } | undefined)?.items?.length === 0);
+}
+
+/**
+ * Everything the server answered before a refusal of the reader is out of date, whatever its key (#5016). An answer that came after the
+ * refused read `started` is newer and stays. A read under way started before the refusal, so it ends here and its late answer cannot come
+ * back. What is on the screen is asked again at once; the rest is dropped. An open record waits in place for its own answer, and anything
+ * but that answer takes it away.
+ */
+function withdrawEarlier(client: QueryClient, { arrivals, deciding }: ReadRetention, started: number, source: Query | undefined, decided = false): void {
+  notifyManager.batch(() => {
+    const again: Query[] = [];
+    for (const query of client.getQueryCache().getAll()) {
+      const effect = afterRefusal(query);
+      if (query === source || effect === 'keep') continue;
+      const { data, fetchStatus } = query.state;
+      const underWay = fetchStatus !== 'idle';
+      if (!underWay && (data === undefined || (arrivals.get(query) ?? 0) > started)) continue;
+      const observed = query.getObserversCount() > 0;
+      // A scoped decision is about the empty list on the screen, so that answer stays under it.
+      const isOpenRecord = effect === 'withdraw' && query.isActive() && isRecord(data) && onlineManager.isOnline();
+      const stays = observed && data !== undefined && (effect === 'ask' || isOpenRecord || (decided && hasNoRows(data)));
+      if (!stays) clearAnswer(client, query);
+      if (isOpenRecord) {
+        const wait = nextReadOrder();
+        deciding.set(query, wait);
+        setTimeout(() => { if (deciding.get(query) === wait && deciding.delete(query)) dropAnswer(query); }, RECORD_DECISION_LIMIT_MS);
+      }
+      if (observed && (underWay || (query.isActive() && (!stays || isOpenRecord || effect === 'ask')))) again.push(query);
+    }
+    for (const query of again) void query.fetch(undefined, { cancelRefetch: true }).catch(() => undefined);
+  });
+}
+
+/** The decision that explains an empty list. Denied, it is a refusal of the reader; `undefined` when the check could not say. */
+export function noteListDecision(client: QueryClient, queryKey: QueryKey, allowed: boolean | undefined): void {
+  const retention = retentionByClient.get(client);
+  const query = client.getQueryCache().find({ queryKey, exact: true });
+  if (!retention || !query) return;
+  const { refusedAs } = retention;
+  if (allowed !== false) refusedAs.delete(query.queryHash);
+  else if (!refusedAs.has(query.queryHash)) {
+    refusedAs.set(query.queryHash, 'decision');
+    withdrawEarlier(client, retention, retention.starts.get(query)?.fullStart ?? 0, query, true);
   }
 }
 
@@ -86,6 +156,12 @@ type ReadRequest = {
 type ReadRetention = {
   confirmedUpdates: WeakMap<Query, number>;
   starts: WeakMap<Query, { fullStart: number; answers: WeakMap<object, number> }>;
+  /** When the oldest part of an answer came. */
+  arrivals: WeakMap<Query, number>;
+  /** Open records that wait for their own answer after a refusal, each by its latest wait. */
+  deciding: WeakMap<Query, number>;
+  /** By query hash, so it outlives the entry: what a read was last refused as. The same refusal again is no news. */
+  refusedAs: Map<string, string>;
   revision: number;
   subscribers: Set<() => void>;
 };
@@ -121,13 +197,24 @@ export function retireRefusedAnswers(client: QueryClient): void {
   const requests = new WeakMap<Query, ReadRequest>();
   const confirmedUpdates = new WeakMap<Query, number>();
   const errors = new WeakMap<Query, Error>();
-  const retention: ReadRetention = { confirmedUpdates, starts: new WeakMap(), revision: 0, subscribers: new Set() };
+  /** One refusal can be written on several entries; it is told once. */
+  const told = new WeakSet<Error>();
+  const retention: ReadRetention = { confirmedUpdates, starts: new WeakMap(), arrivals: new WeakMap(), deciding: new WeakMap(), refusedAs: new Map(), revision: 0, subscribers: new Set() };
   retentionByClient.set(client, retention);
 
   cache.subscribe((event) => {
     const { query } = event;
+    // An emptied cache is the end of a session.
+    if (event.type === 'removed' && cache.getAll().length === 0) retention.refusedAs.clear();
+    if (event.type === 'observerRemoved' && query.getObserversCount() === 0 && retention.deciding.delete(query)) clearAnswer(client, query);
     if (event.type !== 'updated') return;
     const { action } = event;
+    if (action.type === 'success' && !action.manual) retention.deciding.delete(query);
+    // Refused, failed, cancelled or offline: the record cannot wait any longer.
+    else if (query.state.fetchStatus !== 'fetching' && retention.deciding.delete(query)) {
+      if (query.getObserversCount() > 0) dropAnswer(query);
+      else clearAnswer(client, query);
+    }
     const request = requests.get(query);
     if (action.type === 'fetch') {
       requests.set(query, {
@@ -142,6 +229,8 @@ export function retireRefusedAnswers(client: QueryClient): void {
       let reader = retention.starts.get(query);
       if (!action.manual) {
         requests.delete(query);
+        if (query.queryKey[0] !== 'permission-check') retention.refusedAs.delete(query.queryHash);
+        if (!request?.page) retention.arrivals.set(query, nextReadOrder());
         if (request && !request.page) {
           reader = { fullStart: request.started, answers: reader?.answers ?? new WeakMap() };
           retention.starts.set(query, reader);
@@ -195,7 +284,14 @@ export function retireRefusedAnswers(client: QueryClient): void {
       confirmedUpdates.delete(query);
       errors.delete(query);
       if (action.type === 'error') dropAnswer(query);
-      if (httpStatus(error) === 403) withdrawGate(client, query, error);
+      if (refusesReader(error)) {
+        const { code, detail } = error instanceof ApiError ? error : { code: '', detail: undefined };
+        const refusal = `${code} ${String(detail?.reason)}`;
+        const news = retention.refusedAs.get(query.queryHash) !== refusal && !told.has(error);
+        retention.refusedAs.set(query.queryHash, refusal);
+        told.add(error);
+        if (news) withdrawEarlier(client, retention, request?.started ?? nextReadOrder(), query);
+      } else retention.refusedAs.delete(query.queryHash);
       if (isRoleRequired(error)) {
         const identity = cache.getAll().find((entry) => entry.meta?.sessionIdentity === true);
         const role = (identity?.state.data as MeResponse | undefined)?.actor?.role_level;
@@ -205,8 +301,24 @@ export function retireRefusedAnswers(client: QueryClient): void {
       }
       return;
     }
-    if (action.type === 'error' && !request?.page) errors.set(query, error);
+    if (action.type !== 'error') return;
+    retention.refusedAs.delete(query.queryHash);
+    if (!request?.page) errors.set(query, error);
   });
+}
+
+/**
+ * Clears a cached answer and ends any running or paused read on that query.
+ * Observed queries are reset in place; unobserved queries are dropped, destroyed and removed from the cache.
+ */
+export function clearAnswer(client: QueryClient, query: Query): void {
+  if (query.getObserversCount() > 0) {
+    query.reset();
+    return;
+  }
+  dropAnswer(query);
+  query.destroy();
+  client.getQueryCache().remove(query);
 }
 
 export type CachedAnswer = Pick<Query, 'state' | 'setState'>;

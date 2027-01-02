@@ -5,7 +5,6 @@ import { ApiError } from '../../api/types';
 import { answeredEmpty, listView, type ListGate } from '../list-view';
 import { placeholderDataForSearchOnly } from '../placeholder-data-for-search';
 import { createFeatureQueryClient } from '../query-client';
-import { behindGate } from '../read-retention';
 
 /*
  * The table (#5016). Each row: what the reader has, what happens, what the list shows.
@@ -80,7 +79,6 @@ async function play(events: readonly Event[]) {
       placeholderData: (data?: Pages, query?: Parameters<typeof placeholderDataForSearchOnly>[2]) => placeholderDataForSearchOnly(queryKey, data, query),
       retry: false,
       enabled: false,
-      meta: behindGate('tasks', String(scope)),
     };
   };
   const observer = new InfiniteQueryObserver(client, options());
@@ -107,7 +105,10 @@ async function play(events: readonly Event[]) {
       else if (event === 'offline') {
         onlineManager.setOnline(false);
         void observer.refetch();
-        expect(look(), `${events.join(' > ')} while paused`).toEqual(expected(asking(reader)));
+        expect(look(), `${events.join(' > ')} while paused`).toEqual({
+          // The whole list waits to be read again, so its next page waits too.
+          ...expected(asking(reader)), moreUnavailable: reader.told === 'rows',
+        });
         await client.cancelQueries();
         onlineManager.setOnline(true);
       } else if (event === 'next page 503') {
@@ -178,30 +179,27 @@ it('tells a missing companion over the rows, and leaves an unanswered part of th
 });
 
 it.each([
-  ['role_required', [undefined, undefined, 'kept']],
-  ['scope', [undefined, 'kept', 'kept']],
-] as const)('a %s refusal withdraws the answers behind the same gate for good', async (reason, left) => {
-  const client = createFeatureQueryClient();
-  const sibling = ['tasks', 'sibling'];
-  const other = ['tasks', 'other system'];
-  const detail = ['task', 'detail'];
-  const load = (queryKey: string[], managedSystemId?: string) => client.fetchQuery({
-    queryKey, queryFn: () => 'kept', ...(managedSystemId === undefined ? {} : { meta: behindGate('tasks', managedSystemId) }),
-  });
-  await load(sibling, 'a');
-  await load(other, 'b');
-  await load(detail);
-  let late!: (value: string) => void;
-  const underWay = client.fetchQuery({
-    queryKey: ['tasks', 'under way'], queryFn: () => new Promise<string>((resolve) => { late = resolve; }), meta: behindGate('tasks', 'a'),
-  }).catch(() => undefined);
-  const refusal = new ApiError(403, { code: 'permission.denied', message: 'denied', detail: { reason } });
-  await client.fetchQuery({ queryKey: ['tasks', 'refused'], queryFn: () => Promise.reject(refusal), meta: behindGate('tasks', 'a') }).catch(() => undefined);
-  late('late');
-  await Promise.race([underWay, Promise.resolve()]);
-  const answers = () => [sibling, other, detail].map((key) => client.getQueryData(key));
-  expect(answers()).toEqual(left);
-  expect(client.getQueryData(['tasks', 'under way'])).toBeUndefined();
-  await client.fetchQuery({ queryKey: sibling, queryFn: () => Promise.reject(apiError(503)), retry: false }).catch(() => undefined);
-  expect(answers()).toEqual(left);
+  ['runs', { isFetching: true, fetchStatus: 'fetching' }, true],
+  ['waits for the network', { isFetching: false, fetchStatus: 'paused' }, true],
+  ['is over', { isFetching: false, fetchStatus: 'idle' }, false],
+  ['is only the next page', { isFetching: true, fetchStatus: 'fetching', isFetchingNextPage: true }, false],
+] as const)('keeps the next page waiting while the read of the whole list %s', (_name, reading, unavailable) => {
+  const { more } = listView({ reads: [read({ data: ['row'], hasNextPage: true, ...reading })], rows: 1 });
+  expect(more).toMatchObject({ hasMore: true, unavailable });
+});
+
+it('tells a failed read beside the list and asks it again, without letting it decide the body', () => {
+  const rows = read({ data: [] });
+  const counts = read(outage);
+  const view = listView({ reads: [rows], beside: [counts], rows: 0 });
+  expect(view.body).toBe('empty');
+  view.notice?.onRetry();
+  expect(counts.refetch).toHaveBeenCalledOnce();
+  expect(rows.refetch).not.toHaveBeenCalled();
+  expect(listView({ reads: [rows], beside: [read()], rows: 0 }).body).toBe('empty');
+});
+
+it('says nothing about a count the reader may not see', () => {
+  const refused = read({ ...outage, error: apiError(403) });
+  expect(listView({ reads: [read({ data: ['row'] })], beside: [refused], rows: 1 }).notice).toBeNull();
 });

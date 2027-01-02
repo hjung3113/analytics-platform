@@ -1,5 +1,6 @@
 import { rereadFailure, type RereadFailure } from '../../components/RereadFailedNotice';
 import { isNextPageError, withdrawsPages, withdrawsRecord } from './read-retention';
+import type { ReadResult } from './use-read';
 
 /** One read of a list, as TanStack Query gives it. The paging fields belong to an infinite query. */
 export interface ListRead {
@@ -17,6 +18,10 @@ export interface ListRead {
   fetchNextPage?: () => Promise<unknown>;
 }
 
+/** A confirming read (`useCheckQuery`), as a list takes it. */
+export const asListRead = ({ shown, failed, rereadFailed, error, isFetching, fetchStatus, errorUpdateCount, refetch }: ReadResult<unknown>): ListRead =>
+  ({ data: shown, isError: failed || rereadFailed, error, isFetching, fetchStatus, errorUpdateCount, refetch });
+
 /** The permission check behind a list, `ScopedEmptyListPermission` of `useListDenial`. */
 export interface ListGate {
   state: 'unchecked' | 'allowed' | 'checking' | 'error' | 'blocked';
@@ -28,19 +33,23 @@ export interface ListView {
   body: 'waiting' | 'failed' | 'refused' | 'empty' | 'rows';
   /** Why `failed`; null when the permission check failed. */
   error: unknown;
-  /** Reads again exactly what made the body `failed`. */
+  /** Reads again what made the body `failed`, and every failed read beside it. */
   retry: () => void;
   /** No answer yet and the read waits for the network. */
   paused: boolean;
   /** The kept answer could not be read again: the one notice over it. */
   notice: RereadFailure | null;
-  /** The next page control. `unavailable`: in place, but the whole re-read comes first. */
+  /** The next page control. `unavailable`: in place, but the list is read again, or has to be, first. */
   more: { hasMore: boolean; loadingMore: boolean; failed: boolean; unavailable: boolean };
 }
 
+/** The whole read runs or waits for the network, not its next page. */
+const readingAgain = (read: ListRead) =>
+  (read.fetchStatus === undefined ? read.isFetching : read.fetchStatus !== 'idle') && read.isFetchingNextPage !== true;
 const pageFailed = (read: ListRead) =>
   (read.isFetchNextPageError === true || isNextPageError(read.error)) && read.data !== undefined && !withdrawsPages(read.error);
 const readFailed = (read: ListRead) => read.error != null && !pageFailed(read);
+const toldBeside = (reads: readonly ListRead[]) => reads.filter((read) => readFailed(read) && !withdrawsRecord(read.error));
 const answered = (read: ListRead) =>
   read.data !== undefined && read.isPlaceholderData !== true && !(readFailed(read) && withdrawsRecord(read.error));
 
@@ -51,11 +60,13 @@ export function answeredEmpty(reads: readonly ListRead[], rows: number): boolean
 
 /**
  * What a list shows (#5016). `reads` hold its rows, the paged one first. `companions` are further reads its content depends on, such as the
- * total that tells «no match» from «nothing yet». `rows` counts what would be drawn. `gate` hangs on `answeredEmpty`, never on a transport result.
+ * total that tells «no match» from «nothing yet». `beside` are reads it shows next to them, such as tab counts: they never decide the body, but
+ * their failure is told and asked again like any other. `rows` counts what would be drawn. `gate` hangs on `answeredEmpty`, never on a transport result.
  */
-export function listView({ reads, companions = [], rows, gate = { state: 'unchecked' }, denied = false }: {
+export function listView({ reads, companions = [], beside = [], rows, gate = { state: 'unchecked' }, denied = false }: {
   reads: readonly [ListRead, ...ListRead[]];
   companions?: readonly ListRead[];
+  beside?: readonly ListRead[];
   rows: number;
   gate?: ListGate;
   denied?: boolean;
@@ -63,6 +74,7 @@ export function listView({ reads, companions = [], rows, gate = { state: 'unchec
   const [paged] = reads;
   const all = [...reads, ...companions];
   const failed = all.filter(readFailed);
+  const besideFailed = toldBeside(beside);
   const unanswered = failed.filter((read) => !answered(read));
   const withdrawn = unanswered.some((read) => withdrawsRecord(read.error));
   const emptyPageFailed = rows === 0 && pageFailed(paged);
@@ -86,14 +98,25 @@ export function listView({ reads, companions = [], rows, gate = { state: 'unchec
       if (gate.state === 'error') gate.retry?.();
       else if (unanswered.length > 0) for (const read of unanswered) void read.refetch();
       else if (emptyPageFailed) void paged.fetchNextPage?.();
+      for (const read of besideFailed) void read.refetch();
     },
     paused: body === 'waiting' && all.some((read) => !answered(read) && read.fetchStatus === 'paused'),
-    notice: drawn ? rereadFailure(...failed.filter((read) => answered(read) || companions.includes(read))) : null,
+    notice: drawn ? rereadFailure(...failed.filter((read) => answered(read) || companions.includes(read)), ...besideFailed) : null,
     more: {
       hasMore: drawn && paged.hasNextPage === true,
       loadingMore: paged.isFetchingNextPage === true,
       failed: pageFailed(paged),
-      unavailable: readFailed(paged),
+      unavailable: readFailed(paged) || readingAgain(paged),
     },
+  };
+}
+
+/** The one notice over several lists on one screen, such as the columns of a board: it speaks for each that kept what it showed, and asks only those again. */
+export function sharedNotice(views: readonly Pick<ListView, 'notice'>[], beside: readonly ListRead[] = []): RereadFailure | null {
+  const failures = [...views.map((view) => view.notice), rereadFailure(...toldBeside(beside))].filter((failure) => failure !== null);
+  return failures.length === 0 ? null : {
+    count: failures.reduce((sum, failure) => sum + failure.count, 0),
+    retrying: failures.some((failure) => failure.retrying),
+    onRetry: () => { for (const failure of failures) failure.onRetry(); },
   };
 }

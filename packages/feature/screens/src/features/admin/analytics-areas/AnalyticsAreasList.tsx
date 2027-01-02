@@ -1,3 +1,4 @@
+import { ListSection } from '../../../components/ListFrame';
 import { GLOSSARY } from '../../../lib/copy/glossary';
 import { ManagedSystemMark, OutlineBadge } from '../../../ui/index';
 import {
@@ -16,10 +17,8 @@ import {
   SelectValue,
 } from '@ap/ui';
 import { Filter, Layers, Plus, Shield } from 'lucide-react';
-import { RereadFailedNotice } from '../../../components/RereadFailedNotice';
 import type { ListView } from '../../../lib/query/list-view';
 import type * as React from 'react';
-import { useRef } from 'react';
 
 import type { ResolveActorsResponse } from '../../../lib/api/actors';
 import type { AnalyticsAreaDto, ManagedSystemDto } from '../../../lib/api/registry-reads';
@@ -119,80 +118,81 @@ export function AnalyticsAreasCatalog({
   onClearFilters: () => void;
   actions: React.ReactNode;
 }) {
-  const catalogRef = useRef<HTMLElement>(null);
   const drawn = view.body === 'rows' || view.body === 'empty';
   return (
-    <section ref={catalogRef} tabIndex={-1} className="space-y-6" data-testid="analytics-areas-catalog">
-      <div data-testid="aa-guardrail-callout">
-        <Callout tone="blue" icon={<Shield className="h-4 w-4" />} title={guardrailTitle}>
-          {guardrailBody}
-        </Callout>
-      </div>
-
-      <div>
-        <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
-          <PanelSectionTitle id={ADMIN_LIST_FOCUS_FALLBACK_ID} tabIndex={-1} className="mb-0">
-            카탈로그
-          </PanelSectionTitle>
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            {drawn && <span className="text-xs text-text-muted">
-              분석 영역 {renderedAreaCount}개 · 시스템 {renderedSystems.length}개
-            </span>}
-            {actions}
+    <ListSection
+      view={view}
+      region={{ 'data-testid': 'analytics-areas-catalog' }}
+      head={
+        <>
+          <div data-testid="aa-guardrail-callout" className="mb-6">
+            <Callout tone="blue" icon={<Shield className="h-4 w-4" />} title={guardrailTitle}>
+              {guardrailBody}
+            </Callout>
           </div>
+          <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
+            <PanelSectionTitle id={ADMIN_LIST_FOCUS_FALLBACK_ID} tabIndex={-1} className="mb-0">
+              카탈로그
+            </PanelSectionTitle>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {drawn && <span className="text-xs text-text-muted">
+                분석 영역 {renderedAreaCount}개 · 시스템 {renderedSystems.length}개
+              </span>}
+              {actions}
+            </div>
+          </div>
+        </>
+      }
+      waiting={<p className="text-sm text-text-muted">불러오는 중…</p>}
+      failed={
+        <div className="flex items-center gap-2">
+          <p role="alert" className="text-sm text-accent-danger" data-testid="aa-list-error">
+            오류: {envelopeMessage(view.error)}
+          </p>
+          <Button size="sm" variant="secondary" onClick={view.retry}>다시 시도</Button>
         </div>
-
-        {view.notice && <div className="mb-3.5"><RereadFailedNotice failure={view.notice} detailRef={catalogRef} framed /></div>}
-        {view.body === 'failed' && (
-          <div className="flex items-center gap-2">
-            <p role="alert" className="text-sm text-accent-danger" data-testid="aa-list-error">
-              오류: {envelopeMessage(view.error)}
-            </p>
-            <Button size="sm" variant="secondary" onClick={view.retry}>다시 시도</Button>
-          </div>
-        )}
-        {view.body === 'waiting' ? (
-          <p className="text-sm text-text-muted">불러오는 중…</p>
-        ) : !drawn ? null : view.body === 'empty' ? (
-          <div
-            className="rounded-md border border-border-subtle bg-surface-card p-8 text-center text-sm text-text-muted"
-            data-testid="aa-empty-state"
+      }
+      empty={
+        <div
+          className="rounded-md border border-border-subtle bg-surface-card p-8 text-center text-sm text-text-muted"
+          data-testid="aa-empty-state"
+        >
+          등록된 시스템이 없습니다.
+        </div>
+      }
+    >
+      {renderedSystems.length === 0 ? (
+        <div
+          className="rounded-md border border-border-subtle bg-surface-card p-8 text-center text-sm text-text-muted"
+          data-testid="aa-filter-empty-state"
+        >
+          <p>필터에 해당하는 시스템이 없습니다.</p>
+          <Button
+            variant="subtle"
+            size="sm"
+            className="mt-3"
+            onClick={onClearFilters}
+            data-testid="aa-clear-filters"
           >
-            등록된 시스템이 없습니다.
-          </div>
-        ) : renderedSystems.length === 0 ? (
-          <div
-            className="rounded-md border border-border-subtle bg-surface-card p-8 text-center text-sm text-text-muted"
-            data-testid="aa-filter-empty-state"
-          >
-            <p>필터에 해당하는 시스템이 없습니다.</p>
-            <Button
-              variant="subtle"
-              size="sm"
-              className="mt-3"
-              onClick={onClearFilters}
-              data-testid="aa-clear-filters"
-            >
-              필터 해제
-            </Button>
-          </div>
-        ) : (
-          <div data-testid="aa-grouped-list" className="space-y-4">
-            {renderedSystems.map((m) => (
-              <GroupCard
-                key={m.id}
-                ms={m}
-                areas={areasByMs.get(m.id) ?? []}
-                resolved={resolved}
-                onRowClick={onRowClick}
-                onAddArea={() => onAddArea(m.id)}
-                canAddArea={canAddArea}
-              />
-            ))}
-          </div>
-        )}
-      </div>
-    </section>
+            필터 해제
+          </Button>
+        </div>
+      ) : (
+        <div data-testid="aa-grouped-list" className="space-y-4">
+          {renderedSystems.map((m) => (
+            <GroupCard
+              key={m.id}
+              ms={m}
+              areas={areasByMs.get(m.id) ?? []}
+              resolved={resolved}
+              onRowClick={onRowClick}
+              onAddArea={() => onAddArea(m.id)}
+              canAddArea={canAddArea}
+            />
+          ))}
+        </div>
+      )}
+    </ListSection>
   );
 }
 

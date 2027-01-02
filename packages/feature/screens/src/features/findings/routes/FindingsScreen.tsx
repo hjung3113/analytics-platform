@@ -1,12 +1,11 @@
+import { ListFrame } from '../../../components/ListFrame';
 import { actorLabelsById } from '../../../lib/cross-system/actor-labels';
 // The /findings list screen (FO ADR-0020 ListShell finding list), free of the router so the standalone route and the platform bridge mount one
 // definition (platform ADR-0071; #762 l). The URL goes through the host seam; the detail slot is the host's: `renderDetail` returns it
 // (standalone: the Finding detail panel, the empty state or nothing for a denied list; the bridge: `undefined`, the platform page draws the drawer).
 // Nothing here reaches the Finding detail tree.
 
-import { ListLoadMore } from '../../../components/ListLoadMore';
 import { ListStateMessage } from '../../../components/ListStateMessage';
-import { ListNotice } from '../../../lib/query/ReadContent';
 import { answeredEmpty, listView, type ListView } from '../../../lib/query/list-view';
 import { ScopedListDenialCard } from '../../../components/ScopedListDenialCard';
 import { getListDenialFocusTarget } from '../../../lib/cross-system/useDenialFocusReturn';
@@ -43,7 +42,6 @@ import { FindingListLoadingRow, FindingListRow, FindingListTable } from '../comp
 import {
   ActiveFilterBar,
   Checkbox,
-  ListShell,
   SearchInput,
   Select,
   SelectContent,
@@ -181,7 +179,6 @@ function FindingsListShell({
     write: writeSearch,
   });
   const filterId = React.useId();
-  const listRegionRef = React.useRef<HTMLDivElement>(null);
   const ownerFilterRef = React.useRef<HTMLButtonElement>(null);
   const safeReturnTo = getSafeVocReturnTo(returnTo);
   const areaLabel = useAnalyticsAreaFilterLabel(analyticsAreaId, managedSystemId);
@@ -357,7 +354,8 @@ function FindingsListShell({
   });
 
   const list = (
-    <ListShell
+    <ListFrame
+      view={view}
       {...(!isReadDenied ? {
         toolbar: {
           actions: (
@@ -421,73 +419,65 @@ function FindingsListShell({
           </div>
         ) : undefined
       }
-      notice={<ListNotice view={view} detailRef={listRegionRef} />}
-      list={
+      head={!isReadDenied && (
         <>
-          <div ref={listRegionRef} tabIndex={-1}>
-            <FindingsListBody
-              findings={findings}
-              total={total}
-              searchFiltered={q !== undefined}
-              body={view.body}
-              capability={capability}
-              cardProps={cardProps}
-              isFilteredEmpty={isFilteredEmpty}
-              assignmentFiltered={assignment !== undefined}
-              filterBar={
-                !isReadDenied ? (
-                  <ActiveFilterBar
-                    items={activeFilters}
-                    onClearAll={onResetFilters}
-                    className="mx-5 my-2"
-                  />
-                ) : null
-              }
-              hasFilterBar={!isReadDenied && activeFilters.length > 0}
-              filterDescription={
-                analyticsAreaId !== undefined || status !== undefined
-                  ? [
-                      ...activeFilters.map((filter) => filter.label),
-                      ...(assignment === undefined
-                        ? []
-                        : [assignment === 'assigned' ? OWNER_COPY.assigned : OWNER_COPY.unassigned]),
-                    ].join(', ')
-                  : undefined
-              }
-              selectedId={selectedId}
-              actorsById={actorsById}
-              actorsPending={actorsPending}
-              teamNamesById={teamNamesById}
-              onSelect={onSelect}
-              onRetry={view.retry}
-              onResetFilters={onResetFilters}
-              resetFocusTarget={ownerFilterRef}
-            />
+          <div className="border-b border-border-subtle px-5 py-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-semibold text-text-muted">
+                {GLOSSARY.findingList}
+              </h3>
+              {(view.body === 'rows' || view.body === 'empty') && total !== undefined ? (
+                <span className="text-xs text-text-muted">{formatCount(total)}</span>
+              ) : null}
+            </div>
           </div>
-          {!isReadDenied ? (
-            <ListLoadMore
-              {...view.more}
-              onLoadMore={() => void listQuery.fetchNextPage()}
-            />
-          ) : null}
+          <ActiveFilterBar items={activeFilters} onClearAll={onResetFilters} className="mx-5 my-2" />
         </>
-      }
+      )}
+      more={{ onLoadMore: () => void listQuery.fetchNextPage() }}
       {...(!renderDetailInPlace && detailPanel !== undefined ? { detailPanel } : {})}
-    />
+    >
+      <FindingsListBody
+        findings={findings}
+        searchFiltered={q !== undefined}
+        body={view.body}
+        capability={capability}
+        cardProps={cardProps}
+        isFilteredEmpty={isFilteredEmpty}
+        assignmentFiltered={assignment !== undefined}
+        hasFilterBar={!isReadDenied && activeFilters.length > 0}
+        filterDescription={
+          analyticsAreaId !== undefined || status !== undefined
+            ? [
+                ...activeFilters.map((filter) => filter.label),
+                ...(assignment === undefined
+                  ? []
+                  : [assignment === 'assigned' ? OWNER_COPY.assigned : OWNER_COPY.unassigned]),
+              ].join(', ')
+            : undefined
+        }
+        selectedId={selectedId}
+        actorsById={actorsById}
+        actorsPending={actorsPending}
+        teamNamesById={teamNamesById}
+        onSelect={onSelect}
+        onRetry={view.retry}
+        onResetFilters={onResetFilters}
+        resetFocusTarget={ownerFilterRef}
+      />
+    </ListFrame>
   );
   return renderDetailInPlace ? <>{list}{detailPanel}</> : list;
 }
 
 function FindingsListBody({
   findings,
-  total,
   body,
   capability,
   cardProps,
   isFilteredEmpty,
   searchFiltered,
   assignmentFiltered,
-  filterBar,
   hasFilterBar,
   filterDescription,
   selectedId,
@@ -500,14 +490,12 @@ function FindingsListBody({
   resetFocusTarget,
 }: {
   findings: FindingDto[];
-  total: number | undefined;
   body: ListView['body'];
   capability: string;
   cardProps: ReturnType<typeof useListDenial>['cardProps'];
   isFilteredEmpty: boolean;
   searchFiltered: boolean;
   assignmentFiltered: boolean;
-  filterBar: React.ReactNode;
   hasFilterBar: boolean;
   filterDescription: string | undefined;
   selectedId: string | null;
@@ -521,20 +509,6 @@ function FindingsListBody({
 }): React.ReactElement {
   return (
     <section className="flex min-h-full flex-col">
-      {body !== 'refused' ? (
-        <div className="border-b border-border-subtle px-5 py-3">
-          <div className="flex items-center justify-between">
-            <h3 className="text-xs font-semibold text-text-muted">
-              {GLOSSARY.findingList}
-            </h3>
-            {(body === 'rows' || body === 'empty') && total !== undefined ? (
-              <span className="text-xs text-text-muted">{formatCount(total)}</span>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
-
-      {filterBar}
       {body === 'waiting' ? (
         <FindingListTable busy>
           <FindingListLoadingRow />

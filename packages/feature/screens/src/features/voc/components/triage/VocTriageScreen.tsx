@@ -52,11 +52,11 @@ export type TriageTab = 'unassigned' | 'untriaged' | 'high' | 'waiting';
  * What the queue column shows: `heldRows` were answered, `drawnRows` are left after the writes of this screen. Only the first read
  * expects rows (`queueFirstRead`): a tab that answered empty keeps its width and says in one line that it is read again.
  */
-export function triageQueuePhase(read: ListRead | undefined, drawnRows: number, heldRows = drawnRows) {
+export function triageQueuePhase(read: ListRead | undefined, drawnRows: number, heldRows = drawnRows, countsRead?: ListRead) {
   if (!read) return { queuePending: false, queueFirstRead: false, queueError: false, reread: null };
   // Rows taken out here do not make the queue an empty answer while it is read again.
   const emptiedHere = drawnRows === 0 && heldRows > 0 && (read.isFetching || read.error !== null);
-  const view = listView({ reads: [emptiedHere ? { ...read, isPlaceholderData: true } : read], rows: drawnRows });
+  const view = listView({ reads: [emptiedHere ? { ...read, isPlaceholderData: true } : read], beside: countsRead ? [countsRead] : [], rows: drawnRows });
   const queuePending = view.body === 'waiting' || (view.body === 'empty' && read.isFetching);
   return {
     queuePending,
@@ -71,13 +71,15 @@ export interface VocTriageScreenProps {
   panelDrafts?: TriagePanelDrafts;
   ownWrites?: TriageOwnWrites;
   items: VocListItem[];
-  queueFooter?: React.ReactNode;
+  queueFooter?: React.ComponentProps<typeof TriageQueue>['children'];
   hasMore?: boolean;
   selectedId: string | null;
   selectionRead?: { outcome: ReadOutcome; busy: boolean; refetch: () => Promise<unknown> };
   activeTab: TriageTab;
   /** How the active tab's queue read stands. What the column shows for it depends on the rows that are drawn (`triageQueuePhase`). */
   queueRead?: ListRead;
+  /** The read behind `queueTotal` and `tabCounts`, while they are shown. */
+  countsRead?: ListRead;
   /** False while there is no queue answer to read rows from: before the first one, and after a refusal withdrew it. */
   queueAnswered?: boolean;
   /** Exclusion context: tab and Managed System scope, independent of selection/pin. */
@@ -131,6 +133,7 @@ export function VocTriageScreen({
   selectionRead,
   activeTab,
   queueRead,
+  countsRead,
   queueAnswered = true,
   queueContext,
   queueSettled,
@@ -189,7 +192,7 @@ export function VocTriageScreen({
   const localOwnWrites = useTriageOwnWrites();
   const ownWrites = sharedOwnWrites ?? localOwnWrites;
   const queueRows = useMemo(() => liveQueue.map((voc) => shownRow(voc, ownWrites)), [liveQueue, ownWrites]);
-  const queuePhase = triageQueuePhase(queueRead, queueRows.length, items.length);
+  const queuePhase = triageQueuePhase(queueRead, queueRows.length, items.length, countsRead);
   const { queuePending, queueFirstRead, queueError } = queuePhase;
   // The VOC whose panel is on screen: the selected one, or the first of the queue. If its row
   // leaves by a server answer of the queue while its own detail read is running, keep it on screen
@@ -358,7 +361,7 @@ export function VocTriageScreen({
           aria-labelledby={`triage-tab-${activeTab}`}
           // One width with a VOC beside it and while it loads. An empty or failed queue has nothing beside it and takes the whole width.
           className={cn(
-            'min-w-0 overflow-y-auto',
+            'min-w-0 overflow-hidden',
             isFullscreen ? 'hidden' : panelShown || queueFirstRead ? 'w-90' : 'flex-1',
             !panelShown && queueFirstRead && 'border-r border-border-subtle',
           )}

@@ -4,7 +4,6 @@
 
 import { listForbiddenRequest, useListDenial } from '../../../lib/cross-system/useListDenial';
 import { listView } from '../../../lib/query/list-view';
-import { useHostSeam } from '../../../lib/host/host-seam';
 import { useHostSearchWriter } from '../../../lib/host/useHostSearchWriter';
 import { useAnalyticsAreaFilterLabel } from '../../../lib/useAnalyticsAreaFilterLabel';
 import { useCommittedSearchDraft } from '../../../lib/useCommittedSearchDraft';
@@ -23,7 +22,6 @@ import { type VocSearch, validateVocSearch } from './voc-search';
 type SearchUpdate = (previous: VocSearch) => VocSearch;
 
 export function useInboxState(view: 'inbox' | 'my') {
-  const { clearDeniedVocRead } = useHostSeam();
   // Writes fold on the latest pending search and any host navigation drops the fold (useHostSearchWriter).
   const { search, write: writeSearch } = useHostSearchWriter('/vocs', validateVocSearch);
   const write = React.useCallback(
@@ -167,7 +165,6 @@ export function useInboxState(view: 'inbox' | 'my') {
     managedSystemId: search.managedSystem,
     identity: keyHash,
     ...(view === 'inbox' ? {
-      onDenied: () => clearDeniedVocRead?.(keyHash),
       drawer: {
         selectedId: search.selected ?? null,
         close: () => writeSearch(({ selected: _selected, ...rest }) => rest, { replace: true }),

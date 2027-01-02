@@ -1,4 +1,3 @@
-import { behindGate } from '../../../lib/query/read-retention';
 import { mapUnknownError } from '../../../lib/api/errorMapper';
 import { mintIdempotencyKey } from '../../../lib/api/idempotency';
 import { listMilestones } from '../../../lib/api/milestones';
@@ -87,7 +86,6 @@ export function TaskMilestoneEditor({
   // ['milestones'] invalidations reach it; loads only while open.
   const choices = useCheckQuery({
     queryKey: ['milestones', 'task-options', managedSystemId] as const,
-    meta: behindGate('milestones', managedSystemId),
     queryFn: ({ signal }) => listMilestones({ managed_system_id: managedSystemId, signal }),
     enabled: editing,
     staleTime: 30 * 1000,

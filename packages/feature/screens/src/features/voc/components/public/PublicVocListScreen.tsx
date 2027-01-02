@@ -4,9 +4,8 @@
 // permission. The host owns the URL: this screen takes the query and reports changes. Rows carry the public list
 // fields only (display id, title, system, reporter-facing status, update time, own-VOC marker).
 
-import { ListLoadMore } from '../../../../components/ListLoadMore';
+import { ListSection } from '../../../../components/ListFrame';
 import { ListStateMessage } from '../../../../components/ListStateMessage';
-import { ListNotice } from '../../../../lib/query/ReadContent';
 import { listView } from '../../../../lib/query/list-view';
 import { LIST_SEARCH_PLACEHOLDER } from '../../../../lib/copy/list-search';
 import { SCOPE_SELECTOR_COPY } from '../../../../lib/copy/managed-system-scope';
@@ -20,10 +19,10 @@ import {
   RowSelectionBar, ToggleGroup, ToggleGroupItem, cn,
   isFocusUnclaimed,
 } from '@ap/ui';
-import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import * as React from 'react';
 import { isFinalAnswer } from '../../../../lib/query/refused-read';
-import { PUBLIC_VOC_PAGES_KEY, publicVocListsRefusedWith } from '../../hooks/publicVocRefusal';
+import { PUBLIC_VOC_PAGES_KEY } from '../../hooks/publicVocRefusal';
 import { fetchPublicVocPage } from './public-voc-api';
 import { PUBLIC_VOC_QUERY_MAX, type PublicVocQuery } from './public-voc-query';
 
@@ -61,20 +60,12 @@ export function PublicVocListScreen({
   query, onQueryChange, initialFocus, onInitialFocusClaimed, selectedId, onSelect,
 }: PublicVocListScreenProps): React.ReactElement {
   const { q, mine, systemId } = query;
-  const client = useQueryClient();
   const queryKey = [...PUBLIC_VOC_PAGES_KEY, { q, mine, systemId }] as const;
   // The cursor never enters the URL or the key; any key change restarts at page one.
   const list = useInfiniteQuery({
     queryKey,
     initialPageParam: undefined as string | undefined,
-    queryFn: async ({ signal, pageParam }) => {
-      try {
-        return await fetchPublicVocPage({ q, mine, systemId }, { signal, cursor: pageParam });
-      } catch (error) {
-        publicVocListsRefusedWith(client, queryKey, error, signal);
-        throw error;
-      }
-    },
+    queryFn: ({ signal, pageParam }) => fetchPublicVocPage({ q, mine, systemId }, { signal, cursor: pageParam }),
     getNextPageParam: (last) => (last.page.has_more ? last.page.cursor : undefined),
     staleTime: 30_000,
     retry: (failureCount, error) => !isFinalAnswer(error) && failureCount < 1,
@@ -149,28 +140,90 @@ export function PublicVocListScreen({
     }
   }, [list.fetchStatus, pageFailed, hasMore, list.data, queryKeyId]);
 
-  let body: React.ReactNode;
-  if (view.body === 'waiting' && !view.paused) {
-    body = <div aria-busy="true">{SKELETON_KEYS.map((key) => <div key={key} className="h-18 border-b border-border-subtle" />)}</div>;
-  } else if (view.body === 'failed' || view.paused) {
-    body = (
-      <div role="alert">
-        <EmptyState title={VOC_LIST_LOAD_ERROR_LABELS.title} body={view.paused ? '연결을 확인한 뒤 다시 시도해 주세요.' : VOC_LIST_LOAD_ERROR_LABELS.body}
+  const failed = (
+    <div role="alert">
+      <EmptyState title={VOC_LIST_LOAD_ERROR_LABELS.title} body={view.paused ? '연결을 확인한 뒤 다시 시도해 주세요.' : VOC_LIST_LOAD_ERROR_LABELS.body}
+        action={
+          <Button type="button" disabled={list.isFetching} onClick={() => {
+            sectionRef.current?.focus();
+            if (view.paused) void list.refetch();
+            else view.retry();
+          }}>{VOC_LIST_LOAD_ERROR_LABELS.retry}</Button>
+        } />
+    </div>
+  );
+  return (
+    <ListSection
+      view={view}
+      sectionRef={sectionRef}
+      region={{ 'aria-label': 'VOC 목록', className: 'flex h-full min-h-0 flex-col focus-visible:-outline-offset-2' }}
+      head={
+        // At 36rem of toolbar content width, the filter pair leaves room for search beside it.
+        <ListToolbar
+          className="@container [&>[data-list-toolbar-actions]]:w-full [&>[data-list-toolbar-actions]]:py-0"
           action={
-            <Button type="button" disabled={list.isFetching} onClick={() => {
-              sectionRef.current?.focus();
-              if (view.paused) void list.refetch();
-              else view.retry();
-            }}>{VOC_LIST_LOAD_ERROR_LABELS.retry}</Button>
-          } />
-      </div>
-    );
-  } else if (view.body === 'empty') {
-    body = q !== '' ? <ListStateMessage variant="empty" title={VOC_SEARCH_EMPTY_LABEL} />
+            <div className="flex w-full flex-wrap items-center gap-x-2">
+              <div className="flex min-h-toolbar shrink-0 items-center gap-2" data-public-voc-filters>
+                <div className="contents" data-public-voc-control="mine">
+                  <ToggleGroup type="single" appearance="filter" size="sm" aria-label="범위" value={mine ? 'mine' : 'all'}
+                    onValueChange={(value) => { if (value !== '') onQueryChange({ mine: value === 'mine' }); }}>
+                    <ToggleGroupItem value="all" appearance="selected-filter">전체</ToggleGroupItem>
+                    <ToggleGroupItem value="mine" appearance="selected-filter">내가 등록한</ToggleGroupItem>
+                  </ToggleGroup>
+                </div>
+                <div className="contents" data-public-voc-control="system">
+                  <Select value={systemId ?? ALL_SYSTEMS} onValueChange={(value) => { onQueryChange({ systemId: value === ALL_SYSTEMS ? null : value }); }}>
+                    <SelectTrigger className="w-28 shrink-0 [&>svg]:shrink-0" aria-label="시스템" disabled={systems.isError} aria-busy={systems.isPending || undefined}><span className="min-w-0 flex-1 truncate text-left"><SelectValue /></span></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={ALL_SYSTEMS}>{SCOPE_SELECTOR_COPY.allLabel}</SelectItem>
+                      {!knownSystem && systemId !== null && <SelectItem value={systemId}>선택한 시스템</SelectItem>}
+                      {systemItems.map((system) => <SelectItem key={system.id} value={system.id}>{system.name}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+              <div className="flex min-h-toolbar w-full min-w-0 items-center @xl:w-auto @xl:flex-1" data-public-voc-control="q">
+                <SearchInput size="default" className="w-full" placeholder={LIST_SEARCH_PLACEHOLDER} value={draft} onValueChange={setDraft} onCommit={commit} />
+              </div>
+              {systems.isError && (
+                <span role="alert" className="flex min-h-toolbar w-full flex-wrap items-center gap-1 text-xs text-text-danger">
+                  시스템 목록을 불러오지 못했습니다
+                  <Button type="button" size="sm" variant="secondary" onClick={() => { void systems.refetch(); }}>다시 시도</Button>
+                </span>
+              )}
+            </div>
+          }
+        />
+      }
+      scroll={{
+        ref: listBodyRef,
+        'data-testid': 'public-voc-list-scroll',
+        className: 'min-h-0 flex-1 overflow-y-auto',
+        onFocus: () => { focusInListBody.current = true; },
+        onBlur: (event) => {
+          if (!listBodyRef.current?.contains(event.relatedTarget)) focusInListBody.current = false;
+        },
+      }}
+      waiting={view.paused ? failed : <div aria-busy="true">{SKELETON_KEYS.map((key) => <div key={key} className="h-18 border-b border-border-subtle" />)}</div>}
+      failed={failed}
+      empty={q !== '' ? <ListStateMessage variant="empty" title={VOC_SEARCH_EMPTY_LABEL} />
       : filtered ? <ListStateMessage variant="filtered" title="조건에 맞는 VOC가 없습니다" />
-      : <ListStateMessage variant="empty" title="볼 수 있는 VOC가 없습니다" />;
-  } else {
-    body = (
+      : <ListStateMessage variant="empty" title="볼 수 있는 VOC가 없습니다" />}
+      more={{
+        buttonRef: loadMoreButtonRef,
+        onLoadMore: () => {
+          if (loadMoreButtonRef.current !== null && document.activeElement === loadMoreButtonRef.current) {
+            loadMoreFocusRef.current = {
+              key: queryKeyId,
+              pageCount: list.data?.pages.length ?? 0,
+              scrollTop: listBodyRef.current?.scrollTop ?? 0,
+            };
+            sectionRef.current?.focus({ preventScroll: true });
+          }
+          void list.fetchNextPage();
+        },
+      }}
+    >
       <ul>
         {items.map((voc) => (
           <li key={voc.id}>
@@ -194,74 +247,6 @@ export function PublicVocListScreen({
           </li>
         ))}
       </ul>
-    );
-  }
-
-  return (
-    <section ref={sectionRef} aria-label="VOC 목록" tabIndex={-1} className="flex h-full min-h-0 flex-col focus-visible:-outline-offset-2">
-      {/* At 36rem of toolbar content width, the filter pair leaves room for search beside it. */}
-      <ListToolbar
-        className="@container [&>[data-list-toolbar-actions]]:w-full [&>[data-list-toolbar-actions]]:py-0"
-        action={
-          <div className="flex w-full flex-wrap items-center gap-x-2">
-            <div className="flex min-h-toolbar shrink-0 items-center gap-2" data-public-voc-filters>
-              <div className="contents" data-public-voc-control="mine">
-                <ToggleGroup type="single" appearance="filter" size="sm" aria-label="범위" value={mine ? 'mine' : 'all'}
-                  onValueChange={(value) => { if (value !== '') onQueryChange({ mine: value === 'mine' }); }}>
-                  <ToggleGroupItem value="all" appearance="selected-filter">전체</ToggleGroupItem>
-                  <ToggleGroupItem value="mine" appearance="selected-filter">내가 등록한</ToggleGroupItem>
-                </ToggleGroup>
-              </div>
-              <div className="contents" data-public-voc-control="system">
-                <Select value={systemId ?? ALL_SYSTEMS} onValueChange={(value) => { onQueryChange({ systemId: value === ALL_SYSTEMS ? null : value }); }}>
-                  <SelectTrigger className="w-28 shrink-0 [&>svg]:shrink-0" aria-label="시스템" disabled={systems.isError} aria-busy={systems.isPending || undefined}><span className="min-w-0 flex-1 truncate text-left"><SelectValue /></span></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={ALL_SYSTEMS}>{SCOPE_SELECTOR_COPY.allLabel}</SelectItem>
-                    {!knownSystem && systemId !== null && <SelectItem value={systemId}>선택한 시스템</SelectItem>}
-                    {systemItems.map((system) => <SelectItem key={system.id} value={system.id}>{system.name}</SelectItem>)}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-            <div className="flex min-h-toolbar w-full min-w-0 items-center @xl:w-auto @xl:flex-1" data-public-voc-control="q">
-              <SearchInput size="default" className="w-full" placeholder={LIST_SEARCH_PLACEHOLDER} value={draft} onValueChange={setDraft} onCommit={commit} />
-            </div>
-            {systems.isError && (
-              <span role="alert" className="flex min-h-toolbar w-full flex-wrap items-center gap-1 text-xs text-text-danger">
-                시스템 목록을 불러오지 못했습니다
-                <Button type="button" size="sm" variant="secondary" onClick={() => { void systems.refetch(); }}>다시 시도</Button>
-              </span>
-            )}
-          </div>
-        }
-      />
-      <ListNotice view={view} detailRef={sectionRef} />
-      <div
-        ref={listBodyRef}
-        data-testid="public-voc-list-scroll"
-        className="min-h-0 flex-1 overflow-y-auto"
-        onFocus={() => { focusInListBody.current = true; }}
-        onBlur={(event) => {
-          if (!listBodyRef.current?.contains(event.relatedTarget)) focusInListBody.current = false;
-        }}
-      >
-        {body}
-        <ListLoadMore
-          buttonRef={loadMoreButtonRef}
-          {...view.more}
-          onLoadMore={() => {
-            if (loadMoreButtonRef.current !== null && document.activeElement === loadMoreButtonRef.current) {
-              loadMoreFocusRef.current = {
-                key: queryKeyId,
-                pageCount: list.data?.pages.length ?? 0,
-                scrollTop: listBodyRef.current?.scrollTop ?? 0,
-              };
-              sectionRef.current?.focus({ preventScroll: true });
-            }
-            void list.fetchNextPage();
-          }}
-        />
-      </div>
-    </section>
+    </ListSection>
   );
 }

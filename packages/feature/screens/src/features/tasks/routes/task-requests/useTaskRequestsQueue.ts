@@ -1,4 +1,3 @@
-import { behindGate } from '../../../../lib/query/read-retention';
 import { captureApiSession } from '../../../../lib/api/client';
 import { resolveActors } from '../../../../lib/api/actors';
 import { useMeBridge } from '../../../../lib/api/me';
@@ -125,12 +124,10 @@ export function useTaskRequestsQueue({
   const reviewerFiltersActive = reviewer !== undefined || reviewerTeam !== undefined;
   const summaryQuery = useQuery({
     queryKey: ['task-requests', managedSystem, 'summary'] as const,
-    meta: behindGate('task-requests', managedSystem),
     queryFn: ({ signal }) => fetchTaskRequests({ ...scope, signal, limit: 1 }),
   });
   const filteredSummaryQuery = useQuery({
     queryKey: ['task-requests', managedSystem, 'filtered-summary', ...reviewerKey] as const,
-    meta: behindGate('task-requests', managedSystem),
     queryFn: ({ signal }) =>
       fetchTaskRequests({
         ...scope,
@@ -150,7 +147,6 @@ export function useTaskRequestsQueue({
   ] as const;
   const taskRequestsQuery = useInfiniteQuery({
     queryKey: pagesKey,
-    meta: behindGate('task-requests', managedSystem),
     staleTime: 30_000,
     initialPageParam: undefined as string | undefined,
     queryFn: async ({ signal, pageParam }) => {
@@ -416,19 +412,13 @@ export function useTaskRequestsQueue({
   );
 
   const shown = items;
-  const queueView = listView({
+  const view = listView({
     reads: [taskRequestsQuery],
     companions: [summaryQuery],
+    beside: [filteredSummaryQuery],
     rows: items.length,
     denied: isPermissionDenied(taskRequestsQuery.error ?? summaryQuery.error),
   });
-  const view = {
-    ...queueView,
-    retry: () => {
-      queueView.retry();
-      if (filteredSummaryQuery.error !== null) void filteredSummaryQuery.refetch();
-    },
-  };
   const queueLost = view.body === 'refused' || (view.body === 'failed' && !view.more.failed);
 
   const isDecisionSessionCurrent = React.useMemo(() => captureApiSession(), []);

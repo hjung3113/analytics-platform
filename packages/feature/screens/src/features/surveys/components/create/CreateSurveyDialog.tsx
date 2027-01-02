@@ -1,6 +1,6 @@
-import { ListLoadMore } from '../../../../components/ListLoadMore';
+import { ListLoadMore } from '../../../../ui/components/ListLoadMore';
 import { SurveyQuestionsPreview } from '../SurveyQuestionsPreview';
-import { ReadAgainButton } from '../../../../components/RereadFailedNotice';
+import { ReadAgainButton, RereadFailedNotice } from '../../../../components/RereadFailedNotice';
 import { mapUnknownError } from '../../../../lib/api/errorMapper';
 import { fetchCapabilityScopeViaClient } from '../../../../lib/api/permission-reads';
 import { fetchManagedSystems } from '../../../../lib/api/registry-reads';
@@ -15,6 +15,7 @@ import {
   analyticsAreasCatalogQuery,
 } from '../../../../lib/cross-system/analyticsAreasCatalog';
 import { searchDebounceMs } from '../../../../lib/forms/search-debounce';
+import { listView } from '../../../../lib/query/list-view';
 import {
   type SurveyStartingPoint,
   surveyTypeSchema,
@@ -142,10 +143,10 @@ export function CreateSurveyDialog({
     open && canManage && mode === 'existing' && !blocked,
   );
   const templateItems = !blocked && !templates.isFetching ? (templates.data?.items ?? []) : [];
-  const sourceItems =
-    !blocked && (!sources.isFetching || sources.isFetchingNextPage)
-      ? (sources.data?.pages.flatMap((page) => page.items) ?? [])
-      : [];
+  const sourceItems = blocked ? [] : (sources.data?.pages.flatMap((page) => page.items) ?? []);
+  // A kept choice is safe to press: its own fresh read, not this list, arms the submit.
+  const sourceList = listView({ reads: [sources], rows: sourceItems.length, denied: blocked });
+  const startingPointsRef = React.useRef<HTMLElement>(null);
   const template = templates.data?.items.find((item) => item.template_id === templateId);
   const systems = useQuery({
     queryKey: ['managed-systems', { includeArchived: false }],
@@ -264,16 +265,11 @@ export function CreateSurveyDialog({
       (mode === 'existing' && source.isFetching));
   const startingPointListLoading =
     (mode === 'builtin' && templates.isFetching) ||
-    (mode === 'existing' && sources.isFetching && !sources.isFetchingNextPage);
+    (mode === 'existing' && sourceList.body === 'waiting');
   const startingPointListUnavailable =
-    (mode === 'builtin' && templates.isError) || (mode === 'existing' && sources.isError);
+    (mode === 'builtin' && templates.isError) || (mode === 'existing' && sourceList.body === 'failed');
   const noAvailableStartingPoints =
-    mode === 'existing' &&
-    !blocked &&
-    sources.isSuccess &&
-    !sources.isFetching &&
-    !sources.hasNextPage &&
-    sourceItems.length === 0;
+    mode === 'existing' && sourceList.body === 'empty';
   let submitDisabledReason: string | undefined;
   if (!canManage) {
     submitDisabledReason = COPY.permissionUnavailable;
@@ -666,7 +662,7 @@ export function CreateSurveyDialog({
                 </div>
               ) : null}
               {mode !== 'blank' && (
-                <section aria-label={COPY.preview} className="flex flex-col gap-2">
+                <section ref={startingPointsRef} tabIndex={-1} aria-label={COPY.preview} className="flex flex-col gap-2">
                   {!system ? (
                     <p>{COPY.chooseSystem}</p>
                   ) : !systemInScope ? (
@@ -692,12 +688,11 @@ export function CreateSurveyDialog({
                           )}
                         </>
                       )}
-                      {(mode === 'builtin'
-                        ? templates.isFetching
-                        : sources.isFetching && !sources.isFetchingNextPage) && (
-                        <output>{COPY.loading}</output>
+                      {mode === 'existing' && sourceList.notice && (
+                        <RereadFailedNotice failure={sourceList.notice} detailRef={startingPointsRef} framed />
                       )}
-                      {(mode === 'builtin' ? templates.isError : sources.isError) && !blocked ? (
+                      {startingPointListLoading && <output>{COPY.loading}</output>}
+                      {startingPointListUnavailable && !blocked ? (
                         <p role="alert" className="text-sm text-text-danger">
                           {COPY.loadFailed}
                         </p>
@@ -756,22 +751,12 @@ export function CreateSurveyDialog({
                           )}
                         </FormField>
                       )}
-                      {mode === 'existing' &&
-                        sources.isSuccess &&
-                        !sources.isFetching &&
-                        !blocked &&
-                        !sources.hasNextPage &&
-                        sources.data.pages.every((page) => page.items.length === 0) && (
-                          <p>{search.trim() ? COPY.searchEmpty : COPY.empty}</p>
-                        )}
+                      {noAvailableStartingPoints && <p>{search.trim() ? COPY.searchEmpty : COPY.empty}</p>}
                       {mode === 'existing' && (
                         <ListLoadMore
                           label={COPY.more}
                           divider={false}
-                          hasMore={sources.hasNextPage}
-                          loadingMore={sources.isFetchingNextPage}
-                          // The dialog tells the failure above and has its own retry of the whole list.
-                          failed={false}
+                          {...sourceList.more}
                           onLoadMore={() => void sources.fetchNextPage()}
                         />
                       )}

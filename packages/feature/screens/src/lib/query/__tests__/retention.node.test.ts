@@ -71,7 +71,7 @@ it('joins the /me reread triggered by independent role-required refusals', async
   }
 });
 
-it('keeps a current answer through routine refusals and a local patch cannot confirm it after an outage', async () => {
+it('asks a current answer again once for a new refusal of the reader, keeps it through routine ones, and a local patch cannot confirm it after an outage', async () => {
   const client = createFeatureQueryClient();
   const key = ['summary'];
   const summary = endpoint(() => 'current');
@@ -81,12 +81,15 @@ it('keeps a current answer through routine refusals and a local patch cannot con
     await client.fetchQuery({ ...meBridgeQueryOptions(), queryFn: () => ({ actor: { role_level: 'user' } }) });
     summary.deliver();
     await settle();
-    for (const error of [refused, new ApiError(404, { code: 'not_found.record', message: 'Missing' })]) {
-      await client.fetchQuery({
-        queryKey: ['child'], queryFn: async () => { throw error; }, retry: false,
-      }).catch(() => undefined);
-    }
-    expect(summary.requests).toBe(1);
+    const child = (error: ApiError) => client.fetchQuery({
+      queryKey: ['child'], queryFn: async () => { throw error; }, retry: false,
+    }).catch(() => undefined);
+    await child(refused);
+    expect(summary.requests).toBe(2);
+    summary.deliver();
+    await settle();
+    for (const error of [refused, new ApiError(404, { code: 'not_found.record', message: 'Missing' })]) await child(error);
+    expect(summary.requests).toBe(2);
     await client.fetchQuery({ queryKey: key, queryFn: async () => { throw outage; }, retry: false });
   } catch (error) {
     expect(error).toBe(outage);

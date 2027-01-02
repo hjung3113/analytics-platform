@@ -1,4 +1,4 @@
-import { ListLoadMore } from '../../../../components/ListLoadMore';
+import { ListLoadMore } from '../../../../ui/components/ListLoadMore';
 import { ApiError } from '../../../../lib/api/types';
 import { SURVEY_EVIDENCE_PICKER_COPY as COPY } from '../../../../lib/copy/survey-evidence-picker';
 import { useManagedSystemNames } from '../../../../lib/cross-system/useManagedSystemNames';

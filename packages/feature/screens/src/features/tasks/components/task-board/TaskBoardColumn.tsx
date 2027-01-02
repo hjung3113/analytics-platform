@@ -1,4 +1,4 @@
-import { ListLoadMore } from '../../../../components/ListLoadMore';
+import { ListLoadMore } from '../../../../ui/components/ListLoadMore';
 import { TASK_BOARD_COPY } from '../../../../lib/copy/task-board';
 import type { TaskDto, TaskStatus } from '@ap/feature-shared';
 import { InternalTaskBadge } from '../../../../ui/index';

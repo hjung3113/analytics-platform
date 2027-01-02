@@ -10,7 +10,7 @@ vi.mock('../../../../lib/host/useHostSearchWriter', () => ({ useHostSearchWriter
   const [search, setSearch] = useState<Record<string, unknown>>({});
   return { search, write: setSearch };
 } }));
-vi.mock('@ap/ui', async importOriginal => ({ ...(await importOriginal<typeof import('@ap/ui')>()), ListShell: ({ tabs, list, detailPanel }: { tabs: ReactNode; list: ReactNode; detailPanel: ReactNode }) => <main>{tabs}{list}{detailPanel}</main> }));
+vi.mock('@ap/ui', async importOriginal => ({ ...(await importOriginal<typeof import('@ap/ui')>()), ListShell: ({ tabs, notice, list, detailPanel }: { tabs: ReactNode; notice?: ReactNode; list: ReactNode; detailPanel: ReactNode }) => <main>{tabs}{notice}{list}{detailPanel}</main> }));
 
 const group = { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', name: '운영 조회', description: '목록 설명', kind: 'operator', owner: { actor_id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', display_name: '작성자' }, capabilities: ['workspace.read'], shared_with: [], grant_count: 2, can_edit: true, updated_at: '2026-11-17T00:00:00.000Z' };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });

@@ -15,7 +15,7 @@ import { EvidenceScreen } from '../EvidenceScreen';
 
 vi.mock('@ap/ui', async (original) => ({
   ...(await original<typeof import('@ap/ui')>()),
-  ListShell: ({ list }: { list: ReactNode; detailPanel?: ReactNode }) => <div>{list}</div>,
+  ListShell: ({ notice, list }: { notice?: ReactNode; list: ReactNode; detailPanel?: ReactNode }) => <div>{notice}{list}</div>,
 }));
 
 const PARENT = '22222222-2222-4222-8222-222222222222';

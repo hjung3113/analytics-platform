@@ -346,11 +346,20 @@ describe('InboxScreen sibling replacement under real host seam', () => {
         ?.resolve(json({ items: [row(VOC_2, 'B 이전 행', MS_B)], page: { has_more: false } }));
     });
     expect(await screen.findByText('B 이전 행')).toBeInTheDocument();
-
-    // A returns 403; B's replacement starts and is held pending while A's visible denial runs host eviction.
     await act(async () => {
       pendingVocCalls
         .find((c) => c.managedSystemId === MS_A)
+        ?.resolve(json({ items: [row(VOC_1, 'A 이전 행', MS_A)], page: { has_more: false } }));
+    });
+    expect(await screen.findByText('A 이전 행')).toBeInTheDocument();
+    await act(async () => {
+      void client.refetchQueries({ queryKey: ['vocs', 'inbox'], predicate: (query) => JSON.stringify(query.queryKey).includes(MS_A) });
+    });
+    await waitFor(() => expect(pendingVocCalls).toHaveLength(3));
+
+    // A is asked again and returns 403; B's replacement starts and is held pending while A's visible denial closes its drawer.
+    await act(async () => {
+      pendingVocCalls[2]
         ?.resolve(
           json(
             {
@@ -364,8 +373,8 @@ describe('InboxScreen sibling replacement under real host seam', () => {
     });
 
     await screen.findByRole('heading', { name: /VOC 처리함/ });
-    await waitFor(() => expect(pendingVocCalls).toHaveLength(3));
-    const replacement = pendingVocCalls[2];
+    await waitFor(() => expect(pendingVocCalls).toHaveLength(4));
+    const replacement = pendingVocCalls[3];
     expect(replacement?.managedSystemId).toBe(MS_B);
     expect(replacement?.signal?.aborted).toBe(false);
     expect(screen.queryByText('B 이전 행')).toBeNull();
@@ -374,7 +383,7 @@ describe('InboxScreen sibling replacement under real host seam', () => {
       replacement?.resolve(json({ items: [row(VOC_3, 'B 최신 행', MS_B)], page: { has_more: false } }));
     });
     expect(await screen.findByText('B 최신 행')).toBeInTheDocument();
-    expect(pendingVocCalls.map((c) => c.managedSystemId)).toEqual([MS_A, MS_B, MS_B]);
+    expect(pendingVocCalls.map((c) => c.managedSystemId)).toEqual([MS_A, MS_B, MS_A, MS_B]);
   });
 
   it('shows loading instead of empty state during an offline inbox replacement, then renders the answer after reconnect', async () => {

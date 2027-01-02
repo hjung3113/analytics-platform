@@ -1,7 +1,6 @@
+import { ListFrame } from '../../../components/ListFrame';
 import { ListDenialFocus } from '../../../components/ListAccessRequestPanel';
-import { ListLoadMore } from '../../../components/ListLoadMore';
 import { ListStateMessage } from '../../../components/ListStateMessage';
-import { ListNotice } from '../../../lib/query/ReadContent';
 import { PERMISSION_BLOCKED_REASONS } from '../../../lib/copy/permission-reasons';
 import { TASK_REQUEST_COPY, TASK_REQUEST_LINK_MISSING_MESSAGE } from '../../../lib/copy/task-requests';
 import { RESPONSIBILITY_COPY } from '../../../lib/copy/tasks';
@@ -14,7 +13,6 @@ import { shortId } from '../../../lib/identity';
 import type { TaskRequestDto } from '@ap/feature-shared';
 import {
   Button,
-  ListShell,
   ListToolbar,
   PermissionBlockedPanel,
   Select,
@@ -78,7 +76,7 @@ export interface TaskRequestsScreenProps {
 }
 
 export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, renderMissingDetail, renderDetailError, queueLabel, detailOnly }: TaskRequestsScreenProps) {
-  const listMotion = useListMotion();
+  const listMotion = useListMotion({ scroller: 'ancestor' });
   // Writes fold on the latest pending search and any host navigation drops the fold (useHostSearchWriter).
   const { search, write } = useHostSearchWriter('/tasks', validateTaskRequestsSearch);
   const { param: selectedParam, managedSystem } = search;
@@ -105,9 +103,8 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
   }, []);
   const listRef = useRef<HTMLDivElement>(null);
   const loadMoreButtonRef = useRef<HTMLButtonElement>(null);
-  const listRegionRef = useRef<HTMLDivElement>(null);
   const queueRetryButton = useCallback(() =>
-    listRegionRef.current?.querySelector<HTMLButtonElement>('[role="alert"] button, [data-testid="list-state-message"][data-variant="error"] button') ?? null,
+    listRef.current?.closest('[data-shell="list"]')?.querySelector<HTMLButtonElement>('[role="alert"] button, [data-testid="list-state-message"][data-variant="error"] button') ?? null,
   []);
   const denialCard = useRef<HTMLDivElement>(null);
   const replaceSelection = useCallback(
@@ -413,7 +410,7 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
 
   const resetFocusTarget = () => {
     if (reviewerFilterRef.current) return reviewerFilterRef.current;
-    const container = listRef.current?.parentElement;
+    const container = listRef.current?.closest('[data-shell="list"]');
     return (
       container?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') ??
       container?.querySelector<HTMLElement>('[role="tab"]') ??
@@ -423,165 +420,145 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
 
   return (
     <>
-      <ListShell
-        list={
-          <>
-            {!refused && <ListToolbar
-              tabs={queue.tabs}
-              activeTab={queue.activeTab}
-              onTabChange={(next) => {
-                clearHandoff();
-                queue.setActiveTab(next as TaskRequestTab);
-              }}
-              action={
-                showReviewerFilter ? (
-                  <Select value={filterValue} onValueChange={applyFilterValue}>
-                    <SelectTrigger ref={reviewerFilterRef} density="compact" aria-label="검토자 필터" className="w-44">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="all">{RESPONSIBILITY_COPY.allReviewers}</SelectItem>
-                      <SelectItem value="me">{RESPONSIBILITY_COPY.mine}</SelectItem>
-                      <SelectGroup>
-                        <SelectLabel>{RESPONSIBILITY_COPY.modes.actor}</SelectLabel>
-                        {eligibleActors.map((actor) => (
-                          <SelectItem key={actor.id} value={`actor:${actor.id}`}>
-                            {personFallbackLabel({
-                              id: actor.id,
-                              displayName: actor.display_name,
-                              email: actor.email,
-                            })}
-                          </SelectItem>
-                        ))}
-                        {activeReviewer !== undefined &&
-                          activeReviewer !== 'me' &&
-                          !eligibleActors.some((actor) => actor.id === activeReviewer) && (
-                            <SelectItem value={`actor:${activeReviewer}`} disabled>
-                              {personFallbackLabel({
-                                id: activeReviewer,
-                                displayName: queue.names.actorsById[activeReviewer]?.display_name,
-                                email: queue.names.actorsById[activeReviewer]?.email,
-                                pending: queue.names.actorsPending,
-                              })}{' '}
-                              · {RESPONSIBILITY_COPY.ineligible}
-                            </SelectItem>
-                          )}
-                      </SelectGroup>
-                      {teamCandidateIds.length > 0 && (
-                        <SelectGroup>
-                          <SelectLabel>{RESPONSIBILITY_COPY.modes.team}</SelectLabel>
-                          {teamCandidateIds.map((id) => (
-                            <SelectItem key={id} value={`team:${id}`}>
-                              {RESPONSIBILITY_COPY.teamMark} ·{' '}
-                              {queue.names.teamsById?.[id]?.name ?? `팀 ${shortId(id)}`}
-                            </SelectItem>
-                          ))}
-                        </SelectGroup>
-                      )}
-                    </SelectContent>
-                  </Select>
-                ) : undefined
-              }
-            />}
-            <div ref={listRegionRef} tabIndex={-1} className="flex min-h-0 flex-1 flex-col">
-            <ListNotice view={view} detailRef={listRegionRef} />
-            <div ref={listRef} role={queueLabel ? 'group' : undefined} aria-label={queueLabel}
-              tabIndex={queueLabel ? -1 : undefined} className="flex min-h-0 flex-1 flex-col focus:outline-2 focus:outline-focus-ring focus:-outline-offset-2">
-              {view.body === 'waiting' ? (
-                <div className="p-4 text-sm text-text-muted">Task 요청을 불러오는 중…</div>
-              ) : refused ? (
-                <ListDenialFocus container={denialCard} className="flex flex-col" label={TASK_REQUEST_COPY.queueTitle}>
-                  <PermissionBlockedPanel
-                    layout="card"
-                    announceBody
-                    state="denied"
-                    category={TASK_REQUEST_COPY.queueTitle}
-                    reason={PERMISSION_BLOCKED_REASONS.taskRequestQueue}
-                  />
-                </ListDenialFocus>
-              ) : view.body === 'failed' ? (
-                <ListStateMessage
-                  variant="error"
-                  title="Task 요청 목록을 불러오지 못했습니다"
-                  body="잠시 후 다시 시도하세요."
-                  action={{ label: '다시 시도', onClick: view.retry }}
-                />
-              ) : (
-                <div
-                  key={JSON.stringify([context, phase])}
-                  ref={listMotion}
-                  className="min-h-0 flex-1 overflow-y-auto"
-                >
-                  {queue.shown.map((item) => (
-                    <TaskRequestRow
-                      key={item.id}
-                      item={item}
-                      selected={queue.selected?.id === item.id}
-                      names={queue.names}
-                      onSelect={(id) => {
-                        clearHandoff();
-                        queue.setSelectedId(id);
-                      }}
-                      rowRef={(element) => {
-                        rowRef(item.id)(element);
-                        if (element) element.dataset.requestId = item.id;
-                      }}
-                    />
-                  ))}
-                  <ListLoadMore
-                    buttonRef={loadMoreButtonRef}
-                    {...view.more}
-                    onLoadMore={queue.loadMore}
-                  />
-                  {view.body === 'empty' &&
-                    (!retainedPanel || queue.queueSettled) &&
-                    (isReviewFilteredEmpty ? (
-                      <ListStateMessage
-                        variant="filtered"
-                        title="현재 조건에 맞는 Task 요청이 없습니다"
-                        body={`검토자 필터가 설정되어 있습니다. 선택한 상태: ${activeTabLabel}`}
-                        action={{
-                          label: '필터 초기화',
-                          focusTarget: resetFocusTarget,
-                          onClick: () => changeReviewer(undefined, undefined),
-                        }}
-                      />
-                    ) : isPendingEmpty ? (
-                      <ListStateMessage
-                        variant="filtered"
-                        title={TASK_REQUEST_COPY.pendingQueueEmpty}
-                        body="다른 상태의 Task 요청이 있습니다."
-                      />
-                    ) : isStatusFilteredEmpty ? (
-                      <ListStateMessage
-                        variant="filtered"
-                        title="현재 조건에 맞는 Task 요청이 없습니다"
-                        body={`선택한 상태: ${activeTabLabel}`}
-                        action={{
-                          label: '필터 초기화',
-                          focusTarget: resetFocusTarget,
-                          onClick: () => queue.setActiveTab('pending_review'),
-                        }}
-                      />
-                    ) : (
-                      <ListStateMessage
-                        variant="empty"
-                        title="Task 요청이 없습니다."
-                        body="검토 요청이 접수되면 이 목록에 표시됩니다."
-                      />
+      <ListFrame
+        view={view}
+        head={!refused && <ListToolbar
+          tabs={queue.tabs}
+          activeTab={queue.activeTab}
+          onTabChange={(next) => {
+            clearHandoff();
+            queue.setActiveTab(next as TaskRequestTab);
+          }}
+          action={
+            showReviewerFilter ? (
+              <Select value={filterValue} onValueChange={applyFilterValue}>
+                <SelectTrigger ref={reviewerFilterRef} density="compact" aria-label="검토자 필터" className="w-44">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">{RESPONSIBILITY_COPY.allReviewers}</SelectItem>
+                  <SelectItem value="me">{RESPONSIBILITY_COPY.mine}</SelectItem>
+                  <SelectGroup>
+                    <SelectLabel>{RESPONSIBILITY_COPY.modes.actor}</SelectLabel>
+                    {eligibleActors.map((actor) => (
+                      <SelectItem key={actor.id} value={`actor:${actor.id}`}>
+                        {personFallbackLabel({
+                          id: actor.id,
+                          displayName: actor.display_name,
+                          email: actor.email,
+                        })}
+                      </SelectItem>
                     ))}
-                </div>
-              )}
-            </div>
-            </div>
-          </>
+                    {activeReviewer !== undefined &&
+                      activeReviewer !== 'me' &&
+                      !eligibleActors.some((actor) => actor.id === activeReviewer) && (
+                        <SelectItem value={`actor:${activeReviewer}`} disabled>
+                          {personFallbackLabel({
+                            id: activeReviewer,
+                            displayName: queue.names.actorsById[activeReviewer]?.display_name,
+                            email: queue.names.actorsById[activeReviewer]?.email,
+                            pending: queue.names.actorsPending,
+                          })}{' '}
+                          · {RESPONSIBILITY_COPY.ineligible}
+                        </SelectItem>
+                      )}
+                  </SelectGroup>
+                  {teamCandidateIds.length > 0 && (
+                    <SelectGroup>
+                      <SelectLabel>{RESPONSIBILITY_COPY.modes.team}</SelectLabel>
+                      {teamCandidateIds.map((id) => (
+                        <SelectItem key={id} value={`team:${id}`}>
+                          {RESPONSIBILITY_COPY.teamMark} ·{' '}
+                          {queue.names.teamsById?.[id]?.name ?? `팀 ${shortId(id)}`}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  )}
+                </SelectContent>
+              </Select>
+            ) : undefined
+          }
+        />}
+        regionRef={listRef}
+        region={{
+          ...(queueLabel ? { role: 'group', 'aria-label': queueLabel } : {}),
+          className: 'focus:outline-2 focus:outline-focus-ring focus:-outline-offset-2',
+        }}
+        resetScroll={JSON.stringify(context)}
+        waiting="Task 요청을 불러오는 중…"
+        refused={
+          <ListDenialFocus container={denialCard} className="flex flex-col" label={TASK_REQUEST_COPY.queueTitle}>
+            <PermissionBlockedPanel
+              layout="card"
+              announceBody
+              state="denied"
+              category={TASK_REQUEST_COPY.queueTitle}
+              reason={PERMISSION_BLOCKED_REASONS.taskRequestQueue}
+            />
+          </ListDenialFocus>
         }
+        failed="Task 요청 목록을 불러오지 못했습니다"
+        empty={(!retainedPanel || queue.queueSettled) && (isReviewFilteredEmpty ? (
+          <ListStateMessage
+            variant="filtered"
+            title="현재 조건에 맞는 Task 요청이 없습니다"
+            body={`검토자 필터가 설정되어 있습니다. 선택한 상태: ${activeTabLabel}`}
+            action={{
+              label: '필터 초기화',
+              focusTarget: resetFocusTarget,
+              onClick: () => changeReviewer(undefined, undefined),
+            }}
+          />
+        ) : isPendingEmpty ? (
+          <ListStateMessage
+            variant="filtered"
+            title={TASK_REQUEST_COPY.pendingQueueEmpty}
+            body="다른 상태의 Task 요청이 있습니다."
+          />
+        ) : isStatusFilteredEmpty ? (
+          <ListStateMessage
+            variant="filtered"
+            title="현재 조건에 맞는 Task 요청이 없습니다"
+            body={`선택한 상태: ${activeTabLabel}`}
+            action={{
+              label: '필터 초기화',
+              focusTarget: resetFocusTarget,
+              onClick: () => queue.setActiveTab('pending_review'),
+            }}
+          />
+        ) : (
+          <ListStateMessage
+            variant="empty"
+            title="Task 요청이 없습니다."
+            body="검토 요청이 접수되면 이 목록에 표시됩니다."
+          />
+        ))}
+        more={{ buttonRef: loadMoreButtonRef, onLoadMore: queue.loadMore }}
         detailPanel={
           queue.hasError && !retainedPanel ? undefined : queue.linkMissing && !renderMissingDetail ? (
             <LinkTargetMissingNotice message={TASK_REQUEST_LINK_MISSING_MESSAGE} />
           ) : undefined
         }
-      />
+      >
+        <div key={JSON.stringify([context, phase])} ref={listMotion}>
+          {queue.shown.map((item) => (
+            <TaskRequestRow
+              key={item.id}
+              item={item}
+              selected={queue.selected?.id === item.id}
+              names={queue.names}
+              onSelect={(id) => {
+                clearHandoff();
+                queue.setSelectedId(id);
+              }}
+              rowRef={(element) => {
+                rowRef(item.id)(element);
+                if (element) element.dataset.requestId = item.id;
+              }}
+            />
+          ))}
+        </div>
+      </ListFrame>
       {detail}
     </>
   );

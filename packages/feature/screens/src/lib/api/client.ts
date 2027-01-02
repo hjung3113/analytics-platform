@@ -235,7 +235,7 @@ async function sendRequest(
       errorData && typeof errorData === 'object' && 'code' in errorData
         ? (errorData as ApiErrorEnvelope)
         : { code: 'internal.unexpected', message: `HTTP ${res.status}` };
-    throw new ApiError(res.status, envelope, requestId, rateLimit, retryAfterSeconds);
+    throw new ApiError(res.status, envelope, requestId, rateLimit, retryAfterSeconds, path.split('?')[0]);
   }
 
   const base: RawApiResponse = {

@@ -1,10 +1,8 @@
-import { behindGate } from '../../../lib/query/read-retention';
+import { ListFrame } from '../../../components/ListFrame';
 import { actorLabelsById } from '../../../lib/cross-system/actor-labels';
 import { personFallbackLabel } from '@ap/ui';
-import { ListLoadMore } from '../../../components/ListLoadMore';
 import { ListStateMessage } from '../../../components/ListStateMessage';
 import { ScopedListDenialCard } from '../../../components/ScopedListDenialCard';
-import { ListNotice } from '../../../lib/query/ReadContent';
 import { answeredEmpty, listView } from '../../../lib/query/list-view';
 import { useMeBridge } from '../../../lib/api/me';
 import { listTasks } from '../../../lib/api/tasks';
@@ -30,7 +28,6 @@ import { type ListTasksResponse, type TaskStatus, taskStatusSchema } from '@ap/f
 import { InternalTaskBadge, OutlineBadge, UnassignedBadge } from '../../../ui/index';
 import {
   ActiveFilterBar,
-  ListShell,
   ObjectRow,
   PermissionBlockedPanel,
   SearchInput,
@@ -108,7 +105,6 @@ export interface TaskListScreenProps {
 
 export function TaskListScreen({ capability = 'finding.manage', view, autoSelect, renderDetail }: TaskListScreenProps) {
   // Writes fold on the latest pending search and any host navigation drops the fold (useHostSearchWriter).
-  const listRegionRef = React.useRef<HTMLDivElement>(null);
   const { search, write } = useHostSearchWriter('/tasks', validateTaskListSearch);
   const selectedParam = search.param;
   const managedSystem = search.managedSystem;
@@ -194,7 +190,6 @@ export function TaskListScreen({ capability = 'finding.manage', view, autoSelect
   const tasksKey = ['tasks', view, managedSystem, 'pages', wireFilters] as const;
   const tasksQuery = useInfiniteQuery({
     queryKey: tasksKey,
-    meta: behindGate('tasks', managedSystem),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last: ListTasksResponse) =>
       last.page?.has_more ? last.page.cursor : undefined,
@@ -292,7 +287,7 @@ export function TaskListScreen({ capability = 'finding.manage', view, autoSelect
 
   // #682 owner decision sets title/count and empty copy within the prototype Tasks list.
   return (
-    <ListShell
+    <ListFrame
       {...(!listPermissionDenied
         ? {
             toolbar: {
@@ -347,119 +342,48 @@ export function TaskListScreen({ capability = 'finding.manage', view, autoSelect
           </div>
         ) : undefined
       }
-      notice={<ListNotice view={listed} detailRef={listRegionRef} />}
-      list={
-        <div ref={listRegionRef} tabIndex={-1}>
-          {!listPermissionDenied ? (
-            <ActiveFilterBar
-              items={activeFilters}
-              onClearAll={() => removeFilters(FILTER_KEYS)}
-              className="mx-5 my-2"
-            />
-          ) : null}
-          {listed.body === 'waiting' ? (
-            <div className="p-4 text-sm text-text-muted">Task를 불러오는 중…</div>
-          ) : listed.body === 'refused' ? (
-            <ScopedListDenialCard
-              {...cardProps}
-              category="Task 목록"
-              reason={PERMISSION_BLOCKED_REASONS.taskList}
-              returnRouteIntent={view === 'my' ? '/tasks?view=my' : '/tasks?view=backlog'}
-              capability={capability}
-              recoverToMyVocs
-            />
-          ) : listed.body === 'failed' ? (
-            <ListStateMessage
-              variant="error"
-              title="Task 목록을 불러오지 못했습니다"
-              body="잠시 후 다시 시도하세요."
-              action={{
-                label: '다시 시도',
-                onClick: listed.retry,
-              }}
-            />
-          ) : (
-            <>
-              {items.map((task) => {
-                const assignee = resolveTaskAssignee(task.assignee_actor_id, actorNamesById);
-                return (
-                  <ObjectRow
-                    key={task.id}
-                    ref={rowRef(task.id)}
-                    id={task.display_id}
-                    title={task.title}
-                    selected={selected?.id === task.id}
-                    density="default"
-                    severity={taskPriorityToSeverity(task.priority)}
-                    onClick={() => selectRow(task.id)}
-                    badges={<InternalTaskBadge status={task.status} />}
-                    meta={
-                      <>
-                        <span>{TASK_PRIORITY_LABELS[task.priority]}</span>
-                        {view !== 'my' || task.assignee_actor_id ? (
-                          <>
-                            {dot()}
-                            <span>
-                              {task.assignee_actor_id ? (
-                                assignee.kind === 'resolved' ? (
-                                  assignee.displayName
-                                ) : (
-                                  personFallbackLabel({ pending: actorsPending })
-                                )
-                              ) : task.assignee_team_id ? (
-                                taskTeamMark(task.assignee_team_id, teamNames)
-                              ) : (
-                                <UnassignedBadge />
-                              )}
-                            </span>
-                          </>
-                        ) : null}
-                        {dot()}
-                        <span>
-                          {managedSystemNamesById.get(task.primary_managed_system_id) ??
-                            '시스템'}
-                        </span>
-                        {dot()}
-                        <span><FeatureTimestamp at={task.updated_at} notation="list" /></span>
-                      </>
-                    }
-                  />
-                );
-              })}
-              <ListLoadMore
-                {...listed.more}
-                onLoadMore={() => void tasksQuery.fetchNextPage()}
-              />
-              {listed.body === 'empty' &&
-                (filters.q ? (
-                  <ListStateMessage
-                    variant="filtered"
-                    title={LIST_SEARCH_EMPTY_LABEL}
-                    action={{
-                      label: '검색 초기화',
-                      focusTarget: () => searchInputRef.current,
-                      onClick: () => writeSearch(''),
-                    }}
-                  />
-                ) : activeFilters.length > 0 ? (
-                  <ListStateMessage
-                    variant="filtered"
-                    title={FILTER_COPY.empty}
-                    body={activeFilters.map((filter) => filter.label).join(' · ')}
-                  />
-                ) : view === 'my' ? (
-                  <ListStateMessage variant="empty" title="나에게 배정된 Task가 없습니다." />
-                ) : (
-                  <ListStateMessage
-                    variant="empty"
-                    title="Task가 없습니다."
-                    body="생성된 Task가 여기에 표시됩니다."
-                  />
-                ))}
-            </>
-          )}
-        </div>
+      view={listed}
+      head={!listPermissionDenied && (
+        <ActiveFilterBar items={activeFilters} onClearAll={() => removeFilters(FILTER_KEYS)} className="mx-5 my-2" />
+      )}
+      waiting="Task를 불러오는 중…"
+      failed="Task 목록을 불러오지 못했습니다"
+      refused={
+        <ScopedListDenialCard
+          {...cardProps}
+          category="Task 목록"
+          reason={PERMISSION_BLOCKED_REASONS.taskList}
+          returnRouteIntent={view === 'my' ? '/tasks?view=my' : '/tasks?view=backlog'}
+          capability={capability}
+          recoverToMyVocs
+        />
       }
+      more={{ onLoadMore: () => void tasksQuery.fetchNextPage() }}
+      empty={filters.q ? (
+        <ListStateMessage
+          variant="filtered"
+          title={LIST_SEARCH_EMPTY_LABEL}
+          action={{
+            label: '검색 초기화',
+            focusTarget: () => searchInputRef.current,
+            onClick: () => writeSearch(''),
+          }}
+        />
+      ) : activeFilters.length > 0 ? (
+        <ListStateMessage
+          variant="filtered"
+          title={FILTER_COPY.empty}
+          body={activeFilters.map((filter) => filter.label).join(' · ')}
+        />
+      ) : view === 'my' ? (
+        <ListStateMessage variant="empty" title="나에게 배정된 Task가 없습니다." />
+      ) : (
+        <ListStateMessage
+          variant="empty"
+          title="Task가 없습니다."
+          body="생성된 Task가 여기에 표시됩니다."
+        />
+      )}
       detailPanel={
         scopedBlocked ? null : linkMissing ? (
           <LinkTargetMissingNotice message={TASK_LINK_MISSING_MESSAGE} />
@@ -482,6 +406,53 @@ export function TaskListScreen({ capability = 'finding.manage', view, autoSelect
           })
         ) : null
       }
-    />
+    >
+      {items.map((task) => {
+        const assignee = resolveTaskAssignee(task.assignee_actor_id, actorNamesById);
+        return (
+          <ObjectRow
+            key={task.id}
+            ref={rowRef(task.id)}
+            id={task.display_id}
+            title={task.title}
+            selected={selected?.id === task.id}
+            density="default"
+            severity={taskPriorityToSeverity(task.priority)}
+            onClick={() => selectRow(task.id)}
+            badges={<InternalTaskBadge status={task.status} />}
+            meta={
+              <>
+                <span>{TASK_PRIORITY_LABELS[task.priority]}</span>
+                {view !== 'my' || task.assignee_actor_id ? (
+                  <>
+                    {dot()}
+                    <span>
+                      {task.assignee_actor_id ? (
+                        assignee.kind === 'resolved' ? (
+                          assignee.displayName
+                        ) : (
+                          personFallbackLabel({ pending: actorsPending })
+                        )
+                      ) : task.assignee_team_id ? (
+                        taskTeamMark(task.assignee_team_id, teamNames)
+                      ) : (
+                        <UnassignedBadge />
+                      )}
+                    </span>
+                  </>
+                ) : null}
+                {dot()}
+                <span>
+                  {managedSystemNamesById.get(task.primary_managed_system_id) ??
+                    '시스템'}
+                </span>
+                {dot()}
+                <span><FeatureTimestamp at={task.updated_at} notation="list" /></span>
+              </>
+            }
+          />
+        );
+      })}
+    </ListFrame>
   );
 }

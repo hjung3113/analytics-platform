@@ -12,16 +12,18 @@ vi.mock('@ap/ui', async (importOriginal) => {
     ...actual,
     ListShell: ({
       toolbar,
+      notice,
       list,
       detailPanel,
     }: {
       toolbar?: { title?: string };
+      notice?: React.ReactNode;
       list: React.ReactNode;
       detailPanel?: React.ReactNode;
     }) => (
       <div data-shell="list">
         <h2>{toolbar?.title}</h2>
-        {list}
+        {notice}{list}
         {detailPanel}
       </div>
     ),

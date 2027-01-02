@@ -1,8 +1,7 @@
+import { ListSection } from '../../../components/ListFrame';
 import { fromConfirmed, useQueryReadResult } from '../../../lib/query/use-read';
 import { ScopedListDenialCard } from '../../../components/ScopedListDenialCard';
 import { useFeatureTime } from '../../../components/FeatureTimestamp';
-import { ListLoadMore } from '../../../components/ListLoadMore';
-import { RereadFailedNotice } from '../../../components/RereadFailedNotice';
 import { listView } from '../../../lib/query/list-view';
 import { ListStateMessage } from '../../../components/ListStateMessage';
 import { useMeBridge } from '../../../lib/api/me';
@@ -236,8 +235,16 @@ export function useRecoveryQueueCore(
           resolution: '',
         })),
       );
-  const queueView = listView({ reads: [current], rows: items?.length ?? 0, denied });
-  const queueRef = useRef<HTMLElement>(null);
+  // A denied list read shows only its card: the card carries the section title and the list
+  // controls cannot act on a denied read; the way back stays under the card (#2677).
+  const listDenied = denied && !me.isPending;
+  const queueView = listView({
+    reads: [current],
+    beside: [me],
+    rows: items?.length ?? 0,
+    gate: { state: me.isError ? 'error' : me.isPending ? 'checking' : 'unchecked', retry: () => void me.refetch() },
+    denied: listDenied,
+  });
   useEffect(() => {
     if (active && selected && current.data)
       rows.current.get(selected)?.scrollIntoView({ block: 'nearest' });
@@ -249,9 +256,6 @@ export function useRecoveryQueueCore(
     canLink(search.returnTo as string) ? (
       <HostLink to={search.returnTo as string}>{COPY.returnQueue}</HostLink>
     ) : null;
-  // A denied list read shows only its card: the card carries the section title and the list
-  // controls cannot act on a denied read; the way back stays under the card (#2677).
-  const listDenied = denied && !me.isPending;
   useDenialFocusReturn(listDenied, denialCard);
   const controls = (
     <>
@@ -327,11 +331,12 @@ export function useRecoveryQueueCore(
     </>
   );
   const queue = (
-    <section ref={queueRef} tabIndex={-1} className="mt-9" data-testid="recovery-queue">
-      {listDenied ? null : controls}
-      {me.isPending || (queueView.body === 'waiting' && enabled) ? (
-        <Skeleton className="h-24" role="status" aria-label={COPY.loading} />
-      ) : listDenied ? (
+    <ListSection
+      view={queueView}
+      region={{ className: 'mt-9', 'data-testid': 'recovery-queue' }}
+      head={listDenied ? null : controls}
+      waiting={<Skeleton className="h-24" role="status" aria-label={COPY.loading} />}
+      refused={
         // A confirmed denial wins over a failed session refetch; the session retry then joins the way back.
         <ScopedListDenialCard
           category={queueTitle}
@@ -352,86 +357,15 @@ export function useRecoveryQueueCore(
             ) : undefined
           }
         />
-      ) : me.isError ? (
-        <ListStateMessage
-          variant="error"
-          title={COPY.error}
-          action={{ label: COPY.retryQueue, onClick: () => void me.refetch() }}
-        />
-      ) : null}
-      {me.data && !me.isError && queueView.notice && (
-        <RereadFailedNotice failure={queueView.notice} detailRef={queueRef} framed />
-      )}
-      {me.data && !me.isError && queueView.body === 'failed' && (
+      }
+      failed={
         <ListStateMessage
           variant="error"
           title={COPY.error}
           action={{ label: COPY.retryQueue, onClick: queueView.retry }}
         />
-      )}
-      {me.data && !denied && (items?.length ? (
-        <>
-          <div>
-            {items.map((row) => {
-              const sourceTitle = row.item.source?.title;
-              return (
-                <ObjectRow
-                  key={row.key}
-                  ref={(node) => {
-                    if (node) rows.current.set(row.item.recovery_item_id, node);
-                    else rows.current.delete(row.item.recovery_item_id);
-                  }}
-                  {...(row.item.source?.display_id ? { id: row.item.source.display_id } : {})}
-                  title={sourceTitle ?? row.item.reason}
-                  meta={
-                    <span>
-                      {sourceTitle !== undefined && (
-                        <>
-                          <span className="text-text-muted">{row.item.reason}</span>
-                          {' · '}
-                        </>
-                      )}
-                      {[
-                        row.episode ? '' : row.item.responsible_actor_hint.label,
-                        row.resolution ? time.list(row.resolution) : '',
-                        !search.history && row.item.presentation.state === 'muted'
-                          ? COPY.muted
-                          : '',
-                        !search.history &&
-                        row.item.presentation.state === 'snoozed' &&
-                        row.item.presentation.snoozed_until
-                          ? COPY.snoozed(time.list(row.item.presentation.snoozed_until))
-                          : '',
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
-                      {row.episode && (
-                        <>
-                          {' '}
-                          · <span>{row.episode}</span>
-                        </>
-                      )}
-                    </span>
-                  }
-                  selected={selected === row.item.recovery_item_id}
-                  onClick={(event) => {
-                    origin.current = {
-                      id: row.item.recovery_item_id,
-                      context,
-                      node: event.currentTarget,
-                    };
-                    update({ selected: row.item.recovery_item_id });
-                  }}
-                />
-              );
-            })}
-          </div>
-          <ListLoadMore
-            {...queueView.more}
-            onLoadMore={() => void current.fetchNextPage()}
-          />
-        </>
-      ) : queueView.body === 'empty' && !me.isError ? (
+      }
+      empty={
         <ListStateMessage
           variant="empty"
           title={
@@ -442,8 +376,65 @@ export function useRecoveryQueueCore(
                 : COPY.empty
           }
         />
-      ) : null)}
-    </section>
+      }
+      more={{ onLoadMore: () => void current.fetchNextPage() }}
+    >
+      <div>
+        {items?.map((row) => {
+          const sourceTitle = row.item.source?.title;
+          return (
+            <ObjectRow
+              key={row.key}
+              ref={(node) => {
+                if (node) rows.current.set(row.item.recovery_item_id, node);
+                else rows.current.delete(row.item.recovery_item_id);
+              }}
+              {...(row.item.source?.display_id ? { id: row.item.source.display_id } : {})}
+              title={sourceTitle ?? row.item.reason}
+              meta={
+                <span>
+                  {sourceTitle !== undefined && (
+                    <>
+                      <span className="text-text-muted">{row.item.reason}</span>
+                      {' · '}
+                    </>
+                  )}
+                  {[
+                    row.episode ? '' : row.item.responsible_actor_hint.label,
+                    row.resolution ? time.list(row.resolution) : '',
+                    !search.history && row.item.presentation.state === 'muted'
+                      ? COPY.muted
+                      : '',
+                    !search.history &&
+                    row.item.presentation.state === 'snoozed' &&
+                    row.item.presentation.snoozed_until
+                      ? COPY.snoozed(time.list(row.item.presentation.snoozed_until))
+                      : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                  {row.episode && (
+                    <>
+                      {' '}
+                      · <span>{row.episode}</span>
+                    </>
+                  )}
+                </span>
+              }
+              selected={selected === row.item.recovery_item_id}
+              onClick={(event) => {
+                origin.current = {
+                  id: row.item.recovery_item_id,
+                  context,
+                  node: event.currentTarget,
+                };
+                update({ selected: row.item.recovery_item_id });
+              }}
+            />
+          );
+        })}
+      </div>
+    </ListSection>
   );
   const panelProps = {
     ...(renderRequestAccess ? { renderRequestAccess } : {}),

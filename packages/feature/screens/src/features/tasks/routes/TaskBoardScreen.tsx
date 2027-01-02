@@ -1,11 +1,10 @@
-import { behindGate } from '../../../lib/query/read-retention';
+import { ListSection } from '../../../components/ListFrame';
 import { actorLabelsById } from '../../../lib/cross-system/actor-labels';
 import { personFallbackLabel } from '@ap/ui';
 import { readErrorMessage } from '../../../lib/copy/rate-limit';
 import { ListStateMessage } from '../../../components/ListStateMessage';
 import { ScopedListDenialCard } from '../../../components/ScopedListDenialCard';
-import { ListNotice } from '../../../lib/query/ReadContent';
-import { answeredEmpty, listView } from '../../../lib/query/list-view';
+import { answeredEmpty, listView, sharedNotice } from '../../../lib/query/list-view';
 import { mapUnknownError } from '../../../lib/api/errorMapper';
 import { listMilestones } from '../../../lib/api/milestones';
 import { ApiError, isPermissionDenied } from '../../../lib/api/types';
@@ -197,7 +196,6 @@ const BOARD_VIEW = 'board';
 const REQUESTS_VIEW = 'requests';
 
 export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }: TaskBoardScreenProps) {
-  const boardRegionRef = React.useRef<HTMLDivElement>(null);
   const hostSearch = useHostSearch();
   const {
     q,
@@ -402,7 +400,6 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
 
   const milestoneChoices = useQuery({
     queryKey: ['milestones', 'board-options', managedSystem ?? null] as const,
-    meta: behindGate('milestones', managedSystem),
     queryFn: ({ signal }) =>
       listMilestones({
         signal,
@@ -664,176 +661,180 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
             onClose: closePanel,
           })
         : null}
-      <div
-        aria-live={boardLoading || boardError ? 'polite' : 'off'}
-        className="flex h-full min-h-0 flex-col"
-      >
-        {boardLoading ? (
-          <div className="p-4 text-sm text-text-muted">Task 불러오는 중...</div>
-        ) : boardError ? (
-          <div className="flex min-h-0 flex-1 items-center justify-center p-6">
+      <div aria-live={boardLoading || boardError ? 'polite' : 'off'} className="flex h-full min-h-0 flex-col">
+        <ListSection
+          view={{
+            ...board,
+            body: alike ? board.body : 'rows',
+            notice: boardLoading || boardError ? null : sharedNotice(statusGrouping ? columnViews : [board], summary.reads),
+          }}
+          region={{ className: 'flex min-h-0 flex-1 flex-col' }}
+          scroll={{ className: 'flex min-h-0 flex-1 flex-col' }}
+          head={boardLoading || boardError ? null : (
+            <>
+              {!statusGrouping ? (
+                <p className="border-b border-border-subtle px-5 py-1.5 text-xs text-text-muted">
+                  {TASK_BOARD_COPY.openOnlyNote}
+                </p>
+              ) : null}
+              <ActiveFilterBar
+                items={activeFilters}
+                onClearAll={dropPublicUpdate}
+                className="mx-5 my-2"
+              />
+              <div className="flex items-stretch gap-4 border-b border-border-subtle bg-surface-canvas px-5 py-2.5">
+                <StatBlock
+                  label="전체 Task"
+                  value={
+                    (summary.empty.all || summary.all === 0) && !secondaryVerified
+                      ? undefined
+                      : summary.all
+                  }
+                />
+                <StatDivider />
+                <StatBlock
+                  label="미배정"
+                  value={
+                    (summary.empty.unassigned || summary.unassigned === 0) && !secondaryVerified
+                      ? undefined
+                      : summary.unassigned
+                  }
+                  valueClassName="text-accent-warn"
+                />
+                <StatDivider />
+                <StatBlock
+                  label="진행 중"
+                  value={
+                    (summary.empty.doing || summary.doing === 0) && !secondaryVerified
+                      ? undefined
+                      : summary.doing
+                  }
+                  valueClassName="text-accent-success"
+                />
+              </div>
+            </>
+          )}
+          waiting="Task 불러오는 중..."
+          failed={
+            <div className="flex min-h-0 flex-1 items-center justify-center p-6">
+              <ListStateMessage
+                variant="error"
+                title="Task 보드를 불러오지 못했습니다."
+                body={mapUnknownError(board.error).message}
+                action={{
+                  label: '다시 시도',
+                  onClick: board.retry,
+                }}
+              />
+            </div>
+          }
+        >
+          {boardEmpty && q ? (
             <ListStateMessage
-              variant="error"
-              title="Task 보드를 불러오지 못했습니다."
-              body={mapUnknownError(board.error).message}
+              variant="filtered"
+              title={LIST_SEARCH_EMPTY_LABEL}
               action={{
-                label: '다시 시도',
-                onClick: board.retry,
+                label: '검색 초기화',
+                focusTarget: () => searchInputRef.current,
+                onClick: () => writeSearch(''),
               }}
             />
-          </div>
-        ) : (
-          <>
-            {!statusGrouping ? (
-              <p className="border-b border-border-subtle px-5 py-1.5 text-xs text-text-muted">
-                {TASK_BOARD_COPY.openOnlyNote}
+          ) : boardEmpty ? (
+            <output className="flex flex-1 items-center justify-center p-6">
+              <p className="text-sm text-text-muted">
+                Task는 Task 요청에서 전환됩니다.{' '}
+                {requestsLinkable ? (
+                  <HostLink
+                    to={requestsHref}
+                    className="font-medium underline underline-offset-2 hover:text-text-secondary"
+                  >
+                    Task 요청 검토
+                  </HostLink>
+                ) : null}
               </p>
-            ) : null}
-            <ActiveFilterBar
-              items={activeFilters}
-              onClearAll={dropPublicUpdate}
-              className="mx-5 my-2"
-            />
-            <div className="flex items-stretch gap-4 border-b border-border-subtle bg-surface-canvas px-5 py-2.5">
-              <StatBlock
-                label="전체 Task"
-                value={
-                  (summary.empty.all || summary.all === 0) && !secondaryVerified
-                    ? undefined
-                    : summary.all
-                }
-              />
-              <StatDivider />
-              <StatBlock
-                label="미배정"
-                value={
-                  (summary.empty.unassigned || summary.unassigned === 0) && !secondaryVerified
-                    ? undefined
-                    : summary.unassigned
-                }
-                valueClassName="text-accent-warn"
-              />
-              <StatDivider />
-              <StatBlock
-                label="진행 중"
-                value={
-                  (summary.empty.doing || summary.doing === 0) && !secondaryVerified
-                    ? undefined
-                    : summary.doing
-                }
-                valueClassName="text-accent-success"
-              />
-            </div>
-            <ListNotice view={board} detailRef={boardRegionRef} />
-            <div ref={boardRegionRef} tabIndex={-1} className="flex min-h-0 flex-1 flex-col">
-            {boardEmpty && q ? (
-              <ListStateMessage
-                variant="filtered"
-                title={LIST_SEARCH_EMPTY_LABEL}
-                action={{
-                  label: '검색 초기화',
-                  focusTarget: () => searchInputRef.current,
-                  onClick: () => writeSearch(''),
-                }}
-              />
-            ) : boardEmpty ? (
-              <output className="flex flex-1 items-center justify-center p-6">
-                <p className="text-sm text-text-muted">
-                  Task는 Task 요청에서 전환됩니다.{' '}
-                  {requestsLinkable ? (
-                    <HostLink
-                      to={requestsHref}
-                      className="font-medium underline underline-offset-2 hover:text-text-secondary"
-                    >
-                      Task 요청 검토
-                    </HostLink>
-                  ) : null}
-                </p>
-              </output>
-            ) : (
-              <TaskBoardDndContext
-                sensors={sensors}
-                accessibility={{
-                  announcements,
-                  restoreFocus: false,
-                  screenReaderInstructions: TASK_BOARD_COPY.screenReaderInstructions,
-                }}
-                autoScroll={geometry.autoScroll}
-                measuring={geometry.measuring}
-                collisionDetection={geometry.collisionDetection}
-                onDragStart={onDragStart}
-                onDragEnd={onDragEnd}
-                onDragCancel={() => {
-                  geometry.onDragEnd();
-                  keyboardFocus.cancelDrag();
-                  setActiveTask(null);
-                }}
-              >
-                <div ref={boardScroller} className="flex min-h-0 flex-1 gap-3 overflow-x-auto p-4">
-                  {columns.map((column, index) => {
-                    const source = statusGrouping ? data.columns[index] : undefined;
-                    const query = source?.query;
-                    const view = statusGrouping ? columnViews[index] : undefined;
-                    const state = view?.body === 'failed' ? 'error' : view?.body === 'waiting' ? 'loading' : 'ready';
-                    return (
-                      <TaskBoardColumn
-                        key={column.key}
-                        id={column.key}
-                        label={column.label}
-                        tasks={
-                          source
-                            ? source.items
-                            : items.filter((task) => groupValue(task, groupBy) === column.key)
-                        }
-                        {...(source
-                          ? { total: source.total ?? (state === 'ready' ? undefined : null) }
-                          : {})}
-                        state={state}
-                        {...(query && view
-                          ? {
-                              paging: { ...view.more, onLoadMore: () => void query.fetchNextPage() },
-                              onRetry: view.retry,
-                            }
-                          : {})}
-                        groupBy={groupBy}
-                        selectedId={selectedId}
-                        selectTask={selectRow}
-                        names={{ systems: systemNames, actors: actorNames, teams: teamNames }}
-                        unknownActorLabel={unknownActorLabel}
-                        enabled={statusGrouping}
-                        isSaving={data.statusView.saving}
-                      />
-                    );
-                  })}
-                </div>
-                {/* Fixed overlay: render at the body, since the shell's board-window area (`contain: paint`) is the containing block of fixed descendants and would offset the preview from the pointer (#1366). */}
-                {createPortal(
-                  <DragOverlay dropAnimation={dropAnimation} transition={overlayTransition}>
-                    {activeTask && (
-                      <TaskBoardCardPreview
-                        task={activeTask}
-                        unknownActorLabel={unknownActorLabel}
-                        selected={activeTask.id === selectedId}
-                        managedSystemName={
-                          systemNames.get(activeTask.primary_managed_system_id) ?? '시스템'
-                        }
-                        assigneeName={
-                          activeTask.assignee_team_id
-                            ? taskTeamLabel(activeTask.assignee_team_id, teamNames)
-                            : activeAssignee?.kind === 'resolved'
-                              ? activeAssignee.displayName
-                              : undefined
-                        }
-                      />
-                    )}
-                  </DragOverlay>,
-                  document.body,
-                )}
-              </TaskBoardDndContext>
-            )}
-            </div>
-          </>
-        )}
+            </output>
+          ) : (
+            <TaskBoardDndContext
+              sensors={sensors}
+              accessibility={{
+                announcements,
+                restoreFocus: false,
+                screenReaderInstructions: TASK_BOARD_COPY.screenReaderInstructions,
+              }}
+              autoScroll={geometry.autoScroll}
+              measuring={geometry.measuring}
+              collisionDetection={geometry.collisionDetection}
+              onDragStart={onDragStart}
+              onDragEnd={onDragEnd}
+              onDragCancel={() => {
+                geometry.onDragEnd();
+                keyboardFocus.cancelDrag();
+                setActiveTask(null);
+              }}
+            >
+              <div ref={boardScroller} className="flex min-h-0 flex-1 gap-3 overflow-x-auto p-4">
+                {columns.map((column, index) => {
+                  const source = statusGrouping ? data.columns[index] : undefined;
+                  const query = source?.query;
+                  const view = statusGrouping ? columnViews[index] : undefined;
+                  const state = view?.body === 'failed' ? 'error' : view?.body === 'waiting' ? 'loading' : 'ready';
+                  return (
+                    <TaskBoardColumn
+                      key={column.key}
+                      id={column.key}
+                      label={column.label}
+                      tasks={
+                        source
+                          ? source.items
+                          : items.filter((task) => groupValue(task, groupBy) === column.key)
+                      }
+                      {...(source
+                        ? { total: source.total ?? (state === 'ready' ? undefined : null) }
+                        : {})}
+                      state={state}
+                      {...(query && view
+                        ? {
+                            paging: { ...view.more, onLoadMore: () => void query.fetchNextPage() },
+                            onRetry: view.retry,
+                          }
+                        : {})}
+                      groupBy={groupBy}
+                      selectedId={selectedId}
+                      selectTask={selectRow}
+                      names={{ systems: systemNames, actors: actorNames, teams: teamNames }}
+                      unknownActorLabel={unknownActorLabel}
+                      enabled={statusGrouping}
+                      isSaving={data.statusView.saving}
+                    />
+                  );
+                })}
+              </div>
+              {/* Fixed overlay: render at the body, since the shell's board-window area (`contain: paint`) is the containing block of fixed descendants and would offset the preview from the pointer (#1366). */}
+              {createPortal(
+                <DragOverlay dropAnimation={dropAnimation} transition={overlayTransition}>
+                  {activeTask && (
+                    <TaskBoardCardPreview
+                      task={activeTask}
+                      unknownActorLabel={unknownActorLabel}
+                      selected={activeTask.id === selectedId}
+                      managedSystemName={
+                        systemNames.get(activeTask.primary_managed_system_id) ?? '시스템'
+                      }
+                      assigneeName={
+                        activeTask.assignee_team_id
+                          ? taskTeamLabel(activeTask.assignee_team_id, teamNames)
+                          : activeAssignee?.kind === 'resolved'
+                            ? activeAssignee.displayName
+                            : undefined
+                      }
+                    />
+                  )}
+                </DragOverlay>,
+                document.body,
+              )}
+            </TaskBoardDndContext>
+          )}
+        </ListSection>
       </div>
     </WorkbenchShell>
   );

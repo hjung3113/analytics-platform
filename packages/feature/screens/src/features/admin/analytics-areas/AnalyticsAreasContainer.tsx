@@ -1,6 +1,5 @@
 import { rereadFailure } from '../../../components/RereadFailedNotice';
-import { type ListRead, listView } from '../../../lib/query/list-view';
-import type { ReadResult } from '../../../lib/query/use-read';
+import { asListRead, listView } from '../../../lib/query/list-view';
 import { withdrawsRecord } from '../../../lib/query/refused-read';
 import type { PickerOption } from '../../../ui/index';
 import { useQueryClient } from '@tanstack/react-query';
@@ -21,9 +20,6 @@ import {
   useAnalyticsAreasList,
   useManagedSystemsList,
 } from './useAnalyticsAreasQueries.js';
-
-const asListRead = ({ shown, failed, rereadFailed, error, isFetching, errorUpdateCount, refetch }: ReadResult<unknown>): ListRead =>
-  ({ data: shown, isError: failed || rereadFailed, error, isFetching, errorUpdateCount, refetch });
 
 export function AnalyticsAreasBody({
   includeArchived,

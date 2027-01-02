@@ -1,4 +1,3 @@
-import { behindGate } from '../../../../lib/query/read-retention';
 import { fromConfirmed, useCheckQuery, useQueryReadResult, type Decided } from '../../../../lib/query/use-read';
 import { withdrawsRecord } from '../../../../lib/query/refused-read';
 import { rereadFailure, type RereadFailure, type RereadQuery } from '../../../../components/RereadFailedNotice';
@@ -361,7 +360,6 @@ export function useTaskRequestConversion({
 
   const milestonesQuery = useCheckQuery({
     queryKey: ['milestones', item.primary_managed_system_id] as const,
-    meta: behindGate('milestones', item.primary_managed_system_id),
     queryFn: ({ signal }) =>
       listMilestones({
         managed_system_id: item.primary_managed_system_id,

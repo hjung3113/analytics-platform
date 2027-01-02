@@ -1,4 +1,3 @@
-import { behindGate } from '../../../lib/query/read-retention';
 import { listAllTasks } from '../../../lib/api/list-all';
 import { listTasks } from '../../../lib/api/tasks';
 import { concreteListSystemId } from '../../../lib/cross-system/useListDenial';
@@ -62,7 +61,6 @@ export function taskBoardColumnOptions(
   const queryKey = taskBoardColumnKey(scope, filters, status);
   return {
     queryKey,
-    meta: behindGate('tasks', scope.managedSystem),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last: ListTasksResponse) =>
       last.page?.has_more ? last.page.cursor : undefined,
@@ -125,7 +123,6 @@ export function useTaskBoardData({
   const openKey = taskBoardColumnKey(scope, filters, 'open');
   const openSet = useQuery<ListTasksResponse>({
     queryKey: openKey,
-    meta: behindGate('tasks', scope.managedSystem),
     enabled: !statusGrouping,
     placeholderData: (previousData, previousQuery) =>
       placeholderDataForSearchOnly(openKey, previousData, previousQuery),
@@ -232,7 +229,6 @@ function useBoardSummary(kind: TaskBoardSummaryKind, scope: TaskBoardScope) {
   const queryKey = taskBoardSummaryKey(kind, scope);
   const query = useQuery<ListTasksResponse>({
     queryKey,
-    meta: behindGate('tasks', scope.managedSystem),
     placeholderData: (previousData, previousQuery) =>
       placeholderDataForSearchOnly(queryKey, previousData, previousQuery),
     queryFn: ({ signal }) =>
@@ -253,7 +249,7 @@ function useBoardSummary(kind: TaskBoardSummaryKind, scope: TaskBoardScope) {
     concreteListSystemId(scope.managedSystem) !== undefined
       ? undefined
       : rawTotal;
-  return { total, empty };
+  return { query, total, empty };
 }
 
 export function useTaskBoardSummary(scope: TaskBoardScope) {
@@ -264,6 +260,7 @@ export function useTaskBoardSummary(scope: TaskBoardScope) {
     all: all.total,
     unassigned: unassigned.total,
     doing: doing.total,
+    reads: [all.query, unassigned.query, doing.query],
     empty: {
       all: all.empty,
       unassigned: unassigned.empty,

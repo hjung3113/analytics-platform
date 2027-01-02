@@ -4,8 +4,8 @@
 // Bridge-safe: no router, no `../../../lib/api` barrel, no `lib/auth`, no `sonner`. The toasts go through the host seam.
 // Supplement, edit and expiration stay in the standalone app (`OwnerPermissionRequestDialog`).
 
+import { ListSection } from '../../../components/ListFrame';
 import { ListStateMessage } from '../../../components/ListStateMessage';
-import { RereadFailedNotice } from '../../../components/RereadFailedNotice';
 import { listView } from '../../../lib/query/list-view';
 import { PermissionGroupCatalog } from './PermissionGroupCatalog';
 import { PermissionRequestStatusBadge } from './PermissionRequestStatusBadge';
@@ -834,13 +834,12 @@ function MyRequests({ id, labelledBy, hidden }: { id: string; labelledBy: string
   };
 
   return (
-    <section ref={panelRef} id={id} role="tabpanel" aria-labelledby={labelledBy} tabIndex={0} hidden={hidden}>
-      {view.notice && (
-        <div className="mb-2">
-          <RereadFailedNotice failure={view.notice} detailRef={panelRef} framed
-            copy={lang === 'en' ? { message: homeCopy.loadError, retry: homeCopy.retry } : undefined} />
-        </div>
-      )}
+    <ListSection
+      view={view}
+      sectionRef={panelRef}
+      region={{ id, role: 'tabpanel', 'aria-labelledby': labelledBy, tabIndex: 0, hidden }}
+      copy={lang === 'en' ? { message: homeCopy.loadError, retry: homeCopy.retry } : undefined}
+    >
       <Card className="relative overflow-x-auto">
         {view.body === 'failed' ? (
           <ListStateMessage
@@ -970,7 +969,7 @@ function MyRequests({ id, labelledBy, hidden }: { id: string; labelledBy: string
           </div>
         )}
       </Card>
-    </section>
+    </ListSection>
   );
 }
 

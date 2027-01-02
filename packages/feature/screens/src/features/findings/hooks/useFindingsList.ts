@@ -2,7 +2,6 @@
 // Optional managed_system_id and execution=none mirror the backend query params.
 // Absent execution leaves the list unfiltered.
 
-import { behindGate } from '../../../lib/query/read-retention';
 import { apiRequest } from '../../../lib/api/client';
 import { ApiError, ApiParseError } from '../../../lib/api/types';
 import { placeholderDataForSearchOnly } from '../../../lib/query/placeholder-data-for-search';
@@ -17,7 +16,6 @@ export function useFindingsList(
 ): UseQueryResult<ListFindingsResponse> {
   return useQuery({
     queryKey: ['findings', { managedSystemId, execution }] as const,
-    meta: behindGate('findings', managedSystemId),
     queryFn: async ({ signal }): Promise<ListFindingsResponse> => {
       // Callers pick from the whole set, so follow the cursor of the paged endpoint (cap 100).
       const items: ListFindingsResponse['items'] = [];
@@ -65,7 +63,6 @@ export function useFindingsPages(
   ] as const;
   return useInfiniteQuery({
     queryKey,
-    meta: behindGate('findings', managedSystemId),
     placeholderData: (previousData, previousQuery) =>
       placeholderDataForSearchOnly(queryKey, previousData, previousQuery),
     initialPageParam: undefined as string | undefined,
@@ -100,7 +97,6 @@ export function useFindingsPages(
 export function useFindingsTotal(managedSystemId: string | undefined, enabled: boolean) {
   return useQuery({
     queryKey: ['findings', 'total', { managedSystemId }],
-    meta: behindGate('findings', managedSystemId),
     queryFn: async ({ signal }) => {
       const params = new URLSearchParams({ limit: '1' });
       if (managedSystemId !== undefined) params.set('managed_system_id', managedSystemId);

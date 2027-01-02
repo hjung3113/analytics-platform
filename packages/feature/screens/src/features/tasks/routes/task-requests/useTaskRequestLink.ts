@@ -1,4 +1,3 @@
-import { behindGate } from '../../../../lib/query/read-retention';
 import { fromConfirmed, useCheckQuery, type Decided } from '../../../../lib/query/use-read';
 import { armWrite } from '../../../../lib/query/armWrite';
 import { mapUnknownError } from '../../../../lib/api/errorMapper';
@@ -70,7 +69,6 @@ export function useTaskRequestLink({
 
   const tasksQuery = useCheckQuery({
     queryKey: ['tasks', 'backlog-picker', item.primary_managed_system_id] as const,
-    meta: behindGate('tasks', item.primary_managed_system_id),
     queryFn: ({ signal }) =>
       listAllTasks({ managed_system_id: item.primary_managed_system_id, signal }),
     enabled: linkOpen,

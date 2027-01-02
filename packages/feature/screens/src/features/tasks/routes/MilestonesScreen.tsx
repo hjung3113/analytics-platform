@@ -1,9 +1,8 @@
-import { behindGate } from '../../../lib/query/read-retention';
+import { ListFrame } from '../../../components/ListFrame';
 import { actorLabelsById } from '../../../lib/cross-system/actor-labels';
 import { personFallbackLabel } from '@ap/ui';
 import { ListStateMessage } from '../../../components/ListStateMessage';
 import { ScopedListDenialCard } from '../../../components/ScopedListDenialCard';
-import { ListNotice } from '../../../lib/query/ReadContent';
 import { answeredEmpty, listView } from '../../../lib/query/list-view';
 import { listMilestones } from '../../../lib/api/milestones';
 import { GLOSSARY } from '../../../lib/copy/glossary';
@@ -22,7 +21,6 @@ import {
   Button,
   DirtyConfirmation,
   Input,
-  ListShell,
   ListToolbar,
   type ListToolbarTab,
 } from '@ap/ui';
@@ -100,7 +98,6 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = React.useState<MilestoneTab>('all');
   const searchInputRef = React.useRef<HTMLInputElement>(null);
-  const listRegionRef = React.useRef<HTMLDivElement>(null);
   const [search, setSearch] = React.useState('');
   const [selectedId, setSelectedId] = React.useState<string | null>(selectedParam ?? null);
   // B2e — the create block is a state of the detail slot, not a route: while
@@ -151,7 +148,6 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
 
   const listQuery = useQuery({
     queryKey: milestoneListKey(managedSystem, activeTab),
-    meta: behindGate('milestones', managedSystem),
     queryFn: ({ signal }) =>
       listMilestones({
         signal,
@@ -165,7 +161,6 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
   // counts never depend on the active status tab (LinksRoute count pattern).
   const countQuery = useQuery({
     queryKey: milestoneCountKey(managedSystem),
-    meta: behindGate('milestones', managedSystem),
     queryFn: ({ signal }) =>
       listMilestones({
         signal,
@@ -208,7 +203,7 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
     identity: activeTab,
     ...(!creating && !detailTitleDirty ? { drawer: { selectedId, close: closeMilestone } } : {}),
   });
-  const view = listView({ reads: [listQuery], rows: items.length, gate: scopedPermission, denied });
+  const view = listView({ reads: [listQuery], beside: [countQuery], rows: items.length, gate: scopedPermission, denied });
   // The unfiltered counts can settle independently of the visible list.
   // Show values only after both reads and any scoped-empty permission check are usable.
   const listVerified = listQuery.isSuccess &&
@@ -362,8 +357,9 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
   // keeps its own independent suppression.
   return (
     <>
-      <ListShell
-        list={
+      <ListFrame
+        view={view}
+        head={
           <>
             {/* Keep the hosted action mounted through loading so the denial
                 focus handler can move focus when the button disappears. */}
@@ -426,83 +422,66 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
               <div className="flex-1" />
             </div>
             </>}
-
-            <ListNotice view={view} detailRef={listRegionRef} />
-            <div ref={listRegionRef} tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto">
-              {view.body === 'waiting' ? (
-                <div className="p-4 text-sm text-text-muted">{GLOSSARY.milestoneListLoading}</div>
-              ) : view.body === 'refused' ? (
-                <ScopedListDenialCard
-                  {...cardProps}
-                  category={MILESTONE_COPY.listTitle}
-                  reason={PERMISSION_BLOCKED_REASONS.milestoneList}
-                  returnRouteIntent="/tasks?view=milestones"
-                  capability={capability}
-                  recoverToMyVocs
-                />
-              ) : view.body === 'failed' ? (
-                <ListStateMessage
-                  variant="error"
-                  title={MILESTONE_COPY.listError}
-                  body="잠시 후 다시 시도하세요."
-                  action={{
-                    label: '다시 시도',
-                    onClick: view.retry,
-                  }}
-                />
-              ) : (
-                <>
-                  {shown.map((milestone) => {
-                    const areaName =
-                      milestone.analytics_area_id !== null
-                        ? analyticsAreaNamesById.get(milestone.analytics_area_id)
-                        : undefined;
-                    const ownerName = actorNamesById.get(milestone.owner_actor_id);
-                    return (
-                      <MilestoneRow
-                        key={milestone.id}
-                        milestone={milestone}
-                        selected={milestone.id === selectedId}
-                        managedSystemName={
-                          managedSystemNamesById.get(milestone.primary_managed_system_id) ??
-                          '시스템'
-                        }
-                        {...(areaName !== undefined ? { areaName } : {})}
-                        {...(ownerName !== undefined ? { owner: { display_name: ownerName } } : {})}
-                        ownerPending={actorsPending}
-                        onSelect={selectMilestone}
-                      />
-                    );
-                  })}
-                  {shown.length === 0 &&
-                    (filteredEmpty ? (
-                      <ListStateMessage
-                        variant="filtered"
-                        title={MILESTONE_COPY.filteredEmpty}
-                        body={`선택한 조건: ${filterDescription}`}
-                        action={{
-                          label: '필터 초기화',
-                          focusTarget: searchInputRef,
-                          onClick: () => {
-                            setActiveTab('all');
-                            setSearch('');
-                          },
-                        }}
-                      />
-                    ) : (
-                      // Prototype-verbatim copy retains this surface's lowercase spelling.
-                      <ListStateMessage
-                        variant="empty"
-                        title={MILESTONE_COPY.emptyTitle}
-                        body={MILESTONE_COPY.emptyBody}
-                      />
-                    ))}
-                </>
-              )}
-            </div>
           </>
         }
-      />
+        waiting={GLOSSARY.milestoneListLoading}
+        failed={MILESTONE_COPY.listError}
+        refused={
+          <ScopedListDenialCard
+            {...cardProps}
+            category={MILESTONE_COPY.listTitle}
+            reason={PERMISSION_BLOCKED_REASONS.milestoneList}
+            returnRouteIntent="/tasks?view=milestones"
+            capability={capability}
+            recoverToMyVocs
+          />
+        }
+      >
+        {shown.map((milestone) => {
+          const areaName =
+            milestone.analytics_area_id !== null
+              ? analyticsAreaNamesById.get(milestone.analytics_area_id)
+              : undefined;
+          const ownerName = actorNamesById.get(milestone.owner_actor_id);
+          return (
+            <MilestoneRow
+              key={milestone.id}
+              milestone={milestone}
+              selected={milestone.id === selectedId}
+              managedSystemName={
+                managedSystemNamesById.get(milestone.primary_managed_system_id) ??
+                '시스템'
+              }
+              {...(areaName !== undefined ? { areaName } : {})}
+              {...(ownerName !== undefined ? { owner: { display_name: ownerName } } : {})}
+              ownerPending={actorsPending}
+              onSelect={selectMilestone}
+            />
+          );
+        })}
+        {shown.length === 0 && (filteredEmpty ? (
+          <ListStateMessage
+            variant="filtered"
+            title={MILESTONE_COPY.filteredEmpty}
+            body={`선택한 조건: ${filterDescription}`}
+            action={{
+              label: '필터 초기화',
+              focusTarget: searchInputRef,
+              onClick: () => {
+                setActiveTab('all');
+                setSearch('');
+              },
+            }}
+          />
+        ) : (
+          // Prototype-verbatim copy retains this surface's lowercase spelling.
+          <ListStateMessage
+            variant="empty"
+            title={MILESTONE_COPY.emptyTitle}
+            body={MILESTONE_COPY.emptyBody}
+          />
+        ))}
+      </ListFrame>
       {/* B2d: the selected row stays in the list; the detail fills the host's
           detail frame. B2e: the create block takes the same place until it is
           submitted or cancelled. Rendered in place, not through ListShell's

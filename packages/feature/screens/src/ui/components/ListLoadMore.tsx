@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type * as React from 'react';
-import { HOME_INBOX_COPY } from '../lib/copy/home';
+import { HOME_INBOX_COPY } from '../../lib/copy/home';
 import { Button } from '@ap/ui';
 
 // Same control placement and states as the shipped Entity Link inventory (#4819). It never moves focus, and a change of
@@ -49,7 +49,6 @@ export function ListLoadMore({
         variant="ghost"
         size="sm"
         aria-disabled={loadingMore || gone || unavailable || undefined}
-        // eslint-disable-next-line shadcn/no-restyle -- no hover fill while busy: the button must stay a pointer target so a second press keeps focus (#4819)
         className="aria-disabled:cursor-default aria-disabled:opacity-50 aria-disabled:hover:bg-transparent"
         onFocus={() => setFocused(true)}
         onBlur={(event) => {

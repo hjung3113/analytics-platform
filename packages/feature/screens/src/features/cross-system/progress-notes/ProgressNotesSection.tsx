@@ -10,7 +10,7 @@
 // Task panel is English. Manage permission opens the composer. For a Finding,
 // an open composer follows the notes read and submission checks permission.
 
-import { ListLoadMore } from '../../../components/ListLoadMore';
+import { ListLoadMore } from '../../../ui/components/ListLoadMore';
 import { ReadContent, ReadContentRegion } from '../../../lib/query/ReadContent';
 import { ApiError } from '../../../lib/api/types';
 import { personFallbackLabel } from '@ap/ui';

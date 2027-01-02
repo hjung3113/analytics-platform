@@ -539,7 +539,7 @@ describe('/admin/managed-systems route', () => {
       expect(screen.queryByTestId('ms-register-dialog') === null).toBe(true);
       if (readState === 'failed') {
         await act(async () => reread.release());
-        await screen.findByTestId('ms-list-error');
+        await screen.findByText('최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.');
       }
       if (readState === 'cancelled') {
         await act(async () => client.cancelQueries({

@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { HOME_INBOX_COPY } from '../../lib/copy/home';
+import { HOME_INBOX_COPY } from '../../../lib/copy/home';
 import { ListLoadMore } from '../ListLoadMore';
 
 // #5131: «더 불러오기» never moves focus, and it does not leave the page while it holds focus. Busy is `aria-disabled`,

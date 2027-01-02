@@ -1,4 +1,5 @@
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { createFeatureQueryClient } from '../../../../lib/query/query-client';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { expect, it, vi } from 'vitest';
@@ -222,8 +223,8 @@ it('settles one base queue even when another scope fails its invalidated read', 
 
 it('withdraws a cached selection when its base read is refused', async () => {
   apiClient.mockReset().mockResolvedValueOnce(listAnswer('a')).mockResolvedValueOnce(listAnswer('p'))
-    .mockRejectedValueOnce(forbidden()).mockResolvedValueOnce(listAnswer('new-base')).mockResolvedValueOnce(listAnswer('p'));
-  const client = new QueryClient();
+    .mockRejectedValueOnce(forbidden()).mockResolvedValueOnce(listAnswer('p')).mockResolvedValueOnce(listAnswer('new-base')).mockResolvedValueOnce(listAnswer('p'));
+  const client = createFeatureQueryClient();
   const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
   const { result } = renderHook(() => useTriagePages({ view: 'triage', pinVocId: 'p' }), { wrapper });
   await waitFor(() => expect(result.current.data?.items.map(({ id }) => id)).toEqual(['p', 'a']));
@@ -231,10 +232,11 @@ it('withdraws a cached selection when its base read is refused', async () => {
   await waitFor(() => expect(result.current.isError).toBe(true));
   expect(result.current.data).toBeUndefined();
   expect(client.getQueriesData({ queryKey: ['vocs', 'triage', 'selected'] }).every(([, data]) => data === undefined)).toBe(true);
-  expect(apiClient).toHaveBeenCalledTimes(3);
+  // The selection was asked again at once, and ended with the list it belongs to.
+  expect(apiClient).toHaveBeenCalledTimes(4);
   await act(async () => { await result.current.refetch(); });
   await waitFor(() => expect(result.current.data?.items.map(({ id }) => id)).toEqual(['p', 'new-base']));
-  expect(apiClient).toHaveBeenCalledTimes(5);
+  expect(apiClient).toHaveBeenCalledTimes(6);
 });
 
 it('keeps a shared cold retry when another reader is still enabled', async () => {

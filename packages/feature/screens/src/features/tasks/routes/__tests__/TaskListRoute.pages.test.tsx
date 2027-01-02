@@ -19,13 +19,15 @@ vi.mock('@tanstack/react-router', async (importOriginal) => ({
 vi.mock('@ap/ui', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@ap/ui')>()),
   ListShell: ({
-    list,
+    notice,
+      list,
     detailPanel,
     toolbar,
-  }: { list: ReactNode; detailPanel?: ReactNode; toolbar?: { title?: ReactNode } }) => (
+  }: { notice?: ReactNode;
+      list: ReactNode; detailPanel?: ReactNode; toolbar?: { title?: ReactNode } }) => (
     <main>
       {toolbar?.title}
-      {list}
+      {notice}{list}
       <aside>{detailPanel}</aside>
     </main>
   ),

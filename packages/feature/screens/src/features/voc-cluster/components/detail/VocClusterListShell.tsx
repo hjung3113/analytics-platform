@@ -3,9 +3,9 @@
 // detail route (path `clusterId`) both host this shell; selection storage is the
 // route's concern. Screens live in features/voc-cluster per AGENTS ownership.
 
+import { ListFrame } from '../../../../components/ListFrame';
 import { ListStateMessage } from '../../../../components/ListStateMessage';
-import { ListNotice } from '../../../../lib/query/ReadContent';
-import { answeredEmpty, listView, type ListView } from '../../../../lib/query/list-view';
+import { answeredEmpty, asListRead, listView, type ListView } from '../../../../lib/query/list-view';
 import { useHostPrimaryActionTarget } from '../../../../lib/host/host-seam';
 import { ScopedListDenialCard } from '../../../../components/ScopedListDenialCard';
 import { useVocClusterDetail } from '../../hooks/useVocClusterDetail';
@@ -32,7 +32,6 @@ import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
 import {
   Button,
   type FormExitRef,
-  ListShell,
   ListToolbar,
   type ListToolbarTab,
   ObjectRow,
@@ -236,10 +235,14 @@ export function VocClusterListShell({
   });
   const checkingScope = scopedPermission.state === 'checking';
   const scopeUnverified = checkingScope || scopedPermission.state === 'error';
-  const view = listView({ reads: [listQuery], rows: clusters.length, gate: scopedPermission, denied });
-  const listPending = view.body === 'waiting';
-  const listUsable = (view.body === 'rows' || view.body === 'empty') && view.notice === null;
   const suggestionsQuery = useClusterSuggestions(managedSystemId, actorContext, eligible && !denied);
+  const view = listView({
+    reads: [listQuery], rows: clusters.length, gate: scopedPermission, denied,
+    // The tab stands only once its count has been answered.
+    beside: suggestionsQuery.shown?.available ? [asListRead(suggestionsQuery)] : [],
+  });
+  const listPending = view.body === 'waiting';
+  const listUsable = (view.body === 'rows' || view.body === 'empty') && listQuery.isSuccess;
   const sessionContext = `${managedSystemId ?? 'all'}:${actorContext}`;
   const [tab, setTab] = useState<{ active: ClusterTab; resetFor: string | undefined }>({
     active: 'all', resetFor: resetTabFor,
@@ -369,8 +372,14 @@ export function VocClusterListShell({
 
   const primaryActionTarget = useHostPrimaryActionTarget();
   const listRegionRef = React.useRef<HTMLDivElement>(null);
+  const shownTab = suggestionTabActive && !suggestionMode ? 'all' : activeTab;
+  const suggestionCount = suggestionMode && suggestionSlots.context === sessionContext
+    ? suggestionSlots.count
+    : showSuggestionsTab ? suggestionsQuery.shown?.items.length : undefined;
   const shell = (
-    <ListShell
+    <ListFrame
+      // The suggestions are a list of their own, with its own notice.
+      view={suggestionMode ? { ...view, body: 'rows', notice: null } : view}
       // A denied list shows only its card: the page head already names the screen (#2677).
       {...(denied ? {} : {
         toolbar: {
@@ -384,15 +393,51 @@ export function VocClusterListShell({
           ),
         },
       })}
-      {...(suggestionMode ? {} : { notice: <ListNotice view={view} detailRef={listRegionRef} /> })}
-      list={<>
-        {primaryActionTarget !== null ? primaryAction : null}
-        {denied ? (
+      head={
+        <>
+          {primaryActionTarget !== null ? primaryAction : null}
+          {denied ? null : (
+            <ListToolbar
+              tabs={clusterTabs(clusters, view, showSuggestionsTab, suggestionCount)}
+              activeTab={shownTab}
+              onTabChange={(next) => changeTab(next as ClusterTab)}
+              tabsAriaLabel="반복 VOC 필터"
+            />
+          )}
+        </>
+      }
+      regionRef={listRegionRef}
+      {...(denied ? {} : { region: { id: 'cluster-list-panel', role: 'tabpanel', 'aria-labelledby': `cluster-tab-${shownTab}` } })}
+      waiting={
+        <div className="space-y-2 p-4" data-testid="cluster-list-skeleton">
+          <SkeletonRows count={3} size="compact" />
+        </div>
+      }
+      failed={
+        <div data-testid="cluster-list-error">
+          <ListStateMessage
+            variant="error"
+            title="반복 VOC 목록을 불러오지 못했습니다"
+            body="잠시 후 다시 시도하세요."
+            action={{ label: '다시 시도', onClick: view.retry }}
+          />
+        </div>
+      }
+      empty={
+        <div data-testid="cluster-empty-state">
+          <ListStateMessage
+            variant="empty"
+            title="생성된 반복 VOC가 없습니다."
+            body="VOC를 묶어 만든 반복 VOC가 여기에 표시됩니다."
+          />
+        </div>
+      }
+      refused={
         <>
           {primaryActionTarget === null && primaryAction ? (
             <div className="flex justify-end px-5 pt-3">{primaryAction}</div>
           ) : null}
-        <ScopedListDenialCard
+          <ScopedListDenialCard
           category={VOC_CLUSTER_LIST_CATEGORY}
           reason={PERMISSION_BLOCKED_REASONS.vocClusterList}
           returnRouteIntent="/voc-clusters"
@@ -409,43 +454,7 @@ export function VocClusterListShell({
           )}
         />
         </>
-      ) : (
-        <ClusterListBody
-          clusters={visibleClusters}
-          allClusters={clusters}
-          view={view}
-          panelRef={listRegionRef}
-          selectedId={selectedId}
-          onSelect={(id) => {
-            setSelectionPaused(false);
-            onSuggestionModeChange?.(false, { preserveSelection: false });
-            onSelect(id);
-          }}
-          activeTab={suggestionTabActive && !suggestionMode ? 'all' : activeTab}
-          onTabChange={changeTab}
-          suggestionEligible={showSuggestionsTab}
-          suggestionCount={
-            suggestionMode && suggestionSlots.context === sessionContext
-              ? suggestionSlots.count
-              : showSuggestionsTab
-                ? suggestionsQuery.shown?.items.length
-                : undefined
-          }
-          suggestionList={
-            suggestionMode ? (
-              <ClusterSuggestionSession
-                key={sessionContext}
-                managedSystemId={managedSystemId}
-                actorContext={actorContext}
-                onSlots={receiveSuggestionSlots}
-              >
-                {({ list }) => list}
-              </ClusterSuggestionSession>
-            ) : undefined
-          }
-        />
-      )}
-      </>}
+      }
       detailPanel={
         suggestionMode ? (
           suggestionSlots.context === sessionContext ? (
@@ -463,7 +472,45 @@ export function VocClusterListShell({
           )
         ) : undefined
       }
-    />
+    >
+      {suggestionMode ? (
+        <ClusterSuggestionSession
+          key={sessionContext}
+          managedSystemId={managedSystemId}
+          actorContext={actorContext}
+          onSlots={receiveSuggestionSlots}
+        >
+          {({ list }) => list}
+        </ClusterSuggestionSession>
+      ) : visibleClusters.length === 0 ? (
+        // Prototype title casing is surface-specific; the reset action follows FO ADR-0052.
+        <ListStateMessage
+          variant="filtered"
+          title="이 필터에 해당하는 반복 VOC가 없습니다"
+          body={`선택한 조건: ${shownTab === 'confirmed' ? '확정' : 'Finding 없음'}`}
+          action={{
+            label: '필터 초기화',
+            focusTarget: () => document.getElementById('cluster-tab-all'),
+            onClick: () => changeTab('all'),
+          }}
+        />
+      ) : (
+        <div data-testid="cluster-list">
+          {visibleClusters.map((cluster) => (
+            <ClusterRow
+              key={cluster.id}
+              cluster={cluster}
+              selected={selectedId === cluster.id}
+              onClick={() => {
+                setSelectionPaused(false);
+                onSuggestionModeChange?.(false, { preserveSelection: false });
+                onSelect(cluster.id);
+              }}
+            />
+          ))}
+        </div>
+      )}
+    </ListFrame>
   );
   return <SuggestionDenialFocus denied={denied} deniedRef={deniedRef}>{shell}</SuggestionDenialFocus>;
 }
@@ -481,31 +528,12 @@ function dot() {
   return <span className="h-1 w-1 rounded-full bg-text-muted/60" aria-hidden="true" />;
 }
 
-function ClusterListBody({
-  clusters,
-  allClusters,
-  view,
-  panelRef,
-  selectedId,
-  onSelect,
-  activeTab,
-  onTabChange,
-  suggestionEligible,
-  suggestionCount,
-  suggestionList,
-}: {
-  clusters: VocClusterListPresentation[];
-  allClusters: VocClusterListPresentation[];
-  view: ListView;
-  panelRef: React.RefObject<HTMLDivElement | null>;
-  selectedId: string | null;
-  onSelect: (id: string) => void;
-  activeTab: ClusterTab;
-  onTabChange: (tab: ClusterTab) => void;
-  suggestionEligible: boolean;
-  suggestionCount: number | undefined;
-  suggestionList: React.ReactNode;
-}): React.ReactElement {
+function clusterTabs(
+  allClusters: VocClusterListPresentation[],
+  view: ListView,
+  suggestionEligible: boolean,
+  suggestionCount: number | undefined,
+): ListToolbarTab[] {
   // #706 — counts are unknown until the list read succeeds (covers pending,
   // error, and refetch-after-error without data); unknown must never render
   // as 0 (ListTabs renders badgeCount only when set).
@@ -553,75 +581,7 @@ function ClusterListBody({
       controlsId: 'cluster-list-panel',
       testId: 'cluster-tab-suggestions',
     });
-  const sectionRef = React.useRef<HTMLElement>(null);
-  return (
-    <section ref={sectionRef} className="flex min-h-full flex-col">
-      <ListToolbar
-        tabs={tabs}
-        activeTab={activeTab}
-        onTabChange={(next) => onTabChange(next as typeof activeTab)}
-        tabsAriaLabel="반복 VOC 필터"
-      />
-
-      <div
-        ref={panelRef}
-        tabIndex={-1}
-        id="cluster-list-panel"
-        role="tabpanel"
-        aria-labelledby={`cluster-tab-${activeTab}`}
-      >
-        {activeTab === 'suggestions' && suggestionList ? (
-          suggestionList
-        ) : view.body === 'failed' ? (
-          <div data-testid="cluster-list-error">
-            <ListStateMessage
-              variant="error"
-              title="반복 VOC 목록을 불러오지 못했습니다"
-              body="잠시 후 다시 시도하세요."
-              action={{ label: '다시 시도', onClick: view.retry }}
-            />
-          </div>
-        ) : view.body === 'waiting' ? (
-          <div className="space-y-2 p-4" data-testid="cluster-list-skeleton">
-            <SkeletonRows count={3} size="compact" />
-          </div>
-        ) : view.body === 'empty' ? (
-          <div data-testid="cluster-empty-state">
-            <ListStateMessage
-              variant="empty"
-              title="생성된 반복 VOC가 없습니다."
-              body="VOC를 묶어 만든 반복 VOC가 여기에 표시됩니다."
-            />
-          </div>
-        ) : clusters.length === 0 ? (
-          // Prototype title casing is surface-specific; the reset action follows FO ADR-0052.
-          <ListStateMessage
-            variant="filtered"
-            title="이 필터에 해당하는 반복 VOC가 없습니다"
-            body={`선택한 조건: ${activeTab === 'confirmed' ? '확정' : 'Finding 없음'}`}
-            action={{
-              label: '필터 초기화',
-              focusTarget: () =>
-                sectionRef.current?.querySelector<HTMLElement>('#cluster-tab-all, [role="tab"]') ??
-                null,
-              onClick: () => onTabChange('all'),
-            }}
-          />
-        ) : (
-          <div data-testid="cluster-list">
-            {clusters.map((cluster) => (
-              <ClusterRow
-                key={cluster.id}
-                cluster={cluster}
-                selected={selectedId === cluster.id}
-                onClick={() => onSelect(cluster.id)}
-              />
-            ))}
-          </div>
-        )}
-      </div>
-    </section>
-  );
+  return tabs;
 }
 
 function ClusterRow({

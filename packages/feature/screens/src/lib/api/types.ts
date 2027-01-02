@@ -18,6 +18,8 @@ export class ApiError extends Error {
     public readonly requestId?: string,
     public readonly rateLimit?: RateLimitInfo,
     public readonly retryAfterSeconds?: number,
+    /** The API path that answered, without its query string. */
+    public readonly path?: string,
   ) {
     super(envelope.message);
     this.name = 'ApiError';

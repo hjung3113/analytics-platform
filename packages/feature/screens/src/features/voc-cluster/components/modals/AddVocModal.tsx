@@ -20,7 +20,7 @@ import {
 import type * as React from 'react';
 import { useEffect, useRef, useState } from 'react';
 
-import { ListLoadMore } from '../../../../components/ListLoadMore';
+import { ListLoadMore } from '../../../../ui/components/ListLoadMore';
 import { useAddClusterMember } from '../../hooks/useAddClusterMember';
 import { useCandidatePeers } from '../../hooks/useCandidatePeers';
 import { errorMapper } from '../../../../lib/api/errorMapper';
@@ -255,6 +255,7 @@ function AddVocPicker({
           hasMore={candidatePeers.hasNextPage}
           loadingMore={candidatePeers.isFetchingNextPage}
           failed={candidatePeers.isFetchNextPageError}
+          unavailable={candidatePeers.isFetching || candidatePeers.rereadFailed}
           onLoadMore={() => void candidatePeers.fetchNextPage()}
         />
       </div>

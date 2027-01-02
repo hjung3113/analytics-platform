@@ -86,11 +86,14 @@ vi.mock('@ap/ui', async () => {
   return {
     ...actual,
     ListShell: ({
+      notice,
       list,
       detailPanel,
-    }: { list: React.ReactNode; detailPanel?: React.ReactNode }) => (
+    }: {
+      notice?: React.ReactNode;
+      list: React.ReactNode; detailPanel?: React.ReactNode }) => (
       <div>
-        <main>{list}</main>
+        <main>{notice}{list}</main>
         <aside>
           {detailPanel}
           <SlotContent />

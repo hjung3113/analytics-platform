@@ -5,7 +5,7 @@ import { ApiError } from '../../../../lib/api/types';
 import { PERMISSION_BLOCKED_REASONS } from '../../../../lib/copy/permission-reasons';
 import { VOC_SOURCE_PICKER_COPY } from '../../../../lib/copy/voc';
 import { searchDebounceMs } from '../../../../lib/forms/search-debounce';
-import { settleRefused, withdrawOnRefusal, withdrawsRecord } from '../../../../lib/query/refused-read';
+import { withdrawsRecord } from '../../../../lib/query/refused-read';
 import { vocListItemSchema } from '@ap/feature-shared';
 import { Button, Combobox } from '@ap/ui';
 import { useQueryClient } from '@tanstack/react-query';
@@ -94,21 +94,6 @@ export function useVocSourceCandidates({
       return response.data;
     },
     retry: false,
-    behavior: withdrawOnRefusal<z.infer<typeof vocSourceListResponseSchema>>((error) => {
-      if (error instanceof ApiError && error.status === 403) {
-        // A scope refusal applies to every search for this system. Retire
-        // other reads before they can replay a withdrawn answer.
-        const cache = client.getQueryCache();
-        const current = cache.find({ queryKey: ['findings', 'voc-source-picker', managedSystemId, term], exact: true });
-        for (const query of [
-          ...cache.findAll({ queryKey: ['findings', 'voc-source-picker', managedSystemId] }),
-          ...cache.findAll({ queryKey: ['findings', 'voc-source-picker-exact', managedSystemId] }),
-        ]) {
-          if (query !== current) settleRefused(query, error);
-        }
-      }
-      return [];
-    }),
     staleTime: 30_000,
   });
 

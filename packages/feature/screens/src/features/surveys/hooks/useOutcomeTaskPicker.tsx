@@ -1,9 +1,6 @@
-import { behindGate } from '../../../lib/query/read-retention';
-import { useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 
 import { listTasks } from '../../../lib/api/tasks';
-import { isPermissionDenied } from '../../../lib/api/types';
 import { SURVEY_OUTCOME_LINK_COPY as COPY } from '../../../lib/copy/survey-builder';
 import { useCheckQuery } from '../../../lib/query/use-read';
 import { useOutcomeTaskSearch } from './useOutcomeTaskSearch';
@@ -66,11 +63,9 @@ export function useOutcomeTaskPicker({
       generation: previous.generation + Number(open),
     }));
   }, []);
-  const client = useQueryClient();
   const ready = enabled && showing.open && !waiting;
   const query = useCheckQuery({
     queryKey: ['tasks', 'survey-outcome-picker', pickerId, showing.generation, scope, systemId, ready ? term : null],
-    meta: behindGate('tasks', systemId),
     enabled: ready,
     staleTime: 0,
     retry: false,
@@ -84,14 +79,7 @@ export function useOutcomeTaskPicker({
 
   // A key switch can expose that key's old success while its replacement read is running.
   const settled = ready && query.fetchStatus === 'idle';
-  const failure = settled && (query.failed || query.rereadFailed) ? query.error : null;
-  // Only the current showing can reset the current selection's exact read.
-  React.useLayoutEffect(() => {
-    if (taskId && isPermissionDenied(failure) && failure.detail?.reason === 'role_required') {
-      void client.resetQueries({ queryKey: ['task', taskId], exact: true });
-    }
-  }, [client, failure, taskId]);
-
+  const failed = settled && (query.failed || query.rereadFailed);
   const candidates = settled && query.confirmed
     ? query.confirmed.items.filter((task) => task.primary_managed_system_id === systemId && task.id !== taskId)
     : [];
@@ -105,7 +93,7 @@ export function useOutcomeTaskPicker({
         onShowingChange={onShowingChange}
         selectionError={selectionError}
         loading={loading}
-        failed={failure !== null}
+        failed={failed}
         empty={settled && query.confirmed !== undefined && candidates.length === 0}
       />
     ),

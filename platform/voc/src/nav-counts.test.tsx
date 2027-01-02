@@ -358,6 +358,7 @@ describe('hosted Inbox list denial', () => {
     expect(featureQueryClient.getQueryState(DETAIL_KEY)).toBeUndefined();
     expect(featureQueryClient.getQueryState(CONVERSATION_KEY)).toBeUndefined();
     expect(calls.filter(isList).length).toBeLessThanOrEqual(2);
-    expect(calls.filter(path => path === `/api/features/vocs/${ID}`)).toHaveLength(1);
+    // The refusal asks the open record again once (#5016); the closing drawer ends that read.
+    expect(calls.filter(path => path === `/api/features/vocs/${ID}`)).toHaveLength(2);
   });
 });
