@@ -1,6 +1,6 @@
 /// <reference types="@testing-library/jest-dom" />
 import userEvent from '@testing-library/user-event';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Dialog, DialogContent, DialogTitle } from '../../components/shadcn/dialog.js';
 import { InfoTip } from '../InfoTip.js';
@@ -84,7 +84,7 @@ describe('InfoTip (#2300)', () => {
     };
     afterEach(() => { vi.restoreAllMocks(); });
 
-    it('scrolls with the keys of its button, which keeps the focus, and stays while the pointer leaves', async () => {
+    it('scrolls with the keys of its button, which keeps the focus, until Tab leaves it', async () => {
       long();
       const user = userEvent.setup();
       render(<><InfoTip label="도움말"><p>긴 도움말</p></InfoTip><button type="button">다음</button></>);
@@ -94,10 +94,7 @@ describe('InfoTip (#2300)', () => {
       const tops: number[] = [];
       for (const key of ['ArrowDown', 'PageDown', 'End', 'ArrowDown', 'ArrowUp', 'PageUp', 'Home', 'ArrowUp']) { await user.keyboard(`{${key}}`); tops.push(box().scrollTop); }
       expect(tops).toEqual([40, 130, 300, 300, 260, 170, 0, 0]);
-      await user.hover(button);
-      await user.unhover(button);
-      await act(async () => { await new Promise(resolve => setTimeout(resolve, 200)); });
-      expect([box().dataset.state !== 'closed', document.activeElement]).toEqual([true, button]);
+      expect(button).toHaveFocus();
       await user.tab();
       expect(screen.getByRole('button', { name: '다음' })).toHaveFocus();
       expect(screen.queryByRole('tooltip')).toBeNull();
@@ -115,6 +112,19 @@ describe('InfoTip (#2300)', () => {
       await user.click(button);
       await user.keyboard('{ArrowDown}');
       await user.click(screen.getByText('밖'));
+      expect(screen.queryByRole('tooltip')).toBeNull();
+    });
+
+    it('gives way to the next tip after reading, like a short one, so one Escape leaves none open', async () => {
+      long();
+      const user = userEvent.setup();
+      render(<><InfoTip label="도움말">긴 도움말</InfoTip><InfoTip label="다른 도움말">다른 글</InfoTip></>);
+      await user.tab();
+      await user.keyboard('{End}');
+      expect(box().scrollTop).toBe(300);
+      await user.hover(screen.getByRole('button', { name: '다른 도움말' }));
+      await waitFor(() => { expect(screen.getByRole('tooltip')).toHaveTextContent('다른 글'); });
+      await user.keyboard('{Escape}');
       expect(screen.queryByRole('tooltip')).toBeNull();
     });
 

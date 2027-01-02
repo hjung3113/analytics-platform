@@ -18,11 +18,15 @@ test('MCC restores its highlight and undo after a live tab round trip', async ({
   await help.focus();
   await page.keyboard.press('End');
   await expect.poll(() => helpRegion.evaluate(el => Math.ceil(el.scrollTop + el.clientHeight) >= el.scrollHeight)).toBe(true);
-  // What the keyboard reads stays open when the pointer leaves, and the focus stays on the button.
-  await page.mouse.move(size.width - 1, 1, { steps: 10 });
   await page.keyboard.press('Home');
   await expect.poll(() => helpRegion.evaluate(el => el.scrollTop)).toBe(0);
   await expect(help).toBeFocused();
+  // Reading changes nothing about how the help closes: leaving it does, and so does Escape.
+  await page.mouse.move(size.width - 1, 1, { steps: 10 });
+  await expect(helpRegion).toBeHidden();
+  await expect(help).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(helpRegion).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(helpRegion).toBeHidden();
   await expect(help).toBeFocused();
