@@ -15,7 +15,8 @@ import { PERMISSION_BLOCKED_REASONS } from '../../../lib/copy/permission-reasons
 import type { ClosableDetailParts } from '../../../lib/host/detail-parts';
 import { useHostSearchWriter } from '../../../lib/host/useHostSearchWriter';
 import { withdrawsRecord } from '../../../lib/query/refused-read';
-import { useCheckQuery } from '../../../lib/query/use-read';
+import { nextReadOrder } from '../../../lib/query/read-retention';
+import { useCheckQuery, useReadStarts } from '../../../lib/query/use-read';
 import type { EvidenceInventoryItem, ListEvidenceInventoryResponse } from '@ap/feature-shared';
 import {
   Button,
@@ -68,12 +69,12 @@ function denied(error: unknown) {
   return error instanceof ApiError && error.status === 403;
 }
 
-/** A withheld item as its own read gave it, or the time when that read said 403 or 404. */
+/** A withheld item as its own read gave it, or where that read's 403 or 404 stands in the order of reads (`nextReadOrder`). */
 type Withdrawn = Record<string, EvidenceInventoryItem | number | undefined>;
 /**
  * What the own read of an item last said, where that took its text away. A kept list and its later answers, under any filter, can still hold
  * the old text, so this lives beside them in the cache, outlives the screen, and only the item's own read takes it back (#5016). An item
- * that is gone has no row until a later list answer names it again: then it has one without its text, so that it can be opened.
+ * that is gone has no row until the whole list, read again later, still names it: then it has one without its text, so that it can be opened.
  */
 function noteOwnAnswer(client: QueryClient, withdrawnKey: QueryKey, id: string, answer: EvidenceInventoryItem | number): void {
   const withdrawn = typeof answer === 'number' || answer.content_state === 'withheld' ? answer : undefined;
@@ -142,6 +143,7 @@ function EvidenceSession({
   const queryClient = useQueryClient();
   const withdrawnKey = [...evidenceInventoryQueryKey(), viewer, 'withdrawn'];
   const { shown: withdrawn } = useCheckQuery<Withdrawn>({ queryKey: withdrawnKey, queryFn: skipToken, gcTime: Infinity });
+  const readStartOf = useReadStarts(withdrawn !== undefined);
   const rows = useRef(new Map<string, HTMLDivElement>());
   const origin = useRef<string | null>(null);
   const pendingCloseFocus = useRef(false);
@@ -198,7 +200,7 @@ function EvidenceSession({
         if (!signal.aborted) noteOwnAnswer(queryClient, withdrawnKey, id, item);
         return item;
       } catch (error) {
-        if (!signal.aborted && error instanceof ApiError && [403, 404].includes(error.status)) noteOwnAnswer(queryClient, withdrawnKey, id, Date.now());
+        if (!signal.aborted && error instanceof ApiError && [403, 404].includes(error.status)) noteOwnAnswer(queryClient, withdrawnKey, id, nextReadOrder());
         throw error;
       }
     },
@@ -256,11 +258,13 @@ function EvidenceSession({
     origin.current = null;
   }, [blocked]);
   const lastPage = visiblePages.at(-1)?.page;
+  // A further page does not read the earlier ones again, so only a whole read counts.
+  const listStart = readStartOf({ queryKey: listKey, data: list.data });
   const items = blocked ? [] : [
     ...new Map(visiblePages.flatMap(page => page.items.flatMap(item => {
       const answer = withdrawn?.[item.id] ?? item;
       if (typeof answer !== 'number') return [answer];
-      return list.dataUpdatedAt > answer ? [{ ...item, content_state: 'withheld' as const }] : [];
+      return listStart > answer ? [{ ...item, content_state: 'withheld' as const }] : [];
     })).map(item => [item.id, item])).values(),
   ];
   const view = listView({ reads: [list], rows: items.length, gate: scopedPermission, denied: blocked });

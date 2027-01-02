@@ -1483,6 +1483,29 @@ it.each([404, 403])('gives an item its own read answered with %s a row without t
   client.clear();
 });
 
+it('keeps an item that is gone away when a further page comes, which does not read the page that holds it again (#5016)', async () => {
+  const text = item.quote_or_summary as string;
+  const other = { ...item, id: PARENT, quote_or_summary: '다른 근거 메모' };
+  const further = { ...item, id: '99999999-9999-4999-8999-999999999999', quote_or_summary: '다음 쪽 근거 메모' };
+  installFetch(
+    (url) => response(url.searchParams.get('cursor') === 'next'
+      ? { items: [further], page: { has_more: false } }
+      : { items: [item, other], page: { has_more: true, cursor: 'next' } }),
+    () => response({ code: 'not_found.record', detail: {} }, 404),
+  );
+  const { client } = await mount();
+  fireEvent.click(await screen.findByRole('button', { name: new RegExp(text) }));
+  fireEvent.click(await screen.findByRole('button', { name: '패널 닫기' }));
+  await screen.findByRole('button', { name: /다른 근거 메모/ });
+  const withheld = () => screen.queryByRole('button', { name: /원본 접근 권한 또는 승인 상태가 변경되어/ });
+  expect(withheld()).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: /더 보기|더 불러오기/ }));
+  await screen.findByRole('button', { name: /다음 쪽 근거 메모/ });
+  expect(withheld()).toBeNull();
+  expect(screen.queryByText(text)).toBeNull();
+  client.clear();
+});
+
 it('keeps what the own read of an item withdrew under every filter, and takes it back under every filter (#5016)', async () => {
   const { quote_or_summary: _quote, ...metadata } = item;
   const withheld = getEvidenceInventoryResponseSchema.parse({ ...metadata, content_state: 'withheld' });

@@ -157,13 +157,16 @@ async function checkTimeline(timeline: Command[], atEnd?: () => Promise<void>) {
   let anchor: { n: number; node: HTMLElement } | null = null;
   /** The last press was on the next-page control, or on its retry: nothing else took the focus since. */
   let onPaging = false;
+  /** The last press was on the retry of the notice above the list: it keeps the focus, and hands it to the list when it leaves. */
+  let onNotice = false;
   const rowButton = (n: number) => screen.queryByRole('button', { name: new RegExp(`행 ${n}\\b`) });
   /** Follows the reads the screen opened since the last look: a chain starts at its root or is read again from its root, grows by the cursor after its last page, or asks its last page once more (that page keeps its rows until the new read answers). */
   const follow = () => {
     for (const read of reads.slice(seen)) {
       const last = chain.at(-1);
       if (read.cursor === null || (read.cursor !== after && read.cursor !== last?.cursor)) {
-        beforeReread = chain.length > 0 && read.cursor === chain[0]?.cursor ? chain : null;
+        // A re-read that starts over keeps what was on screen before the first one.
+        beforeReread = chain.length > 0 && read.cursor === chain[0]?.cursor ? beforeReread ?? chain : null;
         chain = [{ cursor: read.cursor, read, rows: [] }];
       } else if (read.cursor === last?.cursor) chain = [...chain.slice(0, -1), { cursor: read.cursor, read, rows: last.rows }];
       else chain = [...chain, { cursor: read.cursor, read, rows: [] }];
@@ -201,6 +204,7 @@ async function checkTimeline(timeline: Command[], atEnd?: () => Promise<void>) {
       // A control's own write: what kind, when the control was on screen and pressed.
       const writesByCommand: Partial<Record<Command, 'push' | 'replace'>> = { more: 'push', startOver: 'push', select: 'push', close: 'replace' };
       let pressed = false;
+      let inNotice = false;
       switch (command) {
         case 'answer':
         case 'rotate':
@@ -232,7 +236,10 @@ async function checkTimeline(timeline: Command[], atEnd?: () => Promise<void>) {
           if (pressed) expect(pending().length === 1 || drawn().length > rows || (answeredEmpty && liveMore() === null)).toBe(true);
           break;
         }
-        case 'retry': pressed = await click(/^다시 시도$/); break;
+        case 'retry':
+          inNotice = Boolean(screen.queryByRole('button', { name: /^다시 시도$/ })?.closest('[role="alert"]'));
+          pressed = await click(/^다시 시도$/);
+          break;
         case 'startOver': pressed = await click(/^처음부터 보기$/); break;
         case 'refresh': pressed = await click(/^새로고침$/); break;
         case 'back':
@@ -270,7 +277,11 @@ async function checkTimeline(timeline: Command[], atEnd?: () => Promise<void>) {
       if (anchor !== null && pressed) anchor = null;
       if (anchor !== null && drawn().includes(anchor.n)) expect(document.activeElement === anchor.node).toBe(true);
       // A press on the next-page control leaves the focus on a control of the list, whatever the answer and whichever page was the last.
-      if (command === 'focus' || pressed) onPaging = pressed && (command === 'more' || command === 'retry');
+      if (command === 'focus' || pressed) {
+        onNotice = pressed && inNotice;
+        onPaging = pressed && !inNotice && (command === 'more' || command === 'retry');
+      }
+      if (onNotice) expect(document.activeElement === document.body).toBe(false);
       if (onPaging) {
         const focused = document.activeElement;
         expect(focused instanceof HTMLButtonElement && /^(더 보기|다시 시도)$/.test(focused.textContent ?? '')).toBe(true);
@@ -323,7 +334,7 @@ afterEach(() => {
 it('keeps the address and the drawn page one over any sequence of cursor rotation, shorter lists, failed extensions and Back', async () => {
   await fc.assert(
     fc.asyncProperty(fc.array(fc.constantFrom(...commands), { maxLength: 10 }), (timeline) => checkTimeline(timeline)),
-    { numRuns: 60, examples: [[['more', 'answer', 'refresh', 'rotate', 'answer']], [['more', 'fail', 'back', 'more', 'answer']]] },
+    { numRuns: 60, examples: [[['more', 'answer', 'refresh', 'rotate', 'answer']], [['more', 'fail', 'back', 'more', 'answer']], [['refresh', 'fail', 'retry', 'answer']], [['refresh', 'fail', 'retry', 'refresh', 'fail']]] },
   );
 });
 
