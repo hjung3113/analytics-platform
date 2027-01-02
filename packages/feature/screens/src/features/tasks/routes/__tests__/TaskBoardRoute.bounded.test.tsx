@@ -211,6 +211,8 @@ function startServer(initial: TaskDto[], { checkVersions = false } = {}) {
     reply: undefined as Promise<void> | undefined,
     detail: undefined as Promise<void> | undefined,
     failDetail: false,
+    /** The permission check waits for it, then fails. */
+    check: undefined as Promise<void> | undefined,
     refusal: 404,
     failColumn: new Set<TaskStatus>(),
     failPage: false,
@@ -280,6 +282,10 @@ function startServer(initial: TaskDto[], { checkVersions = false } = {}) {
           : json({ code: holds.refusal === 404 ? 'not_found.record' : 'permission.denied', message: 'missing' }, holds.refusal);
       }
       if (url.pathname === '/milestones') return json({ items: MILESTONES });
+      if (url.pathname === '/me/permissions/check' && holds.check) {
+        await holds.check;
+        return json({ code: 'internal.unexpected', message: 'check failed' }, 503);
+      }
       return json({ code: 'not_found.record', message: 'unstubbed' }, 404);
     }),
   );
@@ -475,6 +481,26 @@ describe('bounded Task board (#1178)', () => {
     await act(async () => model.holds.release.get(moving.id)?.(false));
     await waitFor(() => expect(headerCount('todo')).toHaveTextContent(/^1$/));
     expect(cardsIn('todo')).toHaveLength(1);
+  });
+
+  it('C26 draws no pressed card of a system that answers empty until its permission check says so', async () => {
+    const moving = makeTask('backlog');
+    const model = startServer([moving]);
+    const { rerenderBoard } = mount();
+    await waitFor(() => expect(cardsIn('backlog')).toHaveLength(1));
+    model.hold(moving.id);
+    await drag(moving, 'todo');
+    expect(cardsIn('todo')).toHaveLength(1);
+    model.grants.delete(MS);
+    model.holds.detail = new Promise<void>(() => {});
+    let release!: () => void;
+    model.holds.check = new Promise<void>((resolve) => { release = resolve; });
+    rerenderBoard({ managedSystem: MS });
+    const pressed = () => screen.queryByRole('button', { name: new RegExp(`^${moving.display_id}:`) });
+    await waitFor(() => expect(pressed()).toBeNull());
+    await act(async () => release());
+    expect(await screen.findByRole('button', { name: HOME_INBOX_COPY.retry })).toBeInTheDocument();
+    expect(pressed()).toBeNull();
   });
 
   it('C25 does not add a moved card to an earlier search that already counts it in an unread page', async () => {

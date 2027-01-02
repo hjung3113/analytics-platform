@@ -574,13 +574,14 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
       />
     );
   }
-  // A card to draw needs no answer of a list: each column then tells its own loading or failure beside it.
+  // A card to draw needs no answer of a list: each column then tells its own loading or failure beside it. Empty answers of a
+  // system are different: whether the person may still read it has to be known first.
   const nothingDrawn = data.loaded.length === 0;
-  const boardLoading = nothingDrawn &&
-    ((primaryEmpty && scopedPermission.state === 'checking') ||
-    states.every(({ pending }) => pending));
+  const boardLoading =
+    (primaryEmpty && scopedPermission.state === 'checking') ||
+    (nothingDrawn && states.every(({ pending }) => pending));
   const scopeCheckFailed = primaryEmpty && scopedPermission.state === 'error';
-  const boardError = nothingDrawn && (scopeCheckFailed || states.every(({ errored }) => errored));
+  const boardError = scopeCheckFailed || (nothingDrawn && states.every(({ errored }) => errored));
   const firstError = states.find(({ errored }) => errored)?.query.error;
   const settled = queryStates.every(
     (query) =>
