@@ -1371,7 +1371,7 @@ describe('useListReorder (animate: true) — single place() rule', () => {
     );
     let kept = 0;
     let left = 0;
-    fc.assert(fc.property(fc.array(step, { minLength: 4, maxLength: 24 }), fc.constantFrom('follow' as const, 'reduce' as const), (steps, motion) => {
+    fc.assert(fc.property(fc.array(step, { minLength: 8, maxLength: 30 }), fc.constantFrom('follow' as const, 'reduce' as const), (steps, motion) => {
       cleanup();
       fake.dispose();
       applyMotionPreference(motion);
@@ -1407,8 +1407,9 @@ describe('useListReorder (animate: true) — single place() rule', () => {
         else if (action.kind === 'scroll') scroller.scrollTop = action.to;
         else if (action.kind === 'height') { fake.heights.set(id, action.height); act(() => apiRef.current!.forceRender()); }
         else if (action.kind === 'press' && pressedAt === null) {
-          pressedAt = fake.seenViewportTop(screen.getByTestId(`row-${id}`)) + 10;
-          fireEvent.pointerDown(screen.getByTestId(`handle-${id}`), pointer(pressedAt));
+          const held = action.by > 0 && before ? before.id : id; // Often the focused row itself.
+          pressedAt = fake.seenViewportTop(screen.getByTestId(`row-${held}`)) + 10;
+          fireEvent.pointerDown(screen.getByTestId(`handle-${held}`), pointer(pressedAt));
         } else if (action.kind === 'move' && pressedAt !== null) {
           fireEvent.pointerMove(window, pointer(pressedAt += action.by));
           flushFrame();
@@ -1429,7 +1430,7 @@ describe('useListReorder (animate: true) — single place() rule', () => {
           expect(fake.scrollTop).toBe(Math.min(scrollBefore, scroller.scrollHeight - 100));
         }
       }
-    }), { numRuns: 150 });
+    }), { numRuns: 250 });
     expect(Math.min(kept, left)).toBeGreaterThan(8);
   });
 });
