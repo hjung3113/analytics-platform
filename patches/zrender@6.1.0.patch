@@ -1,0 +1,14 @@
+diff --git a/lib/contain/text.js b/lib/contain/text.js
+index f84c00eabc47a73dbb290d079cb756ac6a08b28b..41048c820b17897c7c94ac837a10757477db7f4f 100644
+--- a/lib/contain/text.js
++++ b/lib/contain/text.js
+@@ -16,7 +16,8 @@ export function ensureFontMeasureInfo(font) {
+             strWidthCache: new LRU(500),
+             asciiWidthMap: null,
+             asciiWidthMapTried: false,
+-            stWideCharWidth: platformApi.measureText('国', font).width,
++            // AP patch (#4694): the font size, which is the width of this letter. No web font has it, so measuring it searches the system fonts.
++            stWideCharWidth: +(/(\d*\.?\d+)px/.exec(font) || [])[1] || platformApi.measureText('国', font).width,
+             asciiCharWidth: platformApi.measureText('a', font).width
+         };
+         _fontMeasureInfoCache.put(font, measureInfo);

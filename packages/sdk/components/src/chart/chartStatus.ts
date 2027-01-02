@@ -452,7 +452,7 @@ export function heatmapStatusLabelSize(
   inline = false,
 ) {
   if (value === undefined && !status) return { width: 0, height: 0 };
-  const lineHeight = chartTextLineHeight(font, measure);
+  const lineHeight = chartTextLineHeight(font);
   const lines = value?.split('\n') ?? [];
   let width = value === undefined ? 0 : measureChartTextLines(value, font, measure);
   let height = lines.length * lineHeight;

@@ -115,10 +115,8 @@ export function measureChartTextLines(text: string, font: ChartTextFont, widthOf
   return Math.max(0, ...text.split('\n').map(line => widthOf(line, font)));
 }
 
-/** Height in CSS pixels of one drawn line: zrender uses the wide-character width for its default line height. */
-export function chartTextLineHeight(font: ChartTextFont, widthOf: TextWidthOf = measureChartText): number {
-  return Math.max(font.fontSize, widthOf('国', font));
-}
+/** Height in CSS pixels of one drawn line: the font size, as in the renderer (patches/zrender). */
+export const chartTextLineHeight = ({ fontSize }: ChartTextFont): number => fontSize;
 
 /** Height of a figure as a share of the font size, rounded up from the chart fonts' 0.73. */
 const FIGURE_HEIGHT = 0.75;

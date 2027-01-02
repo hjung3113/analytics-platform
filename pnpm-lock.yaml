@@ -34,6 +34,7 @@ patchedDependencies:
   '@formkit/auto-animate@0.10.0': e771eb408539ecf7a54beccc207081c929e018f3d314a3bd1c96f3a70492ea9d
   '@tanstack/query-core@5.62.7': 8d18106e5a5c428b3d3f8a8512646eb847a2c4f02a01b278b6fe29ebd7aad51f
   echarts@6.1.0: c983f468d4a9301c89882566d0a8482910a9e4f237693b2196fd4948d48d032e
+  zrender@6.1.0: 02e2dfff7a85a316a550bd7dcfa02f5c4a7a242e659913962cc185556e34bd35
 
 importers:
 
@@ -14119,7 +14120,7 @@ snapshots:
   echarts@6.1.0(patch_hash=c983f468d4a9301c89882566d0a8482910a9e4f237693b2196fd4948d48d032e):
     dependencies:
       tslib: 2.3.0
-      zrender: 6.1.0
+      zrender: 6.1.0(patch_hash=02e2dfff7a85a316a550bd7dcfa02f5c4a7a242e659913962cc185556e34bd35)
 
   electron-to-chromium@1.5.444: {}
 
@@ -17092,6 +17093,6 @@ snapshots:
 
   zod@4.6.5: {}
 
-  zrender@6.1.0:
+  zrender@6.1.0(patch_hash=02e2dfff7a85a316a550bd7dcfa02f5c4a7a242e659913962cc185556e34bd35):
     dependencies:
       tslib: 2.3.0

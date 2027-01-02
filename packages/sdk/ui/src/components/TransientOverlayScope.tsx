@@ -38,7 +38,8 @@ export function TransientOverlayScope({
   const modalStatus = useMemo(() => ({ current: modalVisible }), [modalVisible]);
   useInsertionEffect(() => () => { status.current = false; }, [status]);
   useInsertionEffect(() => () => { modalStatus.current = false; }, [modalStatus]);
-  return <OverlayVisibility.Provider value={{ active: visible, modalActive: modalVisible, holdPolicy, status, modalStatus }}>
+  const entry = useMemo(() => ({ active: visible, modalActive: modalVisible, holdPolicy, status, modalStatus }), [visible, modalVisible, holdPolicy, status, modalStatus]);
+  return <OverlayVisibility.Provider value={entry}>
     {children}
   </OverlayVisibility.Provider>;
 }
