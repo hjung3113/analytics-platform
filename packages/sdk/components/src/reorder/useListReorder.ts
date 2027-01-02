@@ -333,13 +333,6 @@ export function useListReorder({ ids, onMove, animate = false }: ListReorderOpti
     idsRef.current = ids;
     onMoveRef.current = onMove;
 
-    // The browser does not scroll after a row that moves under its own focus. What the person saw before the new order stays in sight after it,
-    // whoever changed the order, and so does what they move by key. Anything else they had scrolled away from, and it stays away.
-    if (idsChanged) {
-      const focused = focusedInRows(rowNodes.current.values());
-      if (focused && (focused === keepInSight || focusPlan.current?.held)) revealInScroll(focused);
-    }
-
     if (activeDragIds.current !== null && !sameIds(activeDragIds.current, ids)) {
       inCommitRef.current = true;
       stop();
@@ -358,6 +351,14 @@ export function useListReorder({ ids, onMove, animate = false }: ListReorderOpti
         raisedIdRef.current = null;
       }
       place(undefined, undefined, seenTops);
+    }
+
+    // The browser does not scroll after a row that moves under its own focus. What the person saw before the new order stays in sight after it,
+    // whoever changed the order, and so does what they move by key. Anything else they had scrolled away from, and it stays away.
+    // This comes last: an ended drag and the placement above have then settled where each row comes to rest.
+    if (idsChanged) {
+      const focused = focusedInRows(rowNodes.current.values());
+      if (focused && (focused === keepInSight || focusPlan.current?.held)) revealInScroll(focused);
     }
   });
 

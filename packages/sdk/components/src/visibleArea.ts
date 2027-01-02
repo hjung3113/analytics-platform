@@ -25,21 +25,29 @@ function slideOffsetY(element: Element): number {
   return parseTranslateY(getComputedStyle(element).transform) - parseTranslateY(style.transform);
 }
 
+/** A computed length; `auto`, and a browser that does not know the property, count as none. */
+const px = (length: string | undefined) => (length?.endsWith('px') ? parseFloat(length) : 0);
+
 /**
  * Whether any part of `element` shows through every vertical scroll area around it and the window, once the slides that run now have come to rest:
- * a row that slides past the edge has not left the sight of the person. Reads layout.
+ * a row that slides past the edge has not left the sight of the person. What a scroll area keeps clear with `scroll-padding` lies under its sticky
+ * controls: it shows those, and no other element. `revealInScroll` scrolls to the same area. Reads layout.
  */
 export function showsInScroll(element: Element): boolean {
   const view = element.ownerDocument.defaultView;
   if (!view) return false;
   let { top, bottom } = element.getBoundingClientRect();
   const { body, documentElement } = element.ownerDocument;
+  let sticky = false;
   for (let node: Element | null = element; node && node !== body && node !== documentElement; node = node.parentElement) {
+    const style = getComputedStyle(node);
     if (node !== element && isScrollable(node)) {
       const paneTop = node.getBoundingClientRect().top + node.clientTop;
-      top = Math.max(top, paneTop);
-      bottom = Math.min(bottom, paneTop + node.clientHeight);
+      top = Math.max(top, paneTop + (sticky ? 0 : px(style.scrollPaddingTop)));
+      bottom = Math.min(bottom, paneTop + node.clientHeight - (sticky ? 0 : px(style.scrollPaddingBottom)));
+      sticky = false;
     }
+    if (style.position === 'sticky') sticky = true;
     const slide = slideOffsetY(node);
     top -= slide;
     bottom -= slide;

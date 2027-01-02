@@ -14,7 +14,7 @@ function paneWithRow(rest: number, slide = 0) {
   const drawnAt = () => (row.style.transition === 'none' ? 0 : slide);
   const real = window.getComputedStyle.bind(window);
   vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) => {
-    return element === row ? { overflowY: 'visible', transform: `matrix(1, 0, 0, 1, 0, ${drawnAt()})` } as CSSStyleDeclaration : real(element, pseudo);
+    return element === row ? { overflowY: 'visible', position: 'static', transform: `matrix(1, 0, 0, 1, 0, ${drawnAt()})` } as CSSStyleDeclaration : real(element, pseudo);
   });
   row.getBoundingClientRect = () => new DOMRect(0, rest + drawnAt() - pane.scrollTop, 200, 32);
   row.scrollIntoView = () => {
@@ -35,6 +35,22 @@ describe('what a scroll area shows of an element (#4694)', () => {
     expect(showsInScroll(row)).toBe(true);
     pane.scrollTop = 96;
     expect(showsInScroll(row)).toBe(false);
+  });
+
+  it('does not count what lies under the sticky controls, but counts those controls', () => {
+    const { pane, row } = paneWithRow(0);
+    pane.style.scrollPaddingTop = '20px';
+    pane.scrollTop = 14; // 18 px of the row are in the area, all of them under the controls.
+    expect(showsInScroll(row)).toBe(false);
+    pane.scrollTop = 8;
+    expect(showsInScroll(row)).toBe(true);
+    const search = document.createElement('input');
+    const bar = document.createElement('div');
+    bar.style.position = 'sticky';
+    bar.append(search);
+    pane.prepend(bar);
+    search.getBoundingClientRect = () => new DOMRect(0, 2, 200, 16);
+    expect(showsInScroll(search)).toBe(true);
   });
 
   it('reads a sliding row where it comes to rest', () => {
