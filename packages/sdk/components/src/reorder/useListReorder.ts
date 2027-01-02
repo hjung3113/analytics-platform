@@ -327,14 +327,20 @@ export function useListReorder({ ids, onMove, animate = false }: ListReorderOpti
     : null;
 
   useLayoutEffect(() => {
-    const idsChanged = !sameIds(prevIdsRef.current, ids);
+    const previousIds = prevIdsRef.current;
+    const idsChanged = !sameIds(previousIds, ids);
     prevIdsRef.current = ids;
     idsRef.current = ids;
     onMoveRef.current = onMove;
 
-    // A row that moves under its own focus gets no scroll from the browser. Ask before the animation below draws the row at its old place.
-    const plan = focusPlan.current;
-    if (idsChanged && plan?.held && plan.node.ownerDocument.activeElement === plan.node) plan.node.scrollIntoView?.({ block: 'nearest' });
+    // A row that moves under its own focus gets no scroll from the browser, whoever changed the order (a key, an undo).
+    // Ask before the animation below draws the row at its old place.
+    if (idsChanged) {
+      for (const [id, node] of rowNodes.current) {
+        const focused = node.ownerDocument.activeElement;
+        if (focused && node.contains(focused) && previousIds.indexOf(id) !== ids.indexOf(id)) focused.scrollIntoView?.({ block: 'nearest' });
+      }
+    }
 
     if (activeDragIds.current !== null && !sameIds(activeDragIds.current, ids)) {
       inCommitRef.current = true;

@@ -512,6 +512,26 @@ describe('useListReorder', () => {
     expect(reveal).toHaveBeenCalledExactlyOnceWith({ block: 'nearest' });
   });
 
+  it('keeps the focused row in sight when something else than a key on it changes the order (#4694)', () => {
+    function Rows({ ids }: { ids: readonly string[] }) {
+      const reorder = useListReorder({ ids, onMove: () => {} });
+      return <ul>{ids.map(id => {
+        const row = reorder.row(id);
+        return <li key={id} ref={row.rowProps.ref} onKeyDown={row.rowProps.onKeyDown} tabIndex={0} aria-label={id} />;
+      })}</ul>;
+    }
+    const { rerender } = render(<Rows ids={['a', 'b', 'c']} />);
+    const a = screen.getByRole('listitem', { name: 'a' });
+    const reveal = vi.fn();
+    a.scrollIntoView = reveal;
+    a.focus();
+    rerender(<Rows ids={['a', 'c', 'b']} />); // The focused row stays where it was.
+    expect(reveal).not.toHaveBeenCalled();
+    rerender(<Rows ids={['c', 'a', 'b']} />);
+    expect(document.activeElement).toBe(a);
+    expect(reveal).toHaveBeenCalledExactlyOnceWith({ block: 'nearest' });
+  });
+
   it('moves up and down by Alt+ArrowUp / Alt+ArrowDown with focus retention and ignores text inputs', () => {
     const onMove = vi.fn();
     render(<ReorderHarness onMoveSpy={onMove} withTextInput />);
