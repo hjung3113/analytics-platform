@@ -1,11 +1,11 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { Suspense } from 'react';
+import { useEffect, useLayoutEffect, useState, StrictMode, Suspense } from 'react';
 import { createHomeComponent } from '../launcher';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { I18nProvider, PlatformProvider, createRegistry, type PlatformSlots } from '@ap/kernel';
+import { I18nProvider, PlatformProvider, createRegistry, type HomeTodoState, type PlatformSlots } from '@ap/kernel';
 import { memoryStorage, testAdapter, testScreen, testSession } from '@ap/kernel/testing';
-import OperationsHome from './OperationsHome';
+import OperationsHome, { summarizeHomeTodoState } from './OperationsHome';
 import { groupId, menuPermission, spaceId, type Permission, type PlatformAdapter, type Session } from '@ap/contracts';
 
 const none = { time: 'unsupported', roomNames: 'unsupported', line: 'unsupported', prcGroup: 'unsupported', condition: 'unsupported', selection: 'unsupported', lot: 'unsupported', ppid: 'unsupported', recipe: 'unsupported', metric: 'unsupported' } as const;
@@ -146,17 +146,259 @@ describe('platform home recent links (#3507)', () => {
 });
 
 describe('platform home launcher', () => {
+  it('derives empty, skeleton, checking-empty and hidden states from publisher words and settled flag', () => {
+    const words: readonly HomeTodoState[] = ['reading', 'none', 'empty', 'shown'];
+    for (const settled of [false, true]) {
+      for (const a of words) {
+        for (const b of words) {
+          const states = [a, b];
+          const s = summarizeHomeTodoState(states, settled);
+          expect(s.allNone).toBe(a === 'none' && b === 'none');
+          expect(s.anyReading).toBe(a === 'reading' || b === 'reading');
+          expect(s.anyShown).toBe(a === 'shown' || b === 'shown');
+          expect(s.showEmpty).toBe((a === 'empty' || b === 'empty') && (a === 'empty' || a === 'none') && (b === 'empty' || b === 'none'));
+          expect(s.showSkeleton).toBe(!settled && s.anyReading && !s.anyShown);
+          expect(s.showCheckingEmpty).toBe(settled && s.anyReading && !s.anyShown && !s.showEmpty && !s.allNone);
+        }
+      }
+    }
+    expect(summarizeHomeTodoState(['none'], true).showEmpty).toBe(false);
+    expect(summarizeHomeTodoState(['none'], true).allNone).toBe(true);
+    expect(summarizeHomeTodoState([], true).allNone).toBe(true);
+  });
+
+  it('shows the single empty message only after at least one source says empty and none is reading or shown', async () => {
+    const report = (state: HomeTodoState) => ({ onState }: { onState: (s: HomeTodoState) => void }) => {
+      useLayoutEffect(() => { onState(state); }, [onState]);
+      return null;
+    };
+    mount(BOTH, '/?v=1&scopeId=MEM', {
+      homeTodo: {
+        sources: [
+          { id: 'one', Todo: report('empty') },
+          { id: 'two', Todo: report('none') },
+        ],
+      },
+    });
+    const todo = await screen.findByRole('region', { name: '내 할 일' });
+    expect(within(todo).getByText('할 일이 없습니다')).toBeTruthy();
+  });
+
+  it('hides the section while keeping publishers mounted when all say none, and unhides when one changes', async () => {
+    let setState!: (state: HomeTodoState) => void;
+    let mounts = 0;
+    const Todo: NonNullable<PlatformSlots['homeTodo']>['sources'][number]['Todo'] = ({ onState }) => {
+      const [state, update] = useState<HomeTodoState>('none');
+      setState = update;
+      useEffect(() => { mounts += 1; }, []);
+      useLayoutEffect(() => { onState(state); }, [onState, state]);
+      return state === 'shown' ? <a href="/item">할 일 1</a> : null;
+    };
+    mount(BOTH, '/?v=1&scopeId=MEM', { homeTodo: { sources: [{ id: 'one', Todo }] } });
+    await settled();
+    expect(mounts).toBe(1);
+    const work = document.querySelector('[data-home-work]') as HTMLElement;
+    expect(work.hidden).toBe(true);
+    expect(work.getAttribute('data-home-work')).toBe('hidden');
+    expect(screen.queryByRole('region', { name: '내 할 일' })).toBeNull();
+
+    act(() => { setState('shown'); });
+    expect(mounts).toBe(1);
+    expect(work.hidden).toBe(false);
+    expect(work.getAttribute('data-home-work')).toBe('shown');
+    expect(within(await screen.findByRole('region', { name: '내 할 일' })).getByRole('link', { name: '할 일 1' })).toBeTruthy();
+  });
+
+  it('announces busy state and loading text in a persistent status region outside the aria-busy subtree (#4694 C6)', async () => {
+    let setState!: (state: HomeTodoState) => void;
+    const Todo: NonNullable<PlatformSlots['homeTodo']>['sources'][number]['Todo'] = ({ onState }) => {
+      const [state, update] = useState<HomeTodoState>('empty');
+      setState = update;
+      useLayoutEffect(() => { onState(state); }, [onState, state]);
+      return null;
+    };
+    mount(BOTH, '/?v=1&scopeId=MEM', { homeTodo: { sources: [{ id: 'one', Todo }] } });
+    const panel = await screen.findByRole('region', { name: '내 할 일' });
+    const status = within(panel).getByRole('status');
+    expect(panel.getAttribute('aria-busy')).toBeNull();
+    expect(status.closest('[aria-busy="true"]')).toBeNull();
+    act(() => { setState('reading'); });
+    expect(panel.getAttribute('aria-busy')).toBeNull();
+    expect(status.closest('[aria-busy="true"]')).toBeNull();
+    expect(panel.querySelector('[aria-busy="true"]')).toBeTruthy();
+    expect(within(panel).getByRole('status') === status).toBe(true);
+    expect(status.textContent).toContain('내 할 일 불러오는 중');
+    expect(within(panel).queryByText('할 일이 없습니다')).toBeNull();
+  });
+
+  it('keeps every line in place while a settled list is read again (#4694)', async () => {
+    let setState!: (state: { word: HomeTodoState; row: boolean }) => void;
+    const Todo: NonNullable<PlatformSlots['homeTodo']>['sources'][number]['Todo'] = ({ onState }) => {
+      const [now, update] = useState<{ word: HomeTodoState; row: boolean }>({ word: 'reading', row: false });
+      setState = update;
+      useLayoutEffect(() => { onState(now.word); }, [onState, now.word]);
+      return now.row ? <ul><li><a href="/a">a</a></li></ul> : null;
+    };
+    mount(BOTH, '/?v=1&scopeId=MEM', { homeTodo: { sources: [{ id: 'one', Todo }] } });
+    const panel = await screen.findByRole('region', { name: '내 할 일' });
+    expect(panel.querySelector('.animate-pulse')).toBeTruthy();
+    act(() => { setState({ word: 'empty', row: false }); });
+    expect(panel.querySelector('.animate-pulse')).toBeNull();
+    expect(within(panel).getByText('할 일이 없습니다')).toBeTruthy();
+    act(() => { setState({ word: 'reading', row: false }); });
+    expect(panel.querySelector('.animate-pulse')).toBeNull();
+    expect(within(panel).getByText('내 할 일 불러오는 중', { selector: 'p' })).toBeTruthy();
+    act(() => { setState({ word: 'shown', row: true }); });
+    expect(within(panel).getByRole('link', { name: 'a' })).toBeTruthy();
+    act(() => { setState({ word: 'reading', row: true }); });
+    expect(panel.querySelector('.animate-pulse')).toBeNull();
+    expect(within(panel).getByRole('link', { name: 'a' })).toBeTruthy();
+  });
+
+  it('satisfies the Home state rule across seeded random sequences of words, mounts and unmounts (#4694 property)', async () => {
+    const seed = 46943;
+    let rng = seed >>> 0;
+    const nextInt = (max: number) => {
+      rng = (Math.imul(rng, 1664525) + 1013904223) >>> 0;
+      return rng % max;
+    };
+    const words: readonly HomeTodoState[] = ['reading', 'none', 'empty', 'shown'];
+
+    const reporters = new Map<string, (state: HomeTodoState) => void>();
+    const retired = new Set<(state: HomeTodoState) => void>();
+    const makeTodo = (id: string): NonNullable<PlatformSlots['homeTodo']>['sources'][number]['Todo'] =>
+      function SeededPublisher({ onState }) {
+        useLayoutEffect(() => {
+          retired.delete(onState); // Strict Mode can replay the same mount's effect.
+          reporters.set(id, onState);
+          return () => {
+            retired.add(onState);
+            reporters.delete(id);
+          };
+        }, [onState]);
+        return <span data-pub={id} />;
+      };
+    const allSources = ['s1', 's2', 's3'].map(id => ({ id, Todo: makeTodo(id) }));
+
+    let activeIds = ['s1', 's2'];
+    const currentSlots = (ids: string[]): PlatformSlots => ({
+      homeTodo: { sources: allSources.filter(s => ids.includes(s.id)) },
+    });
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    const page = (ids: string[]) => (
+      <StrictMode>
+        <I18nProvider>
+          <PlatformProvider equipmentAxes={equipmentAxes} adapter={adapter(BOTH)} registry={registry} slots={currentSlots(ids)}>
+            <OperationsHome />
+          </PlatformProvider>
+        </I18nProvider>
+      </StrictMode>
+    );
+    const view = render(page(activeIds));
+    await screen.findByRole('heading', { name: '플랫폼 홈' });
+
+    const modelStates = new Map<string, HomeTodoState>();
+    let modelSettled = false;
+
+    const checkInvariants = (stepIndex: number) => {
+      const work = document.querySelector('[data-home-work]') as HTMLElement | null;
+      if (activeIds.length === 0) {
+        expect(work === null, `seed=${seed} step=${stepIndex}: work should be absent`).toBe(true);
+        return;
+      }
+      expect(work !== null, `seed=${seed} step=${stepIndex}: work should be mounted`).toBe(true);
+      const states = activeIds.map(id => modelStates.get(id) ?? 'reading');
+      const visible = states.filter(word => word !== 'none');
+      const reading = visible.includes('reading');
+      const body = visible.length === 0 ? 'hidden'
+        : visible.includes('shown') ? 'content'
+          : !reading ? 'empty'
+            : modelSettled ? 'checking' : 'skeleton';
+      const at = `seed=${seed} step=${stepIndex} states=${states.join(',')}`;
+      expect(work!.hidden, at).toBe(body === 'hidden');
+      const panel = work!.querySelector('section')!;
+      const status = panel.querySelector('[role="status"]')!;
+      expect(status.closest('[aria-busy="true"]') === null, `seed=${seed} step=${stepIndex}: status must stay outside aria-busy`).toBe(true);
+      expect(status.textContent, at).toBe(reading ? '내 할 일 불러오는 중' : '');
+      expect(panel.querySelector('[aria-busy="true"]') !== null, at).toBe(reading);
+      expect(within(panel as HTMLElement).queryByText('할 일이 없습니다') !== null, at).toBe(body === 'empty');
+      expect(panel.querySelector('.animate-pulse') !== null, at).toBe(body === 'skeleton');
+      expect(within(panel as HTMLElement).queryByText('내 할 일 불러오는 중', { selector: 'p' }) !== null, at).toBe(body === 'checking');
+    };
+
+    const renderIds = (ids: string[]) => {
+      for (const id of activeIds) if (!ids.includes(id)) modelStates.delete(id);
+      activeIds = ids;
+      if (ids.length === 0) modelSettled = false;
+      else if (ids.every(id => modelStates.has(id) && modelStates.get(id) !== 'reading')) modelSettled = true;
+      view.rerender(page(ids));
+    };
+    const report = (id: string, word: HomeTodoState) => {
+      modelStates.set(id, word);
+      act(() => { reporters.get(id)!(word); });
+      if (activeIds.every(active => modelStates.has(active) && modelStates.get(active) !== 'reading')) modelSettled = true;
+    };
+
+    checkInvariants(-10);
+    report('s1', 'empty');
+    report('s2', 'empty');
+    checkInvariants(-9);
+    renderIds(['s2']);
+    const late = [...retired].at(-1)!;
+    act(() => late('shown'));
+    checkInvariants(-8);
+    renderIds(['s1', 's2']);
+    checkInvariants(-7);
+    act(() => late('empty'));
+    checkInvariants(-6);
+    report('s1', 'none');
+    checkInvariants(-5);
+    renderIds([]);
+    checkInvariants(-4);
+    act(() => late('empty'));
+    renderIds(['s1', 's2']);
+    checkInvariants(-3);
+
+    for (let step = 0; step < 100; step += 1) {
+      const action = nextInt(10);
+      if (action < 7 && activeIds.length > 0) {
+        const id = activeIds[nextInt(activeIds.length)]!;
+        report(id, words[nextInt(words.length)]!);
+      } else if (action < 9 && activeIds.length > 0) {
+        const removed = activeIds[nextInt(activeIds.length)]!;
+        renderIds(activeIds.filter(id => id !== removed));
+      } else if (activeIds.length < 3) {
+        const candidate = allSources.find(s => !activeIds.includes(s.id))!.id;
+        renderIds([...activeIds, candidate]);
+      } else {
+        act(() => [...retired][nextInt(retired.size)]!(words[nextInt(words.length)]!));
+      }
+      const statesNow = activeIds.map(id => modelStates.get(id) ?? 'reading');
+      if (statesNow.length > 0 && statesNow.every(s => s !== 'reading')) modelSettled = true;
+      checkInvariants(step);
+    }
+  });
+
+  it('omits the favorites card when there are no accessible favorites', async () => {
+    mount(BOTH);
+    await settled();
+    expect(screen.queryByRole('heading', { name: '즐겨찾기' })).toBeNull();
+  });
+
   it('puts assignments and recent visits together before favorites and systems (#1998)', async () => {
+    persisted.setItem('platform:favorites:u1', JSON.stringify(['catalog']));
     persisted.setItem('platform:recent:u1', JSON.stringify([{ menuId: 'catalog', url: '/metrics?page=1', at: 6 }]));
-    mount(BOTH, '/?v=1&scopeId=MEM', { homeTodo: { Todo: () => <section aria-label="내 담당 개선 아이템">내 담당 3건</section> } });
+    mount(BOTH, '/?v=1&scopeId=MEM', { homeTodo: { sources: [{ id: 'work', Todo: ({ onState }) => { useLayoutEffect(() => { onState('shown'); }, [onState]); return <section aria-label="내 담당 개선 아이템">내 담당 3건</section>; } }] } });
     await settled();
     const systems = screen.getByRole('region', { name: '업무 시스템' });
     const todo = screen.getByRole('region', { name: '내 담당 개선 아이템' });
     const recent = screen.getByRole('heading', { name: '최근 방문' }).closest('section')!;
     const favorites = screen.getByRole('heading', { name: '즐겨찾기' }).closest('section')!;
-    const firstRow = recent.parentElement!;
+    const personal = recent.parentElement!;
+    const firstRow = personal.parentElement!;
     expect(firstRow.contains(todo)).toBe(true);
-    expect(firstRow.classList.contains('@xl:grid-cols-2')).toBe(true);
+    expect(personal.contains(favorites)).toBe(true);
+    expect(firstRow.className).toContain('@xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]');
     expect(todo.compareDocumentPosition(recent) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(recent.compareDocumentPosition(favorites) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(favorites.compareDocumentPosition(systems) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -168,49 +410,43 @@ describe('platform home launcher', () => {
     await settled();
     expect(screen.queryByRole('region', { name: '내 담당 개선 아이템' })).toBeNull();
     const recentNoSlot = screen.getByRole('heading', { name: '최근 방문' }).closest('section')!;
-    expect(recentNoSlot.parentElement!.classList.contains('@xl:grid-cols-2')).toBe(false);
+    expect(recentNoSlot.closest('[data-home-personal]')?.previousElementSibling).toBeNull();
 
     cleanup();
     let setShowTodo!: (show: boolean) => void;
-    const { useState } = await import('react');
-    function ToggleTodo() {
+    function ToggleTodo({ onState }: { onState: (state: HomeTodoState) => void }) {
       const [show, setShow] = useState(false);
       setShowTodo = setShow;
+      useLayoutEffect(() => { onState(show ? 'shown' : 'none'); }, [onState, show]);
       return show ? <section aria-label="내 담당 개선 아이템">내 담당 3건</section> : null;
     }
-    mount(BOTH, '/?v=1&scopeId=MEM', { homeTodo: { Todo: ToggleTodo } });
+    mount(BOTH, '/?v=1&scopeId=MEM', { homeTodo: { sources: [{ id: 'work', Todo: ToggleTodo }] } });
     await settled();
     const recentNullSlot = screen.getByRole('heading', { name: '최근 방문' }).closest('section')!;
-    const firstRow = recentNullSlot.parentElement!;
+    const firstRow = recentNullSlot.closest('[data-home-personal]')!.parentElement!;
     expect(screen.queryByRole('region', { name: '내 담당 개선 아이템' })).toBeNull();
-    expect(firstRow.classList.contains('@xl:grid-cols-2')).toBe(false);
-    expect(firstRow.firstElementChild?.classList.contains('hidden')).toBe(true);
-    expect(firstRow.firstElementChild?.classList.contains('empty:hidden')).toBe(true);
+    expect((firstRow.firstElementChild as HTMLElement)?.hidden).toBe(true);
+    expect(firstRow.firstElementChild?.getAttribute('data-home-work')).toBe('hidden');
 
     act(() => { setShowTodo(true); });
     const todo = await screen.findByRole('region', { name: '내 담당 개선 아이템' });
-    await waitFor(() => expect(firstRow.classList.contains('@xl:grid-cols-2')).toBe(true));
-    expect(firstRow.firstElementChild?.classList.contains('hidden')).toBe(false);
+    expect(firstRow.firstElementChild?.contains(todo)).toBe(true);
     expect(todo.compareDocumentPosition(recentNullSlot) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it('keeps the recent-visits empty message beside assignments so the first row has no blank half (#1998)', async () => {
-    mount(BOTH, '/?v=1&scopeId=MEM', { homeTodo: { Todo: () => <section aria-label="내 담당 개선 아이템">내 담당 3건</section> } });
+  it('omits the recent-visits card when only tasks have content', async () => {
+    mount(BOTH, '/?v=1&scopeId=MEM', { homeTodo: { sources: [{ id: 'work', Todo: ({ onState }) => { useLayoutEffect(() => { onState('shown'); }, [onState]); return <section aria-label="내 담당 개선 아이템">내 담당 3건</section>; } }] } });
     await settled();
     const todo = screen.getByRole('region', { name: '내 담당 개선 아이템' });
-    const recent = screen.getByRole('heading', { name: '최근 방문' }).closest('section')!;
-    const firstRow = todo.parentElement!.parentElement!;
-    expect(within(recent).getByText('최근 방문한 화면이 없습니다.')).toBeTruthy();
-    expect(firstRow.classList.contains('@xl:grid-cols-2')).toBe(true);
-    expect(firstRow.contains(recent)).toBe(true);
+    expect(todo.closest('[data-home-work]')?.nextElementSibling).toBeNull();
+    expect(screen.queryByRole('heading', { name: '최근 방문' })).toBeNull();
   });
 
-  it('keeps the recent-visits empty message across the row when both slots are empty (#1998)', async () => {
+  it('omits the recent-visits card without visited screens or tasks', async () => {
     mount(BOTH);
     await settled();
-    const recent = screen.getByRole('heading', { name: '최근 방문' }).closest('section')!;
-    expect(within(recent).getByText('최근 방문한 화면이 없습니다.')).toBeTruthy();
-    expect(recent.parentElement!.classList.contains('@xl:grid-cols-2')).toBe(false);
+    expect(screen.queryByRole('heading', { name: '최근 방문' })).toBeNull();
+    expect(screen.queryByRole('region', { name: '내 할 일' })).toBeNull();
   });
 
   it('renders dense system rows with the declared screen name beside the system', async () => {
@@ -415,7 +651,9 @@ describe('platform home launcher', () => {
     ['en', 'Favorites', 'Recent', "Opens the screen's default view with your current filters.", 'Opens previously visited screens with your current filters. Access is checked again.', 'Platform home'],
   ])('describes favorites and recent as actions (%s)', async (lang, favoritesHeading, recentHeading, favoritesCopy, recentCopy, pageHeading) => {
     if (lang === 'en') persisted.setItem('platform:lang', 'en');
-    mount(['platform:view']);
+    persisted.setItem('platform:favorites:u1', JSON.stringify(['catalog']));
+    persisted.setItem('platform:recent:u1', JSON.stringify([{ menuId: 'catalog', url: '/metrics?page=1', at: 6 }]));
+    mount(['platform:view', 'metrics:view']);
     await screen.findByRole('heading', { name: pageHeading });
     expect(within(screen.getByRole('heading', { name: favoritesHeading }).closest('section')!).getByRole('button', { description: favoritesCopy })).toBeTruthy();
     expect(within(screen.getByRole('heading', { name: recentHeading }).closest('section')!).getByRole('button', { description: recentCopy })).toBeTruthy();
@@ -437,6 +675,30 @@ describe('platform home launcher', () => {
     expect(await screen.findByRole('link', { name: 'VOC' })).toBeTruthy();
   });
 });
+
+describe('My tasks keeps the focus of what leaves it (#4694 C4)', () => {
+  type Todo = NonNullable<PlatformSlots['homeTodo']>['sources'][number]['Todo'];
+  const leaving = (Content: (props: { leave: () => void }) => React.ReactNode): Todo => function LeavingTodo({ onState }) {
+    const [left, setLeft] = useState(false);
+    useLayoutEffect(() => { onState(left ? 'empty' : 'shown'); }, [onState, left]);
+    return left ? null : <Content leave={() => setLeft(true)} />;
+  };
+
+  it.each([
+    ['a Retry button that succeeded', leaving(({ leave }) => <button type="button" onClick={leave}>떠나는 것</button>)],
+    ['the last row, after its re-read', leaving(({ leave }) => { useEffect(() => { onLeave = leave; }, [leave]); return <a href="/a">떠나는 것</a>; })],
+  ])('%s', async (_name, Todo) => {
+    onLeave = undefined;
+    mount(BOTH, '/?v=1&scopeId=MEM', { homeTodo: { sources: [{ id: 'one', Todo }] } });
+    const panel = await screen.findByRole('region', { name: '내 할 일' });
+    const control = within(panel).getByText('떠나는 것');
+    control.focus();
+    if (onLeave) act(onLeave); else fireEvent.click(control);
+    await waitFor(() => expect(within(panel).queryByText('떠나는 것')).toBeNull());
+    await waitFor(() => expect(document.activeElement === panel).toBe(true));
+  });
+});
+let onLeave: (() => void) | undefined;
 
 // AA-2 (#398, 06 §26): the row's remove button disappears with the row it removes, so focus must
 // move deliberately instead of falling to BODY. Scoped to the favorites section — the header star
@@ -472,7 +734,7 @@ describe('favorites removal focus (#398)', () => {
     expect(document.activeElement).toBe(first);
   });
 
-  it('focuses the empty-state paragraph after removing the last remaining favorite', async () => {
+  it('focuses Work systems after removing the last remaining favorite', async () => {
     persisted.setItem('platform:favorites:u1', JSON.stringify(['catalog']));
     mount(['platform:view', 'metrics:view']);
     await settled();
@@ -480,16 +742,13 @@ describe('favorites removal focus (#398)', () => {
     const [remove] = within(favorites).getAllByRole('button', { name: '즐겨찾기에서 제거' });
     remove.focus();
     fireEvent.click(remove);
-    const empty = await within(favorites).findByText('즐겨찾기가 없습니다. 화면 제목 옆 ☆로 추가하세요.');
-    expect(empty.getAttribute('tabindex')).toBe('-1');
-    expect(empty.classList.contains('bg-surface-sunken')).toBe(false);
-    expect(empty.classList.contains('p-3')).toBe(false);
-    expect(empty.classList.contains('focus-visible:ring-2')).toBe(true);
-    expect(empty.classList.contains('focus-visible:ring-focus-ring')).toBe(true);
-    await waitFor(() => expect(document.activeElement).toBe(empty));
+    expect(screen.queryByRole('heading', { name: '즐겨찾기' })).toBeNull();
+    const systems = screen.getByRole('region', { name: '업무 시스템' });
+    expect(systems.getAttribute('tabindex')).toBe('-1');
+    await waitFor(() => expect(document.activeElement).toBe(systems));
   });
 
-  it('leaves focus where the user moved it before the empty-state frame runs', async () => {
+  it('leaves focus where the user moved it before the Work systems focus frame runs', async () => {
     const frames: FrameRequestCallback[] = [];
     const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => frames.push(callback));
     try {
@@ -500,13 +759,14 @@ describe('favorites removal focus (#398)', () => {
       const [remove] = within(favorites).getAllByRole('button', { name: '즐겨찾기에서 제거' });
       remove.focus();
       fireEvent.click(remove);
-      const empty = await within(favorites).findByText('즐겨찾기가 없습니다. 화면 제목 옆 ☆로 추가하세요.');
+      expect(screen.queryByRole('heading', { name: '즐겨찾기' })).toBeNull();
+      const systems = screen.getByRole('region', { name: '업무 시스템' });
       const elsewhere = screen.getByRole('heading', { name: '플랫폼 홈' });
       elsewhere.focus();
       expect(document.activeElement).toBe(elsewhere);
       act(() => { frames.splice(0).forEach(callback => callback(0)); });
       expect(document.activeElement).toBe(elsewhere);
-      expect(document.activeElement).not.toBe(empty);
+      expect(document.activeElement).not.toBe(systems);
     } finally {
       raf.mockRestore();
     }

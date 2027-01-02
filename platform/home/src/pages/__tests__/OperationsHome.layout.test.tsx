@@ -43,7 +43,7 @@ function mount(lang = 'ko', grouped = true) {
   });
   const session = testSession(['platform:view']);
   render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter({ session: () => session })}
-    slots={{ homeTodo: { Todo: () => <section aria-label="My work">My work</section> } }}>
+    slots={{ homeTodo: { sources: [{ id: 'work', Todo: () => <section aria-label="My work">My work</section> }] } }}>
     <OperationsHome launcherGroups={grouped ? [analysis] : undefined} />
   </PlatformProvider></I18nProvider>);
 }
@@ -64,15 +64,16 @@ it('keeps to-do, recent visits, favorites, systems and notices in reading order'
   }
 });
 
-it('places favorites below to-do and spans recent visits down the other column at wide widths', async () => {
+it('places recent visits and favorites together beside to-do at wide widths', async () => {
   mount();
   const todo = screen.getByRole('region', { name: 'My work' });
   const recent = (await screen.findByRole('heading', { name: '최근 방문' })).closest('section')!;
   const favorites = screen.getByRole('heading', { name: '즐겨찾기' }).closest('section')!;
-  expect(recent.parentElement).toBe(todo.parentElement?.parentElement);
-  expect(recent.parentElement?.contains(favorites)).toBe(true);
-  expect(recent.classList.contains('@xl:row-span-2')).toBe(true);
-  expect(recent.classList.contains('@xl:col-start-2')).toBe(true);
+  const work = todo.closest('[data-home-work]');
+  const personal = recent.closest('[data-home-personal]');
+  expect(work?.nextElementSibling).toBe(personal);
+  expect(personal?.contains(favorites)).toBe(true);
+  expect(work?.parentElement?.className).toContain('@xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]');
 });
 
 it.each([true, false])('uses responsive two-column system rows and labels only configured groups (grouped=%s)', async grouped => {
