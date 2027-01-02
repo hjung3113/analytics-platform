@@ -108,11 +108,10 @@ export function TriageQueue({
               }
             />
           </div>
+        ) : vocs.length === 0 ? (
+          hasMore === true ? null : <TriageEmpty {...(tabScopedEmpty ? { tabScoped: true } : {})} />
         ) : (
-          <>
-            <TriageQueueTable vocs={vocs} selectedId={selectedId} showPostponed={activeTab !== 'waiting'} onSelect={onSelect} />
-            {vocs.length === 0 && hasMore !== true && <TriageEmpty {...(tabScopedEmpty ? { tabScoped: true } : {})} />}
-          </>
+          <TriageQueueTable vocs={vocs} selectedId={selectedId} showPostponed={activeTab !== 'waiting'} onSelect={onSelect} />
         )}
         {children && phase !== 'pending' && phase !== 'error' && (
           <div className="p-3 text-xs text-text-muted">

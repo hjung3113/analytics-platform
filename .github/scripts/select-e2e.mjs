@@ -26,7 +26,7 @@
 //   packages/sdk/components/src/drawer/ source and the held-surfaces fixture → also drawer-focus (#4819)
 //   the page, query bar and focus hook files that hand focus on when the conditions line leaves → also conditions-line-focus (#4819)
 //   the area that keeps focus, the VOC focus handover hook, the three screens the spec opens and what makes their controls leave (select, cursor paging, issue table, triage controller) → also screen-focus (#4819)
-//   the VOC triage panel and queue, ListTable and useListMotion → also features-voc-triage (#5170)
+//   every source of the VOC triage screen, its row cells, ListTable and useListMotion → also features-voc-triage (#5170)
 //   the page header (PlatformPage, HeaderOverflowItem, headerYield) → also permission-grants-toolbar (#5083)
 //   FocusTooltip and the shared name-tag focus rule → also contract-live-tabs (#5078)
 //   shared popup focus and DetailDrawer.tsx → also dialog-focus (#4968, #5065)
@@ -96,7 +96,7 @@ const WATCHED = [
   { path: /^packages\/sdk\/(?:components\/src\/archetypes\/(?:PlatformPage|WorkspaceQueryBar)|components\/src\/state\/useDetachFocusFallback|shell\/src\/context\/(?:QueryBar|GlobalContextBar))\.tsx?$/, specs: ['conditions-line-focus.spec.ts'] },
   { path: /^(?:packages\/sdk\/(?:ui\/src\/(?:useFocusHome|components\/shadcn\/select)|kernel\/src\/query\/cursor-paging|shell\/src\/tabs\/TabStrip|components\/src\/drawer\/DetailDrawer)|packages\/feature\/screens\/src\/(?:components\/useFocusHandOver|features\/(?:log-lifecycle\/(?:RoundScreen|Discussion|VfReviewPanel)|voc\/components\/triage\/(?:PanelContent|TriagePanel|VocTriageScreen)|voc\/components\/triage\/useVocTriageScreenController))|menus\/log-dev\/(?:log-cross\/src\/pages\/DefectsPage|log-models\/src\/pages\/(?:WorkspaceMaterials|WorkspaceUpload|RegistrationAttachments)))\.tsx?$/, specs: ['screen-focus.spec.ts'] },
   // #5170: the confirm button in view and the reading position follow from real boxes, which only this spec measures.
-  { path: /^packages\/(?:feature\/screens\/src\/features\/voc\/components\/triage\/(?:TriagePanel|TriageQueue|TriageQueueTable)|sdk\/ui\/src\/(?:data\/ListTable|utils\/useListMotion))\.tsx?$/, specs: ['features-voc-triage.spec.ts'] },
+  { path: /^packages\/(?:feature\/screens\/src\/features\/voc\/components\/(?:triage\/[^/]+|list\/vocListCells)|sdk\/ui\/src\/(?:data\/ListTable|utils\/useListMotion))\.tsx?$/, specs: ['features-voc-triage.spec.ts'] },
   // #4971: the document-wide focus-home arbiter affects screen, drawer and dialog focus recovery alike.
   { path: /^packages\/sdk\/ui\/src\/focusHome\.ts$/, specs: ['dialog-focus.spec.ts', 'drawer-focus.spec.ts', 'screen-focus.spec.ts'] },
   { path: /^packages\/sdk\/ui\/src\/components\/(?:shadcn\/tooltip\.tsx|nameTagFocus\.ts)$/, specs: ['contract-live-tabs.spec.ts'] },
@@ -352,15 +352,13 @@ function selfTest() {
     [existsSync(join(repo, f)), pr([f], all).e2e.split(' ').includes('screen-focus.spec.ts')], [true, true]);
   for (const f of ['packages/feature/screens/src/components/useFocusHandOver.ts', 'packages/feature/screens/src/features/log-lifecycle/RoundScreen.tsx',
     'packages/feature/screens/src/features/log-lifecycle/Discussion.tsx', 'packages/feature/screens/src/features/log-lifecycle/VfReviewPanel.tsx',
-    'packages/feature/screens/src/features/voc/components/triage/useVocTriageScreenController.ts',
-    ...['PanelContent', 'VocTriageScreen'].map(name => `packages/feature/screens/src/features/voc/components/triage/${name}.tsx`),
     'menus/log-dev/log-cross/src/pages/DefectsPage.tsx',
     ...['WorkspaceMaterials', 'WorkspaceUpload', 'RegistrationAttachments'].map(name => `menus/log-dev/log-models/src/pages/${name}.tsx`)]) {
     check(`watch: PR ${f} → screen focus`, [existsSync(join(repo, f)), pr([f], all)], [true, sub('screen-focus.spec.ts')]);
   }
   for (const [f, others] of [
-    ['packages/feature/screens/src/features/voc/components/triage/TriagePanel.tsx', ' screen-focus.spec.ts'],
-    ...['TriageQueue', 'TriageQueueTable'].map(name => [`packages/feature/screens/src/features/voc/components/triage/${name}.tsx`, '']),
+    ...['useVocTriageScreenController.ts', 'PanelContent.tsx', 'TriagePanel.tsx', 'VocTriageScreen.tsx'].map(name => [`packages/feature/screens/src/features/voc/components/triage/${name}`, ' screen-focus.spec.ts']),
+    ...['triage/TriageActions', 'triage/OwnerPicker', 'triage/TriageQueueTable', 'list/vocListCells'].map(name => [`packages/feature/screens/src/features/voc/components/${name}.tsx`, '']),
     ...['data/ListTable.tsx', 'utils/useListMotion.ts'].map(name => [`packages/sdk/ui/src/${name}`, ` ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`]),
   ]) check(`watch: PR ${f} → VOC triage`, [existsSync(join(repo, f)), pr([f], all)], [true, sub(`features-voc-triage.spec.ts${others}`)]);
   for (const f of ['useDialogKeepsFocus.ts', 'shadcn/dialog.tsx', 'shadcn/alert-dialog.tsx', 'shadcn/sheet.tsx',

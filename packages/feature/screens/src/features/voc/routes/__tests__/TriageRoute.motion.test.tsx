@@ -179,35 +179,19 @@ it('animates same-context optimistic removal while retaining queue scroll and se
   expect(container.scrollTop).toBe(123);
 });
 
-it('animates the last row out of the queue and back in, and reads no empty table beside the empty text', async () => {
+it('puts the empty text in the place of the last row at once, and the row back on Undo', async () => {
   mount({ initialItems: rows.slice(1, 2) });
   render(<Toaster />);
   await screen.findByRole('heading', { name: 'Queue item 2' });
   await waitFor(() => expect(client.isFetching()).toBe(0));
   const container = queueScroller();
-  const moved = () => environment.animate.mock.contexts.filter((element) =>
-    element instanceof HTMLElement && element.dataset.listRow !== undefined && container.contains(element));
-  environment.animate.mockClear();
   fireEvent.click(screen.getByRole('button', { name: '낮음' }));
   fireEvent.click(screen.getByRole('button', { name: /분류 확정/ }));
   await screen.findByText('이 탭에 해당하는 VOC가 없습니다');
-  await waitFor(() => expect(moved()).toHaveLength(1));
-  await waitFor(() => expect(client.isFetching()).toBe(0));
-  // The row is still drawn while it leaves, but it is out of reach.
-  expect(screen.queryByRole('table', { name: '분류 대기열' })).toBeNull();
-  expect(container.querySelector('[data-list-row]')?.closest('[inert]')).not.toBeNull();
-  for (const { value } of environment.animate.mock.results) {
-    for (const [type, finish] of value.addEventListener.mock.calls) if (type === 'finish') finish();
-  }
   expect(container.querySelector('[data-list-row]')).toBeNull();
-
-  environment.animate.mockClear();
   fireEvent.click(screen.getByRole('button', { name: '실행 취소' }));
-  const back = (await screen.findByRole('button', { name: /^Queue item 2/ })).closest('[data-list-row]');
-  await waitFor(() => expect(moved()).toContain(back));
-  expect(screen.getByRole('table', { name: '분류 대기열' }).closest('[inert]')).toBeNull();
+  expect(await screen.findAllByRole('button', { name: /^Queue item 2/ })).toHaveLength(1);
   expect(screen.queryByText('이 탭에 해당하는 VOC가 없습니다')).toBeNull();
-  expect(queueScroller()).toBe(container);
 });
 
 it('skips stale cached tab refresh motion, then preserves motion and scroll for settled-context removal', async () => {
