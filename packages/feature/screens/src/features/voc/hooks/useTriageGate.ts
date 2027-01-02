@@ -5,6 +5,7 @@ import { type MeResponse, useMeBridge } from '../../../lib/api/me';
 import { type CapabilityScope, fetchCapabilityScopeViaClient } from '../../../lib/api/permission-reads';
 import { usePermissionCheckBridge } from '../../../lib/cross-system/usePermissionCheckBridge';
 import { type OutcomeRead, useReadOutcome } from '../../../lib/query/useReadOutcome';
+import { readFailure } from './usePublicUpdateAccess';
 
 const admits = (scope: CapabilityScope | undefined): boolean =>
   scope?.kind === 'all' || (scope?.kind === 'scoped' && scope.managed_system_ids.length > 0);
@@ -92,5 +93,5 @@ export function useTriageGate(managedSystemId: string | undefined) {
       for (const read of unanswered) void read.refetch();
     },
   };
-  return { state, allowed, failure, check, me: me.data as MeResponse | undefined, confirmedMe: me.confirmed ?? null };
+  return { state, allowed, failure, check, sessionFailure: me.isError ? readFailure(me) : null, me: me.data as MeResponse | undefined, confirmedMe: me.confirmed ?? null };
 }

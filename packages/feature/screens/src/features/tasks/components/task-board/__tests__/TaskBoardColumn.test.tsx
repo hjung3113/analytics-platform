@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, createEvent, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TaskDto } from '@ap/feature-shared';
 import { TaskBoardColumn } from '../TaskBoardColumn';
@@ -141,6 +141,17 @@ describe('TaskBoardColumn paging control (#5131)', () => {
     names: { systems: new Map(), actors: new Map() },
     enabled: true,
   };
+
+  it.each([
+    ['status', true],
+    ['priority', false],
+  ] as const)('leaves Enter to the card button while it saves unless the key picks the card up (%s)', (groupBy, enabled) => {
+    render(<TaskBoardColumn {...column} groupBy={groupBy} enabled={enabled} isSaving={() => true} />);
+    const card = screen.getByRole('button', { name: /TASK-1001/ });
+    const press = createEvent.keyDown(card, { key: 'Enter', code: 'Enter' });
+    fireEvent(card, press);
+    expect(press.defaultPrevented).toBe(enabled);
+  });
 
   it.each([
     ['with', true],

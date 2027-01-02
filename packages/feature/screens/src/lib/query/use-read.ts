@@ -2,6 +2,7 @@ import {
   type DefaultError,
   type InfiniteData,
   notifyManager,
+  type QueryClient,
   type QueryKey,
   type RefetchOptions,
   type UseInfiniteQueryOptions,
@@ -84,6 +85,14 @@ function useFetchedAnswers(hashes: readonly string[]): string {
 
 export type GoverningRead = { queryKey: QueryKey; data: object | undefined };
 
+/** The order in which the full read behind a drawn answer started; 0 when unknown. */
+export function readStart(client: QueryClient, { queryKey, data }: GoverningRead): number {
+  const provenance = readProvenance(client);
+  if (data === undefined || !provenance) return 0;
+  const query = client.getQueryCache().get(client.defaultQueryOptions({ queryKey }).queryHash);
+  return query ? provenance.starts.get(query)?.answers.get(data) ?? 0 : 0;
+}
+
 /** A drawn answer keeps its own query's full-read start across cache writes and page extensions. */
 export function useReadStarts(active: boolean): (read: GoverningRead) => number {
   const client = useQueryClient();
@@ -95,14 +104,11 @@ export function useReadStarts(active: boolean): (read: GoverningRead) => number 
     return () => { provenance.subscribers.delete(notify); };
   }, [active, provenance]);
   const revision = useSyncExternalStore(subscribe, () => active ? provenance?.revision ?? 0 : 0, () => 0);
-  return useCallback(({ queryKey, data }) => {
+  return useCallback((read) => {
     // Keep downstream reconciliation current even when structural sharing keeps the answer object.
     void revision;
-    if (data === undefined || !provenance) return 0;
-    const { queryHash } = client.defaultQueryOptions({ queryKey });
-    const query = client.getQueryCache().get(queryHash);
-    return query ? provenance.starts.get(query)?.answers.get(data) ?? 0 : 0;
-  }, [client, provenance, revision]);
+    return readStart(client, read);
+  }, [client, revision]);
 }
 
 type ReadOptions<Key extends QueryKey> = {

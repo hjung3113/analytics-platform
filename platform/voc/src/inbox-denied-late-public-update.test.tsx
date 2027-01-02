@@ -81,6 +81,8 @@ it('keeps a late Public Update response out of the detail cache after an Inbox d
     const method = (init?.method ?? 'GET').toUpperCase();
     calls.push({ path, method });
     if (path === '/api/features/me') return json(ME);
+    // Publish is off without an approved check of the VOC's System.
+    if (path.startsWith('/api/features/me/permissions/check?')) return json({ state: 'approved', decision: { allow: true } });
     if (isList(path)) return denied ? json(DENIAL, 403) : json(PAGE);
     if (path === PUBLIC_UPDATE_PATH && method === 'POST') return new Promise<Response>(resolve => { releasePublicUpdate = resolve; });
     if (path === DETAIL_PATH) return detailPending ? new Promise<Response>(() => {}) : json(DETAIL);

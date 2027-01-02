@@ -5,6 +5,7 @@
 import { configureApiClient } from '../../../../../lib/api/client';
 import { GENERIC_ERROR_MESSAGE } from '../../../../../lib/api/errorMapper';
 import { ApiError } from '../../../../../lib/api/types';
+import { DiscardedEditorUploadError } from '../../../../../lib/attachments/rich-editor-upload';
 import { type HostSeam, HostSeamProvider } from '../../../../../lib/host/host-seam';
 import { SHARED_ALLOWLISTS } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -284,5 +285,12 @@ describe('<VocComposeScreen> 401 on the writes (C1)', () => {
       } as never),
     );
     expect(vi.mocked(seam.notifyError).mock.calls).toEqual(shown.map(message => [message]));
+  });
+
+  it('says nothing of an editor upload that ended with the form', () => {
+    installFetch(json({}));
+    const { seam } = mount('ko');
+    toolbarOpts.current?.onAttachError?.(new DiscardedEditorUploadError());
+    expect(seam.notifyError).not.toHaveBeenCalled();
   });
 });

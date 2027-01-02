@@ -3,8 +3,12 @@ import { listTasks } from '../../../lib/api/tasks';
 import { concreteListSystemId } from '../../../lib/cross-system/useListDenial';
 import { placeholderDataForSearchOnly } from '../../../lib/query/placeholder-data-for-search';
 import type { ListTasksResponse, TaskDto, TaskStatus } from '@ap/feature-shared';
-import { type QueryKey, useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { type QueryKey, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
+import { movesWithoutRow, projectOpenItems, projectStatusColumns, projectTaskDetail, type TaskBoardScope, type TaskBoardServerFilters } from './projectTaskBoard';
+import { taskDetailQueryOptions } from '../../../lib/cross-system/taskDetailQueryOptions';
+import { readStart } from '../../../lib/query/use-read';
+import { useTaskStatusView } from './taskStatusAnswers';
 
 export const TASK_BOARD_PAGE_SIZE = 50;
 export const TASK_BOARD_STATUS_COLUMNS: readonly TaskStatus[] = [
@@ -19,56 +23,7 @@ export const TASK_BOARD_STATUS_COLUMNS: readonly TaskStatus[] = [
 /** Prefix of every board list cache; sits under `['tasks']` so shared invalidations reach it. */
 export const TASK_BOARD_KEY = ['tasks', 'board'] as const;
 
-export type TaskBoardScope = {
-  managedSystem: string | undefined;
-  q: string | undefined;
-  publicUpdate: 'missing' | undefined;
-};
-/** Personal filters as GET /tasks tokens (comma lists); never part of the summary strip. */
-export type TaskBoardServerFilters = {
-  priority?: string;
-  milestone_id?: string;
-  assignee?: string;
-};
-/** Detail fallback membership, independent of status. Unknown server-only predicates stay unproven. */
-export function taskMatchesBoardPopulation(
-  task: TaskDto,
-  scope: TaskBoardScope,
-  filters: TaskBoardServerFilters,
-): boolean {
-  if (
-    scope.managedSystem &&
-    scope.managedSystem !== 'all' &&
-    task.primary_managed_system_id !== scope.managedSystem
-  )
-    return false;
-  // A detail DTO cannot establish linked VOC/public-update membership.
-  if (scope.publicUpdate) return false;
-  const q = scope.q?.toLowerCase();
-  if (q && !task.title.toLowerCase().includes(q) && !task.display_id.toLowerCase().startsWith(q)) {
-    return false;
-  }
-  if (filters.priority && !filters.priority.split(',').includes(task.priority)) return false;
-  if (filters.assignee) {
-    const tokens = filters.assignee.split(',');
-    const unassigned = task.assignee_actor_id === null && task.assignee_team_id === null;
-    if (
-      !(tokens.includes('unassigned') && unassigned) &&
-      !(task.assignee_actor_id && tokens.includes(task.assignee_actor_id))
-    )
-      return false;
-  }
-  if (filters.milestone_id) {
-    const tokens = filters.milestone_id.split(',');
-    if (
-      !(tokens.includes('any') && task.milestone_id !== null) &&
-      !(tokens.includes('none') && task.milestone_id === null) &&
-      !(task.milestone_id && tokens.includes(task.milestone_id))
-    )
-      return false;
-  }
-  return true;
-}
+export type { TaskBoardScope, TaskBoardServerFilters } from './projectTaskBoard';
 
 export type TaskBoardColumnId = TaskStatus | 'open';
 
@@ -136,12 +91,7 @@ function useBoardColumn(
     placeholderData: (previousData, previousQuery) =>
       placeholderDataForSearchOnly(options.queryKey, previousData, previousQuery),
   });
-  const items = React.useMemo(
-    () => query.data?.pages.flatMap((page) => page.items) ?? NO_TASKS,
-    [query.data],
-  );
-  const total = query.data?.pages[0]?.page?.total;
-  return { status, query, items, total };
+  return { status, queryKey: options.queryKey, query };
 }
 
 /**
@@ -152,10 +102,12 @@ export function useTaskBoardData({
   scope,
   filters,
   statusGrouping,
+  detail,
 }: {
   scope: TaskBoardScope;
   filters: TaskBoardServerFilters;
   statusGrouping: boolean;
+  detail?: TaskDto | undefined;
 }) {
   const backlog = useBoardColumn('backlog', scope, filters, statusGrouping);
   const todo = useBoardColumn('todo', scope, filters, statusGrouping);
@@ -164,7 +116,7 @@ export function useTaskBoardData({
   const done = useBoardColumn('done', scope, filters, statusGrouping);
   const released = useBoardColumn('released', scope, filters, statusGrouping);
   const reopened = useBoardColumn('reopened', scope, filters, statusGrouping);
-  const columns = [backlog, todo, doing, review, done, released, reopened] as const;
+  const rawColumns = [backlog, todo, doing, review, done, released, reopened] as const;
   const openKey = taskBoardColumnKey(scope, filters, 'open');
   const openSet = useQuery<ListTasksResponse>({
     queryKey: openKey,
@@ -175,34 +127,81 @@ export function useTaskBoardData({
       listAllTasks({ signal, status_group: 'open', ...scopeParams(scope), ...filters }),
     staleTime: 30_000,
   });
-  const openItems = openSet.data?.items ?? NO_TASKS;
+  const statusView = useTaskStatusView();
+  const client = useQueryClient();
+  const readableDetail = detail && !statusView.refused(detail.id) ? detail : undefined;
+  const rawOpenItems = openSet.data?.items ?? NO_TASKS;
+  const moved = React.useMemo(
+    () => {
+      if (!statusGrouping && (!openSet.data || openSet.isPlaceholderData)) return NO_TASKS;
+      const rows = statusGrouping ? rawColumns.flatMap(({ query }) => query.data?.pages.flatMap((page) => page.items) ?? []) : rawOpenItems;
+      return movesWithoutRow(rows, statusView, scope, filters, !statusGrouping);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- fixed columns: the seven data dependencies are listed in order
+    [statusGrouping, openSet.data, openSet.isPlaceholderData, statusView, scope, filters, ...rawColumns.map(({ query }) => query.data)],
+  );
+  // The lists cannot say whether a Task they leave out is gone. A read of that Task, started after they did, can.
+  React.useEffect(() => {
+    for (const { id } of moved) {
+      const placement = statusView.placements.get(id);
+      if (!placement || placement.leftOut <= placement.confirmed) continue;
+      // A read that runs already is joined; the status view is new when it ends. The store keeps what it answers.
+      void client.fetchQuery({ ...taskDetailQueryOptions(id), staleTime: 0 }).catch(() => undefined);
+    }
+  }, [client, moved, statusView]);
+  // The status view is new at every answer of a Task list, so these orders are never behind it.
+  const starts = rawColumns.map(({ query, queryKey }) =>
+    query.isPlaceholderData || query.data === undefined ? -1 : readStart(client, { queryKey, data: query.data })).join();
+  const projectedColumns = React.useMemo(
+    () => projectStatusColumns(
+      rawColumns.map(({ status, query }, index) => ({
+        status,
+        data: query.data,
+        at: Number(starts.split(',')[index]),
+      })),
+      statusView,
+      moved,
+      scope.publicUpdate,
+    ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- fixed columns: the seven data dependencies are listed in order
+    [starts, statusView, moved, scope.publicUpdate, ...rawColumns.map(({ query }) => query.data)],
+  );
+
+  const withProjection = (column: typeof backlog, index: number) => ({
+    status: column.status,
+    query: column.query,
+    items: projectedColumns[index]?.items ?? NO_TASKS,
+    total: projectedColumns[index]?.total,
+  });
+  const columns = [
+    withProjection(backlog, 0),
+    withProjection(todo, 1),
+    withProjection(doing, 2),
+    withProjection(review, 3),
+    withProjection(done, 4),
+    withProjection(released, 5),
+    withProjection(reopened, 6),
+  ] as const;
+
+  const openItems = React.useMemo(
+    () => projectOpenItems(rawOpenItems, statusView, moved),
+    [rawOpenItems, statusView, moved],
+  );
   // Every Task the board has loaded, whichever grouping shows it.
   const loaded = React.useMemo(
     () =>
       statusGrouping
-        ? [
-            ...backlog.items,
-            ...todo.items,
-            ...doing.items,
-            ...review.items,
-            ...done.items,
-            ...released.items,
-            ...reopened.items,
-          ]
+        ? projectedColumns.flatMap((column) => column.items)
         : openItems,
-    [
-      statusGrouping,
-      backlog.items,
-      todo.items,
-      doing.items,
-      review.items,
-      done.items,
-      released.items,
-      reopened.items,
-      openItems,
-    ],
+    [statusGrouping, projectedColumns, openItems],
   );
-  return { columns, openSet, openItems, openKey, loaded };
+  const serverEmpty = statusGrouping
+    ? rawColumns.every(({ query }) => query.isSuccess && !query.isPlaceholderData &&
+      query.data?.pages.every((page) => page.items.length === 0))
+    : openSet.isSuccess && !openSet.isPlaceholderData && rawOpenItems.length === 0;
+  const selectedTask = React.useMemo(
+    () => projectTaskDetail(readableDetail, statusView.status), [readableDetail, statusView]);
+  return { columns, openSet, openItems, openKey, loaded, serverEmpty, selectedTask, statusView };
 }
 
 /** Operational totals: board scope and `q` only, never the personal filters. */

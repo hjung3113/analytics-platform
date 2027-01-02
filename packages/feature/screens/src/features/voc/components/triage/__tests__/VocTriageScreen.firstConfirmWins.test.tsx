@@ -58,6 +58,7 @@ vi.mock('../../detail/PublicUpdateComposer', async () => {
   };
 });
 
+import { TriagePublicUpdateDialog, useTriagePublicUpdate } from '../TriagePublicUpdateDialog';
 import { VocTriageScreen } from '../VocTriageScreen';
 
 const VOC_A_ID = '10000000-0000-4000-8000-000000000001';
@@ -111,8 +112,31 @@ function makeDetail(item: VocListItem): VocDetailEnvelope {
   };
 }
 
-function Harness({ items }: { items: VocListItem[] }): ReactElement {
+function HarnessContent({ items }: { items: VocListItem[] }): ReactElement {
   const [selectedId, setSelectedId] = useState(items[0]?.id ?? null);
+  const publicUpdate = useTriagePublicUpdate({ confirmedMe: ME });
+
+  return (
+    <>
+      <button type="button" data-testid="select-second-voc" onClick={() => setSelectedId(VOC_B_ID)}>
+        Select second VOC
+      </button>
+      <VocTriageScreen
+        items={items}
+        selectedId={selectedId}
+        activeTab="untriaged"
+        onSelectVoc={setSelectedId}
+        onTabChange={vi.fn()}
+        onConfirmSuccess={publicUpdate.open}
+        onUndoConfirm={publicUpdate.dismiss}
+        onPublicUpdateHoldChange={publicUpdate.setHeld}
+      />
+      <TriagePublicUpdateDialog controller={publicUpdate} me={ME} confirmedMe={ME} />
+    </>
+  );
+}
+
+function Harness({ items }: { items: VocListItem[] }): ReactElement {
   const client = useState(
     () =>
       new QueryClient({
@@ -122,17 +146,7 @@ function Harness({ items }: { items: VocListItem[] }): ReactElement {
 
   return (
     <QueryClientProvider client={client}>
-      <button type="button" data-testid="select-second-voc" onClick={() => setSelectedId(VOC_B_ID)}>
-        Select second VOC
-      </button>
-      <VocTriageScreen
-        items={items}
-        selectedId={selectedId}
-        activeTab="untriaged"
-        me={ME}
-        onSelectVoc={setSelectedId}
-        onTabChange={vi.fn()}
-      />
+      <HarnessContent items={items} />
     </QueryClientProvider>
   );
 }
