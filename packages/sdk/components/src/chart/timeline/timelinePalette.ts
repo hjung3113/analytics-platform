@@ -8,13 +8,14 @@ export const TIMELINE_SURFACE: ThemeColorToken = 'surface-card';
 const OVERVIEW_SURFACE: ThemeColorToken = 'surface-sunken';
 const SOFT_SURFACE_PERCENT = 40;
 
-/** Busy-time ink starts above the strongest contribution the soft shade of the same resolved colour can make. */
+const inkKey = ({ colorToken, colorVariable }: Entry) => colorVariable ? `${colorVariable}:${colorToken}` : colorToken;
+
+/** Busy-time ink starts above the strongest contribution the soft shade of the same colour can make. A picked colour is the same as any entry of equal paint; tokens and variables are the same only by name. */
 export function timelineOverviewAlphaFloors(palette: TimelinePaint['palette'], solidPixels: readonly number[]) {
-  const shades = (soft: boolean) => new Set(solidPixels.filter((_, i) => Boolean(palette[i]?.soft) === soft));
-  const soft = shades(true), solid = shades(false);
   const separationPercent = 10;
   const floor = Math.round(255 * (100 - SOFT_SURFACE_PERCENT + separationPercent) / 100);
-  return Uint8Array.from(solidPixels, pixel => soft.has(pixel) && solid.has(pixel) ? floor : 0);
+  return Uint8Array.from(palette, (entry, i) => palette.some((other, j) => Boolean(other.soft) !== Boolean(entry.soft)
+    && (picked(entry) || picked(other) ? solidPixels[i] === solidPixels[j] : inkKey(entry) === inkKey(other))) ? floor : 0);
 }
 
 export function timelinePaletteCss({ colorHex, colorToken, soft }: Entry) {
