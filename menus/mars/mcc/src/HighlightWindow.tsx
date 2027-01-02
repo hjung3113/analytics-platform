@@ -204,12 +204,13 @@ export function HighlightWindow(props: HighlightWindowProps) {
       return body.ownerDocument.getElementById(focused.getAttribute('aria-activedescendant') ?? '') ?? focused;
     };
     const onHand = (event: Event) => {
-      if (event.type !== 'pointerdown') { handOn = event.composedPath(); return; }
       // A press scrolls only on a scrollbar, whose target is the pane itself.
-      handOn = event.target ? [event.target] : [];
+      handOn = event.type === 'pointerdown' ? event.composedPath().slice(0, 1) : event.composedPath();
+    };
+    // A click on a candidate is work of the search box: the keyboard goes back there and the clicked place stays. Left on a chosen line,
+    // it would pull the chosen lines along and hide the line that the click adds at their top.
+    const onPick = (event: Event) => {
       if (!(event.target instanceof Element) || !event.target.closest('[role="option"]')) return;
-      // A press on a candidate is work of the search box: the keyboard goes back there and the pressed place stays. Left on a chosen line,
-      // it would pull the chosen lines along and hide the line that the press adds at their top.
       searchInputRef.current?.focus({ preventScroll: true });
       scrolledByHand = true;
     };
@@ -229,6 +230,7 @@ export function HighlightWindow(props: HighlightWindowProps) {
     const ended = new AbortController();
     const quiet = { capture: true, passive: true, signal: ended.signal };
     for (const type of ['wheel', 'touchmove', 'pointerdown']) body.addEventListener(type, onHand, quiet);
+    body.addEventListener('click', onPick, quiet);
     for (const type of ['keydown', 'focusin']) body.addEventListener(type, onKeyboard, quiet);
     body.addEventListener('scroll', onScroll, quiet);
     return () => {

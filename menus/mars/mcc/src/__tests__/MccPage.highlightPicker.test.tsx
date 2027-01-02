@@ -543,7 +543,7 @@ describe('MCC name picker (#4922)', () => {
     clientWidth.mockRestore();
   });
 
-  it('gives the keyboard back to the search box on a press on a name, so the added line is not scrolled away', async () => {
+  it('gives the keyboard back to the search box on a click on a name, not on a press that ends elsewhere, so the added line is not scrolled away', async () => {
     load(defaultQuery());
     await wait(() => expect(drawn()).toBe(true));
     act(() => { highlightTrigger()?.click(); });
@@ -562,6 +562,12 @@ describe('MCC name picker (#4922)', () => {
     ruleRows()[0]!.scrollIntoView = reveal;
     control.scrollIntoView = reveal;
     act(() => { control.focus(); });
+    await wait(() => expect(options().some(option => option.textContent?.includes('VTM1'))).toBe(true));
+    act(() => {
+      options().find(option => option.textContent?.includes('VTM1'))!
+        .dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true }));
+    });
+    expect(document.activeElement).toBe(control);
     await press('VTM1');
     await wait(() => expect(ruleRows()).toHaveLength(2));
     expect(document.activeElement).toBe(searchInput());
