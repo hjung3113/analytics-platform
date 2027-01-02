@@ -152,7 +152,7 @@ export {
   SHEET_CONTENT_MOTION,
   readMotionTiming,
 } from './utils/motion';
-export { useListMotion } from './utils/useListMotion';
+export { useListMotion, type ListMotionOptions } from './utils/useListMotion';
 export { useIsTruncated } from './utils/useIsTruncated';
 export { useHorizontalOverflow } from './internal/useHorizontalOverflow';
 export { isToastTarget } from './utils/toast-target';

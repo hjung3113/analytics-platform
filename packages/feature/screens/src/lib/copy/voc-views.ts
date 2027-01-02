@@ -6,10 +6,8 @@ export const VOC_TRIAGE_TAB_LABELS = {
   waiting: '보류',
 } as const;
 
-export const VOC_TRIAGE_QUEUE_TOTAL_LABELS = {
-  loading: '전체 대기열 불러오는 중',
-  unavailable: '전체 대기열 알 수 없음',
-} as const;
+/** The two parts of the triage panel, named for a screen reader. */
+export const VOC_TRIAGE_PANEL_REGION_LABELS = { text: 'VOC 내용', decision: '분류 결정' } as const;
 
 /** #922: shown when the active tab has no rows but the queue total is greater than zero. */
 export const VOC_TRIAGE_EMPTY_LABEL = '큐가 비었습니다';

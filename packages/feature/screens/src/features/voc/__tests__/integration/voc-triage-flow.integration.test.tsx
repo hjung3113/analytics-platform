@@ -375,17 +375,17 @@ describe('분류 flow — integration (C6.3)', () => {
         fireEvent.click(screen.getByRole('button', { name: /^보류/ }));
       });
       if (activeTab === 'untriaged') {
-        expect(screen.queryByRole('button', { name: /VOC-I-001/ })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /통합 테스트 VOC 1/ })).not.toBeInTheDocument();
       } else if (activeTab === 'waiting') {
         expect(
-          within(screen.getByRole('button', { name: /VOC-I-001/ })).queryByText('보류'),
+          within(screen.getByRole('row', { name: /통합 테스트 VOC 1/ })).queryByText('보류'),
         ).not.toBeInTheDocument();
       } else {
         expect(
-          within(screen.getByRole('button', { name: /VOC-I-001/ })).getByText('보류'),
+          within(screen.getByRole('row', { name: /통합 테스트 VOC 1/ })).getByText('보류'),
         ).toBeInTheDocument();
       }
-      expect(screen.getByRole('button', { name: /VOC-I-002/ })).toHaveAttribute(
+      expect(screen.getByRole('row', { name: /통합 테스트 VOC 2/ })).toHaveAttribute(
         'aria-selected',
         'true',
       );
@@ -398,7 +398,7 @@ describe('분류 flow — integration (C6.3)', () => {
           fireEvent.click(undo);
         });
         await waitFor(() => {
-          const row = screen.getByRole('button', { name: /VOC-I-001/ });
+          const row = screen.getByRole('row', { name: /통합 테스트 VOC 1/ });
           expect(within(row).queryByText('보류')).not.toBeInTheDocument();
         });
       } finally {
@@ -473,7 +473,7 @@ describe('분류 flow — integration (C6.3)', () => {
           screen.getByRole('button', { name: kind === 'skip' ? '보류' : '분류 확정 & 다음 VOC' }),
         );
       });
-      expect(screen.getByRole('button', { name: /VOC-I-002/ })).toHaveAttribute(
+      expect(screen.getByRole('row', { name: /통합 테스트 VOC 2/ })).toHaveAttribute(
         'aria-selected',
         'true',
       );
@@ -481,7 +481,7 @@ describe('분류 flow — integration (C6.3)', () => {
         reject(new Error('request failed'));
       });
       await waitFor(() =>
-        expect(screen.getByRole('button', { name: /VOC-I-001/ })).toHaveAttribute(
+        expect(screen.getByRole('row', { name: /통합 테스트 VOC 1/ })).toHaveAttribute(
           'aria-selected',
           'true',
         ),
@@ -526,10 +526,10 @@ describe('분류 flow — integration (C6.3)', () => {
       await act(async () => {
         fireEvent.click(undo);
       });
-      const originalRow = screen.getByRole('button', { name: /VOC-I-001/ });
+      const originalRow = screen.getByRole('row', { name: /통합 테스트 VOC 1/ });
       expect(within(originalRow).queryByText('보류')).not.toBeInTheDocument();
-      fireEvent.click(screen.getByRole('button', { name: /VOC-I-003/ }));
-      expect(screen.getByRole('button', { name: /VOC-I-003/ })).toHaveAttribute(
+      fireEvent.click(screen.getByRole('button', { name: /통합 테스트 VOC 3/ }));
+      expect(screen.getByRole('row', { name: /통합 테스트 VOC 3/ })).toHaveAttribute(
         'aria-selected',
         'true',
       );
@@ -537,7 +537,7 @@ describe('분류 flow — integration (C6.3)', () => {
         if (!rejectRequest) throw new Error('Forward PATCH missing');
         rejectRequest(new Error('late postpone failure'));
       });
-      expect(screen.getByRole('button', { name: /VOC-I-003/ })).toHaveAttribute(
+      expect(screen.getByRole('row', { name: /통합 테스트 VOC 3/ })).toHaveAttribute(
         'aria-selected',
         'true',
       );
@@ -625,9 +625,9 @@ describe('분류 flow — integration (C6.3)', () => {
         });
         expect(noticeMessages('error').filter((copy) => copy === message)).toHaveLength(1);
         await waitFor(() => {
-          const row = screen.getByRole('button', { name: /VOC-I-001/ });
+          const row = screen.getByRole('row', { name: /통합 테스트 VOC 1/ });
           expect(within(row).getByText('보류')).toBeInTheDocument();
-          expect(row).toHaveAccessibleDescription(/보류/);
+          expect(row).toHaveAccessibleName(/보류/);
         });
       } finally {
         unmountCapturedToast(host);
@@ -670,9 +670,9 @@ describe('분류 flow — integration (C6.3)', () => {
         const undo = host?.querySelector('button');
         if (!undo) throw new Error('Undo missing');
         fireEvent.click(undo);
-        fireEvent.click(screen.getByRole('button', { name: /VOC-I-003/ }));
+        fireEvent.click(screen.getByRole('button', { name: /통합 테스트 VOC 3/ }));
       });
-      expect(screen.getByRole('button', { name: /VOC-I-003/ })).toHaveAttribute(
+      expect(screen.getByRole('row', { name: /통합 테스트 VOC 3/ })).toHaveAttribute(
         'aria-selected',
         'true',
       );
@@ -687,11 +687,11 @@ describe('분류 flow — integration (C6.3)', () => {
         />,
       );
       await waitFor(() => {
-        const row = screen.getByRole('button', { name: /VOC-I-001/ });
+        const row = screen.getByRole('row', { name: /통합 테스트 VOC 1/ });
         expect(within(row).getByText('보류')).toBeInTheDocument();
-        expect(row).toHaveAccessibleDescription(/보류/);
+        expect(row).toHaveAccessibleName(/보류/);
       });
-      expect(screen.getByRole('button', { name: /VOC-I-003/ })).toHaveAttribute(
+      expect(screen.getByRole('row', { name: /통합 테스트 VOC 3/ })).toHaveAttribute(
         'aria-selected',
         'true',
       );
@@ -731,7 +731,7 @@ describe('분류 flow — integration (C6.3)', () => {
         if (!undo) throw new Error('Undo missing');
         fireEvent.click(undo);
       });
-      await act(async () => fireEvent.click(screen.getByRole('button', { name: /VOC-I-001/ })));
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: /통합 테스트 VOC 1/ })));
       // First command has no answer yet, so a second postpone is held.
       expect(screen.getByRole('button', { name: '보류' })).toBeDisabled();
       await act(async () => fireEvent.click(screen.getByRole('button', { name: '보류' })));
@@ -741,12 +741,12 @@ describe('분류 flow — integration (C6.3)', () => {
       await waitFor(() => expect(screen.getByRole('button', { name: '보류' })).toBeEnabled());
       await act(async () => fireEvent.click(screen.getByRole('button', { name: '보류' })));
       expect(requests).toHaveLength(2);
-      const row = screen.getByRole('button', { name: /VOC-I-001/ });
+      const row = screen.getByRole('row', { name: /통합 테스트 VOC 1/ });
       expect(within(row).getByText('보류')).toBeInTheDocument();
-      expect(row).toHaveAccessibleDescription(/보류/);
+      expect(row).toHaveAccessibleName(/보류/);
       await act(async () => requests[1]?.(jsonResponse({ code: 'conflict.record_archived' }, 409)));
       await waitFor(() =>
-        expect(screen.queryByRole('button', { name: /VOC-I-001/ })).not.toBeInTheDocument(),
+        expect(screen.queryByRole('button', { name: /통합 테스트 VOC 1/ })).not.toBeInTheDocument(),
       );
       expect(noticeMessages('error')).toEqual(['이 항목은 보관되어 변경할 수 없습니다.']);
     } finally {
@@ -779,15 +779,15 @@ describe('분류 flow — integration (C6.3)', () => {
     const view = render(<SelectedScreen items={MOCK_VOCS} />, { wrapper: Wrapper });
     await act(async () => fireEvent.click(screen.getByRole('button', { name: '보류' })));
     view.rerender(<SelectedScreen items={MOCK_VOCS.slice(1)} />);
-    expect(screen.queryByRole('button', { name: /VOC-I-001/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /통합 테스트 VOC 1/ })).not.toBeInTheDocument();
     view.rerender(<SelectedScreen items={[]} />);
     // The panel waits for the detail read that is still running (its one retry), then leaves (#4881).
     await waitFor(() => expect(screen.queryByRole('button', { name: '보류' })).not.toBeInTheDocument(), { timeout: 4_000 });
     view.rerender(<SelectedScreen items={MOCK_VOCS} />);
-    expect(screen.getByRole('button', { name: /VOC-I-001/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /통합 테스트 VOC 1/ })).toBeInTheDocument();
     await act(async () => resolveForward(jsonResponse({ code: 'conflict.record_archived' }, 409)));
     await waitFor(() =>
-      expect(screen.queryByRole('button', { name: /VOC-I-001/ })).not.toBeInTheDocument(),
+      expect(screen.queryByRole('button', { name: /통합 테스트 VOC 1/ })).not.toBeInTheDocument(),
     );
     expect(noticeMessages('error')).toHaveLength(1);
     expect(noticeMessages('error')).toEqual(['이 항목은 보관되어 변경할 수 없습니다.']);
@@ -813,11 +813,13 @@ describe('분류 flow — integration (C6.3)', () => {
     );
     const view = render(ui({ reading: true, failed: false }), { wrapper: makeQueryWrapper() });
     const queue = () => screen.getByRole('region', { name: '분류 대기열' });
-    expect(within(queue()).getByRole('button', { name: /VOC-I-001/ })).toBeInTheDocument();
+    expect(within(queue()).getByRole('button', { name: /통합 테스트 VOC 1/ })).toBeInTheDocument();
     expect(within(queue()).getByRole('button', { name: 'footer retry' })).toBeInTheDocument();
     await act(async () => fireEvent.click(screen.getByRole('button', { name: '보류' })));
-    await waitFor(() => expect(within(queue()).queryByRole('button', { name: /VOC-I-001/ })).not.toBeInTheDocument());
-    expect(queue()).toHaveTextContent(/^불러오는 중…$/);
+    await waitFor(() => expect(within(queue()).queryByRole('button', { name: /통합 테스트 VOC 1/ })).not.toBeInTheDocument());
+    expect(within(queue()).getByText('불러오는 중…')).toBeInTheDocument();
+    expect(within(queue()).queryByText(/비었습니다|VOC가 없습니다/)).not.toBeInTheDocument();
+    expect(within(queue()).queryByRole('button')).not.toBeInTheDocument();
     view.rerender(ui({ reading: false, failed: true }));
     expect(within(queue()).getByText('불러오기 실패')).toBeInTheDocument();
     expect(within(queue()).getAllByRole('button')).toHaveLength(1);
@@ -857,11 +859,11 @@ describe('분류 flow — integration (C6.3)', () => {
     expect(onSelectVoc).toHaveBeenLastCalledWith('00000000-0000-4000-8000-000000000002');
     await act(async () => resolveForward(jsonResponse({ code: 'conflict.parent_archived' }, 409)));
     await waitFor(() =>
-      expect(screen.queryByRole('button', { name: /VOC-I-001/ })).not.toBeInTheDocument(),
+      expect(screen.queryByRole('button', { name: /통합 테스트 VOC 1/ })).not.toBeInTheDocument(),
     );
     expect(onSelectVoc).toHaveBeenLastCalledWith('00000000-0000-4000-8000-000000000002');
     expect(onSelectVoc).not.toHaveBeenCalledWith(FIRST_VOC_ID);
-    expect(screen.getByRole('button', { name: /VOC-I-002/ })).toHaveAttribute(
+    expect(screen.getByRole('row', { name: /통합 테스트 VOC 2/ })).toHaveAttribute(
       'aria-selected',
       'true',
     );
@@ -893,11 +895,11 @@ describe('분류 flow — integration (C6.3)', () => {
         fireEvent.click(screen.getByRole('button', { name: '보류' }));
       });
       expect(
-        within(screen.getByRole('button', { name: /VOC-I-001/ })).getByText('보류'),
+        within(screen.getByRole('row', { name: /통합 테스트 VOC 1/ })).getByText('보류'),
       ).toBeInTheDocument();
       await act(async () => resolveForward(jsonResponse({ code }, 409)));
       await waitFor(() =>
-        expect(screen.queryByRole('button', { name: /VOC-I-001/ })).not.toBeInTheDocument(),
+        expect(screen.queryByRole('button', { name: /통합 테스트 VOC 1/ })).not.toBeInTheDocument(),
       );
       expect(
         noticeMessages('error').filter((copy) => copy === '이 항목은 보관되어 변경할 수 없습니다.'),
@@ -945,7 +947,7 @@ describe('분류 flow — integration (C6.3)', () => {
           onTabChange={vi.fn()}
         />,
       );
-      expect(screen.queryByRole('button', { name: /VOC-I-001/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /통합 테스트 VOC 1/ })).not.toBeInTheDocument();
     } finally {
       unmountCapturedToast(host);
     }
@@ -991,11 +993,11 @@ describe('분류 flow — integration (C6.3)', () => {
           ),
         ),
       );
-      const row = screen.getByRole('button', { name: /VOC-I-001/ });
+      const row = screen.getByRole('row', { name: /통합 테스트 VOC 1/ });
       expect(row).toHaveAttribute('aria-selected', 'true');
       if (outcome === 'rollback') {
         expect(within(row).getByText('보류')).toBeInTheDocument();
-        expect(row).toHaveAccessibleDescription(/보류/);
+        expect(row).toHaveAccessibleName(/보류/);
       } else {
         expect(within(row).queryByText('보류')).not.toBeInTheDocument();
       }
@@ -1003,7 +1005,7 @@ describe('분류 flow — integration (C6.3)', () => {
       view.rerender(<SelectedScreen items={[...MOCK_VOCS]} />);
       await waitFor(() =>
         expect(
-          within(screen.getByRole('button', { name: /VOC-I-001/ })).queryByText('보류'),
+          within(screen.getByRole('row', { name: /통합 테스트 VOC 1/ })).queryByText('보류'),
         ).not.toBeInTheDocument(),
       );
       if (outcome === 'locked') {
@@ -1071,20 +1073,20 @@ describe('분류 flow — integration (C6.3)', () => {
       await act(async () => fireEvent.click(undo));
       await waitFor(() =>
         expect(
-          within(screen.getByRole('button', { name: /VOC-I-001/ })).queryByText('보류'),
+          within(screen.getByRole('row', { name: /통합 테스트 VOC 1/ })).queryByText('보류'),
         ).not.toBeInTheDocument(),
       );
       // Stale older server row does not bring back the cleared marker.
       view.rerender(content([...postponed]));
       expect(
-        within(screen.getByRole('button', { name: /VOC-I-001/ })).queryByText('보류'),
+        within(screen.getByRole('row', { name: /통합 테스트 VOC 1/ })).queryByText('보류'),
       ).not.toBeInTheDocument();
       // A newer server row with a later postponement wins.
       view.rerender(content(laterPostponed));
       await waitFor(() => {
-        const row = screen.getByRole('button', { name: /VOC-I-001/ });
+        const row = screen.getByRole('row', { name: /통합 테스트 VOC 1/ });
         expect(within(row).getByText('보류')).toBeInTheDocument();
-        expect(row).toHaveAccessibleDescription(/보류/);
+        expect(row).toHaveAccessibleName(/보류/);
       });
     } finally {
       unmountCapturedToast(host);
@@ -1136,7 +1138,7 @@ describe('분류 flow — integration (C6.3)', () => {
         await act(async () => fireEvent.click(screen.getByRole('button', { name: /^보류/ })));
         await waitFor(() => expect(patches).toHaveLength(1));
         expect(
-          within(screen.getByRole('button', { name: /VOC-I-001/ })).getByText('보류'),
+          within(screen.getByRole('row', { name: /통합 테스트 VOC 1/ })).getByText('보류'),
         ).toBeInTheDocument();
       }
       clickAnySeverityChip();
@@ -1193,11 +1195,10 @@ describe('분류 flow — integration (C6.3)', () => {
       </Wrapper>,
     );
 
-    // 5 VOC rows rendered in the queue (each row uses an aria-label "VOC-I-001 …")
-    // The TriageRow renders: <button aria-label="VOC-I-001 title" …>
+    // 5 VOC rows rendered in the queue (each row's opener is named by its title, severity and status)
     // Verify at least 5 rows visible in queue
     const queueRows = screen.getAllByRole('button', {
-      name: /voc-i-00\d/i,
+      name: /통합 테스트 VOC \d/,
     });
     expect(queueRows.length).toBeGreaterThanOrEqual(5);
 
@@ -1218,7 +1219,7 @@ describe('분류 flow — integration (C6.3)', () => {
 
     // After optimistic remove, one fewer queue row
     await waitFor(() => {
-      const remaining = screen.queryAllByRole('button', { name: /voc-i-00\d/i });
+      const remaining = screen.queryAllByRole('button', { name: /통합 테스트 VOC \d/ });
       expect(remaining.length).toBeLessThan(5);
     });
 
@@ -1429,14 +1430,14 @@ describe('분류 flow — integration (C6.3)', () => {
           // so FIX1 renders the neutral tab-empty copy — not the whole-queue
           // success claim.
           expect(
-            screen.queryByRole('button', { name: /VOC-UNDO-TARGET/i }),
+            screen.queryByRole('button', { name: /undo target/i }),
           ).not.toBeInTheDocument();
           expect(screen.queryByRole('button', { name: /분류 확정/i })).not.toBeInTheDocument();
           expect(screen.getByText('이 탭에 해당하는 VOC가 없습니다')).toBeInTheDocument();
         } else {
-          expect(screen.getByRole('button', { name: /VOC-UNDO-OTHER/i })).toBeInTheDocument();
+          expect(screen.getByRole('button', { name: /still in the queue/i })).toBeInTheDocument();
           expect(
-            screen.queryByRole('button', { name: /VOC-UNDO-TARGET/i }),
+            screen.queryByRole('button', { name: /undo target/i }),
           ).not.toBeInTheDocument();
           expect(screen.getByRole('button', { name: /분류 확정/i })).toBeInTheDocument();
         }
@@ -1451,7 +1452,7 @@ describe('분류 flow — integration (C6.3)', () => {
         });
 
         // Pending undo restores the row at once, before either PATCH timer settles.
-        expect(screen.getByRole('button', { name: /VOC-UNDO-TARGET/i })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /undo target/i })).toBeInTheDocument();
         expect(patches[0]?.resolvedAt).toBeNull();
 
         // Drive the forward PATCH's 1 s timer, then — scheduled in the forward
@@ -1497,7 +1498,7 @@ describe('분류 flow — integration (C6.3)', () => {
           analytics_area_id: UNDO_PRIOR.analytics_area_id,
         });
 
-        expect(screen.getByRole('button', { name: /VOC-UNDO-TARGET/i })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /undo target/i })).toBeInTheDocument();
       } finally {
         // If an assertion above threw mid-flight, still settle any pending
         // 1 s PATCH timer so the drain below cannot hang on frozen timers.

@@ -1001,7 +1001,9 @@ are naturally small. The Task Request queue animates its user-driven load-more p
 the #994 decision; never attach it to infinite or auto-loading lists.
 
 `useListMotion()` returns a ref callback for user-paged or naturally small lists,
-using auto-animate with base/standard timing. Missing tokens or reduced motion skip
+using auto-animate with base/standard timing. It also keeps what the reader sees in place when rows
+come or leave above. The list is the box that scrolls by default; when the rows stand in a table
+inside that box, pass `{ scroller: 'ancestor' }` and give the ref to `ListTable` as `bodyRef`. Missing tokens or reduced motion skip
 initialisation entirely. Switching to reduced motion or detaching destroys the controller. Screens import only
 this hook. Only in-place insertion, removal, and reorder within the same context animate.
 Key only the animated DOM boundary on tab/filter/scope/resource changes, including

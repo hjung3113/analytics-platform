@@ -69,7 +69,7 @@ export function TriageSummaryCard({
   const hasChanges = severityChanged || ownerChanged || areaChanged;
 
   return (
-    <div className={cn('bg-surface-canvas rounded-md p-3 flex flex-col gap-2.5', className)}>
+    <div className={cn('bg-surface-card shadow-subtle rounded-md p-3 flex flex-col gap-2.5', className)}>
       {!hasChanges ? (
         <p className="text-sm text-text-muted" data-testid="summary-no-changes">
           {triageState === 'triaged' ? '변경 없음' : '변경 없음 — 현재 값 그대로 확정됩니다.'}

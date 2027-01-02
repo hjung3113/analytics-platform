@@ -183,9 +183,9 @@ async function confirm() {
 it('cancels Finding focus superseded by Back before dismissal and Forward', async () => {
   const { router, history } = mount();
   await screen.findByRole('heading', { name: second.title });
-  fireEvent.click(screen.getByRole('button', { name: /VOC-1/ }));
+  fireEvent.click(screen.getByRole('button', { name: /Queue item 1/ }));
   await screen.findByRole('heading', { name: 'Queue item 1' });
-  fireEvent.click(screen.getByRole('button', { name: /VOC-2/ }));
+  fireEvent.click(screen.getByRole('button', { name: /Queue item 2/ }));
   await screen.findByRole('heading', { name: second.title });
   fireEvent.click(screen.getByRole('button', { name: 'Finding 만들기' }));
   const dialog = await screen.findByRole('dialog');
@@ -209,12 +209,12 @@ it('settled undo restores the server row without changing selection, history or 
   const { router, history } = mount({ compensationAware: true });
   await screen.findByRole('heading', { name: second.title });
   await confirm();
-  const advanced = screen.getByRole('button', { name: /VOC-3/ });
+  const advanced = screen.getByRole('button', { name: /Queue item 3/ });
   await waitFor(() => expect(advanced).toHaveFocus());
   await screen.findByText(/1건 처리됨/);
   const client = clients[clients.length - 1] as QueryClient;
   await waitFor(() => expect(client.isFetching({ queryKey: ['vocs', 'triage'] })).toBe(0));
-  expect(screen.queryByRole('button', { name: /VOC-2/ })).toBeNull();
+  expect(screen.queryByRole('button', { name: /Queue item 2/ })).toBeNull();
   const location = history.location.href;
   const length = history.length;
   const index = history.location.state.__TSR_index;
@@ -246,7 +246,7 @@ it('settled undo restores the server row without changing selection, history or 
   );
   await waitFor(() => expect(client.isFetching({ queryKey: ['vocs', 'triage'] })).toBe(0));
   expect(postCompensationPin).toBeNull();
-  expect(screen.getByRole('button', { name: /VOC-2/ })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /Queue item 2/ })).toBeInTheDocument();
   expect(router.state.location.search.selected).toBe(third.id);
   expect(history.location.href).toBe(location);
   expect(history.length).toBe(length);
@@ -279,13 +279,13 @@ describe('received-row editor', () => {
     await within(dialog).findByRole('textbox', {}, { timeout: 5000 });
     fireEvent.keyDown(document.body, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByTestId('triage-public-update-dialog')).toBeNull());
-    await waitFor(() => expect(screen.getByRole('button', { name: /VOC-3/ })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole('button', { name: /Queue item 3/ })).toHaveFocus());
     expect(router.state.location.search.selected).toBe(third.id);
 
     // Restore the same row after the Escape case so the editor can be opened again.
     fireEvent.click(await screen.findByRole('button', { name: '실행 취소' }));
     await waitFor(() => expect(screen.queryByText(/1건 처리됨/)).toBeNull());
-    const restored = await screen.findByRole('button', { name: /VOC-2/ });
+    const restored = await screen.findByRole('button', { name: /Queue item 2/ });
     fireEvent.click(restored);
     await screen.findByRole('heading', { name: second.title });
 
@@ -295,8 +295,8 @@ describe('received-row editor', () => {
     fireEvent.click(await screen.findByRole('button', { name: '실행 취소' }));
 
     await waitFor(() => expect(screen.queryByTestId('triage-public-update-dialog')).toBeNull());
-    await screen.findByRole('button', { name: /VOC-2/ });
-    await waitFor(() => expect(screen.getByRole('button', { name: /VOC-3/ })).toHaveFocus());
+    await screen.findByRole('button', { name: /Queue item 2/ });
+    await waitFor(() => expect(screen.getByRole('button', { name: /Queue item 3/ })).toHaveFocus());
     expect(router.state.location.search.selected).toBe(third.id);
   });
 });
@@ -308,7 +308,7 @@ it('undo leaves a different user-selected row and its focus alone', async () => 
   await screen.findByRole('heading', { name: second.title });
   await confirm();
   await screen.findByText(/1건 처리됨/);
-  const fourth = screen.getByRole('button', { name: /VOC-4/ });
+  const fourth = screen.getByRole('button', { name: /Queue item 4/ });
   fireEvent.click(fourth);
   await screen.findByRole('heading', { name: 'Queue item 4' });
   fourth.focus();
@@ -355,7 +355,7 @@ it('confirms the middle row, focuses the next row and replaces selected without 
   await screen.findByRole('heading', { name: second.title });
   const index = history.location.state.__TSR_index;
   await confirm();
-  await waitFor(() => expect(screen.getByRole('button', { name: /VOC-3/ })).toHaveFocus());
+  await waitFor(() => expect(screen.getByRole('button', { name: /Queue item 3/ })).toHaveFocus());
   expect(router.state.location.search.selected).toBe(third.id);
   expect(history.location.state.__TSR_index).toBe(index);
   await act(async () => {
@@ -364,16 +364,16 @@ it('confirms the middle row, focuses the next row and replaces selected without 
       search: (prev: Record<string, unknown>) => ({ ...prev, managedSystem: 'bbbbbbbb-0000-4000-8000-00000000000a' }),
     });
   });
-  await screen.findByRole('button', { name: /VOC-3/ });
-  expect(screen.queryByRole('button', { name: /VOC-2/ })).not.toBeInTheDocument();
+  await screen.findByRole('button', { name: /Queue item 3/ });
+  expect(screen.queryByRole('button', { name: /Queue item 2/ })).not.toBeInTheDocument();
 });
 
 it('marks on unassigned and focuses the next row while keeping the marked row', async () => {
   const { router } = mount({ tab: 'unassigned' });
   await screen.findByRole('heading', { name: second.title });
   fireEvent.click(screen.getByRole('button', { name: '보류' }));
-  await waitFor(() => expect(screen.getByRole('button', { name: /VOC-3/ })).toHaveFocus());
-  expect(screen.getByRole('button', { name: /VOC-2/ })).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole('button', { name: /Queue item 3/ })).toHaveFocus());
+  expect(screen.getByRole('button', { name: /Queue item 2/ })).toBeInTheDocument();
   expect(router.state.location.search.selected).toBe(third.id);
 });
 
@@ -411,9 +411,9 @@ it.each(['dismiss', 'create'])(
       const cancel = within(dialog).getByRole('button', { name: '취소' });
       fireEvent.pointerDown(cancel);
       fireEvent.click(cancel);
-      await waitFor(() => expect(screen.getByRole('button', { name: /VOC-3/ })).toHaveFocus());
+      await waitFor(() => expect(screen.getByRole('button', { name: /Queue item 3/ })).toHaveFocus());
     } else {
-      const focus = vi.spyOn(screen.getByRole('button', { name: /VOC-3/, hidden: true }), 'focus');
+      const focus = vi.spyOn(screen.getByRole('button', { name: /Queue item 3/, hidden: true }), 'focus');
       fireEvent.change(within(dialog).getByLabelText(/요약/), {
         target: { value: 'Finding summary' },
       });
@@ -428,15 +428,15 @@ it('keeps rows on an uncached pending pin read but clears them on a pending tab 
   const holdPin = deferred();
   const holdTab = deferred();
   mount({ holdPin, holdTab });
-  await screen.findByRole('button', { name: /VOC-3/ });
-  fireEvent.click(screen.getByRole('button', { name: /VOC-3/ }));
+  await screen.findByRole('button', { name: /Queue item 3/ });
+  fireEvent.click(screen.getByRole('button', { name: /Queue item 3/ }));
   await screen.findByRole('heading', { name: third.title });
-  expect(screen.getByRole('button', { name: /VOC-1/ })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /Queue item 1/ })).toBeInTheDocument();
   expect(within(screen.getByRole('tabpanel')).queryByText('불러오는 중…')).toBeNull();
   expect(screen.queryByText('불러오기 실패')).toBeNull();
   fireEvent.mouseDown(screen.getByRole('tab', { name: /높음/ }));
   await within(screen.getByRole('tabpanel')).findByText('불러오는 중…');
-  expect(screen.queryByRole('button', { name: /VOC-1/ })).toBeNull();
+  expect(screen.queryByRole('button', { name: /Queue item 1/ })).toBeNull();
 });
 
 it('keeps an exclusion during the pin placeholder read', async () => {
@@ -446,8 +446,8 @@ it('keeps an exclusion during the pin placeholder read', async () => {
   await screen.findByRole('heading', { name: second.title });
   await confirm();
   await screen.findByRole('heading', { name: third.title });
-  expect(screen.getByRole('button', { name: /VOC-1/ })).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: /VOC-2/ })).toBeNull();
+  expect(screen.getByRole('button', { name: /Queue item 1/ })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Queue item 2/ })).toBeNull();
 });
 
 it('keeps successful progress across a real permission gate unmount', async () => {
@@ -499,7 +499,7 @@ it('settled undo preserves the new scope selection after a permission gate unmou
     holdPermission.resolve(json({ state: 'approved', decision: { allow: true } }));
   });
   await screen.findByText(/1건 처리됨/);
-  const fourth = await screen.findByRole('button', { name: /VOC-4/ });
+  const fourth = await screen.findByRole('button', { name: /Queue item 4/ });
   fireEvent.click(fourth);
   await screen.findByRole('heading', { name: 'Queue item 4' });
   fourth.focus();
@@ -516,10 +516,10 @@ it('settled undo preserves the new scope selection after a permission gate unmou
 it('wraps a last-row removal to the first other row', async () => {
   const { router } = mount();
   await screen.findByRole('heading', { name: second.title });
-  fireEvent.click(screen.getByRole('button', { name: /VOC-4/ }));
+  fireEvent.click(screen.getByRole('button', { name: /Queue item 4/ }));
   await screen.findByRole('heading', { name: 'Queue item 4' });
   await confirm();
-  await waitFor(() => expect(screen.getByRole('button', { name: /VOC-1/ })).toHaveFocus());
+  await waitFor(() => expect(screen.getByRole('button', { name: /Queue item 1/ })).toHaveFocus());
   expect(router.state.location.search.selected).toBe(rows[0]?.id);
 });
 
@@ -531,7 +531,7 @@ it('keeps the singleton marked row selected without moving focus', async () => {
   fireEvent.click(screen.getByRole('button', { name: '보류' }));
   await screen.findByText(/1건 처리됨/);
   expect(tab).toHaveFocus();
-  expect(screen.getByRole('button', { name: /VOC-2/ })).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByRole('row', { name: /Queue item 2/ })).toHaveAttribute('aria-selected', 'true');
   expect(router.state.location.search.selected).toBe(second.id);
 });
 
@@ -541,13 +541,14 @@ it('keeps focus on ordinary selection and a forward-failure reselection', async 
   await screen.findByRole('heading', { name: second.title });
   const tab = screen.getByRole('tab', { name: /미분류/ });
   tab.focus();
-  fireEvent.click(screen.getByRole('button', { name: /VOC-1/ }));
+  fireEvent.click(screen.getByRole('button', { name: /Queue item 1/ }));
   await screen.findByRole('heading', { name: 'Queue item 1' });
-  expect(tab).toHaveFocus();
-  fireEvent.click(screen.getByRole('button', { name: /VOC-2/ }));
+  // The pressed row has the focus, as a press gives it; the screen moves it nowhere else.
+  expect(screen.getByRole('button', { name: /Queue item 1/ })).toHaveFocus();
+  fireEvent.click(screen.getByRole('button', { name: /Queue item 2/ }));
   await screen.findByRole('heading', { name: second.title });
   await confirm();
-  await waitFor(() => expect(screen.getByRole('button', { name: /VOC-3/ })).toHaveFocus());
+  await waitFor(() => expect(screen.getByRole('button', { name: /Queue item 3/ })).toHaveFocus());
   tab.focus();
   await act(async () => {
     holdPatch.resolve(
@@ -604,7 +605,7 @@ it.each(['row click', 'action advance'])(
       }
       return successfulFetch(input, init);
     });
-    if (action === 'row click') fireEvent.click(screen.getByRole('button', { name: /VOC-3/ }));
+    if (action === 'row click') fireEvent.click(screen.getByRole('button', { name: /Queue item 3/ }));
     else await confirm();
     await waitFor(() => expect(router.state.location.search.selected).toBe(third.id));
     // Selecting an already-loaded row sends no extra list GET; action advance invalidates after PATCH.
@@ -617,12 +618,12 @@ it.each(['row click', 'action advance'])(
       expect(triageFails).toBe(2);
       expect(within(screen.getByRole('region', { name: '분류 대기열' })).getByRole('button', { name: '다시 시도' })).toBeInTheDocument();
     }
-    expect(screen.getByRole('button', { name: /VOC-1/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /VOC-3/ })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('button', { name: /Queue item 1/ })).toBeInTheDocument();
+    expect(screen.getByRole('row', { name: /Queue item 3/ })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('heading', { name: third.title })).toBeInTheDocument();
     expect(screen.queryByText('불러오기 실패')).toBeNull();
     if (action === 'action advance')
-      expect(screen.queryByRole('button', { name: /VOC-2/ })).toBeNull();
+      expect(screen.queryByRole('button', { name: /Queue item 2/ })).toBeNull();
     fireEvent.mouseDown(screen.getByRole('tab', { name: /높음/ }));
     const tabKey = triageKey(undefined, 'high');
     await waitFor(
@@ -633,7 +634,7 @@ it.each(['row click', 'action advance'])(
       { timeout: 5000 },
     );
     await screen.findByText('불러오기 실패');
-    expect(screen.queryByRole('button', { name: /VOC-1/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Queue item 1/ })).toBeNull();
     expect(screen.queryByRole('heading', { name: third.title })).toBeNull();
     await act(async () => {
       await router.navigate({
@@ -655,7 +656,7 @@ it.each(['row click', 'action advance'])(
       { timeout: 5000 },
     );
     await screen.findByText('불러오기 실패');
-    expect(screen.queryByRole('button', { name: /VOC-1/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Queue item 1/ })).toBeNull();
     expect(screen.queryByRole('heading', { name: third.title })).toBeNull();
   },
 );
@@ -677,7 +678,7 @@ it('clears populated retained rows on a failed 시스템 change in the same tab'
   await act(async () => {
     await client.refetchQueries({ queryKey: triageKey(undefined, 'untriaged') });
   });
-  expect(screen.getByRole('button', { name: /VOC-1/ })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /Queue item 1/ })).toBeInTheDocument();
   await act(async () => {
     await router.navigate({
       to: '/vocs',
@@ -694,6 +695,6 @@ it('clears populated retained rows on a failed 시스템 change in the same tab'
   );
   expect(router.state.location.search.tab).toBe('untriaged');
   expect(screen.getByText('불러오기 실패')).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: /VOC-1/ })).toBeNull();
+  expect(screen.queryByRole('button', { name: /Queue item 1/ })).toBeNull();
   expect(screen.queryByRole('heading', { name: third.title })).toBeNull();
 });

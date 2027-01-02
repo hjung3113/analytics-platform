@@ -11,7 +11,7 @@ import { apiHref } from '../../../../lib/api/client';
  * compensated if it succeeds), and full error matrix.
  *
  * Token translations (PROTOTYPE-TO-PACK17.md §3.5):
- *   .panel-scroll → pt-7 pr-6 pb-8 pl-6 overflow-y-auto flex-1
+ *   .panel-scroll → pt-7 px-5 pb-8 overflow-y-auto
  *   .panel-section → mb-8 (last child mb-0)
  *   .panel-footer handled by TriageActions component
  */
@@ -26,23 +26,20 @@ import {
 import { AnalyticsAreaPicker, ReporterStatusBadge } from '../../../../ui/index';
 import {
   DetailPanelFullscreenToggle,
-  DetailPanelSectionNav,
   PanelSectionTitle,
   PanelTitleBlock,
   RichContentRenderer,
   type TipTapDoc,
 } from '@ap/ui';
-import type * as React from 'react';
+import * as React from 'react';
 
 import { ATTACHMENT_FALLBACK_LABEL } from '../../../../lib/copy/attachments';
 import { GLOSSARY } from '../../../../lib/copy/glossary';
-import {
-  SEMANTIC_VOC_RECOMMENDATIONS_LABEL,
-  VOC_TRIAGE_SUMMARY_SECTION_LABEL,
-} from '../../../../lib/copy/voc';
+import { VOC_TRIAGE_SUMMARY_SECTION_LABEL } from '../../../../lib/copy/voc';
 import {
   VOC_ALREADY_POSTPONED_LABEL,
   VOC_POSTPONE_INVALID_STATE_LABEL,
+  VOC_TRIAGE_PANEL_REGION_LABELS,
 } from '../../../../lib/copy/voc-views';
 import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
 import type { TriagePanelDrafts } from '../../hooks/useTriagePanelState';
@@ -101,17 +98,6 @@ export interface TriagePanelProps {
 
 // ── Component ─────────────────────────────────────────────────────────────────
 
-// FO ADR-0051 groups the prototype's seven sections into four. The recommendation
-// section is always present because FO ADR-0034 candidates are workspace-wide.
-function buildTriageSections() {
-  return [
-    { id: 'overview', label: '개요' },
-    { id: 'assignment', label: '담당 배정' },
-    { id: 'similar', label: SEMANTIC_VOC_RECOMMENDATIONS_LABEL },
-    { id: 'summary', label: VOC_TRIAGE_SUMMARY_SECTION_LABEL },
-  ];
-}
-
 export function TriagePanel({
   voc: row,
   panelDrafts,
@@ -135,7 +121,6 @@ export function TriagePanel({
     dispatch,
     dirty,
     vocDetailQuery,
-    scrollRef,
     candidates,
     actorMap,
     actorsPending,
@@ -176,9 +161,16 @@ export function TriagePanel({
       : null;
   useHostTitle(documentTitleRecord);
 
-  // ── render ─────────────────────────────────────────────────────────────────
+  const descriptionShown = vocDetailQuery.data !== undefined && 'description_rich_content' in vocDetailQuery.data;
 
-  const triageSections = buildTriageSections();
+  // The next VOC starts at its first line and its first question. Which of these boxes scrolls follows from the width.
+  const scrollRef = React.useRef<HTMLDivElement>(null);
+  React.useLayoutEffect(() => {
+    const body = scrollRef.current;
+    if (body) for (const box of [body, ...body.children]) box.scrollTop = 0;
+  }, [voc.id]);
+
+  // ── render ─────────────────────────────────────────────────────────────────
 
   return (
     <div className="flex flex-col h-full bg-surface-detail border-l border-border-subtle overflow-hidden">
@@ -191,144 +183,155 @@ export function TriagePanel({
         </div>
       </div>
 
-      {/* Section nav — grouped per FO ADR-0051; no shared nav behavior changes. */}
-      <PanelContent key={voc.id}>
-        <DetailPanelSectionNav sections={triageSections} scrollRef={scrollRef} />
-      </PanelContent>
-
-      {/* Scrollable body — V1b document rhythm (no dividers, typographic-only hierarchy) */}
-      <div ref={scrollRef} className="flex-1 overflow-y-auto pt-7 pr-6 pb-8 pl-6">
-        {/* FO ADR-0051 intentionally groups the real description into Overview. */}
-        <div className="mb-8" data-anchor="overview">
-          <PanelTitleBlock title={voc.title} titleTabIndex={-1} inset="none" className="mb-2" />
-          <div className="flex items-center gap-2 text-xs text-text-muted mb-4">
-            <ReporterStatusBadge status={voc.reporter_facing_status} />
-            <span aria-hidden="true">·</span>
-            <span><FeatureTimestamp at={voc.created_at} notation="summary" /></span>
-          </div>
-          <div data-testid="triage-description-region">
-            {vocDetailQuery.isLoading && !vocDetailQuery.data ? (
-              <p className="text-xs text-text-muted">불러오는 중…</p>
-            ) : vocDetailQuery.data && 'description_rich_content' in vocDetailQuery.data ? (
-              isTipTapDocStructurallyEmpty(vocDetailQuery.data.description_rich_content) ? (
-                <p className="text-sm text-text-muted">본문 없음</p>
-              ) : (
-                <div className="text-sm text-text-secondary leading-relaxed">
-                  <RichContentRenderer
-                    doc={vocDetailQuery.data.description_rich_content as TipTapDoc}
-                    mode="internal"
-                    attachments={vocDetailQuery.data.attachments}
-                    attachmentFallbackLabel={ATTACHMENT_FALLBACK_LABEL}
-                    surface="voc-description"
-                    resolveAttachmentUrl={id => isApiPathId(id) ? apiHref(apiPath`/attachments/${id}/download`) : null}
-                  />
+      {/* Side by side from `@3xl` of `triage-panel`, each column with its own scroll; below it one scroll with the decision under the text.
+          The actions stand outside every scroll, so they are in view in both. */}
+      <div className="flex min-h-0 flex-1 flex-col @3xl/triage-panel:grid @3xl/triage-panel:grid-cols-[minmax(0,1fr)_21.25rem] @3xl/triage-panel:grid-rows-[minmax(0,1fr)_auto]">
+        <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto @3xl/triage-panel:contents">
+          <div
+            role="region"
+            aria-label={VOC_TRIAGE_PANEL_REGION_LABELS.text}
+            // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a long text has nothing to focus, and the keyboard has to scroll it
+            tabIndex={0}
+            className="px-5 pt-7 focus-visible:-outline-offset-2 @3xl/triage-panel:col-start-1 @3xl/triage-panel:row-span-2 @3xl/triage-panel:row-start-1 @3xl/triage-panel:min-h-0 @3xl/triage-panel:overflow-y-auto"
+          >
+            <div className="mb-8">
+              <PanelTitleBlock title={voc.title} titleTabIndex={-1} inset="none" className="mb-2" />
+              <div className="flex items-center gap-2 text-xs text-text-muted mb-4">
+                <ReporterStatusBadge status={voc.reporter_facing_status} />
+                <span aria-hidden="true">·</span>
+                <span><FeatureTimestamp at={voc.created_at} notation="summary" /></span>
+              </div>
+              {/* A link in the text leaves with its VOC, or with the text when a refusal withdraws it; the panel takes the focus it held. */}
+              <PanelContent key={`${voc.id} ${descriptionShown}`}>
+                <div data-testid="triage-description-region">
+                  {vocDetailQuery.isLoading && !vocDetailQuery.data ? (
+                    <p className="text-xs text-text-muted">불러오는 중…</p>
+                  ) : vocDetailQuery.data && 'description_rich_content' in vocDetailQuery.data ? (
+                    isTipTapDocStructurallyEmpty(vocDetailQuery.data.description_rich_content) ? (
+                      <p className="text-sm text-text-muted">본문 없음</p>
+                    ) : (
+                      <div className="text-sm text-text-secondary leading-relaxed">
+                        <RichContentRenderer
+                          doc={vocDetailQuery.data.description_rich_content as TipTapDoc}
+                          mode="internal"
+                          attachments={vocDetailQuery.data.attachments}
+                          attachmentFallbackLabel={ATTACHMENT_FALLBACK_LABEL}
+                          surface="voc-description"
+                          resolveAttachmentUrl={id => isApiPathId(id) ? apiHref(apiPath`/attachments/${id}/download`) : null}
+                        />
+                      </div>
+                    )
+                  ) : vocDetailQuery.data ? (
+                    <div className="rounded-md border border-dashed border-border-subtle p-3 text-sm text-text-muted">
+                      본문을 표시할 수 없습니다 — 이 VOC의 상세 내용을 볼 권한이 없습니다.
+                    </div>
+                  ) : vocDetailQuery.isError ? (
+                    <div className="rounded-md border border-dashed border-border-subtle p-3 text-sm text-text-muted">
+                      본문을 불러오지 못했습니다.
+                    </div>
+                  ) : (
+                    <p className="text-xs text-text-muted">불러오는 중…</p>
+                  )}
                 </div>
-              )
-            ) : vocDetailQuery.data ? (
-              <div className="rounded-md border border-dashed border-border-subtle p-3 text-sm text-text-muted">
-                본문을 표시할 수 없습니다 — 이 VOC의 상세 내용을 볼 권한이 없습니다.
+              </PanelContent>
+            </div>
+            {/* Semantic recommendations remain separate from the same-MS peer count. */}
+            <ClusterSectionReadOnly vocId={voc.id} similarCount={voc.similar_count ?? 0} />
+          </div>
+          <div
+            role="region"
+            aria-label={VOC_TRIAGE_PANEL_REGION_LABELS.decision}
+            className="break-keep px-5 pb-8 @3xl/triage-panel:col-start-2 @3xl/triage-panel:row-start-1 @3xl/triage-panel:min-h-0 @3xl/triage-panel:overflow-y-auto @3xl/triage-panel:border-l @3xl/triage-panel:border-border-subtle @3xl/triage-panel:pt-7"
+          >
+            <div className="mb-8">
+              <div className="mb-8">
+                <PanelSectionTitle>심각도 결정</PanelSectionTitle>
+                <SeverityPicker
+                  value={(panelState.severity as SeverityLevel) ?? null}
+                  onChange={(sev) => {
+                    dispatch({ type: 'set_severity', severity: sev });
+                  }}
+                  disabled={panelLocked}
+                />
               </div>
-            ) : vocDetailQuery.isError ? (
-              <div className="rounded-md border border-dashed border-border-subtle p-3 text-sm text-text-muted">
-                본문을 불러오지 못했습니다.
+
+              <div className="mb-8">
+                <PanelSectionTitle>담당자 배정 (선택)</PanelSectionTitle>
+                <OwnerPicker
+                  candidates={candidates}
+                  value={currentOwnerId}
+                  onChange={({ ownerUserId, ownerTeamId }) => {
+                    dispatch({ type: 'set_owner', ownerUserId, ownerTeamId });
+                  }}
+                />
+                <p className="text-xs text-text-muted mt-2 leading-relaxed">
+                  미지정 상태로 확정할 수 있으며 {GLOSSARY.owner}는 나중에 지정할 수 있습니다.
+                </p>
               </div>
-            ) : (
-              <p className="text-xs text-text-muted">불러오는 중…</p>
-            )}
-          </div>
-        </div>
 
-        <div className="mb-8" data-anchor="assignment">
-          <div className="mb-6">
-            <PanelSectionTitle>심각도 결정</PanelSectionTitle>
-            <SeverityPicker
-              value={(panelState.severity as SeverityLevel) ?? null}
-              onChange={(sev) => {
-                dispatch({ type: 'set_severity', severity: sev });
-              }}
-              disabled={panelLocked}
-            />
-          </div>
-
-          <div className="mb-6">
-            <PanelSectionTitle>담당자 배정 (선택)</PanelSectionTitle>
-            <OwnerPicker
-              candidates={candidates}
-              value={currentOwnerId}
-              onChange={({ ownerUserId, ownerTeamId }) => {
-                dispatch({ type: 'set_owner', ownerUserId, ownerTeamId });
-              }}
-            />
-            <p className="text-xs text-text-muted mt-2 leading-relaxed">
-              미지정 상태로 확정할 수 있으며 {GLOSSARY.owner}는 나중에 지정할 수 있습니다.
-            </p>
-          </div>
-
-          <div>
-            <PanelSectionTitle>분석 영역 연결</PanelSectionTitle>
-            {analyticsAreasQuery.isLoading ? (
-              <p className="text-xs text-text-muted">분석 영역을 불러오는 중입니다.</p>
-            ) : analyticsAreasQuery.isError ? (
-              <p className="text-xs text-text-danger">분석 영역을 불러오지 못했습니다.</p>
-            ) : aaOptions.length === 0 ? (
-              <p className="text-xs text-text-muted">
-                이 시스템에 선택할 수 있는 분석 영역이 없습니다.
-              </p>
-            ) : (
-              <AnalyticsAreaPicker
-                options={aaOptions}
-                value={panelState.analyticsAreaId}
-                onChange={(id) => {
-                  dispatch({ type: 'set_analytics_area', analyticsAreaId: id });
-                }}
-                placeholder="분석 영역 선택"
-                testId="triage-aa-picker"
+              <div>
+                <PanelSectionTitle>분석 영역 연결</PanelSectionTitle>
+                {analyticsAreasQuery.isLoading ? (
+                  <p className="text-xs text-text-muted">분석 영역을 불러오는 중입니다.</p>
+                ) : analyticsAreasQuery.isError ? (
+                  <p className="text-xs text-text-danger">분석 영역을 불러오지 못했습니다.</p>
+                ) : aaOptions.length === 0 ? (
+                  <p className="text-xs text-text-muted">
+                    이 시스템에 선택할 수 있는 분석 영역이 없습니다.
+                  </p>
+                ) : (
+                  <AnalyticsAreaPicker
+                    options={aaOptions}
+                    value={panelState.analyticsAreaId}
+                    onChange={(id) => {
+                      dispatch({ type: 'set_analytics_area', analyticsAreaId: id });
+                    }}
+                    placeholder="분석 영역 선택"
+                    testId="triage-aa-picker"
+                  />
+                )}
+                <p className="text-xs text-text-muted mt-2 leading-relaxed">
+                  분석 영역은 권한 경계가 아닙니다. 분류·기본값 용도로만 사용됩니다.
+                </p>
+              </div>
+            </div>
+            {/* Compact changed-fields summary */}
+            <div className="mb-0">
+              <PanelSectionTitle>{VOC_TRIAGE_SUMMARY_SECTION_LABEL}</PanelSectionTitle>
+              <TriageSummaryCard
+                panelState={panelState}
+                baseline={baseline}
+                actorMap={actorMap}
+                actorsPending={actorsPending}
+                baselineAnalyticsAreaName={baselineAreaName}
+                analyticsAreaName={stagedAreaName}
+                currentReporterStatus={voc.reporter_facing_status}
+                triageState={voc.triage_state}
               />
-            )}
-            <p className="text-xs text-text-muted mt-2 leading-relaxed">
-              분석 영역은 권한 경계가 아닙니다. 분류·기본값 용도로만 사용됩니다.
-            </p>
+            </div>
           </div>
         </div>
-
-        {/* Semantic recommendations remain separate from the same-MS peer count. */}
-        <ClusterSectionReadOnly vocId={voc.id} similarCount={voc.similar_count ?? 0} />
-
-        {/* Compact changed-fields summary */}
-        <div className="mb-0" data-anchor="summary">
-          <PanelSectionTitle>{VOC_TRIAGE_SUMMARY_SECTION_LABEL}</PanelSectionTitle>
-          <TriageSummaryCard
-            panelState={panelState}
-            baseline={baseline}
-            actorMap={actorMap}
-            actorsPending={actorsPending}
-            baselineAnalyticsAreaName={baselineAreaName}
-            analyticsAreaName={stagedAreaName}
-            currentReporterStatus={voc.reporter_facing_status}
-            triageState={voc.triage_state}
+        <div className="shrink-0 @3xl/triage-panel:col-start-2 @3xl/triage-panel:row-start-2 @3xl/triage-panel:border-l @3xl/triage-panel:border-border-subtle">
+          <TriageActions
+            skipDisabledReason={
+              voc.triage_state !== 'untriaged'
+                ? VOC_POSTPONE_INVALID_STATE_LABEL
+                : voc.review_postponed_at != null
+                  ? VOC_ALREADY_POSTPONED_LABEL
+                  : undefined
+            }
+            canConfirm={(dirty || voc.triage_state !== 'triaged') && !panelLocked}
+            submitting={isSubmitting || running}
+            onConfirm={() => {
+              handleConfirmOrFinding('confirm');
+            }}
+            onFinding={() => {
+              handleConfirmOrFinding('finding');
+            }}
+            onSkip={handleSkip}
           />
         </div>
       </div>
-
-      {/* Panel footer */}
-      <TriageActions
-        skipDisabledReason={
-          voc.triage_state !== 'untriaged'
-            ? VOC_POSTPONE_INVALID_STATE_LABEL
-            : voc.review_postponed_at != null
-              ? VOC_ALREADY_POSTPONED_LABEL
-              : undefined
-        }
-        canConfirm={(dirty || voc.triage_state !== 'triaged') && !panelLocked}
-        submitting={isSubmitting || running}
-        onConfirm={() => {
-          handleConfirmOrFinding('confirm');
-        }}
-        onFinding={() => {
-          handleConfirmOrFinding('finding');
-        }}
-        onSkip={handleSkip}
-      />
     </div>
   );
 }

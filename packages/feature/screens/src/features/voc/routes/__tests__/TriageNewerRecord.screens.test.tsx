@@ -1659,7 +1659,7 @@ describe('triage screen follows its own saved record and holds a running command
     act(async () => {
       await new Promise((r) => setTimeout(r, 60));
     });
-  const row = () => screen.getByRole('button', { name: /VOC-101/ });
+  const row = () => screen.getByRole('row', { name: /^원래 VOC/ });
   const fast = { timeout: 1500 };
 
   it('restores the row after undo when the panel remounts in the same session before the answer', async () => {
@@ -1677,7 +1677,7 @@ describe('triage screen follows its own saved record and holds a running command
 
     fireEvent.click(btn(/확정/));
     await screen.findByText('다음 VOC 본문');
-    expect(screen.queryByRole('button', { name: /VOC-101/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^원래 VOC/ })).toBeNull();
 
     fireEvent.mouseDown(screen.getByRole('tab', { name: /미배정/ }));
     await waitFor(() => expect(screen.queryByTestId('triage-panel-column')).toBeNull());
@@ -1690,7 +1690,7 @@ describe('triage screen follows its own saved record and holds a running command
     expect(patchCalls[1]).toMatchObject({ id: VOC_1, ifMatch: AT_2 });
 
     await act(async () => compensation.resolve(ans(AT_3, 'untriaged')));
-    expect(await screen.findByRole('button', { name: /VOC-101/ })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /^원래 VOC/ })).toBeInTheDocument();
   });
 
   it('P1. after postpone is answered, confirm is ready at once and sends the newest saved version even if reads fail or wait', async () => {
@@ -2032,7 +2032,7 @@ describe('triage screen follows its own saved record and holds a running command
     fireEvent.click(btn(/확정/));
     await waitFor(() => expect(patchCalls).toHaveLength(2));
     expect(patchCalls[1]?.ifMatch).toBe(AT_2);
-    expect(screen.queryByRole('button', { name: /VOC-101/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^원래 VOC/ })).toBeNull();
 
     // Activate surviving Undo A while B is still unanswered -> A sends v2 and saves v3.
     await act(async () => undoNoticeA?.action?.onAction());
@@ -2042,7 +2042,7 @@ describe('triage screen follows its own saved record and holds a running command
     await quiet();
 
     // Unanswered B still excludes the row from the queue.
-    expect(screen.queryByRole('button', { name: /VOC-101/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^원래 VOC/ })).toBeNull();
 
     // Now B fails with 409 naming v3 -> row returns, hold ends, next Confirm sends v3.
     await act(async () =>
@@ -2308,7 +2308,7 @@ describe('triage screen follows its own saved record and holds a running command
       expect(within(panel).getByText(/권한 요청이 필요/)).toBeInTheDocument();
       expect(within(panel).queryByRole('button', { name: /확정/ })).toBeNull();
       expect(within(panel).queryByText(`${T0} 본문`)).toBeNull();
-      expect(screen.queryByRole('button', { name: /VOC-101/ })).toBeNull();
+      expect(screen.queryByRole('button', { name: /^원래 VOC/ })).toBeNull();
       expect(navCountReads - countsBeforeSummary).toBe(1);
     },
   );
@@ -2529,7 +2529,7 @@ describe('triage screen follows its own saved record and holds a running command
       expect(within(panel).queryByRole('button', { name: /확정/ })).toBeNull();
       expect(within(panel).queryByRole('button', { name: /보류/ })).toBeNull();
       expect(within(panel).queryByRole('button', { name: /심각/ })).toBeNull();
-      expect(screen.queryByRole('button', { name: /VOC-101/ })).toBeNull();
+      expect(screen.queryByRole('button', { name: /^원래 VOC/ })).toBeNull();
       expect(navCountReads - countsBeforeSummary).toBe(1);
     },
   );

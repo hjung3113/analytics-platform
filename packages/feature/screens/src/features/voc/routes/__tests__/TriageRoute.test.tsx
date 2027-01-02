@@ -226,25 +226,20 @@ describe('TriageRoute', () => {
       expect(screen.getAllByText('Triage VOC 1').length).toBeGreaterThanOrEqual(1);
       expect(screen.getAllByText('Triage VOC 2').length).toBeGreaterThanOrEqual(1);
     });
-    expect(screen.getAllByText('담당자 없음')[0]).toHaveClass(
-      'bg-surface-canvas',
-      'text-text-muted',
-    );
+    expect(screen.getByRole('button', { name: /^Triage VOC 1 심각도 높음 상태 접수됨 .+ 분석 영역 미지정$/ })).toBeInTheDocument();
   });
 
-  it('shows the whole queue total and both loaded tab counts', async () => {
+  it('shows both loaded tab counts and no whole-queue total', async () => {
     renderWithQc(<TriageRoute />);
 
-    await waitFor(() => {
-      expect(screen.getByTestId('triage-queue-total')).toHaveTextContent('7 VOC');
-    });
-    expect(screen.getByRole('tab', { name: /^미배정\s*,\s*2$/ })).toBeInTheDocument();
+    expect(await screen.findByRole('tab', { name: /^미배정\s*,\s*2$/ })).toBeInTheDocument();
+    expect(screen.getByTestId('triage-toolbar')).not.toHaveTextContent(/7/);
     expect(screen.getByRole('tab', { name: /^높음\s*,\s*1$/ })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /미분류/ })).not.toHaveTextContent(/\d/);
     expect(screen.getByRole('tab', { name: '보류' })).not.toHaveTextContent(/\d/);
   });
 
-  it('keeps the queue total unavailable while nav counts are delayed', async () => {
+  it('shows no number while nav counts are delayed', async () => {
     let resolveCounts!: (result: Awaited<ReturnType<typeof fetchNavCounts>>) => void;
     const delayedCounts = new Promise<Awaited<ReturnType<typeof fetchNavCounts>>>((resolve) => {
       resolveCounts = resolve;
@@ -253,10 +248,7 @@ describe('TriageRoute', () => {
 
     renderWithQc(<TriageRoute />);
 
-    const total = await screen.findByTestId('triage-queue-total');
-    expect(total).toHaveTextContent('— VOC');
-    expect(total).toHaveAttribute('aria-label', '전체 대기열 불러오는 중');
-    expect(total).not.toHaveTextContent(/\d/);
+    expect(await screen.findByTestId('triage-toolbar')).not.toHaveTextContent(/\d/);
     expect(screen.getByRole('tab', { name: '미배정' })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: '높음' })).toBeInTheDocument();
 
@@ -271,22 +263,19 @@ describe('TriageRoute', () => {
       await delayedCounts;
     });
 
-    await waitFor(() => expect(total).toHaveTextContent('7 VOC'));
-    expect(screen.getByRole('tab', { name: /^미배정\s*,\s*2$/ })).toBeInTheDocument();
+    expect(await screen.findByRole('tab', { name: /^미배정\s*,\s*2$/ })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /^높음\s*,\s*1$/ })).toBeInTheDocument();
   });
 
-  it('shows an unavailable queue total after nav counts fail', async () => {
+  it('shows no number after nav counts fail', async () => {
     vi.mocked(fetchNavCounts).mockRejectedValueOnce(new Error('nav counts unavailable'));
 
     renderWithQc(<TriageRoute />);
 
-    const total = await screen.findByTestId('triage-queue-total');
-    await waitFor(() => {
-      expect(total).toHaveTextContent('— VOC');
-      expect(total).toHaveAttribute('aria-label', '전체 대기열 알 수 없음');
-    });
-    expect(total).not.toHaveTextContent(/\d/);
+    await screen.findAllByText('Triage VOC 1');
+    await waitFor(() => expect(fetchNavCounts).toHaveBeenCalled());
+    await act(async () => {});
+    expect(screen.getByTestId('triage-toolbar')).not.toHaveTextContent(/\d/);
   });
 
   it('uses the High nav count for the High tab', async () => {
@@ -340,9 +329,8 @@ describe('TriageRoute', () => {
       const { [key]: _omitted, ...withoutKey } = counts;
       vi.mocked(fetchNavCounts).mockResolvedValue({ counts: withoutKey });
       renderWithQc(<TriageRoute />);
-      await waitFor(() => {
-        expect(screen.getByTestId('triage-queue-total')).toHaveTextContent('7 VOC');
-      });
+      // The other counts are in, so the missing one is missing for good.
+      await waitFor(() => expect(screen.getAllByRole('tab').filter((tab) => /\d/.test(tab.textContent ?? ''))).toHaveLength(3));
       expect(screen.getByRole('tab', { name: label })).not.toHaveTextContent(/\d/);
     },
   );
@@ -392,7 +380,7 @@ describe('TriageRoute', () => {
       expect(screen.getAllByText('Triage VOC 1').length).toBeGreaterThanOrEqual(1);
     });
 
-    const rows = screen.getAllByRole('button', { name: /VOC-00[12]/ });
+    const rows = screen.getAllByRole('button', { name: /Triage VOC [12]/ });
     if (rows[0]) fireEvent.click(rows[0]);
 
     expect(navigateMock).toHaveBeenCalledTimes(1);

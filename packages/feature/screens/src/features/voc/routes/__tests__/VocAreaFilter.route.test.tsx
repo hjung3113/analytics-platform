@@ -157,16 +157,14 @@ describe.each(['/vocs?view=inbox', '/vocs?view=triage'])('Area filter on %s', (p
 });
 
 describe('분류 Area filter and queue counts', () => {
-  it('omits all five unfiltered numbers while filtered and restores them when cleared', async () => {
+  it('omits the unfiltered numbers while filtered and restores the tab counts when cleared', async () => {
     mount('/vocs?view=triage');
-    const total = await screen.findByTestId('triage-queue-total');
-    await waitFor(() => expect(total).toHaveTextContent('71 VOC'));
-    expect(screen.getByTestId('triage-toolbar').textContent).toMatch(/\b72\b/);
+    await waitFor(() => expect(screen.getByTestId('triage-toolbar').textContent).toMatch(/\b72\b/));
 
     rows = [];
     await choose('결제 분석');
 
-    await waitFor(() => expect(total).toHaveTextContent('— VOC'));
+    await waitFor(() => expect(screen.getByTestId('triage-toolbar').textContent).not.toMatch(/\d/));
     await waitFor(() => expect(listQuery()?.['filter.analytics_area']).toBe(AREA));
     // The global sidebar counts are unchanged; the Triage screen shows none of them.
     const screenText = () => screen.getByTestId('triage-toolbar').textContent ?? '';
@@ -180,7 +178,7 @@ describe('분류 Area filter and queue counts', () => {
     expect(queueText()).not.toMatch(/\b0\b/);
 
     await choose('전체 분석 영역');
-    await waitFor(() => expect(total).toHaveTextContent('71 VOC'));
+    await waitFor(() => expect(screen.getByTestId('triage-toolbar').textContent).toMatch(/\b72\b/));
     for (const number of ['72', '73', '74', '75']) {
       expect(screen.getByTestId('triage-toolbar').textContent).toMatch(
         new RegExp(`\\b${number}\\b`),
@@ -419,7 +417,7 @@ it('undo across Area restores only the original VOC and preserves the remaining 
   fireEvent.click(screen.getByRole('button', { name: /분류 확정 & 다음 VOC/ }));
   await waitFor(() => expect(mounted?.router.state.location.search.selected).toBe(NEXT_ID));
   await choose('전체 분석 영역');
-  await screen.findByRole('button', { name: /VOC-A01/ });
+  await screen.findByRole('button', { name: /영역 필터 행/ });
   expect(mounted?.router.state.location.search.selected).toBe(NEXT_ID);
   fireEvent.click(await screen.findByRole('button', { name: '실행 취소' }));
   expect(screen.queryByTestId('triage-processed-count')).toBeNull();
@@ -451,9 +449,9 @@ it('undo across Area restores only the original VOC and preserves the remaining 
       readsBeforeCompensation,
     ),
   );
-  await screen.findByRole('button', { name: /VOC-A01/ });
+  await screen.findByRole('button', { name: /영역 필터 행/ });
   expect(listQuery()?.pin_voc_id).toBeUndefined();
-  expect(screen.getByRole('button', { name: /VOC-A02/ })).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByRole('row', { name: /남은 선택 행/ })).toHaveAttribute('aria-selected', 'true');
   expect(mounted?.router.state.location.search.selected).toBe(NEXT_ID);
   expect(urlArea()).toBeUndefined();
   expect(screen.queryByTestId('triage-processed-count')).toBeNull();

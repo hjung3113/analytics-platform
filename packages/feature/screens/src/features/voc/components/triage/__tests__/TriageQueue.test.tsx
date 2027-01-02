@@ -52,7 +52,11 @@ const VOCS: VocListItem[] = [
 
 describe('TriageQueue', () => {
   it('renders all voc rows when queue is non-empty', () => {
-    render(<TriageQueue vocs={VOCS} selectedId={null} onSelect={vi.fn()} />);
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <TriageQueue vocs={VOCS} selectedId={null} onSelect={vi.fn()} />
+      </QueryClientProvider>,
+    );
     expect(screen.getByText('First VOC')).toBeInTheDocument();
     expect(screen.getByText('Second VOC')).toBeInTheDocument();
   });

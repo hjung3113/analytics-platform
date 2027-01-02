@@ -217,8 +217,6 @@ export function TriageScreen(): React.ReactElement {
   const navCounts = areaFiltered ? undefined : navCountsQuery.data?.counts;
   const queueTotal = navCounts?.['voc.triage'];
   const tabCounts = triageTabCounts(navCounts);
-  const queueTotalUnavailableState =
-    navCountsQuery.isPending && !areaFiltered ? 'loading' : 'unavailable';
 
   // ── Handlers ────────────────────────────────────────────────────────────────
 
@@ -408,7 +406,6 @@ export function TriageScreen(): React.ReactElement {
         onAreaChange={handleAreaChange}
         queueSettled={isSuccess && !markedStale && !queueReading}
         {...(queueTotal !== undefined ? { queueTotal } : {})}
-        {...(queueTotal === undefined ? { queueTotalUnavailableState } : {})}
         {...(tabCounts !== undefined ? { tabCounts } : {})}
         processedCount={processedCount}
         onProcessed={handleProcessed}

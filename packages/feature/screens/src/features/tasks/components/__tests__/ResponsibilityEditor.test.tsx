@@ -316,11 +316,12 @@ describe('ResponsibilityEditor person label validation', () => {
       () => new Promise((resolve) => { resolveDeferred = resolve; }),
     );
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(
+    const editor = (teams?: readonly string[]) => (
       <QueryClientProvider client={client}>
-        <ResponsibilityEditor {...target} actorId={actorId} teamId={null} canEdit={false} label="배정된 검토자" onSave={vi.fn(async () => {})} />
-      </QueryClientProvider>,
+        <ResponsibilityEditor {...target} {...(teams ? { teamCandidates: teams } : {})} actorId={actorId} teamId={null} canEdit={false} label="배정된 검토자" onSave={vi.fn(async () => {})} />
+      </QueryClientProvider>
     );
+    const view = render(editor());
 
     expect(screen.getByText('…')).toBeInTheDocument();
     expect(screen.queryByText('이름 확인 불가')).not.toBeInTheDocument();
@@ -334,6 +335,12 @@ describe('ResponsibilityEditor person label validation', () => {
     vi.mocked(resolveActors).mockRejectedValueOnce(new Error('500'));
     await client.refetchQueries({ queryKey: ['actors-resolve'] });
     expect(await screen.findByText('이름 확인 불가')).toBeInTheDocument();
+    expect(screen.queryByText('늦게 온 검토자')).not.toBeInTheDocument();
+
+    // The teams to choose from change: the withdrawn name does not come back while the new set is read.
+    vi.mocked(resolveActors).mockImplementationOnce(() => new Promise(() => undefined));
+    view.rerender(editor([teamId]));
+    expect(await screen.findByText('…')).toBeInTheDocument();
     expect(screen.queryByText('늦게 온 검토자')).not.toBeInTheDocument();
   });
 });

@@ -51,7 +51,8 @@ const id = (tab: Tab, n: number) => `10000000-0000-4000-8000-000000000${tab === 
 const row = (value: string) => ({
   id: value,
   display_id: value,
-  title: `Row ${value.slice(-2)}`,
+  // The queue row does not show the ID, so the title carries it.
+  title: value,
   primary_managed_system_id: MS,
   analytics_area_id: null,
   reporter_id: 'actor-1',
@@ -98,8 +99,11 @@ const flush = async () => {
 const pending = () => reads.filter((read) => !read.settled);
 /** The queue column, absent while a refusal has the screen. */
 const region = () => screen.queryByRole('region', { name: '분류 대기열' });
-const drawn = () =>
-  Array.from(region()?.querySelectorAll('button[data-list-row]') ?? []).map((button) => button.getAttribute('aria-label')?.split(' ')[0] ?? '');
+/** What opens each drawn row, in order. The row itself carries the title. */
+const openers = () => Array.from(region()?.querySelectorAll<HTMLButtonElement>('[role="row"] button') ?? []);
+const idOf = (opener: HTMLElement) => opener.closest('[role="row"]')?.querySelector('[role="cell"]')?.textContent?.trim() ?? '';
+const openerOf = (id: string) => openers().find((opener) => idOf(opener) === id) ?? null;
+const drawn = () => openers().map(idOf);
 const dedupe = (ids: string[]) => [...new Set(ids)];
 
 function answer(read: Read, response: Response) {
@@ -275,7 +279,7 @@ async function checkTimeline(timeline: Command[]) {
           const queue = region();
           const target = anchor?.node.isConnected ? anchor.id : drawn().at(-1);
           if (!queue || !target || pin === target) break;
-          const row = queue.querySelector<HTMLButtonElement>(`button[aria-label^="${target} "]`);
+          const row = openerOf(target);
           if (!row) break;
           fireEvent.click(row);
           pin = target;
@@ -309,12 +313,11 @@ async function checkTimeline(timeline: Command[]) {
           await flush();
           break;
         case 'focus': {
-          const nodes = region()?.querySelectorAll<HTMLButtonElement>('button[data-list-row]');
-          if (!nodes) break;
+          const nodes = openers();
           const last = nodes[nodes.length - 1];
           if (!last) break;
           last.focus();
-          anchor = { id: last.getAttribute('aria-label')?.split(' ')[0] ?? '', node: last };
+          anchor = { id: idOf(last), node: last };
           break;
         }
         case 'scroll': {
@@ -472,7 +475,7 @@ it('selecting an already loaded row sends no request and keeps its natural posit
     const target = id('untriaged', 6);
     const beforeSelect = reads.length;
     const beforeOrder = drawn();
-    const rowBtn = present(present(region()).querySelector<HTMLButtonElement>(`button[aria-label^="${target} "]`));
+    const rowBtn = present(openerOf(target));
     fireEvent.click(rowBtn);
     view.rerender(ui());
     await flush();
@@ -721,14 +724,15 @@ it('keeps the selected row of an empty tab on screen while the list is read agai
     await reply(null, json({ items: [], page: { has_more: false } }));
     await reply(selected, json({ items: [row(selected)], page: { has_more: false } }));
     await waitFor(() => expect(drawn()).toEqual([selected]));
-    const node = region()?.querySelector('button[data-list-row]');
+    const node = openers()[0];
     await act(async () => { void client.invalidateQueries({ queryKey: ['vocs', 'triage', 'pages'] }); });
     await flush();
     expect(open(null)).toBeDefined();
     expect(drawn()).toEqual([selected]);
     await reply(null, down());
     await reply(null, down());
-    expect(region()?.querySelector('button[data-list-row]')).toBe(node);
+    expect(node).toBeDefined();
+    expect(openers()[0]).toBe(node);
     expect(await screen.findByRole('button', { name: '다시 시도' })).toBeInTheDocument();
   } finally { view.unmount(); client.clear(); }
 });

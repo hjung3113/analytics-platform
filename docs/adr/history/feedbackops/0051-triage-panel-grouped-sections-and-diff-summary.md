@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted 2026-09-28 for issue #520.
+Accepted 2026-09-28 for issue #520. Amended 2027-01-02 for issue #5170: the panel has no section navigation (see Amendment).
 
 ## Context
 
@@ -48,6 +48,18 @@ permission-limited summary envelope otherwise.
   unavailable copy instead of title text or a blank body.
 - Other consumers of `DetailPanelSectionNav` are unchanged.
 - The triage toolbar retains the four-tab behavior documented by ADR-0022.
+
+## Amendment
+
+2027-01-02 (#5170, owner decision): triage is «read and decide». The panel shows the text of the VOC and the decision side by
+side, and the confirm button stays in view, so the section navigation of Decision 1 is removed. The groups stay as content:
+
+- `VOC 내용`: Overview, then Similar.
+- `분류 결정`: Severity, Owner, Analytics Area in that order, then Summary.
+
+Where the panel is too narrow for two columns, and in full screen, the decision stands under the text in one scroll. Decision 3
+stays for the color rule, but the queue row no longer shows a missing owner or the similar count: it tells only the facts that apply.
+The sort hint of Decision 4 is removed with the rest of the toolbar text; the four tabs stay.
 
 ## Related
 

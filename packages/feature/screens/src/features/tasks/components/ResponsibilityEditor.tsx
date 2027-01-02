@@ -35,6 +35,8 @@ export function useResponsibilityIdentityNames(actorId: string | null, teamIds: 
     queryFn: ({ signal }) =>
       resolveActors({ actorIds: actorId ? [actorId] : [], teamIds: [...teamIds] }, signal),
     staleTime: 60_000,
+    // A team name is found by id, so a known one stays while a changed set of ids is read. A person is always read again: a failed read withdraws the name.
+    placeholderData: (previous) => previous && { ...previous, actors: [] },
   });
   return {
     actorName: (id: string) => {
@@ -43,7 +45,7 @@ export function useResponsibilityIdentityNames(actorId: string | null, teamIds: 
         id,
         displayName: actor?.display_name,
         email: actor?.email,
-        pending: query.isPending,
+        pending: query.isPending || query.isPlaceholderData,
       });
     },
     teamName: (id: string) => query.data?.teams.find((team) => team.id === id)?.name,

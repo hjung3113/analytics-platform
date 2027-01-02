@@ -121,7 +121,7 @@ describe('TriagePanel — 유사 VOC 추천 section', () => {
     expect(row.querySelector('[aria-label^="심각도"]')).toBeNull();
   });
 
-  it('keeps the recommendation nav visible when there are no same-Managed-System peers', async () => {
+  it('keeps the recommendation section visible when there are no same-Managed-System peers', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url.endsWith('/recommendations')) {
@@ -143,8 +143,8 @@ describe('TriagePanel — 유사 VOC 추천 section', () => {
       </Wrapper>,
     );
 
-    const navEntry = screen.getByRole('button', { name: '유사 VOC 추천' });
-    expect(navEntry).not.toHaveTextContent('0');
+    const heading = screen.getByRole('heading', { name: '유사 VOC 추천' });
+    expect(heading).not.toHaveTextContent('0');
     expect(screen.queryByTestId('cluster-similarity-badge')).toBeNull();
 
     // The state line testid is likewise present during loading, so wait for the

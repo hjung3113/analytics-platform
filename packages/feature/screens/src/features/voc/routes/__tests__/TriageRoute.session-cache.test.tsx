@@ -184,21 +184,21 @@ describe('TriageRoute — FIX1 session and cache regressions', () => {
     );
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const navigate = mountRoute(qc);
-    await screen.findByRole('button', { name: /VOC-101/ });
-    fireEvent.click(screen.getByRole('button', { name: /VOC-101/ }));
+    await screen.findByRole('button', { name: /Queued VOC/ });
+    fireEvent.click(screen.getByRole('button', { name: /Queued VOC/ }));
     navigate({ tab: 'untriaged', selected: QUEUED_VOC.id });
-    await screen.findByRole('button', { name: /VOC-102/ });
-    fireEvent.click(screen.getByRole('button', { name: /VOC-102/ }));
+    await screen.findByRole('button', { name: /Second VOC/ });
+    fireEvent.click(screen.getByRole('button', { name: /Second VOC/ }));
     navigate({ tab: 'untriaged', selected: SECOND_VOC.id });
     await screen.findByRole('heading', { name: 'Second VOC' });
     fireEvent.click(screen.getByRole('button', { name: '보류' }));
     await waitFor(() => expect(postponed).toBe(true));
-    await waitFor(() => expect(screen.queryByRole('button', { name: /VOC-102/ })).toBeNull());
-    fireEvent.click(screen.getByRole('button', { name: /VOC-101/ }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: /Second VOC/ })).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: /Queued VOC/ }));
     navigate({ tab: 'untriaged', selected: QUEUED_VOC.id });
     await screen.findByRole('heading', { name: 'Queued VOC' });
-    expect(screen.queryByRole('button', { name: /VOC-102/ })).toBeNull();
-    expect(screen.getByTestId('triage-processed-count')).toHaveTextContent('· 1건 처리됨');
+    expect(screen.queryByRole('button', { name: /Second VOC/ })).toBeNull();
+    expect(screen.getByTestId('triage-processed-count')).toHaveTextContent(/^1건 처리됨$/);
     qc.clear();
   });
 
@@ -218,14 +218,14 @@ describe('TriageRoute — FIX1 session and cache regressions', () => {
     );
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const navigate = mountRoute(qc);
-    await screen.findByRole('button', { name: /VOC-101/ });
+    await screen.findByRole('button', { name: /Queued VOC/ });
     fireEvent.click(screen.getByRole('button', { name: '보류' }));
     await waitFor(() => expect(postponed).toBe(true));
     navigate({ tab: 'waiting' });
-    await screen.findByRole('button', { name: /VOC-101/ });
+    await screen.findByRole('button', { name: /Queued VOC/ });
     expect(screen.getByTestId('triage-processed-count')).toHaveTextContent('1건 처리됨');
     navigate({ tab: 'untriaged', managedSystem: 'ms-1' });
-    await screen.findByRole('button', { name: /VOC-101/ });
+    await screen.findByRole('button', { name: /Queued VOC/ });
     expect(screen.getByTestId('triage-processed-count')).toHaveTextContent('1건 처리됨');
     fireEvent.click(await screen.findByRole('button', { name: '실행 취소' }));
     await waitFor(() => expect(postponed).toBe(false));
@@ -238,13 +238,13 @@ describe('TriageRoute — FIX1 session and cache regressions', () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     qc.setQueryData(triageKey('waiting'), { pages: [{ items: [], page: { has_more: false } }], pageParams: [undefined] });
     const navigate = mountRoute(qc);
-    await screen.findByRole('button', { name: /VOC-101/ });
+    await screen.findByRole('button', { name: /Queued VOC/ });
     fireEvent.click(screen.getByRole('button', { name: '보류' }));
     await waitFor(() => expect(server.successes()).toBe(1));
-    await waitFor(() => expect(screen.queryByRole('button', { name: /VOC-101/ })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('button', { name: /Queued VOC/ })).toBeNull());
     expect(screen.getByTestId('triage-processed-count')).toHaveTextContent('1건 처리됨');
     navigate({ tab: 'waiting' });
-    await screen.findByRole('button', { name: /VOC-101/ });
+    await screen.findByRole('button', { name: /Queued VOC/ });
     expect(server.waitingReads()).toBe(1);
     qc.clear();
   });
@@ -253,14 +253,14 @@ describe('TriageRoute — FIX1 session and cache regressions', () => {
     const server = serveQueue();
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     mountRoute(qc);
-    await screen.findByRole('button', { name: /VOC-101/ });
+    await screen.findByRole('button', { name: /Queued VOC/ });
     fireEvent.click(screen.getByRole('button', { name: '보류' }));
     await waitFor(() => expect(server.successes()).toBe(1));
-    await waitFor(() => expect(screen.queryByRole('button', { name: /VOC-101/ })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('button', { name: /Queued VOC/ })).toBeNull());
     fireEvent.click(await screen.findByRole('button', { name: '실행 취소' }));
-    await screen.findByRole('button', { name: /VOC-101/ });
+    await screen.findByRole('button', { name: /Queued VOC/ });
     await waitFor(() => expect(screen.queryByTestId('triage-processed-count')).toBeNull());
-    fireEvent.click(screen.getByRole('button', { name: /VOC-101/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Queued VOC/ }));
     fireEvent.click(screen.getByRole('button', { name: '보류' }));
     await waitFor(() => expect(server.successes()).toBe(3));
     expect(server.conflicts()).toBe(0);
@@ -272,13 +272,13 @@ describe('TriageRoute — FIX1 session and cache regressions', () => {
     const server = serveQueue({ staleFirst: true });
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     mountRoute(qc);
-    await screen.findByRole('button', { name: /VOC-101/ });
+    await screen.findByRole('button', { name: /Queued VOC/ });
     fireEvent.click(screen.getByRole('button', { name: '보류' }));
     await screen.findByText('다른 사용자가 먼저 수정했습니다. 새로 불러왔습니다.');
     await waitFor(() => expect(screen.queryByText('VOC-101 보류 처리됨')).toBeNull());
     expect(screen.queryByTestId('triage-processed-count')).toBeNull();
-    await screen.findByRole('button', { name: /VOC-101/ });
-    fireEvent.click(screen.getByRole('button', { name: /VOC-101/ }));
+    await screen.findByRole('button', { name: /Queued VOC/ });
+    fireEvent.click(screen.getByRole('button', { name: /Queued VOC/ }));
     fireEvent.click(screen.getByRole('button', { name: '보류' }));
     await waitFor(() => expect(server.successes()).toBe(1));
     expect(server.conflicts()).toBe(1);
@@ -310,7 +310,7 @@ describe('TriageRoute — FIX1 session and cache regressions', () => {
     );
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     mountRoute(qc);
-    await screen.findByRole('button', { name: /VOC-101/ });
+    await screen.findByRole('button', { name: /Queued VOC/ });
     fireEvent.click(screen.getByRole('button', { name: '보류' }));
     expect(screen.queryByTestId('triage-processed-count')).toBeNull();
     fireEvent.click(await screen.findByRole('button', { name: '실행 취소' }));
@@ -397,9 +397,9 @@ describe('TriageRoute — failed queue read (#935)', () => {
       serveRows = true;
       fireEvent.click(within(panel).getByRole('button', { name: '다시 시도' }));
       expect(
-        await within(panel).findByRole('button', { name: /VOC-101/ }, SETTLE),
+        await within(panel).findByRole('button', { name: /Queued VOC/ }, SETTLE),
       ).toBeInTheDocument();
-      expect(within(panel).getByRole('button', { name: /VOC-102/ })).toBeInTheDocument();
+      expect(within(panel).getByRole('button', { name: /Second VOC/ })).toBeInTheDocument();
       qc.clear();
     },
   );
@@ -419,12 +419,12 @@ describe('TriageRoute — failed queue read (#935)', () => {
     );
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     mountRoute(qc);
-    await screen.findByRole('button', { name: /VOC-101/ });
+    await screen.findByRole('button', { name: /Queued VOC/ });
     failReads = true;
     await act(async () => {
       await qc.invalidateQueries({ queryKey: triageKey('untriaged') });
     });
-    expect(screen.getByRole('button', { name: /VOC-101/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Queued VOC/ })).toBeInTheDocument();
     expect(screen.queryByText('불러오기 실패')).not.toBeInTheDocument();
     qc.clear();
   });

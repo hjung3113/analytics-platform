@@ -162,7 +162,7 @@ describe('TriageRoute effective scoped eligibility (#1170a)', () => {
   it('opens default-scope Developer queue without an MS filter and enables counts', async () => {
     const api = server();
     mountRoute(client());
-    expect(await screen.findByRole('button', { name: /VOC-101/ })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Queued VOC/ })).toBeInTheDocument();
     expect(api.listQueries.length).toBeGreaterThan(0);
     expect(api.listQueries[0]).toMatchObject({ view: 'triage' });
     expect(api.listQueries[0]?.managed_system_id).toBeUndefined();
@@ -182,7 +182,7 @@ describe('TriageRoute effective scoped eligibility (#1170a)', () => {
       return fetchWithoutSummary(input, init);
     });
     mountRoute(client());
-    expect(await screen.findByRole('button', { name: /VOC-101/ }, { timeout: 5000 })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Queued VOC/ }, { timeout: 5000 })).toBeInTheDocument();
     expect(screen.queryByText('범위 밖 VOC · 요약 미리보기')).toBeNull();
   });
 
@@ -193,7 +193,7 @@ describe('TriageRoute effective scoped eligibility (#1170a)', () => {
     expect(
       await screen.findByText('이 항목에 접근하려면 권한 요청이 필요합니다.'),
     ).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /VOC-101/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Queued VOC/ })).toBeNull();
     expect(api.listQueries).toHaveLength(0);
     expect(fetchNavCounts).not.toHaveBeenCalled();
   });
@@ -225,7 +225,7 @@ describe('TriageRoute effective scoped eligibility (#1170a)', () => {
       if (mode === 'cold') api.fail(code);
       mountRoute(qc);
       if (mode === 'cached') {
-        expect(await screen.findByRole('button', { name: /VOC-101/ })).toBeInTheDocument();
+        expect(await screen.findByRole('button', { name: /Queued VOC/ })).toBeInTheDocument();
         expect(await screen.findByRole('heading', { name: 'Queued VOC' })).toBeInTheDocument();
         api.fail(code);
         await act(async () => {
@@ -237,7 +237,7 @@ describe('TriageRoute effective scoped eligibility (#1170a)', () => {
       expect(screen.queryByRole('button', { name: '권한 요청' })).not.toBeInTheDocument();
       expect(screen.queryByText('이 항목에 접근하려면 권한 요청이 필요합니다.')).not.toBeInTheDocument();
       await waitFor(() => expect(qc.isFetching()).toBe(0));
-      expect(screen.queryByRole('button', { name: /VOC-101/ })).toBeNull();
+      expect(screen.queryByRole('button', { name: /Queued VOC/ })).toBeNull();
       expect(screen.queryByRole('heading', { name: 'Queued VOC' })).toBeNull();
       expect(screen.queryByText('불러오기 실패')).toBeNull();
       expect(screen.queryByRole('tabpanel')).toBeNull();
