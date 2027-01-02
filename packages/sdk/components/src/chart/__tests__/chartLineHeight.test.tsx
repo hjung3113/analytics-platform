@@ -48,22 +48,34 @@ describe('the height of a line', () => {
     ['12px sans-serif', 12],
     ['normal 700 .5px/20px "Some Face"', 0.5],
     ['italic 12px/1.4 Face', 12],
-    // No size in px: the engine measures as it always did.
+    ['bold 12px / 20px Face', 12],
+    // The size is not in px: the engine measures as it always did.
     ['1em "99px Demo", sans-serif', PROBE_WIDTH],
     ['1em/20px Demo', PROBE_WIDTH],
+    ['1em / 20px Demo', PROBE_WIDTH],
     ['calc(1em + 2px) Demo', PROBE_WIDTH],
+    ['calc(calc(1em + 2px) + 3px ) Demo', PROBE_WIDTH],
+    [String.raw`1em "A \" 99px Demo", sans-serif`, PROBE_WIDTH],
   ])('reads the size of %s where a font states it', (font, height) => {
     widthOf = uneven;
     expect(format.getTextRect('Alpha', font).height).toBeCloseTo(height);
   });
 
-  it('still fits wide letters by the measured width, so no letter is lost', async () => {
-    widthOf = uneven;
-    const style = { text: '中中中', font: '12px "Uneven Face"', width: 20, height: 18, overflow: 'breakAll', lineOverflow: 'truncate', lineHeight: 9 } as const;
+  /** What the public graphic option draws, line by line. */
+  async function drawnText(style: Record<string, unknown>) {
     let chart: Parameters<NonNullable<EChartProps['onReady']>>[0] | undefined;
     render(<I18nProvider><EChart ariaLabel="Uneven" onReady={ready => { chart = ready; }} option={{ graphic: [{ type: 'text', style }] }} /></I18nProvider>);
     await waitFor(() => { expect(chart).toBeDefined(); });
-    const drawn = chart?.getZr().storage.getDisplayList(true).map(item => (item.style as { text?: string }).text).filter(Boolean);
-    expect(drawn).toEqual(['中中', '中']);
+    return chart?.getZr().storage.getDisplayList(true).map(item => (item.style as { text?: string }).text).filter(Boolean);
+  }
+
+  it('still fits wide letters by the measured width, so no letter is lost', async () => {
+    widthOf = uneven;
+    expect(await drawnText({ text: '中中中', font: '12px "Uneven Face"', width: 20, height: 18, overflow: 'breakAll', lineOverflow: 'truncate', lineHeight: 9 })).toEqual(['中中', '中']);
+  });
+
+  it.each(['1em/20px sans-serif', '1em / 20px sans-serif'])('keeps both lines of a label whose font is %s', async font => {
+    widthOf = uneven;
+    expect(await drawnText({ text: 'A\nB', font, width: 100, height: 18, lineOverflow: 'truncate' })).toEqual(['A', 'B']);
   });
 });
