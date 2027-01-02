@@ -47,11 +47,25 @@ const addressSearch = (address: Address) => ({
   ...(address === 'all' ? {} : { managedSystem: address === 'A' ? MS_A : MS_B }),
 });
 
-const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
 const problem = (status: number, code: string) => Response.json({ code, message: 'no' }, { status });
 
 export function mountDrafts(start: Address = 'A') {
   const client = createFeatureQueryClient();
+  /** Answers whose body the client still reads, and every step the client has taken. */
+  let unread = 0;
+  let steps = 0;
+  client.getQueryCache().subscribe(() => { steps += 1; });
+  client.getMutationCache().subscribe(() => { steps += 1; });
+  /** Until every answer given so far is read and the client has come to rest. A fixed wait ends too early on a slow machine. */
+  const settle = async () => {
+    let seen: number;
+    let rounds = 0;
+    do {
+      seen = steps;
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
+      if ((rounds += 1) > 400) throw new Error('the client does not come to rest');
+    } while (unread > 0 || steps !== seen);
+  };
   const server = {
     actor: ACTOR_1,
     role: 'developer' as 'developer' | 'admin',
@@ -109,7 +123,7 @@ export function mountDrafts(start: Address = 'A') {
     return Response.json({ scope: { kind: 'scoped', managed_system_ids: [MS_A, MS_B].filter((id) => server.access[id] === 'allow') } });
   };
 
-  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+  const serve = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = new URL(String(input), 'http://localhost');
     const method = (init?.method ?? 'GET').toUpperCase();
     const system = url.searchParams.get('managed_system_id');
@@ -191,6 +205,15 @@ export function mountDrafts(start: Address = 'A') {
     return Response.json({
       items: [], actors: [], requests: [], page: { has_more: false }, total: 0, available: false, reason: 'provider_disabled',
     });
+  };
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const response = await serve(input, init);
+    unread += 1;
+    for (const read of ['json', 'text'] as const) {
+      const body = response[read].bind(response);
+      response[read] = async () => { try { return await body(); } finally { unread -= 1; } };
+    }
+    return response;
   }));
 
   function Page() {
