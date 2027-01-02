@@ -1,19 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import type { BuiltInTheme, JsonValue, Text, ThemeAccent } from '@ap/contracts';
 import { useReadHostPlatform } from '@ap/kernel/host';
+import { parseHexColor } from '@ap/ui';
 import { checkTheme, deriveAccent } from '@ap/ui/theme';
 import { sameJson } from './sameJson';
 import { PROBLEMS } from './text';
 
 /** A person dragging in the picker sends a change for every step; this long without one means that they stopped. */
 const STOPPED_MS = 300;
-const hexOf = (text: string) => /^#?([\da-f]{6})$/i.exec(text.trim())?.[1]?.toLowerCase();
 
 /** The accent of a colour and why it cannot be used; no accent when the text is not a colour yet. */
 function judge(text: string, from: BuiltInTheme): { accent: ThemeAccent; reasons: readonly Text[] } | undefined {
-  const hex = hexOf(text);
+  const hex = parseHexColor(text);
   if (!hex) return undefined;
-  const accent = deriveAccent(`#${hex}`);
+  const accent = deriveAccent(hex);
   const check = checkTheme({ version: 1, from, accent });
   return { accent, reasons: check.ok ? [] : check.problems.map(problem => PROBLEMS[problem]) };
 }
@@ -56,11 +56,11 @@ export function useColorDraft(base: string, from: BuiltInTheme, stored: () => Js
   useEffect(() => () => latest.current(), []);
   const text = draft ?? base;
   const judged = draft === null ? undefined : judge(draft, from);
-  const hex = hexOf(text);
+  const hex = parseHexColor(text);
   return {
     text,
     /** For the picker, which shows only whole colours. */
-    color: hex ? `#${hex}` : base,
+    color: hex ?? base,
     /** Undefined while the text is no colour, empty when nothing is wrong. */
     reasons: draft === null ? [] : judged?.reasons,
     type: (value: string) => { cancelWait(); setDraft(value); accept(value); },

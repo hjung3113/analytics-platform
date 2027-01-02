@@ -1173,6 +1173,26 @@ describe('Timeline rangeSnap', () => {
     expect(Number(outline![1]) + Number(outline![3]) + 1).toBeLessThanOrEqual(GUTTER + 424);
   });
 
+  it.each([
+    // Lost on the standard outline alone, then on the consumer's selection outline alone.
+    ['#a00010', ['rgb(20,40,160)', 'rgb(255,255,255)'], ['rgb(16,24,40)']],
+    ['#000000', ['rgb(20,40,160)'], ['rgb(16,24,40)', 'rgb(255,255,255)']],
+  ] as const)('the snap outline keeps its own token and card line on a %s fill beside a consumer selection outline', (colorHex, snap, selection) => {
+    const { dataCanvas, overlay } = renderTimeline({ rangeSnap: 'bars', selectedBarId: 'c', rowPresentation: { selectedOutline: 'text-primary' },
+      paint: { ...paint, palette: [{ label: 'Run', colorToken: 'chart-blue', colorHex, emphasis: false }] } });
+    pointer(dataCanvas, 'pointerdown', GUTTER + 44, 10);
+    logs.get(overlay)!.length = 0;
+    pointer(dataCanvas, 'pointermove', GUTTER + 120, 120);
+    flush();
+    let color: unknown;
+    const strokes = (logs.get(overlay) ?? []).flatMap(([op, value]) => {
+      if (op === '=strokeStyle') color = value;
+      return op === 'strokeRect' ? [color] : [];
+    });
+    // The range band comes first, and the tag stands between the two outlines.
+    expect(strokes).toEqual(['rgb(20,40,160)', ...snap, 'rgb(20,40,160)', ...selection]);
+  });
+
   it('a start painted before its rounded column attaches, and keeps its mark when a cover comes over the rest', () => {
     const onRangeChange = vi.fn();
     const shortChunk: TimelineChunk = {

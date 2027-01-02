@@ -1,5 +1,6 @@
 import { memo, useLayoutEffect, useMemo, useRef, type CSSProperties } from 'react';
 import { useI18n, useMessages } from '@ap/kernel';
+import { itemAt } from '../../itemAt';
 import { reportChartUnavailable } from '../ChartUnavailable';
 import { CHART_MESSAGES } from '../messages';
 import type { TimelineData, TimelinePaint, TimelineRows } from '../timelineTypes';
@@ -68,18 +69,20 @@ export const TimelineOverviewPicture = memo(function TimelineOverviewPicture({ d
     if (palette.current?.tokens !== tokens || palette.current.environment !== environment) {
       try {
         const { pixelColor } = environment;
-        const fallback = pixelColor('chart-remainder');
-        const resolved = new Map<string, number>([['chart-remainder', fallback]]);
-        const colors = tokens.map(({ colorToken, colorVariable, soft }) => {
-          const key = colorVariable ? `${colorVariable}:${colorToken}:${!!soft}` : soft ? `${colorToken}:soft` : colorToken;
-          const previous = resolved.get(key);
-          if (previous !== undefined) return previous;
-          const color = colorVariable ? pixelColor(colorToken, soft, colorVariable)
-            : soft ? pixelColor(colorToken, true) : pixelColor(colorToken);
+        const resolved = new Map<string, number>();
+        const pixel = ({ colorToken, colorVariable, colorHex }: Omit<(typeof tokens)[number], 'label' | 'emphasis'>, soft = false) => {
+          const key = `${colorHex}:${colorVariable}:${colorToken}:${soft}`;
+          const color = resolved.get(key) ?? (colorHex ? pixelColor(colorToken, soft, colorVariable, colorHex)
+            : colorVariable ? pixelColor(colorToken, soft, colorVariable)
+            : soft ? pixelColor(colorToken, true) : pixelColor(colorToken));
           resolved.set(key, color);
           return color;
-        });
-        palette.current = { tokens, environment, colors, fallback, alphaFloors: timelineOverviewAlphaFloors(tokens) };
+        };
+        const solid = tokens.map(entry => pixel(entry));
+        palette.current = {
+          tokens, environment, fallback: pixel({ colorToken: 'chart-remainder' }), alphaFloors: timelineOverviewAlphaFloors(tokens, solid),
+          colors: tokens.map((entry, i) => entry.soft ? pixel(entry, true) : itemAt(solid, i)),
+        };
       } catch (cause) {
         reportChartUnavailable(cause);
         element.width = 0;

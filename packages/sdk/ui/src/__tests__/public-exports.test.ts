@@ -55,7 +55,7 @@ const PUBLIC_EXPORTS = [
   'AlertDialog', 'AlertDialogAction', 'AlertDialogCancel', 'AlertDialogContent', 'AlertDialogDescription', 'AlertDialogFooter', 'AlertDialogHeader', 'AlertDialogOverlay', 'AlertDialogPortal', 'AlertDialogTitle', 'AlertDialogTrigger',
   'Avatar', 'AvatarFallback', 'AvatarImage',
   'Card', 'CardContent', 'CardDescription', 'CardFooter', 'CardHeader', 'CardTitle',
-  'Combobox',
+  'Combobox', 'ColorField', 'ColorPalette', 'parseHexColor',
   'MultiCombobox',
   'HoverCard', 'HoverCardContent', 'HoverCardTrigger',
   'Sheet', 'SheetClose', 'SheetContent', 'SheetDescription', 'SheetFooter', 'SheetHeader', 'SheetOverlay', 'SheetPortal', 'SheetTitle', 'SheetTrigger',

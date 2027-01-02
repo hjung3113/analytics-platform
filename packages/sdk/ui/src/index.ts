@@ -162,3 +162,6 @@ export { navRowVariants, NavCurrentMarker, navDrillAffordance } from './componen
 
 export { FormSurfaceHost, FormSurfaceSubmit, requestFormExit, useFormSurface, type FormExitRef, type FormSurfaceGuardProps, type FormSurfaceOptions } from './forms/FormSurface';
 export { FORM_SURFACE_MESSAGES } from './forms/formSurfaceMessages';
+
+export { ColorField, parseHexColor, type HexColor } from './color/ColorField';
+export { ColorPalette, type ColorPaletteProps, type ColorPaletteEntry } from './color/ColorPalette';

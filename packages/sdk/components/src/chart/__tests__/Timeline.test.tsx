@@ -6175,6 +6175,146 @@ it.each([
   expect(samples).toContainEqual([...ink.slice(4, -1).split(',').map(Number), 255]);
 });
 
+describe('a fill that cannot be told from its surfaces', () => {
+  const themed = (tokens: Record<string, string>) => {
+    const getStyle = window.getComputedStyle.bind(window);
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) => {
+      const style = getStyle(element, pseudo), resolve = style.getPropertyValue.bind(style);
+      style.getPropertyValue = name => tokens[name] ?? resolve(name);
+      return style;
+    });
+  };
+  const dark = { '--surface-card': '24 28 36', '--surface-sunken': '16 19 25', '--text-primary': '232 238 246' };
+  const filled = (colorHex: `#${string}`): TimelinePaint => ({
+    ...paint, palette: [{ label: 'Own', colorToken: 'chart-remainder', colorHex, emphasis: true }, ...paint.palette.slice(1)],
+  });
+  /** Each stroked box with the colour and width it was stroked in. */
+  const strokes = (target: HTMLCanvasElement) => {
+    let color: unknown, width: unknown;
+    return (logs.get(target) ?? []).flatMap(([op, ...args]) => {
+      if (op === '=strokeStyle') color = args[0];
+      if (op === '=lineWidth') width = args[0];
+      return op === 'strokeRect' ? [{ color, width, box: args.map(Number) }] : [];
+    });
+  };
+  const plot = () => canvas() as HTMLCanvasElement;
+  const overlay = () => plot().nextElementSibling as HTMLCanvasElement;
+  const ink = (token: 'text-primary' | 'chart-selection-outline') => readColorToken(token, region());
+  const sample = (label: string) => screen.getByText(label, { exact: true }).querySelector<HTMLElement>('[data-legend-sample]');
+  const rgb = (channels: readonly number[]) => `rgb(${channels.join(', ')})`;
+
+  it.each([
+    ['light', '#ffffff', [205, 206, 210]],
+    // Shows on the card, but not on the darker overview track.
+    ['light', '#d2d2d2', [206, 206, 207]],
+    ['light', '#9cc9fa', [156, 201, 250]],
+    ['light', '#000000', [0, 0, 0]],
+    ['dark', '#500060', [95, 24, 111]],
+    ['dark', '#1d336c', [35, 57, 112]],
+    ['dark', '#000000', [58, 60, 62]],
+    ['dark', '#ffffff', [255, 255, 255]],
+  ] as const)('on %s surfaces paints %s as %j in the plot, the overview and the legend, without an edge', (theme, fill, painted) => {
+    if (theme === 'dark') themed(dark);
+    const seen: number[][] = [];
+    plotUpload = image => seen.push([...image.data.subarray(11 * 4, 11 * 4 + 3)], [...image.data.subarray(150 * 4, 150 * 4 + 3)]);
+    shown({ paint: filled(fill), overview: true });
+    // Bar a, and the ground beside it, which keeps the colour of the card.
+    expect(seen).toEqual([[...painted], theme === 'dark' ? [24, 28, 36] : [255, 255, 255]]);
+    expect(picturePixels(screen.getByRole('slider').querySelector('canvas')!).at(20, 0).slice(0, 3)).toEqual(painted);
+    expect(sample('Own')?.style.backgroundColor).toBe(rgb(painted));
+    expect(strokes(plot())).toEqual([]);
+  });
+
+  it('mixes again when the theme changes, and gives the fill back where it shows', async () => {
+    shown({ paint: filled('#ffffff') });
+    expect(sample('Own')?.style.backgroundColor).toBe('rgb(205, 206, 210)');
+    await act(async () => { for (const [name, value] of Object.entries(dark)) region().style.setProperty(name, value); }); flush();
+    expect(sample('Own')?.style.backgroundColor).toBe('rgb(255, 255, 255)');
+  });
+
+  it.each(['#ffffff', '#500060'] as const)('puts the painted colour and the standard border on every sample of an emphasised %s fill', async fill => {
+    const both = { ...chunk, start: Float64Array.of(10 * S, 10 * S), end: Float64Array.of(40 * S, 40 * S), barId: (i: number) => itemAt(['a', 'b'], i) };
+    shown({ paint: { ...filled(fill), colorOf: new Map([['k', Uint8Array.of(0, 0)]]) }, data: { ...data, chunks: [both] },
+      rows: { rows: rows.rows, placements: new Map([['k', { row: Uint32Array.of(0, 0) }]]) }, view: new TimelineViewStore({ rowHeight: 4 }) });
+    const look = (mark?: HTMLElement | null) => [mark?.style.backgroundColor, mark?.style.borderColor];
+    const own = [fill === '#ffffff' ? 'rgb(205, 206, 210)' : 'rgb(80, 0, 96)', 'rgb(var(--border-control))'];
+    expect(look(sample('Own'))).toEqual(own);
+    expect(sample('Late')?.style.borderColor).toBe('');
+    fireEvent.pointerMove(canvas(), { clientX: GUTTER + 20, clientY: 1 });
+    expect(look(document.querySelector<HTMLElement>('[role="tooltip"] [data-legend-sample]'))).toEqual(own);
+    fireEvent.pointerDown(canvas(), { clientX: GUTTER + 20, clientY: 1, pointerId: 1, button: 0 });
+    fireEvent.pointerUp(canvas(), { clientX: GUTTER + 20, clientY: 1, pointerId: 1, button: 0 });
+    const list = await screen.findByRole('menu');
+    expect([...list.querySelectorAll<HTMLElement>('[data-legend-sample]')].map(look)).toEqual([own, own]);
+  });
+
+  it.each([
+    ['#1428a0', true],
+    ['#9cc9fa', false],
+  ] as const)('outlines the chosen bar with a %s fill in the palette, a card line along its inside: %s', (fill, line) => {
+    shown({ paint: filled(fill), selectedBarId: 'a' });
+    const [outline, inside, ...more] = strokes(overlay());
+    expect(outline).toMatchObject({ color: ink('chart-selection-outline'), width: 2 });
+    expect(more).toEqual([]);
+    if (!line) { expect(inside).toBeUndefined(); return; }
+    expect(inside).toMatchObject({ color: 'rgb(255,255,255)', width: 1 });
+    // The 2 px outline is centred 1 px in, so the 1 px line beside it is centred 2.5 px in.
+    const [x = 0, y = 0, width = 0, height = 0] = outline?.box ?? [];
+    expect(inside?.box).toEqual([x + 1.5, y + 1.5, width - 3, height - 3]);
+  });
+
+  it('leaves room for the card line inside the outline of the lowest bar', () => {
+    shown({ paint: filled('#1428a0'), selectedBarId: 'a', view: new TimelineViewStore({ rowHeight: 4 }) });
+    const [outline, inside] = strokes(overlay());
+    const edges = (stroke = outline) => { const [, y = 0, , height = 0] = stroke?.box ?? [], half = Number(stroke?.width) / 2; return [y - half, y + half, y + height - half, y + height + half]; };
+    const [, top = 0, bottom = 0] = edges(), [first = 0, , , last = 0] = edges(inside);
+    expect([first, last]).toEqual([top, bottom]);
+  });
+
+  it.each([
+    ['#1428a0', '#00b4ff'],
+    ['#00b4ff', '#1428a0'],
+  ] as const)('keeps the outline of a covered bar apart from a %s cover over its own %s', async (cover, own) => {
+    const both = { ...chunk, start: Float64Array.of(10 * S, 10 * S), end: Float64Array.of(40 * S, 40 * S), barId: (i: number) => itemAt(['under', 'over'], i) };
+    shown({ paint: { palette: [{ label: 'Under', colorToken: 'chart-remainder', colorHex: own, emphasis: false }, { label: 'Over', colorToken: 'chart-remainder', colorHex: cover, emphasis: true }],
+      colorOf: new Map([['k', Uint8Array.of(0, 1)]]) }, data: { ...data, chunks: [both] }, describeBar: id => id, describeBarAsName: true,
+    rows: { rows: rows.rows, placements: new Map([['k', { row: Uint32Array.of(0, 0) }]]) }, view: new TimelineViewStore({ rowHeight: 7 }) });
+    fireEvent.pointerDown(canvas(), { clientX: GUTTER + 20, clientY: 3, pointerId: 1, button: 0 });
+    fireEvent.pointerUp(canvas(), { clientX: GUTTER + 20, clientY: 3, pointerId: 1, button: 0 });
+    fireEvent.click(await screen.findByRole('menuitem', { name: /under/ })); flush();
+    expect(strokes(overlay()).slice(-2).map(({ color }) => color)).toEqual([ink('chart-selection-outline'), 'rgb(255,255,255)']);
+  });
+
+  it('leaves the comparison outline whole where the selection outline lies outside the bar', () => {
+    shown({ paint: filled('#1428a0'), selectedBarId: 'a', view: new TimelineViewStore({ rowHeight: 16 }),
+      overlays: [{ kind: 'segments', id: 'match', segmentIds: ['a'], style: 'outline' }] });
+    expect(strokes(overlay()).at(-1)?.color).toBe(ink('chart-selection-outline'));
+  });
+});
+
+it.each([
+  ['hex text', { colorHex: '#A00010' }, { colorHex: '#a00010' }],
+  ['a variable and a hex', { colorVariable: '--timeline-test-palette' }, { colorHex: '#a00010' }],
+] as const)('keeps one busy-time floor for one colour given as %s', (_, strong, soft) => {
+  const getStyle = window.getComputedStyle.bind(window);
+  vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) => {
+    const style = getStyle(element, pseudo), resolve = style.getPropertyValue.bind(style);
+    style.getPropertyValue = name => name === '--timeline-test-palette' ? '160 0 16' : resolve(name);
+    return style;
+  });
+  // Bar a is an instant, so its density alone would leave it at a quarter of the ink.
+  const instant = { ...chunk, start: Float64Array.of(10 * S, 50 * S), end: Float64Array.of(10 * S, 90 * S) };
+  shown({ overview: true, data: { ...data, chunks: [instant] },
+    rows: { rows: rows.rows.slice(0, 1), placements: new Map([['k', { row: Uint32Array.of(0, 0) }]]) },
+    paint: { palette: [
+      { label: 'Strong', colorToken: 'chart-remainder', emphasis: false, ...strong },
+      { label: 'Soft', colorToken: 'chart-remainder', emphasis: false, soft: true, ...soft },
+    ], colorOf: new Map([['k', Uint8Array.of(0, 1)]]) } });
+  const pixel = picturePixels(screen.getByRole('slider').querySelector('canvas')!).at(10, 0);
+  expect(pixel.slice(0, 3)).toEqual([160, 0, 16]);
+  expect(pixel[3]).toBeGreaterThan(0.7 * 255);
+});
+
 it('renders optional toolbarStart right after the title without changing DOM when omitted', () => {
   const { unmount } = shown({});
   const headingWithout = screen.getByRole('heading', { name: 'Bars' });

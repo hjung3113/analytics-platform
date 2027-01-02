@@ -4,6 +4,7 @@ export { THEME_COLOR_TOKENS, type ThemeColorToken };
 export { getThemeRevision, subscribeThemeChange, useThemeRevision } from './themeRevision';
 export { applyTheme, hostTheme, readBrowserTheme, readRememberedTheme, rememberTheme, setBrowserTheme, themeVariables } from './themePreference';
 export { deriveAccent } from './deriveAccent';
+export { oklab, rgbOf, type Rgb } from './themeColors';
 export { THEME_STATUS_DISTANCE, checkTheme, type ThemeCheck, type ThemeProblem } from './checkTheme';
 
 const themeColorTokenSet = new Set<string>(THEME_COLOR_TOKENS);

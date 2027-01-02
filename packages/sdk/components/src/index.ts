@@ -130,6 +130,7 @@ export { useTimelineCanUndo, useTimelineView, useTimelineViewWithState, type Tim
 export { VocComposeActionContext, useVocCompose, type VocComposeScreen } from './vocComposeAction';
 export { LaneTimeline, type LaneTimelineProps, type LaneTimelineHandle, type TimelineLane, type TimelineSegment, type TimelineOverlay } from './chart/LaneTimeline';
 export { TIMELINE_NO_ROW, type TimelineChunk, type TimelineData, type TimelinePlacement, type TimelineRows, type TimelinePaint } from './chart/timelineTypes';
+export { timelinePaletteRgb } from './chart/timeline/timelinePalette';
 export { placeTimelineBars, paintTimelineBars, sumTimelineRange, type TimelineColumns, type TimelineRowBasis, type TimelineRangeSums } from './chart/timelineCalc';
 export { decodeTimelineChunk, type TimelineChunkDecodeSpec, type TimelineChunkGap, type DecodedTimelineChunk } from './chart/decodeTimelineChunk';
 export { useRangeBrush, RANGE_BRUSH_DRAG_THRESHOLD, type AxisRange, type RangeBrush, type RangeBrushOptions, type RangeBrushKey } from './chart/useRangeBrush';

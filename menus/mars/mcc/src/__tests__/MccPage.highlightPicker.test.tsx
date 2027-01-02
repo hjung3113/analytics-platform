@@ -23,14 +23,6 @@ const SHORT_TO = '2026-09-25T09:10:00';
 const EQ = 'SYNTH01';
 const SCOPE_A = 'MEM';
 
-const HL_RGB: Record<number, readonly [number, number, number]> = {
-  1: [0, 180, 255],
-  2: [80, 0, 96],
-  3: [245, 180, 0],
-  4: [160, 0, 16],
-  5: [30, 210, 150],
-};
-
 const registry = createRegistry({
   spaces: [{ id: spaceId('mars'), label: { ko: 'MARS', en: 'MARS' }, description: { ko: 'MARS', en: 'MARS' }, homeMenuId: 'mcc' }],
   groups: [{ id: groupId('mcc'), label: { ko: 'MCC', en: 'MCC' }, icon: CircleGauge, space: spaceId('mars') }],
@@ -111,9 +103,6 @@ beforeEach(() => {
     data: Uint8ClampedArray;
     constructor(readonly width: number, readonly height: number) { this.data = new Uint8ClampedArray(width * height * 4); }
   });
-  for (const [n, rgb] of Object.entries(HL_RGB)) {
-    document.documentElement.style.setProperty(`--mcc-highlight-${n}`, rgb.join(' '));
-  }
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => new Proxy({}, {
     get: (_, key) => {
       if (key === 'measureText') return (value: string) => ({ width: value.length * 6 });
@@ -129,7 +118,6 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
-  for (const n of Object.keys(HL_RGB)) document.documentElement.style.removeProperty(`--mcc-highlight-${n}`);
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -238,7 +226,8 @@ function renderHighlightWindow(
       view={view} draft={EMPTY_HIGHLIGHT_DRAFT} onDraftChange={vi.fn()} lines={[]} grey={false}
       candidates={[candidate('Module', 'Fixture Module'), candidate('Motion', 'Fixture Motion')]}
       namesKnown waferDenied={false} waferVisitsStatus="ready" chosenBar={chosenBar} notices={[]}
-      onAddMany={vi.fn()} onAddChosenBarTarget={vi.fn()} onMove={vi.fn()} onRecolor={vi.fn()} onSetOff={vi.fn()}
+      onAddMany={vi.fn()} onAddChosenBarTarget={vi.fn()} onMove={vi.fn()} onRecolor={vi.fn()} onPreviewColor={vi.fn()}
+      colors={{ ownColors: [], addOwn: vi.fn(), removeOwn: vi.fn() }} onSetOff={vi.fn()}
       onRemove={vi.fn()} onRemoveMany={vi.fn()} onSetGrey={vi.fn()} onStep={vi.fn()} {...over} />;
   }
   act(() => root.render(<I18nProvider><WindowFixture /></I18nProvider>));
@@ -708,7 +697,7 @@ describe('MCC name picker (#4922)', () => {
         geometry={{ x: 0, y: 0, width: 320, height: 360 }} onGeometryChange={vi.fn()} onClose={vi.fn()}
         view={view} draft={EMPTY_HIGHLIGHT_DRAFT} onDraftChange={vi.fn()} lines={[]} grey={false}
         candidates={[]} namesKnown waferDenied={false} waferVisitsStatus="ready" chosenBar={null} notices={[]}
-        onAddMany={vi.fn()} onAddChosenBarTarget={vi.fn()} onMove={vi.fn()} onRecolor={vi.fn()} onSetOff={vi.fn()}
+        onAddMany={vi.fn()} onAddChosenBarTarget={vi.fn()} onMove={vi.fn()} onRecolor={vi.fn()} onPreviewColor={vi.fn()} colors={{ ownColors: [], addOwn: vi.fn(), removeOwn: vi.fn() }} onSetOff={vi.fn()}
         onRemove={vi.fn()} onRemoveMany={vi.fn()} onSetGrey={vi.fn()} onStep={vi.fn()}
         onFocusedSearch={() => {
           view.recordUndo?.(first, owner.signal);

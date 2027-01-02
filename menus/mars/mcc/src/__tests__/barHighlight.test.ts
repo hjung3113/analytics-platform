@@ -3,10 +3,10 @@ import { expect, it } from 'vitest';
 import type { TimelineChunk, TimelinePaint } from '@ap/components';
 import { matchHighlightChunks, paintHighlights } from '../barHighlight';
 
-it('declares the MCC highlight palette variable', () => {
+it('paints a preset in its one catalogue value', () => {
   const match = matchHighlightChunks([], () => false);
   const { paint } = paintHighlights({ palette: [], colorOf: new Map() }, [{ id: 'h1', label: 'Highlight', color: 1, off: false, match }], false);
-  expect(paint.palette[0]).toMatchObject({ colorVariable: '--mcc-highlight-1', emphasis: true });
+  expect(paint.palette[0]).toMatchObject({ colorHex: '#00b4ff', emphasis: true });
 });
 
 it('counts carried bars once and keeps their identity through out-of-order reads', () => {
@@ -26,4 +26,16 @@ it('counts carried bars once and keeps their identity through out-of-order reads
     expect(highlighted.paint.palette[0]?.emphasis).toBe(true);
     expect(colorOf.get(first.key)).toEqual(Uint8Array.of(2, 1));
   }));
+});
+
+it('passes an own colour to the matching bar palette index', () => {
+  const chunk: TimelineChunk = {
+    key: 'own', from: 0, to: 10, carried: 0,
+    start: Float64Array.of(1), end: Float64Array.of(9), barId: () => 'bar',
+  };
+  const match = matchHighlightChunks([chunk], () => true);
+  const base = { palette: [], colorOf: new Map([[chunk.key, Uint8Array.of(0)]]) };
+  const { paint } = paintHighlights(base, [{ id: 'own', label: 'Own', color: '#bd3469', off: false, match }], true);
+  const index = paint.colorOf.get(chunk.key)?.[0] ?? 0;
+  expect(paint.palette[index]).toMatchObject({ colorHex: '#bd3469', emphasis: true });
 });

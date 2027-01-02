@@ -1224,6 +1224,84 @@ it('recolors retained moving windows on a theme change without weighing bars', a
   expect(drawnPixels(on)).not.toEqual(previous);
 });
 
+describe('moving windows without bar names', () => {
+  /** Mounts, moves the time and returns what the moving frame did, apart from weighing the windows themselves. */
+  function move(colors: TimelinePaint, extra: Partial<TimelineProps> = {}, view = new TimelineViewStore()) {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const create = moving.createTimelineMoving;
+    const plans = vi.fn<ReturnType<typeof create>['plan']>(), updates = vi.fn<ReturnType<typeof create>['update']>();
+    vi.spyOn(moving, 'createTimelineMoving').mockImplementation(() => {
+      const planner = create(1);
+      return { ...planner, plan: plans.mockImplementation(planner.plan), update: updates.mockImplementation(planner.update) };
+    });
+    const draws = vi.spyOn(strips, 'drawStrip');
+    samplePlot = true;
+    shown({ view, height: 78, paint: colors, ...extra });
+    act(() => { view.set({ time: [0, 320 * S] }); });
+    flush();
+    // The same frame again: its windows are kept, so a strip drawn now is work the frame does on its own.
+    logs.forEach(ops => { ops.length = 0; });
+    draws.mockClear();
+    act(() => { view.set({ time: [0, 321 * S] }); });
+    flush();
+    expect(plans.mock.results.at(-1)?.value.kind).toBe('windows');
+    return { draws, owners: updates.mock.calls.some(call => call[5]), strokes: strokes(canvas()), outlines: strokes(region().querySelector('canvas.pointer-events-none')) };
+  }
+  /** The colour of each stroked box. */
+  function strokes(target: Element | null) {
+    let color: unknown;
+    return ops(target).flatMap(([op, value]) => { if (op === '=strokeStyle') color = value; return op === 'strokeRect' ? [color] : []; });
+  }
+  const filled = (...fills: `#${string}`[]): TimelinePaint => ({ ...sampledPaint, palette: fills.map((colorHex, i) => ({ colorToken: 'chart-remainder', colorHex, label: `Color ${i}`, emphasis: i > 0 })) });
+  const outline = 'rgb(20,40,160)', card = 'rgb(255,255,255)';
+
+  it.each([
+    ['#ffffff', '#ffffff', [outline]],
+    ['#9cc9fa', '#00b4ff', [outline]],
+    ['#1428a0', '#00b4ff', [outline, card]],
+    ['#00b4ff', '#1428a0', [outline, card]],
+  ] as const)('reads nothing more for %s under %s, and strokes only the outline of the chosen bar', (own, cover, expected) => {
+    const both = { ...chunk, start: Float64Array.of(10 * S, 10 * S), end: Float64Array.of(200 * S, 200 * S), barId: (i: number) => itemAt(['under', 'over'], i) };
+    const moved = move({ ...filled(own, cover), colorOf: new Map([['k', Uint8Array.of(0, 1)]]) }, {
+      data: { ...data, chunks: [both] }, rows: { rows: plain.rows, placements: new Map([['k', { row: Uint32Array.of(0, 0) }]]) },
+      selectedBarId: 'under',
+    }, new TimelineViewStore({ rowHeight: 7 }));
+    expect(moved.strokes).toEqual([]);
+    expect(moved.outlines).toEqual(expected);
+    expect(moved.owners).toBe(false);
+    expect(moved.draws).not.toHaveBeenCalled();
+  });
+
+  it.each([[[0, 424 * S], 'exact'], [[0, 320 * S], 'windows']] as const)('shows at every pixel the fill of the bar the pointer finds there (view %j, %s)', (time, kind) => {
+    const create = moving.createTimelineMoving, plans = vi.fn<ReturnType<typeof create>['plan']>();
+    vi.spyOn(moving, 'createTimelineMoving').mockImplementation(() => {
+      const planner = create(1);
+      return { ...planner, plan: plans.mockImplementation(planner.plan) };
+    });
+    const render = vi.spyOn(renderers, 'createTimelineRenderer'), view = new TimelineViewStore({ rowHeight: 20 });
+    // A white bar stands just before two emphasised bars that overlap, all within the two columns of a shortest bar.
+    const near = { ...chunk, start: Float64Array.of(10 * S, 10.1 * S, 10.15 * S), end: Float64Array.of(10.1 * S, 10.3 * S, 10.4 * S) };
+    samplePlot = true;
+    shown({ view, height: 78, paint: { ...filled('#ffffff', '#00b4ff'), colorOf: new Map([['k', Uint8Array.of(0, 1, 1)]]) },
+      data: { ...data, chunks: [near] }, rows: { rows: plain.rows, placements: new Map([['k', { row: Uint32Array.of(0, 0, 0) }]]) } });
+    const on = canvas() as HTMLCanvasElement;
+    if (kind === 'windows') {
+      blits.delete(on);
+      act(() => { view.set({ time }); }); flush();
+      expect(plans.mock.results.at(-1)?.value.kind).toBe('windows');
+    }
+    const renderer = render.mock.results.at(-1)?.value, image = drawnPixels(on), found = new Set<number>();
+    for (let y = 0; y < 20; y++) for (let x = GUTTER; x < GUTTER + 40; x++) {
+      const owner = renderer.barAtPoint(x + 0.5, y + 0.5);
+      // Red bytes: the card, the white bar as it is painted, the emphasised bars.
+      expect(image[y * on.width + x], `${x},${y}`).toBe(owner ? itemAt([205, 0, 0], owner.bar) : 255);
+      if (owner) found.add(owner.bar);
+    }
+    expect([...found]).toEqual(expect.arrayContaining([1, 2]));
+    expect(strokes(on)).toEqual([]);
+  });
+});
+
 /** The seed after `draws` more draws, so each case of a split sweep keeps the scenes it had as one run. */
 function seedAfter(seed: number, draws: number) {
   for (let i = 0; i < draws; i++) seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
@@ -3592,7 +3670,7 @@ it.each([40_001, 10])('rechecks a resting pointer on exact frames during resize 
   const dense = { ...edgeChunk, to: time[1], from: 0, start: Float64Array.from({ length: count }, (_, i) => i * 10),
     end: Float64Array.from({ length: count }, (_, i) => (i + 1) * 10), barId: (i: number) => `bar-${i}` };
   const describeBar = vi.fn((id: string) => id);
-  shown({ data: { ...edgeData, domain: time, chunks: [dense] }, rows: oneRow(count),
+  shown({ data: { ...edgeData, domain: time, chunks: [dense] }, rows: oneRow(count), paint: { ...paint, colorOf: new Map([[dense.key, new Uint8Array(count)]]) },
     view: new TimelineViewStore({ rowHeight: 4 }), describeBar, describeBarAsName: true });
   act(() => { vi.advanceTimersByTime(10); }); flush();
   const at = { clientX: 400, clientY: 2 };

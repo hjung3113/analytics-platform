@@ -23,13 +23,13 @@ import { namedTicks, timelineTicks, type NamedTicks } from './timelineTicks';
 import { createRowValueColumn, DENSE_NAME_LEADER_WIDTH, denseRowLabels, rowAtPixel, rowValueText, rowValuesWidth, type RowValues } from './timelineRowValues';
 import { drawRowStretches } from './timelineRowStretches';
 import { timelineBarLabelPainter } from './timelineBarLabels';
-import { TIMELINE_SURFACE as GROUND, timelinePalettePixel } from './timelinePalette';
+import { TIMELINE_SURFACE as GROUND, timelineGroundPixel, timelineLineLost, timelinePalettePixel, timelineSampleRgb } from './timelinePalette';
 import type { TimelineData, TimelinePaint, TimelinePlotNote } from '../timelineTypes';
 import { DEFAULT_ROW, handRowHeight, LEAST_HAND_ROW, LEAST_ROW, storeOf, type MovedBy, type TimelineView, type TimelineViewState, type TimelineViewStore, type ViewTarget } from './timelineView';
 
 export type OverviewEnvironment = {
   ratio: number;
-  pixelColor: (token: ThemeColorToken, soft?: boolean, colorVariable?: `--${string}`) => number;
+  pixelColor: (token: ThemeColorToken, soft?: boolean, colorVariable?: `--${string}`, colorHex?: `#${string}`) => number;
 };
 
 export type OverviewDisplay = {
@@ -218,12 +218,13 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     return moving.warm(() => performance.now() >= until);
   }
   /** Pixel values by strip value, 0 being empty; read again after a theme or palette change. */
-  let colors: { bars: Uint32Array; ground: number } | null = null;
+  let colors: { bars: Uint32Array; ground: number; lost: Map<ThemeColorToken, boolean> } | null = null;
   const barLabels = timelineBarLabelPainter();
   function pixelColors() {
     colors ??= {
       bars: Uint32Array.from([0, ...state.paint.palette.map(entry => timelinePalettePixel(entry, host.paletteColor))]),
-      ground: timelinePalettePixel({ colorToken: GROUND }, host.color),
+      ground: timelineGroundPixel(host.color),
+      lost: new Map(),
     };
     return colors;
   }
@@ -644,6 +645,16 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     for (const box of boxes) strokeTimelineRect(ctx, box.x, box.y, box.width, box.height, width / 2 - outer);
     return boxes;
   }
+  /** The selection or snap outline. Where a fill of the palette would hide it, a thin card line runs along its inside, for which `LEAST_MARK` leaves room. */
+  function selectionOutline(ctx: CanvasRenderingContext2D, frame: TimelineFrame, bar: BarPlaces, token: ThemeColorToken, outer = 0, at = boxesOf(bar, frame)) {
+    const width = CHART_MARKS.rangeOutlineWidth, { lost } = pixelColors();
+    outline(ctx, frame, bar, token, width, [], outer, at);
+    if (!lost.has(token)) lost.set(token, timelineLineLost(state.paint.palette, host.paletteColor, host.color(token)));
+    // Outside the bar, the comparison outline already runs along its inside.
+    if (outer > 0 || !lost.get(token)) return;
+    ctx.strokeStyle = host.color(GROUND); ctx.lineWidth = 1;
+    for (const box of at) strokeTimelineRect(ctx, box.x, box.y, box.width, box.height, width - outer + 0.5);
+  }
   /** Where the painted picture shows this edge as the bar's own, if it does: a mark attaches, stays and is drawn by this alone. */
   function shownEdge({ window, frame }: DrawnPicture, picture: Strip, place: BarPlace, edge: 'start' | 'end'): Columns | undefined {
     const own = window ? null : edgeColumns(frame, itemAt(place.chunk.start, place.bar), itemAt(place.chunk.end, place.bar), edge);
@@ -695,7 +706,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
         const boxes = snapBoxes(snap, frame);
         if (!drawnOutline || drawnOutline.chunk !== snap.chunk || drawnOutline.bar !== snap.bar || drawnOutline.liveRow !== snap.liveRow) {
           drawnOutline = snap;
-          outline(ctx, frame, { chunk: snap.chunk, bar: snap.bar, rows: [snap.liveRow] }, 'chart-selection-outline', CHART_MARKS.rangeOutlineWidth, [], 0, boxes);
+          selectionOutline(ctx, frame, { chunk: snap.chunk, bar: snap.bar, rows: [snap.liveRow] }, 'chart-selection-outline', 0, boxes);
         }
         const box = boxes[0];
         if (!box) continue;
@@ -756,7 +767,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       ctx.save();
       const outlines = marks?.overlays === state.overlays ? marks.outlined : undefined;
       // With separated rows, leave the outer pixel to the comparison outline.
-      if (chosen) outline(ctx, frame, chosen, state.rowPresentation?.selectedOutline ?? 'chart-selection-outline', CHART_MARKS.rangeOutlineWidth, [],
+      if (chosen) selectionOutline(ctx, frame, chosen, state.rowPresentation?.selectedOutline ?? 'chart-selection-outline',
         outlines?.has(chosen.chunk.barId(chosen.bar)) ? (state.rowPresentation?.thinSegments ? -1 : CHART_MARKS.rangeOutlineWidth) : 0);
       if (at) {
         const id = at.chunk.barId(at.bar);
@@ -989,8 +1000,8 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   let overviewDisplay: OverviewDisplay | undefined;
   let lastPlotWidth: number | undefined;
   function publishOverviewEnvironment(ratio: number) {
-    overviewDisplay = { environment: { ratio, pixelColor: (colorToken, soft, colorVariable) =>
-      timelinePalettePixel({ colorToken, soft, colorVariable }, host.paletteColor) }, view, frame: frameSource };
+    overviewDisplay = { environment: { ratio, pixelColor: (colorToken, soft, colorVariable, colorHex) =>
+      timelinePalettePixel({ colorToken, soft, colorVariable, colorHex }, host.paletteColor) }, view, frame: frameSource };
     state.onOverviewDisplay?.(overviewDisplay);
   }
   function paintMarkFrame(frame: TimelineFrame | null) {
@@ -1295,8 +1306,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     if ((row + 1) * high > offset && row * high < offset + height) return state.layout.rows[row]?.id;
   }
   function publishPaletteColors(color: typeof host.paletteColor) {
-    state.onPaletteColors?.(state.paint.palette.map(entry =>
-      entry.colorVariable ? color(entry.colorToken, entry.colorVariable) : undefined));
+    state.onPaletteColors?.(state.paint.palette.map(entry => timelineSampleRgb(entry, color)));
   }
   function update(next: TimelineState) {
     const last = state;
