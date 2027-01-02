@@ -2434,31 +2434,21 @@ it.each([
   }
 });
 
-it('lets the keyboard enter and leave the timeline help scroll area only when it overflows', async () => {
-  shown();
-  const trigger = zoomTool('조작 방법');
-  act(() => trigger.focus());
-  const shortHelp = await screen.findByRole('region', { name: '조작 방법' });
-  expect(shortHelp).not.toHaveAttribute('tabindex');
-  fireEvent.keyDown(trigger, { key: 'Escape' });
-  expect(screen.queryByRole('region', { name: '조작 방법' })).toBeNull();
-
-  const scrollSpy = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) {
-    return this.getAttribute('role') === 'region' ? 400 : 20;
-  });
-  const clientSpy = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
-    return this.getAttribute('role') === 'region' ? 120 : 20;
-  });
+it('scrolls a long timeline help with the keys of its button and leaves the plot where it is', async () => {
+  const view = new TimelineViewStore({ time: [20 * S, 300 * S] }); shown({ view });
+  const before = view.get();
+  const scrollSpy = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(400);
+  const clientSpy = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(120);
   try {
-    act(() => trigger.blur());
+    const trigger = zoomTool('조작 방법');
     act(() => trigger.focus());
-    const help = await screen.findByRole('region', { name: '조작 방법' });
-    expect(help).toHaveAttribute('tabindex', '0');
-    fireEvent.keyDown(trigger, { key: 'Tab' });
-    expect(help).toHaveFocus();
-    fireEvent.keyDown(help, { key: 'Escape' });
+    await screen.findByRole('tooltip');
+    fireEvent.keyDown(trigger, { key: 'End' });
+    expect(document.querySelector('[data-scrolled-by-button]')!.scrollTop).toBe(280);
     expect(trigger).toHaveFocus();
-    expect(screen.queryByRole('region', { name: '조작 방법' })).toBeNull();
+    expect(view.get()).toEqual(before);
+    fireEvent.keyDown(trigger, { key: 'Escape' });
+    expect(screen.queryByRole('tooltip')).toBeNull();
   } finally {
     scrollSpy.mockRestore();
     clientSpy.mockRestore();

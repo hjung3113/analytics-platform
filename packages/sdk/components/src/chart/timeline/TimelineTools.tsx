@@ -36,7 +36,7 @@ export function TimelineHelp({ keymap, lang, descriptionId, overview, timeMark, 
       overview ? m('timelineOverviewKeys', { ...overviewKeyLabels(lang), strip: m('timelineOverview') }) : '',
     ] },
   ];
-  return <InfoTip label={m('laneHowToInteract')} descriptionId={descriptionId} scrollable>
+  return <InfoTip label={m('laneHowToInteract')} descriptionId={descriptionId}>
     <div className="space-y-2">
       {groups.map(({ heading, lines }) => <div key={heading}>
         <p className="font-semibold">{heading}</p>

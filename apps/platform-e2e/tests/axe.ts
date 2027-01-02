@@ -3,8 +3,8 @@ import type { Page } from '@playwright/test';
 import { expect } from './origin-guard';
 
 /**
- * Runs one rule on the page. The rows of a timeline are left out: its section takes the arrow keys and scrolls them,
- * which the rule cannot see.
+ * Runs one rule on the page. Two boxes that scroll take their keys from another element, which the rule cannot see: the rows of a timeline
+ * (its section) and a long help tip (its button). Only these elements themselves are let off, not what stands in them.
  */
 export async function expectNoAxeViolations(page: Page, rule: string) {
   if (!(await page.evaluate(() => 'axe' in window))) {
@@ -14,14 +14,14 @@ export async function expectNoAxeViolations(page: Page, rule: string) {
   const violations = await page.evaluate(async ruleId => {
     const { axe } = window as unknown as {
       axe: {
-        run(context: Document | { exclude: string[][] }, options: { runOnly: string[] }): Promise<{
-          violations: Array<{ id: string; nodes: Array<{ target: unknown; failureSummary?: string }> }>;
+        run(context: Document, options: { runOnly: string[]; elementRef: true }): Promise<{
+          violations: Array<{ id: string; nodes: Array<{ element: Element; target: unknown; failureSummary?: string }> }>;
         }>;
       };
     };
-    const context = ruleId === 'scrollable-region-focusable' ? { exclude: [['[data-timeline-rows]']] } : document;
-    const result = await axe.run(context, { runOnly: [ruleId] });
-    return result.violations.flatMap(({ id, nodes }) => nodes.map(({ target, failureSummary }) => ({ id, target, failureSummary })));
+    const result = await axe.run(document, { runOnly: [ruleId], elementRef: true });
+    const keyedElsewhere = (element: Element) => ruleId === 'scrollable-region-focusable' && element.matches('[data-timeline-rows], [data-scrolled-by-button]');
+    return result.violations.flatMap(({ id, nodes }) => nodes.filter(({ element }) => !keyedElsewhere(element)).map(({ target, failureSummary }) => ({ id, target, failureSummary })));
   }, rule);
   expect(violations, `axe ${rule} on ${page.url()}`).toEqual([]);
 }

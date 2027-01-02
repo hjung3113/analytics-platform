@@ -446,6 +446,9 @@ describe('FIX6-2: legends show whole items only, behind +N, with no internal scr
     const visibleItems = [...legend.children].filter(el => el.tagName !== 'BUTTON' && !el.hasAttribute('data-legend-hidden'));
     const lastVisible = visibleItems.at(-1)!;
     expect(lastVisible.compareDocumentPosition(moreBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The button stands behind the last key of the third row, in that row.
+    expect(lastVisible.getBoundingClientRect()).toMatchObject({ top: 52, right: 90 });
+    expect(moreBtn).toHaveStyle({ top: '52px', left: '98px', height: '16px' });
     fireEvent.click(moreBtn);
     const dialog = await screen.findByRole('dialog', { name: '범례' });
     for (const hiddenItem of hiddenItems) {
@@ -473,6 +476,9 @@ describe('FIX6-2: legends show whole items only, behind +N, with no internal scr
     expect(visibleItems.length + hiddenItems.length).toBe(inFlow(side).filter(el => !el.contains(moreBtn)).length);
     const lastVisible = visibleItems.at(-1)!;
     expect(lastVisible.compareDocumentPosition(moreBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The button has the row after the last key: one 24px pitch lower.
+    expect(lastVisible.getBoundingClientRect()).toMatchObject({ top: 52, left: 8 });
+    expect(moreBtn).toHaveStyle({ top: '76px', left: '8px', height: '16px' });
     fireEvent.click(moreBtn);
     const dialog = await screen.findByRole('dialog', { name: '범례' });
     for (const hiddenItem of hiddenItems) {

@@ -11,17 +11,18 @@ test('MCC restores its highlight and undo after a live tab round trip', async ({
   const size = page.viewportSize()!;
   await page.setViewportSize({ width: size.width, height: 480 });
   await help.hover();
-  const helpRegion = page.getByRole('region', { name: '조작 방법', exact: true });
+  const helpRegion = page.locator('[data-scrolled-by-button]');
   await expect(helpRegion).toBeVisible();
   await expect.poll(() => helpRegion.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
   await expectNoAxeViolations(page, 'scrollable-region-focusable');
   await help.focus();
-  await page.keyboard.press('Tab');
-  await expect(helpRegion).toBeFocused();
-  // What the keyboard reads stays open when the pointer leaves.
-  await page.mouse.move(size.width - 1, 1, { steps: 10 });
   await page.keyboard.press('End');
-  await expect.poll(() => helpRegion.evaluate(el => el.scrollTop > 0)).toBe(true);
+  await expect.poll(() => helpRegion.evaluate(el => Math.ceil(el.scrollTop + el.clientHeight) >= el.scrollHeight)).toBe(true);
+  // What the keyboard reads stays open when the pointer leaves, and the focus stays on the button.
+  await page.mouse.move(size.width - 1, 1, { steps: 10 });
+  await page.keyboard.press('Home');
+  await expect.poll(() => helpRegion.evaluate(el => el.scrollTop)).toBe(0);
+  await expect(help).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(helpRegion).toBeHidden();
   await expect(help).toBeFocused();
