@@ -12,7 +12,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import * as React from 'react';
-import { taskWriteBasis, useTaskStatusSequence } from './taskStatusAnswers';
+import { taskWriteBasis, useTaskStatusSubmit } from './taskStatusAnswers';
 import {
   TASK_BOARD_SUMMARY_KINDS,
   type TaskBoardScope,
@@ -23,8 +23,6 @@ type BoardLists =
   | {
       mode: 'status';
       columnKey: (status: TaskStatus) => QueryKey;
-      /** Loads a column's first page when no cache exists so the moved card can render there. */
-      ensureColumn: (status: TaskStatus) => Promise<unknown>;
     }
   | { mode: 'open'; openKey: QueryKey };
 
@@ -55,7 +53,7 @@ function isStaleWrite(error: unknown) {
 export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') {
   const client = useQueryClient();
   const { notifyError } = useHostSeam();
-  const sequence = useTaskStatusSequence();
+  const submit = useTaskStatusSubmit();
   const isSessionCurrent = React.useMemo(() => captureApiSession(), []);
   const pendingReads = React.useRef(new Set<MoveContext>());
   const queued = React.useRef<Reconciliation | null>(null);
@@ -150,11 +148,11 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
 
   const mutation = useMutation({
     mutationKey: ['task-status-transition'],
-    mutationFn: async ({ id, target, version, key }: {
+    mutationFn: async ({ id, target, version, key, current }: {
       id: string; target: TaskStatus; version: string; key: string;
-      context: MoveContext; saved: (version: string) => void; failed: () => void;
+      context: MoveContext; saved: (version: string) => void; failed: () => void; current: () => boolean;
     }) => {
-      if (!isSessionCurrent()) throw new Error('Task status transition session ended');
+      if (!isSessionCurrent() || !current()) throw new Error('Task status move ended before dispatch');
       const receipt = await updateTaskStatus(id, target, { ifMatch: version, idempotencyKey: key });
       if (receipt.id !== id || typeof receipt.updated_at !== 'string') {
         throw new Error('Task status receipt did not identify the saved Task and version');
@@ -192,21 +190,18 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
     if (caches.mode === 'status') readKeys.push(caches.columnKey(previousStatus), caches.columnKey(target));
     const context = { scopeKey, previousStatus, target, readKeys };
     let version: string | undefined;
-    return sequence.submit(id, target, async (key, receipt, saved, failed) => {
-      if (caches.mode === 'status' && !client.getQueryData(caches.columnKey(target))) {
-        await caches.ensureColumn(target);
-      }
+    return submit(id, target, async (key, receipt, saved, failed, current) => {
       if (!isSessionCurrent()) return;
       if (version === undefined) {
         const basis = taskWriteBasis(client, id, receipt && receipt.version >= updated_at
-          ? { version: receipt.version, target: receipt.target as TaskStatus }
+          ? { version: receipt.version, target: receipt.target }
           : { version: updated_at, target: previousStatus });
         version = basis.version;
         context.previousStatus = basis.target;
         if (caches.mode === 'status') readKeys.push(caches.columnKey(basis.target));
       }
       pendingReads.current.add(context);
-      await sendMutation({ id, target, version, key, context, saved, failed });
+      await sendMutation({ id, target, version, key, context, saved, failed, current });
     });
   }
 

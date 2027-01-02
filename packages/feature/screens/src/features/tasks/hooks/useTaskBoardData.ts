@@ -3,10 +3,11 @@ import { listTasks } from '../../../lib/api/tasks';
 import { concreteListSystemId } from '../../../lib/cross-system/useListDenial';
 import { placeholderDataForSearchOnly } from '../../../lib/query/placeholder-data-for-search';
 import type { ListTasksResponse, TaskDto, TaskStatus } from '@ap/feature-shared';
-import { type QueryKey, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
+import { type QueryKey, useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import * as React from 'react';
 import { projectOpenItems, projectStatusColumns, projectTaskDetail, type TaskBoardScope, type TaskBoardServerFilters } from './projectTaskBoard';
-import { taskAnswerStart, useTaskStatusSequence } from './taskStatusAnswers';
+import { useReadStarts } from '../../../lib/query/use-read';
+import { useTaskStatusView } from './taskStatusAnswers';
 
 export const TASK_BOARD_PAGE_SIZE = 50;
 export const TASK_BOARD_STATUS_COLUMNS: readonly TaskStatus[] = [
@@ -125,26 +126,26 @@ export function useTaskBoardData({
       listAllTasks({ signal, status_group: 'open', ...scopeParams(scope), ...filters }),
     staleTime: 30_000,
   });
-  const client = useQueryClient();
-  const { wanted } = useTaskStatusSequence();
-  const detailAt = detail ? taskAnswerStart(client, ['task', detail.id], detail) : undefined;
+  const statusView = useTaskStatusView();
+  const started = useReadStarts(statusView.moves.size > 0);
+  const detailAt = detail && !statusView.refused(detail.id) ? started({ queryKey: ['task', detail.id], data: detail }) : undefined;
   const population = React.useMemo(() => ({
-    scope, filters, detail: detailAt === undefined ? undefined : detail, detailAt,
+    scope, filters, detail: detailAt === undefined ? undefined : detail,
   }), [scope, filters, detail, detailAt]);
-  const starts = wanted.length === 0 ? '' : rawColumns.map(({ query, queryKey }) =>
-    query.isPlaceholderData ? undefined : taskAnswerStart(client, queryKey, query.data)).join();
+  const starts = rawColumns.map(({ query, queryKey }) =>
+    query.isPlaceholderData || query.data === undefined ? -1 : started({ queryKey, data: query.data })).join();
   const projectedColumns = React.useMemo(
     () => projectStatusColumns(
       rawColumns.map(({ status, query }, index) => ({
         status,
         data: query.data,
-        at: Number(starts.split(',')[index] || -1),
+        at: Number(starts.split(',')[index]),
       })),
-      wanted,
+      statusView,
       population,
     ),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- fixed columns: the seven data dependencies are listed in order
-    [starts, wanted, population, ...rawColumns.map(({ query }) => query.data)],
+    [starts, statusView, population, ...rawColumns.map(({ query }) => query.data)],
   );
 
   const withProjection = (column: typeof backlog, index: number) => ({
@@ -164,11 +165,11 @@ export function useTaskBoardData({
   ] as const;
 
   const rawOpenItems = openSet.data?.items ?? NO_TASKS;
-  const openAt = openSet.isPlaceholderData || wanted.length === 0
-    ? undefined : taskAnswerStart(client, openKey, openSet.data);
+  const openAt = openSet.isPlaceholderData || !openSet.data
+    ? undefined : started({ queryKey: openKey, data: openSet.data });
   const openItems = React.useMemo(
-    () => projectOpenItems(rawOpenItems, wanted, openAt, population),
-    [rawOpenItems, wanted, openAt, population],
+    () => projectOpenItems(rawOpenItems, statusView, openAt, population),
+    [rawOpenItems, statusView, openAt, population],
   );
   // Every Task the board has loaded, whichever grouping shows it.
   const loaded = React.useMemo(
@@ -183,8 +184,8 @@ export function useTaskBoardData({
       query.data?.pages.every((page) => page.items.length === 0))
     : openSet.isSuccess && !openSet.isPlaceholderData && rawOpenItems.length === 0;
   const selectedTask = React.useMemo(() => detailAt === undefined ? undefined
-    : projectTaskDetail(detail, wanted.filter((intent) => intent.at >= detailAt)), [detail, detailAt, wanted]);
-  return { columns, openSet, openItems, openKey, loaded, serverEmpty, selectedTask };
+    : projectTaskDetail(detail, statusView.status), [detail, detailAt, statusView]);
+  return { columns, openSet, openItems, openKey, loaded, serverEmpty, selectedTask, statusView };
 }
 
 /** Operational totals: board scope and `q` only, never the personal filters. */

@@ -6,7 +6,7 @@ import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { projectTaskDetail } from '../projectTaskBoard';
-import { useTaskStatusIntents } from '../taskStatusAnswers';
+import { useTaskStatusView } from '../taskStatusAnswers';
 import { useTaskStatusTransition } from '../useTaskStatusTransition';
 
 const { updateTaskStatusMock, notifyErrorMock, sessionState, captureApiSessionMock, invalidateRecoveryMock } = vi.hoisted(() => {
@@ -69,8 +69,8 @@ function setupDetail() {
   const hook = renderHook(
     () => {
       const transition = useTaskStatusTransition({ mode: 'detail', detailKey });
-      const intents = useTaskStatusIntents(detailKey, task);
-      return { ...transition, projected: projectTaskDetail(task, intents) };
+      const { status } = useTaskStatusView();
+      return { ...transition, projected: projectTaskDetail(task, status) };
     },
     { wrapper: withClient(client) },
   );
@@ -104,22 +104,26 @@ describe('useTaskStatusTransition session lifecycle', () => {
     expect(invalidateRecoveryMock).not.toHaveBeenCalled();
   });
 
-  it('stops awaited board destination loading when its captured feature session ends', async () => {
+  it('drops a queued board move when its captured feature session ends', async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const columnKey = (status: TaskDto['status']) => ['tasks', 'board-fixture', status] as const;
     client.setQueryData(columnKey('todo'), {
       pages: [{ items: [task], page: { total: 1, cursor: 'next', has_more: false } }],
       pageParams: [undefined],
     });
-    let finishEnsure!: () => void;
+    let finishWrite!: (value: TaskDto) => void;
+    updateTaskStatusMock.mockImplementationOnce(
+      () => new Promise((resolve) => { finishWrite = resolve; }),
+    );
     const hook = renderHook(() => useTaskStatusTransition({
       mode: 'status',
       columnKey,
-      ensureColumn: () => new Promise((resolve) => { finishEnsure = () => resolve(undefined); }),
     }), { wrapper: withClient(client) });
     let pending!: Promise<unknown>;
     act(() => { pending = hook.result.current.mutateAsync({ task, status: 'doing' }).catch(() => undefined); });
-    await waitFor(() => expect(finishEnsure).toBeTypeOf('function'));
+    await waitFor(() => expect(finishWrite).toBeTypeOf('function'));
+    let queued!: Promise<unknown>;
+    act(() => { queued = hook.result.current.mutateAsync({ task, status: 'review' }); });
 
     sessionState.current = false;
     client.clear();
@@ -132,11 +136,11 @@ describe('useTaskStatusTransition session lifecycle', () => {
     const setQueryData = vi.spyOn(client, 'setQueryData');
 
     await act(async () => {
-      finishEnsure();
-      await pending;
+      finishWrite({ ...task, status: 'doing' });
+      await Promise.all([pending, queued]);
     });
 
-    expect(updateTaskStatusMock).not.toHaveBeenCalled();
+    expect(updateTaskStatusMock).toHaveBeenCalledOnce();
     expect(setQueryData).not.toHaveBeenCalled();
     expect(client.getQueryData(columnKey('doing'))).toEqual(currentTarget);
   });
@@ -231,7 +235,7 @@ describe('useTaskStatusTransition session lifecycle', () => {
     expect(client.getQueryData(detailKey)).toEqual(task);
     expect(invalidateRecoveryMock).toHaveBeenCalledOnce();
     const reopened = renderHook(
-      () => projectTaskDetail(task, useTaskStatusIntents(detailKey, task)),
+      () => projectTaskDetail(task, useTaskStatusView().status),
       { wrapper: withClient(client) },
     );
     expect(reopened.result.current?.status).toBe('doing');

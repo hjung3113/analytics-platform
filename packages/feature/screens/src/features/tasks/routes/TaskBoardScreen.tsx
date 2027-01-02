@@ -47,7 +47,7 @@ import {
   useSensor,
   useSensors,
 } from '@dnd-kit/core';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -67,7 +67,6 @@ import { useTaskBoardDragGeometry } from '../components/task-board/useTaskBoardD
 import {
   type TaskBoardServerFilters,
   taskBoardColumnKey,
-  taskBoardColumnOptions,
   useTaskBoardData,
   useTaskBoardSummary,
 } from '../hooks/useTaskBoardData';
@@ -221,7 +220,6 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
   );
   const requestsHref = searchHref('/tasks', { view: REQUESTS_VIEW, managedSystem });
   const requestsLinkable = canLink(requestsHref);
-  const queryClient = useQueryClient();
   const writeSearch = React.useCallback(
     (draft: string) => {
       const next = draft.trim();
@@ -236,7 +234,7 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
     committed: q ?? '',
     write: writeSearch,
   });
-  const [activeTask, setActiveTask] = React.useState<TaskDto | null>(null);
+  const [dragTask, setActiveTask] = React.useState<TaskDto | null>(null);
   const [dropAnimation, setDropAnimation] = React.useState<DropAnimation | null>(null);
   const geometry = useTaskBoardDragGeometry();
   const { boardScroller } = geometry;
@@ -311,13 +309,9 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
             mode: 'status',
             summaryScope: scope,
             columnKey: (status: TaskStatus) => taskBoardColumnKey(scope, serverFilters, status),
-            ensureColumn: (status: TaskStatus) =>
-              queryClient.ensureInfiniteQueryData(
-                taskBoardColumnOptions(scope, serverFilters, status),
-              ),
           } as const)
         : ({ mode: 'open', openKey: data.openKey, summaryScope: scope } as const),
-    [statusGrouping, scope, serverFilters, queryClient, data.openKey],
+    [statusGrouping, scope, serverFilters, data.openKey],
   );
   const mutation = useTaskStatusTransition(caches, transitionScopeKey);
   const { actors, error: actorsError, isPending: actorsPending } = useWorkspaceActors();
@@ -459,7 +453,7 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
     const task = event.active.data.current?.task as TaskDto | undefined;
     const target = event.over?.id;
     const willMove =
-      groupBy === 'status' && task && typeof target === 'string' && task.status !== target;
+      groupBy === 'status' && task && !data.statusView.refused(task.id) && typeof target === 'string' && task.status !== target;
     // dnd-kit reads this state after the end-event commit.
     setDropAnimation(willMove ? null : taskDropAnimation());
     setActiveTask(null);
@@ -491,7 +485,7 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
       done: 'released',
       reopened: 'todo',
     };
-    const next = task && nextStatus[task.status];
+    const next = task && !data.statusView.refused(task.id) && nextStatus[data.statusView.status(task)];
     if (task && next) {
       keyboardFocus.replaceTask(taskId);
       mutation.mutate({ task, status: next });
@@ -599,6 +593,7 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
       ? data.openItems.length
       : undefined;
   const boardEmpty = settled && totalCount === 0 && !hasPersonalFilters;
+  const activeTask = dragTask && !data.statusView.refused(dragTask.id) ? dragTask : null;
   const activeAssignee = activeTask
     ? resolveTaskAssignee(activeTask.assignee_actor_id, actorNames)
     : null;
@@ -657,7 +652,8 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
             actorNamesById: actorNames,
             actorsPending,
             managedSystemNamesById: systemNames,
-            hasActionFooter: selected !== null && selected.status !== 'released',
+            hasActionFooter: selected !== null && !data.statusView.refused(selected.id) &&
+              data.statusView.status(selected) !== 'released',
             onMoveToNextStatus: moveToNextStatus,
             onClose: closePanel,
           })
@@ -808,6 +804,8 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
                         names={{ systems: systemNames, actors: actorNames, teams: teamNames }}
                         unknownActorLabel={unknownActorLabel}
                         enabled={statusGrouping}
+                        waitingForColumn={(task) => statusGrouping && data.statusView.moves.has(task.id) &&
+                          data.statusView.status(task) !== column.key}
                       />
                     );
                   })}

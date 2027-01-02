@@ -17,6 +17,7 @@ export const TaskBoardCard = memo(function TaskBoardCard({
   assigneeName,
   unknownActorLabel,
   enabled,
+  pending,
 }: {
   task: TaskDto;
   selected: boolean;
@@ -25,6 +26,7 @@ export const TaskBoardCard = memo(function TaskBoardCard({
   assigneeName?: string | undefined;
   unknownActorLabel?: string | undefined;
   enabled: boolean;
+  pending: boolean;
 }) {
   const draggable = useDraggable({
     id: task.id,
@@ -48,8 +50,9 @@ export const TaskBoardCard = memo(function TaskBoardCard({
       aria-describedby={description || undefined}
       onClick={() => onSelect(task.id)}
       aria-label={`${task.display_id}: ${task.title}`}
+      aria-busy={pending || undefined}
       // eslint-disable-next-line shadcn/no-arbitrary-values -- Keep colour/shadow motion but restore source opacity immediately after the drop overlay leaves.
-      className={`w-full ${enabled ? 'cursor-grab' : 'cursor-pointer'} rounded-sm border border-border-subtle bg-surface-card p-3 text-left shadow-sm transition-[color,background-color,border-color,box-shadow] ${selected ? 'ring-1 ring-border-selected' : ''} ${draggable.isDragging ? 'opacity-35' : ''}`}
+      className={`w-full ${enabled ? 'cursor-grab' : 'cursor-pointer'} rounded-sm border border-border-subtle bg-surface-card p-3 text-left shadow-sm transition-[color,background-color,border-color,box-shadow] ${selected ? 'ring-1 ring-border-selected' : ''} ${draggable.isDragging || pending ? 'opacity-35' : ''}`}
     >
       <TaskBoardCardContent
         task={task}

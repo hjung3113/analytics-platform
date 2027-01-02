@@ -7,7 +7,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { taskBoardColumnKey, taskBoardColumnOptions, useTaskBoardData, useTaskBoardSummary } from '../useTaskBoardData';
+import { taskBoardColumnKey, useTaskBoardData, useTaskBoardSummary } from '../useTaskBoardData';
 import { useTaskStatusTransition } from '../useTaskStatusTransition';
 
 const { listTasksMock, notifyErrorMock, updateTaskStatusMock } = vi.hoisted(() => ({
@@ -66,8 +66,6 @@ async function setupBoard({
       mode: 'status' as const,
       summaryScope: boardScope,
       columnKey: (status: TaskDto['status']) => taskBoardColumnKey(boardScope, filters, status),
-      ensureColumn: (status: TaskDto['status']) =>
-        client.ensureInfiniteQueryData(taskBoardColumnOptions(boardScope, filters, status)),
     };
     return { board, mutation: useTaskStatusTransition(caches) };
   }, {
@@ -169,6 +167,8 @@ describe('useTaskStatusTransition board reconciliation', () => {
     const saved = { ...backlogTask, status: 'todo' } as const;
     const later = { ...saved, status: 'doing', updated_at: '2026-12-03T00:00:00.000Z' } as const;
     updateTaskStatusMock.mockResolvedValueOnce(saved);
+    // Hold the detail too so Doing is the first post-save answer carrying the Task.
+    detailRead.mockImplementationOnce(() => new Promise(() => {}));
     listTasksMock.mockImplementation(async ({ status } = {}) => status === 'doing'
       ? { items: [later], page: { total: 1, has_more: false } }
       : new Promise(() => {}));

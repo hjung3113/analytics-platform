@@ -8,17 +8,14 @@ import { configureApiClient } from '../../../../lib/api/client';
 import type { listTasks, updateTaskStatus } from '../../../../lib/api/tasks';
 import { ApiError } from '../../../../lib/api/types';
 import { createFeatureQueryClient } from '../../../../lib/query/query-client';
-import { nextReadOrder, readProvenance } from '../../../../lib/query/read-retention';
-import { saveLedgerSize } from '../../../../lib/query/use-save-frame';
+import { resolveTaskStatus, taskQueueSize, type TaskStatusIntent } from '../taskStatusAnswers';
 import {
   projectStatusColumns,
   type ColumnServerInput,
-  type TaskStatusIntent,
 } from '../projectTaskBoard';
 import {
   TASK_BOARD_STATUS_COLUMNS,
   taskBoardColumnKey,
-  taskBoardColumnOptions,
   type TaskBoardScope,
   type TaskBoardServerFilters,
   useTaskBoardData,
@@ -68,6 +65,20 @@ const NEXT_STATUS: Partial<Record<TaskStatus, TaskStatus>> = {
   done: 'released',
   reopened: 'todo',
 };
+
+function fixtureView(columns: ColumnServerInput[], intents: TaskStatusIntent[]) {
+  const moves = new Map(intents.map((intent) => [intent.id, intent]));
+  const answers = new Map<string, { task: TaskDto; at: number }>();
+  for (const { at, data } of columns) {
+    for (const page of data?.pages ?? []) {
+      for (const task of page.items) {
+        if (at > (answers.get(task.id)?.at ?? -1)) answers.set(task.id, { task, at });
+      }
+    }
+  }
+  return { moves, status: (task: TaskDto) => resolveTaskStatus(task, answers.get(task.id), moves.get(task.id)),
+    refused: () => false };
+}
 
 describe('projectStatusColumns pure invariants', () => {
   it('places every card at most once and enforces the exact count rule across arbitrary server pages and intents', () => {
@@ -127,63 +138,70 @@ describe('projectStatusColumns pure invariants', () => {
           sentAt: intent.sentAt,
         }));
 
-        const projected = projectStatusColumns(columns, intents);
-
-        // 1. Every card appears at most once across the entire board.
-        const seen = new Set<string>();
-        for (const col of projected) {
-          for (const item of col.items) {
-            expect(seen.has(item.id)).toBe(false);
-            seen.add(item.id);
-          }
-        }
-
-        // 2. Count rule for every column.
-        const latestIntent = new Map<string, TaskStatusIntent>();
-        for (const intent of intents) latestIntent.set(intent.id, intent);
-
-        const colHas = new Map<TaskStatus, Set<string>>();
-        for (const col of columns) {
-          const ids = new Set<string>();
-          if (col.data) {
-            for (const page of col.data.pages) {
-              for (const item of page.items) ids.add(item.id);
-            }
-          }
-          colHas.set(col.status, ids);
-        }
-
-        for (const col of columns) {
-          const out = projected.find((p) => p.status === col.status);
-          if (!out) throw new Error(`Missing projected column for ${col.status}`);
-          if (!col.data) {
-            expect(out.total).toBeUndefined();
-            continue;
-          }
-          const rawTotal = col.data.pages[0]?.page?.total;
-          if (rawTotal === undefined) throw new Error(`Missing total for ${col.status}`);
-          const ids = colHas.get(col.status) ?? new Set<string>();
-          const removed = [...ids].filter((id) => {
-            const intent = latestIntent.get(id);
-            if (!intent || intent.at < col.at) return false;
-            const newerRow = columns.some((other) => other.at > intent.at && colHas.get(other.status)?.has(id));
-            return newerRow || (intent.target !== col.status &&
-              columns.some((other) => other.status === intent.target && other.data !== undefined));
-          }).length;
-          const added = out.items.filter((item) => {
-            const intent = latestIntent.get(item.id);
-            return !ids.has(item.id) && intent &&
-              (col.at <= (intent.sentAt ?? intent.at) || !col.data?.pages.at(-1)?.page?.has_more);
-          }).length;
-          for (const item of out.items) {
-            expect([...colHas.values()].some((held) => held.has(item.id))).toBe(true);
-          }
-          const expectedDelta = added - removed;
-          expect(out.total).toBe(Math.max(0, rawTotal + expectedDelta));
+        const projected = projectStatusColumns(columns, fixtureView(columns, intents));
+        const known = new Set(columns.flatMap(({ data }) =>
+          (data?.pages ?? []).flatMap(({ items }) => items.map(({ id }) => id))));
+        const visible = projected.flatMap(({ items }) => items.map(({ id }) => id));
+        expect(new Set(visible).size).toBe(visible.length);
+        expect(visible.every((id) => known.has(id))).toBe(true);
+        for (const [index, column] of columns.entries()) {
+          if (!column.data) expect(projected[index]?.total).toBeUndefined();
         }
       }),
       { numRuns: 200 },
     );
+
+    // The model describes the visible lanes and server counts for each scheduled event.
+    // Generate extra rows outside the loaded page independently of the movement.
+    fc.assert(fc.property(
+      fc.nat({ max: 50 }),
+      fc.nat({ max: 50 }),
+      fc.constantFrom('waiting', 'placeholder', 'before-send', 'partial-after-send', 'observed', 'newer-source'),
+      (sourceUnloaded, targetUnloaded, event) => {
+        const makeColumn = (status: TaskStatus, at: number, ids: string[], total: number): ColumnServerInput => ({
+          status, at,
+          data: {
+            pages: [{ items: ids.map((id) => makeTask(id, status)), page: { total, has_more: total > ids.length } }],
+            pageParams: [undefined],
+          },
+        });
+        const source = makeColumn('backlog', 1, ['moving', 'stays'], sourceUnloaded + 2);
+        const target = makeColumn('todo', 2, ['other'], targetUnloaded + 1);
+        const move: TaskStatusIntent = { id: 'moving', target: 'todo', sentAt: 3, at: 5 };
+        const backlog = { status: 'backlog', ids: ['moving', 'stays'], total: sourceUnloaded + 2 };
+        const todo: { status: TaskStatus; ids: string[]; total: number | undefined } = {
+          status: 'todo', ids: ['other'], total: targetUnloaded + 1,
+        };
+        if (event === 'waiting') {
+          target.data = undefined;
+          todo.ids = [];
+          todo.total = undefined;
+        }
+        if (event === 'placeholder') target.at = -1;
+        if (event === 'newer-source') source.at = 6;
+        if (event === 'before-send' || event === 'partial-after-send' || event === 'observed') {
+          backlog.ids = ['stays'];
+          backlog.total = sourceUnloaded + 1;
+          todo.ids = ['moving', 'other'];
+        }
+        if (event === 'before-send') todo.total = targetUnloaded + 2;
+        if (event === 'partial-after-send') {
+          target.at = 4;
+          target.data = makeColumn('todo', 4, ['other'], targetUnloaded + 2).data;
+          todo.total = targetUnloaded + 2;
+        }
+        if (event === 'observed') {
+          target.at = 6;
+          target.data = makeColumn('todo', 6, ['moving', 'other'], targetUnloaded + 2).data;
+          todo.total = targetUnloaded + 2;
+        }
+        const columns = [source, target];
+        const result = projectStatusColumns(columns, fixtureView(columns, [move]));
+        expect(result.map(({ status, items, total }) => ({
+          status, ids: items.map(({ id }) => id).sort(), total,
+        }))).toEqual([backlog, todo]);
+      },
+    ), { seed: 5005, numRuns: 100 });
   });
 });
 
@@ -202,7 +220,7 @@ type BoardEvent =
   | 'reread-todo-without-1-partial'
   | 'reread-todo-without-1-full'
   | 'load-more-backlog'
-  | 'fail-page-backlog'
+  | 'fail-full-backlog'
   | 'toggle-filter'
   | 'session-end';
 
@@ -221,7 +239,7 @@ const BOARD_EVENTS: readonly BoardEvent[] = [
   'reread-todo-without-1-partial',
   'reread-todo-without-1-full',
   'load-more-backlog',
-  'fail-page-backlog',
+  'fail-full-backlog',
   'toggle-filter',
   'session-end',
 ];
@@ -275,7 +293,7 @@ async function mountBoardPropertyHarness() {
   listTasksMock.mockImplementation(async ({ status, cursor } = {}) => {
     const answer = nextResponseOverride?.(status, cursor) ?? defaultAnswer(status, cursor);
     if (answer === 'fail') {
-      throw new ApiError(500, { code: 'internal.unexpected', message: 'page failed' });
+      throw new ApiError(500, { code: 'internal.unexpected', message: 'full read failed' });
     }
     if (status) {
       const key = `${status}:${cursor ?? '0'}`;
@@ -305,9 +323,7 @@ async function mountBoardPropertyHarness() {
       const caches = {
         mode: 'status' as const,
         summaryScope: scope,
-          columnKey: (status: TaskStatus) => taskBoardColumnKey(scope, filters, status),
-        ensureColumn: (status: TaskStatus) =>
-          client.ensureInfiniteQueryData(taskBoardColumnOptions(scope, filters, status)),
+        columnKey: (status: TaskStatus) => taskBoardColumnKey(scope, filters, status),
       };
       const transition = useTaskStatusTransition(caches, JSON.stringify(scope));
       return { board, transition, scope };
@@ -354,7 +370,7 @@ async function mountBoardPropertyHarness() {
 
     // 4. Session end leaves ledger empty.
     if (!model.sessionAlive) {
-      expect(saveLedgerSize(client)).toBe(0);
+      expect(taskQueueSize(client)).toBe(0);
     }
   }
 
@@ -393,13 +409,7 @@ type Real = Awaited<ReturnType<typeof mountBoardPropertyHarness>>;
 function commandFor(event: BoardEvent): fc.AsyncCommand<BoardModel, Real> {
   return {
     toString: () => event,
-    check: (model) => {
-      if (!model.sessionAlive) return false;
-      if (event === 'save-accept' || event === 'save-refuse' || event === 'save-stale' || event === 'save-offline') {
-        return true;
-      }
-      return true;
-    },
+    check: (model) => model.sessionAlive,
     async run(model, real) {
       const findTask = (id: 'c1' | 'c2') =>
         real.hook.result.current.board.loaded.find((t) => t.id === id) ?? real.serverTasks[id];
@@ -532,7 +542,7 @@ function commandFor(event: BoardEvent): fc.AsyncCommand<BoardModel, Real> {
           });
           break;
         }
-        case 'fail-page-backlog': {
+        case 'fail-full-backlog': {
           real.setNextOverride(() => 'fail');
           await act(async () => {
             await real.hook.result.current.board.columns[0].query.refetch();
@@ -591,6 +601,7 @@ describe('useTaskStatusTransition mounted board property tests', () => {
                 const pending = real.pendingWrites.shift();
                 if (!pending) break;
                 const key = pending.taskId as 'c1' | 'c2';
+                model.serverStatus[key] = pending.target;
                 real.serverTasks[key] = { ...real.serverTasks[key], status: pending.target };
                 await act(async () => {
                   pending.resolve({ ...real.serverTasks[key], source: null });
@@ -607,16 +618,12 @@ describe('useTaskStatusTransition mounted board property tests', () => {
                 );
               });
 
-              // Verify read provenance exists on the production query client.
-              expect(readProvenance(real.client)).toBeDefined();
-              void nextReadOrder();
-
               // Once everything is settled and re-read, board equals server exactly.
               await waitFor(() => {
                 for (const col of real.hook.result.current.board.columns) {
-                  const expectedIds = Object.values(real.serverTasks)
-                    .filter((t) => t.status === col.status)
-                    .map((t) => t.id)
+                  const expectedIds = Object.entries(model.serverStatus)
+                    .filter(([, status]) => status === col.status)
+                    .map(([id]) => id)
                     .sort();
                   const actualIds = col.items.map((t) => t.id).sort();
                   expect(actualIds).toEqual(expectedIds);
@@ -652,10 +659,11 @@ describe('useTaskStatusTransition mounted board property tests', () => {
       target: 'todo',
       at: 2,
     }));
-    for (let i = 0; i < 50; i += 1) projectStatusColumns(cols, intents);
+    const view = fixtureView(cols, intents);
+    for (let i = 0; i < 50; i += 1) projectStatusColumns(cols, view);
     const runs = 1000;
     const t0 = performance.now();
-    for (let i = 0; i < runs; i += 1) projectStatusColumns(cols, intents);
+    for (let i = 0; i < runs; i += 1) projectStatusColumns(cols, view);
     const elapsed = performance.now() - t0;
     console.info(`[perf] projectStatusColumns 7x200x5: ${(elapsed / runs).toFixed(4)} ms/call (${runs} runs in ${elapsed.toFixed(1)} ms)`);
     expect(elapsed / runs).toBeLessThan(10);

@@ -801,8 +801,10 @@ describe('TaskBoardRoute keyboard dragging', () => {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    // No PATCH and no card in Doing until the destination can render it.
-    expect(updateTaskStatus).not.toHaveBeenCalled();
+    // The move is sent while the destination is still loading.
+    await waitFor(() => expect(updateTaskStatus).toHaveBeenCalledOnce());
+    expect(within(screen.getByLabelText('대기 열')).getByRole('button', { name: /TASK-1000:/ }))
+      .toHaveAttribute('aria-busy', 'true');
     expect(screen.getByLabelText('진행 중 열')).not.toHaveTextContent(task.display_id);
     await act(async () => {
       releaseDoing();
@@ -1329,6 +1331,9 @@ describe('TaskBoardRoute keyboard dragging', () => {
   it('abandons destination focus after rejection before the destination commits', async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     let rejectDestination!: (error: Error) => void;
+    let rejectWrite!: (error: ApiError) => void;
+    vi.mocked(updateTaskStatus).mockImplementationOnce(() =>
+      new Promise((_resolve, reject) => { rejectWrite = reject; }));
     const pending = new Promise<never>((_resolve, reject) => { rejectDestination = reject; });
     const read = boardList([task]);
     vi.mocked(listTasks).mockImplementation((options) =>
@@ -1352,10 +1357,10 @@ describe('TaskBoardRoute keyboard dragging', () => {
     fireEvent.keyDown(document, { key: ' ', code: 'Space' });
     const destinationColumn = within(screen.getByLabelText('진행 중 열'));
     expect(destinationColumn.queryByRole('button', { name: /TASK-1000:/ })).toBeNull();
-    expect(updateTaskStatus).not.toHaveBeenCalled();
+    await waitFor(() => expect(updateTaskStatus).toHaveBeenCalledOnce());
     await act(async () => rejectDestination(new Error('Destination read rejected')));
     await destinationColumn.findByRole('alert');
-    expect(updateTaskStatus).not.toHaveBeenCalled();
+    await act(async () => rejectWrite(new ApiError(409, { code: 'conflict.stale_write', message: 'rejected' })));
     await waitFor(() => expect(client.isMutating()).toBe(0));
     await waitFor(() => expect(client.isFetching({ queryKey: ['tasks'] })).toBe(0));
     const returned = await within(screen.getByLabelText('대기 열')).findByRole('button', {

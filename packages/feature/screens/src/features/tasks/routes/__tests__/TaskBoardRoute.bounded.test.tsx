@@ -204,6 +204,7 @@ function startServer(initial: TaskDto[], { checkVersions = false } = {}) {
     patch: new Map<string, { gate: Promise<void>; fail: boolean }>(),
     release: new Map<string, (fail: boolean) => void>(),
     read: new Map<TaskStatus, Promise<void>>(),
+    failColumn: new Set<TaskStatus>(),
     failPage: false,
   };
   const json = (body: unknown, status = 200) =>
@@ -229,6 +230,9 @@ function startServer(initial: TaskDto[], { checkVersions = false } = {}) {
           grants.has(task.primary_managed_system_id) && (!filters.public_update || task.status === 'released'));
         if (holds.failPage && query.cursor) return json({ code: 'validation.invalid_input', message: 'invalid cursor' }, 400);
         if (query.status && query.limit !== 1) await holds.read.get(query.status);
+        if (query.status && query.limit !== 1 && holds.failColumn.has(query.status)) {
+          return json({ code: 'internal.unexpected', message: 'column failed' }, 500);
+        }
         if (holds.doingSummary && query.limit === 1 && query.status === 'doing') await holds.doingSummary;
         if (holds.lists) await new Promise(() => {});
         return json(body);
@@ -324,6 +328,95 @@ describe('bounded Task board (#1178)', () => {
   let server: Server;
   let backlog: TaskDto[];
   let done: TaskDto[];
+
+  it('drops a pending move when exact detail refuses first and rereads the columns', async () => {
+    const moving = makeTask('backlog');
+    const stays = makeTask('backlog', { primary_managed_system_id: OTHER_MS });
+    const model = startServer([moving, stays]);
+    const { client } = mount({ selectedParam: moving.id }, createFeatureQueryClient());
+    await waitFor(() => expect(cardsIn('backlog')).toHaveLength(2));
+    model.hold(moving.id);
+    await drag(moving, 'todo');
+    expect(cardsIn('todo')).toHaveLength(1);
+    model.grants.delete(MS);
+    let release!: () => void;
+    model.holds.read.set('backlog', new Promise<void>((resolve) => { release = resolve; }));
+    const before = model.boardLists().length;
+    await act(async () => { await client.refetchQueries({ queryKey: ['task', moving.id] }); });
+    await waitFor(() => expect(cardsIn('todo')).toHaveLength(0));
+    expect(cardsIn('backlog')).toHaveLength(2);
+    await waitFor(() => expect(model.boardLists().length).toBeGreaterThan(before));
+    await act(async () => release());
+    await waitFor(() => expect(cardsIn('backlog')).toHaveLength(1));
+    expect(cardsIn('backlog')[0]).toHaveTextContent(stays.title);
+    await act(async () => model.holds.release.get(moving.id)?.(false));
+  });
+
+  it('uses a detail answer after acknowledgement in the board and Next', async () => {
+    const moving = makeTask('backlog');
+    const model = startServer([moving]);
+    const { client } = mount({ selectedParam: moving.id }, createFeatureQueryClient());
+    const next = await screen.findByRole('button', { name: '다음 상태로 이동' });
+    await waitFor(() => expect(cardsIn('backlog')).toHaveLength(1));
+    model.hold(moving.id);
+    await drag(moving, 'todo');
+    model.holds.lists = true;
+    await act(async () => model.holds.release.get(moving.id)?.(false));
+    await waitFor(() => expect(client.isMutating()).toBe(0));
+    moving.status = 'doing';
+    await act(async () => { await client.refetchQueries({ queryKey: ['task', moving.id] }); });
+    await waitFor(() => expect(cardsIn('doing')).toHaveLength(1));
+    expect(cardsIn('todo')).toHaveLength(0);
+    fireEvent.click(next);
+    await waitFor(() => expect(model.patches.at(-1)?.body).toEqual({ status: 'review' }));
+  });
+
+  it('sends a move before a first destination read fails and still sends the next gesture', async () => {
+    const moving = makeTask('backlog');
+    const model = startServer([moving]);
+    let release!: () => void;
+    model.holds.read.set('todo', new Promise<void>((resolve) => { release = resolve; }));
+    model.holds.failColumn.add('todo');
+    const client = createFeatureQueryClient();
+    client.setDefaultOptions({ queries: { retry: false } });
+    mount({ selectedParam: moving.id }, client);
+    await waitFor(() => expect(cardsIn('backlog')).toHaveLength(1));
+    model.hold(moving.id);
+    await drag(moving, 'todo');
+    expect(cardsIn('backlog')).toHaveLength(1);
+    await act(async () => release());
+    await within(column('todo')).findByRole('button', { name: HOME_INBOX_COPY.retry });
+    expect(model.patches.map(({ body }) => body)).toEqual([{ status: 'todo' }]);
+    await drag(moving, 'doing');
+    await act(async () => model.holds.release.get(moving.id)?.(false));
+    await waitFor(() => expect(model.patches.map(({ body }) => body)).toEqual([
+      { status: 'todo' }, { status: 'doing' },
+    ]));
+  });
+
+  it('keeps one card when the new search source answers before the destination', async () => {
+    const moving = makeTask('backlog', { title: 'Matching task' });
+    const model = startServer([moving]);
+    const { rerenderBoard, client } = mount({}, createFeatureQueryClient());
+    await waitFor(() => expect(headerCount('todo')).toHaveTextContent(/^0$/));
+    await waitFor(() => expect(cardsIn('backlog')).toHaveLength(1));
+    model.hold(moving.id);
+    await drag(moving, 'todo');
+    expect(cardsIn('todo')).toHaveLength(1);
+    let release!: () => void;
+    model.holds.read.set('todo', new Promise<void>((resolve) => { release = resolve; }));
+    rerenderBoard({ q: 'Matching' });
+    await waitFor(() => expect(client.getQueryCache().findAll({ queryKey: ['tasks', 'board'] }).some(
+      (query) => (query.queryKey[2] as { q?: string; status: string }).q === 'Matching' &&
+        (query.queryKey[2] as { status: string }).status === 'backlog' && query.state.status === 'success',
+    )).toBe(true));
+    expect(cardsIn('backlog')).toHaveLength(1);
+    expect(cardsIn('todo')).toHaveLength(0);
+    await act(async () => release());
+    await waitFor(() => expect(cardsIn('todo')).toHaveLength(1));
+    expect(cardsIn('backlog')).toHaveLength(0);
+    await act(async () => model.holds.release.get(moving.id)?.(false));
+  });
 
   it('drops a Released card and its source count when its wanted status leaves the public-update filter', async () => {
     const moving = makeTask('released');
