@@ -18,14 +18,13 @@ import type * as PermissionCheckModule from '../../../../../lib/cross-system/use
 vi.mock('../VocTriageScreen', async (original) => {
   const { triageQueuePhase } = await original<typeof VocTriageScreenModule>();
   return {
-  VocTriageScreen: ({ items, queueFooter, hasMore, queueRead, onRetryQueue, onSelectVoc }: VocTriageScreenProps) => (
+  VocTriageScreen: ({ items, queueFooter, hasMore, queueRead, onSelectVoc }: VocTriageScreenProps) => (
     <TriageQueue
       vocs={items}
       {...(hasMore === true ? { hasMore } : {})}
       selectedId={null}
       onSelect={(id) => onSelectVoc(id)}
       {...triageQueuePhase(queueRead, items.length)}
-      {...(onRetryQueue !== undefined ? { onRetryQueue } : {})}
     >
       {queueFooter}
     </TriageQueue>
@@ -200,7 +199,8 @@ async function checkTimeline(timeline: Command[]) {
     if (failed.has(tab) && keptRows.length > 0 && now.length > 0) {
       const queue = region();
       expect(queue !== null && within(queue).queryByRole('button', { name: '다시 시도' }) !== null).toBe(true);
-      expect(queue === null || within(queue).queryByRole('button', { name: '더 보기' }) === null).toBe(true);
+      const more = queue && within(queue).queryByRole('button', { name: '더 보기' });
+      expect(!more || more.getAttribute('aria-disabled') === 'true').toBe(true);
     }
   };
   const view = render(ui());

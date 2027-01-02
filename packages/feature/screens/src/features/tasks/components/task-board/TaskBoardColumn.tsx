@@ -4,7 +4,7 @@ import type { TaskDto, TaskStatus } from '@ap/feature-shared';
 import { InternalTaskBadge } from '../../../../ui/index';
 import { Button, useFocusHome } from '@ap/ui';
 import { useDroppable } from '@dnd-kit/core';
-import { useRef } from 'react';
+import { type ComponentProps, useRef } from 'react';
 
 import { resolveTaskAssignee, taskTeamLabel } from '../../adapters/taskDisplayAdapters';
 import { TaskBoardCard } from './TaskBoardCard';
@@ -31,9 +31,9 @@ export function TaskBoardColumn({
   tasks: TaskDto[];
   /** Server total for the column; `null` while unknown. Defaults to the loaded count. */
   total?: number | null | undefined;
-  /** A failed refresh can show both the retained cards and the retry. */
+  /** `error`: never read. A failed re-read of a column that was is told once, over the board. */
   state?: 'ready' | 'loading' | 'error';
-  paging?: { hasMore: boolean; loadingMore: boolean; failed: boolean; onLoadMore: () => void };
+  paging?: Omit<ComponentProps<typeof ListLoadMore>, 'buttonRef'>;
   onRetry?: () => void;
   groupBy: TaskBoardGroupBy;
   selectedId: string | null;
@@ -118,12 +118,7 @@ export function TaskBoardColumn({
           )}
         </div>
         {paging ? (
-          <ListLoadMore
-            hasMore={paging.hasMore}
-            loadingMore={paging.loadingMore}
-            failed={paging.failed}
-            onLoadMore={paging.onLoadMore}
-          />
+          <ListLoadMore {...paging} />
         ) : null}
       </div>
     </section>

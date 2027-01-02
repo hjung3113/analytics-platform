@@ -4,6 +4,8 @@
 // route's concern. Screens live in features/voc-cluster per AGENTS ownership.
 
 import { ListStateMessage } from '../../../../components/ListStateMessage';
+import { ListNotice } from '../../../../lib/query/ReadContent';
+import { answeredEmpty, listView, type ListView } from '../../../../lib/query/list-view';
 import { useHostPrimaryActionTarget } from '../../../../lib/host/host-seam';
 import { ScopedListDenialCard } from '../../../../components/ScopedListDenialCard';
 import { useVocClusterDetail } from '../../hooks/useVocClusterDetail';
@@ -220,7 +222,7 @@ export function VocClusterListShell({
   const scopedPermission = useClusterEmptyListPermission({
     systemId,
     actorContext,
-    empty: listQuery.data !== undefined && !listQuery.isPlaceholderData && clusters.length === 0,
+    empty: answeredEmpty([listQuery], clusters.length),
   });
   const scopedBlocked = scopedPermission.state === 'blocked';
   const keepsSelection = scopedBlocked && !isPermissionDenied(listQuery.error) &&
@@ -234,8 +236,9 @@ export function VocClusterListShell({
   });
   const checkingScope = scopedPermission.state === 'checking';
   const scopeUnverified = checkingScope || scopedPermission.state === 'error';
-  const listPending = listQuery.isPending || listQuery.isPlaceholderData || checkingScope;
-  const listUsable = listQuery.isSuccess && !listPending && !scopeUnverified && !denied;
+  const view = listView({ reads: [listQuery], rows: clusters.length, gate: scopedPermission, denied });
+  const listPending = view.body === 'waiting';
+  const listUsable = (view.body === 'rows' || view.body === 'empty') && view.notice === null;
   const suggestionsQuery = useClusterSuggestions(managedSystemId, actorContext, eligible && !denied);
   const sessionContext = `${managedSystemId ?? 'all'}:${actorContext}`;
   const [tab, setTab] = useState<{ active: ClusterTab; resetFor: string | undefined }>({
@@ -260,7 +263,7 @@ export function VocClusterListShell({
     (suggestionsQuery.confirmed !== undefined || sessionInContext);
   const awaitingScopedList = systemId !== undefined && listPending && !sessionInContext;
   const showSuggestionsTab = eligible && suggestionsAvailable && !denied &&
-    !listQuery.isLoadingError && !awaitingScopedList && (!scopeUnverified || sessionInContext);
+    (view.body !== 'failed' || scopedPermission.state === 'error') && !awaitingScopedList && (!scopeUnverified || sessionInContext);
   const suggestionMode = suggestionTabActive && showSuggestionsTab;
   const automaticExit = suggestionTabActive && !suggestionMode && (denied || !listPending);
   const pauseClusterSelection = suggestionTabActive || selectionPaused;
@@ -365,6 +368,7 @@ export function VocClusterListShell({
     (selectedVisibleInList || resolvedAbsentDetailIsVisible);
 
   const primaryActionTarget = useHostPrimaryActionTarget();
+  const listRegionRef = React.useRef<HTMLDivElement>(null);
   const shell = (
     <ListShell
       // A denied list shows only its card: the page head already names the screen (#2677).
@@ -380,6 +384,7 @@ export function VocClusterListShell({
           ),
         },
       })}
+      {...(suggestionMode ? {} : { notice: <ListNotice view={view} detailRef={listRegionRef} /> })}
       list={<>
         {primaryActionTarget !== null ? primaryAction : null}
         {denied ? (
@@ -408,10 +413,8 @@ export function VocClusterListShell({
         <ClusterListBody
           clusters={visibleClusters}
           allClusters={clusters}
-          isPending={listPending}
-          isError={listQuery.isError || scopedPermission.state === 'error'}
-          showRows={scopedPermission.state !== 'error'}
-          onRetry={scopedPermission.state === 'error' ? scopedPermission.retry : () => void listQuery.refetch()}
+          view={view}
+          panelRef={listRegionRef}
           selectedId={selectedId}
           onSelect={(id) => {
             setSelectionPaused(false);
@@ -481,10 +484,8 @@ function dot() {
 function ClusterListBody({
   clusters,
   allClusters,
-  isPending,
-  isError,
-  showRows,
-  onRetry,
+  view,
+  panelRef,
   selectedId,
   onSelect,
   activeTab,
@@ -495,10 +496,8 @@ function ClusterListBody({
 }: {
   clusters: VocClusterListPresentation[];
   allClusters: VocClusterListPresentation[];
-  isPending: boolean;
-  isError: boolean;
-  showRows: boolean;
-  onRetry: () => void;
+  view: ListView;
+  panelRef: React.RefObject<HTMLDivElement | null>;
   selectedId: string | null;
   onSelect: (id: string) => void;
   activeTab: ClusterTab;
@@ -510,7 +509,7 @@ function ClusterListBody({
   // #706 — counts are unknown until the list read succeeds (covers pending,
   // error, and refetch-after-error without data); unknown must never render
   // as 0 (ListTabs renders badgeCount only when set).
-  const countsKnown = !isPending && !isError;
+  const countsKnown = view.body === 'rows' || view.body === 'empty';
   const tabs: ListToolbarTab[] = [
     {
       value: 'all',
@@ -565,27 +564,28 @@ function ClusterListBody({
       />
 
       <div
+        ref={panelRef}
+        tabIndex={-1}
         id="cluster-list-panel"
         role="tabpanel"
         aria-labelledby={`cluster-tab-${activeTab}`}
       >
-        {isError && !(activeTab === 'suggestions' && suggestionList) && (
+        {activeTab === 'suggestions' && suggestionList ? (
+          suggestionList
+        ) : view.body === 'failed' ? (
           <div data-testid="cluster-list-error">
             <ListStateMessage
               variant="error"
               title="반복 VOC 목록을 불러오지 못했습니다"
               body="잠시 후 다시 시도하세요."
-              action={{ label: '다시 시도', onClick: onRetry }}
+              action={{ label: '다시 시도', onClick: view.retry }}
             />
           </div>
-        )}
-        {activeTab === 'suggestions' && suggestionList ? (
-          suggestionList
-        ) : isPending ? (
+        ) : view.body === 'waiting' ? (
           <div className="space-y-2 p-4" data-testid="cluster-list-skeleton">
             <SkeletonRows count={3} size="compact" />
           </div>
-        ) : !showRows || (isError && allClusters.length === 0) ? null : allClusters.length === 0 ? (
+        ) : view.body === 'empty' ? (
           <div data-testid="cluster-empty-state">
             <ListStateMessage
               variant="empty"

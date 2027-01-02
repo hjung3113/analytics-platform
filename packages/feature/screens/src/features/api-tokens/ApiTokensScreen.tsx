@@ -1,3 +1,5 @@
+import { RereadFailedNotice } from '../../components/RereadFailedNotice';
+import { listView } from '../../lib/query/list-view';
 import { withdrawsRecord } from '../../lib/query/refused-read';
 import { readableActorLabel } from '../../lib/cross-system/actor-labels';
 import { type ReactNode, type RefObject, useRef, useState } from 'react';
@@ -80,6 +82,8 @@ export function ApiTokensScreen({ service = false, canManageService = false, ren
     retry: false,
   });
   const rows = tokens.data?.items ?? [];
+  const view = listView({ reads: [tokens], rows: rows.length });
+  const listRef = useRef<HTMLDivElement>(null);
   if (revoke && withdrawsRecord(tokens.error)) setRevoke(null);
   const canRevoke = tokens.isSuccess && rows.some(row => row.id === revoke?.id && !row.revokedAt);
   const actorIds = [...new Set(rows.map(row => row.actorId).filter(Boolean))].sort();
@@ -123,7 +127,7 @@ export function ApiTokensScreen({ service = false, canManageService = false, ren
     }
     finally { revokeLock.current = false; setRevoking(false); }
   }
-  return <div className="flex w-full flex-col gap-4 break-keep" data-testid={service ? 'service-tokens' : 'api-tokens'}>
+  return <div ref={listRef} tabIndex={-1} className="flex w-full flex-col gap-4 break-keep" data-testid={service ? 'service-tokens' : 'api-tokens'}>
     <HostPrimaryAction>{primary}</HostPrimaryAction>
     <div className="flex items-center justify-between gap-4">
       <p className="text-sm text-text-secondary">{service ? COPY.serviceList : COPY.personalIntersection}</p>
@@ -132,9 +136,10 @@ export function ApiTokensScreen({ service = false, canManageService = false, ren
         <label className="flex items-center gap-2 text-sm"><Checkbox checked={kind === undefined} onCheckedChange={value => write(previous => ({ ...previous, kind: value === true ? 'all' : undefined }))} />{COPY.includePersonal}</label>
       </div> : null}
     </div>
-    {tokens.isPending && <p role="status">{COPY.loading}</p>}
-    {tokens.isError && <Callout tone="red" title={mapUnknownError(tokens.error).message} action={<Button variant="secondary" size="sm" onClick={() => void tokens.refetch()}>{COPY.retry}</Button>}>{null}</Callout>}
-    {tokens.data && (rows.length === 0 ? <><EmptyState icon={<KeyRound className="size-4" />} title={noExpiry || page.index > 0 ? COPY.noResults : COPY.empty} body={COPY.emptyHint} action={<Button variant="primary" size="sm" disabled={issuing || revoking} onClick={() => setIssuing(true)}>{COPY.firstIssue}</Button>} />{page.index > 0 ? pagination : null}</>
+    {view.notice && <RereadFailedNotice failure={view.notice} detailRef={listRef} framed />}
+    {view.body === 'waiting' && <p role="status">{COPY.loading}</p>}
+    {view.body === 'failed' && <Callout tone="red" title={mapUnknownError(view.error).message} action={<Button variant="secondary" size="sm" onClick={view.retry}>{COPY.retry}</Button>}>{null}</Callout>}
+    {(view.body === 'rows' || view.body === 'empty') && (view.body === 'empty' ? <><EmptyState icon={<KeyRound className="size-4" />} title={noExpiry || page.index > 0 ? COPY.noResults : COPY.empty} body={COPY.emptyHint} action={<Button variant="primary" size="sm" disabled={issuing || revoking} onClick={() => setIssuing(true)}>{COPY.firstIssue}</Button>} />{page.index > 0 ? pagination : null}</>
       : renderTable({ rows, columns, preferenceKey: service ? 'service-tokens' : 'api-tokens',
         summary: `현재 페이지 ${rows.length}건 · ${page.index + 1}페이지`, pagination,
         rowAction: row => row.revokedAt ? <span className="text-xs text-text-muted">폐기 완료</span> : <Button variant="secondary" size="toolbar" aria-label={`${row.name} 폐기`} disabled={issuing || revoking || !tokens.isSuccess} onClick={() => { setRevokeError(null); setRevoke(row); }}>폐기</Button>,

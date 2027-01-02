@@ -1,8 +1,11 @@
+import { behindGate } from '../../../lib/query/read-retention';
 import { actorLabelsById } from '../../../lib/cross-system/actor-labels';
 import { personFallbackLabel } from '@ap/ui';
 import { readErrorMessage } from '../../../lib/copy/rate-limit';
 import { ListStateMessage } from '../../../components/ListStateMessage';
 import { ScopedListDenialCard } from '../../../components/ScopedListDenialCard';
+import { ListNotice } from '../../../lib/query/ReadContent';
+import { answeredEmpty, listView } from '../../../lib/query/list-view';
 import { mapUnknownError } from '../../../lib/api/errorMapper';
 import { listMilestones } from '../../../lib/api/milestones';
 import { ApiError, isPermissionDenied } from '../../../lib/api/types';
@@ -194,6 +197,7 @@ const BOARD_VIEW = 'board';
 const REQUESTS_VIEW = 'requests';
 
 export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }: TaskBoardScreenProps) {
+  const boardRegionRef = React.useRef<HTMLDivElement>(null);
   const hostSearch = useHostSearch();
   const {
     q,
@@ -398,6 +402,7 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
 
   const milestoneChoices = useQuery({
     queryKey: ['milestones', 'board-options', managedSystem ?? null] as const,
+    meta: behindGate('milestones', managedSystem),
     queryFn: ({ signal }) =>
       listMilestones({
         signal,
@@ -492,17 +497,10 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
     }
   }
 
-  const states = queryStates.map((query) => ({
-    query,
-    pending: query.isPending,
-    errored: query.isError && query.data === undefined,
-  }));
   const primaryEmpty = data.serverEmpty;
   const summaryEmpty = summary.empty.all || summary.empty.unassigned || summary.empty.doing;
   const milestoneChoicesEmpty =
-    milestoneChoices.isSuccess &&
-    !milestoneChoices.isPlaceholderData &&
-    milestoneChoices.data.items.length === 0;
+    answeredEmpty([milestoneChoices], milestoneChoices.data?.items.length ?? 0);
   const scopedPermission = useScopedEmptyListPermission({
     capability,
     managedSystemId: managedSystem,
@@ -576,13 +574,18 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
   }
   // A card to draw needs no answer of a list: each column then tells its own loading or failure beside it. Empty answers of a
   // system are different: whether the person may still read it has to be known first.
-  const nothingDrawn = data.loaded.length === 0;
-  const boardLoading =
-    (primaryEmpty && scopedPermission.state === 'checking') ||
-    (nothingDrawn && states.every(({ pending }) => pending));
-  const scopeCheckFailed = primaryEmpty && scopedPermission.state === 'error';
-  const boardError = scopeCheckFailed || (nothingDrawn && states.every(({ errored }) => errored));
-  const firstError = states.find(({ errored }) => errored)?.query.error;
+  const gateOpen = primaryEmpty && (scopedPermission.state === 'checking' || scopedPermission.state === 'error');
+  const board = listView({
+    reads: queryStates as [(typeof queryStates)[number]],
+    rows: gateOpen ? 0 : items.length,
+    ...(primaryEmpty ? { gate: scopedPermission } : {}),
+  });
+  // A column says what its own list answered. A moved card in it does not answer for that list.
+  const columnViews = data.columns.map((column) => listView({ reads: [column.query], rows: column.serverRows }));
+  // Columns that differ are drawn, each in its own state. Alike, they are one board.
+  const alike = !statusGrouping || columnViews.every((view) => view.body === columnViews[0]?.body);
+  const boardLoading = alike && board.body === 'waiting';
+  const boardError = alike && board.body === 'failed';
   const settled = queryStates.every(
     (query) =>
       query.isSuccess &&
@@ -592,10 +595,10 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
     ? data.columns.every((column) => column.total !== undefined)
       ? data.columns.reduce((sum, column) => sum + (column.total ?? 0), 0)
       : undefined
-    : data.openSet.isSuccess
+    : data.openSet.data !== undefined
       ? data.openItems.length
       : undefined;
-  const boardEmpty = settled && totalCount === 0 && !hasPersonalFilters;
+  const boardEmpty = board.body === 'empty' && totalCount === 0 && !hasPersonalFilters;
   const activeTask = dragTask && !data.statusView.refused(dragTask.id) ? dragTask : null;
   const activeAssignee = activeTask
     ? resolveTaskAssignee(activeTask.assignee_actor_id, actorNames)
@@ -672,15 +675,10 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
             <ListStateMessage
               variant="error"
               title="Task 보드를 불러오지 못했습니다."
-              body={mapUnknownError(firstError).message}
+              body={mapUnknownError(board.error).message}
               action={{
                 label: '다시 시도',
-                onClick: () => {
-                  if (scopeCheckFailed) scopedPermission.retry();
-                  if (states.every(({ errored }) => errored)) {
-                    for (const { query } of states) void query.refetch();
-                  }
-                },
+                onClick: board.retry,
               }}
             />
           </div>
@@ -726,6 +724,8 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
                 valueClassName="text-accent-success"
               />
             </div>
+            <ListNotice view={board} detailRef={boardRegionRef} />
+            <div ref={boardRegionRef} tabIndex={-1} className="flex min-h-0 flex-1 flex-col">
             {boardEmpty && q ? (
               <ListStateMessage
                 variant="filtered"
@@ -773,9 +773,8 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
                   {columns.map((column, index) => {
                     const source = statusGrouping ? data.columns[index] : undefined;
                     const query = source?.query;
-                    const state = query?.isError && !query.isFetchNextPageError
-                      ? 'error'
-                      : query && query.data === undefined ? 'loading' : 'ready';
+                    const view = statusGrouping ? columnViews[index] : undefined;
+                    const state = view?.body === 'failed' ? 'error' : view?.body === 'waiting' ? 'loading' : 'ready';
                     return (
                       <TaskBoardColumn
                         key={column.key}
@@ -790,15 +789,10 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
                           ? { total: source.total ?? (state === 'ready' ? undefined : null) }
                           : {})}
                         state={state}
-                        {...(query
+                        {...(query && view
                           ? {
-                              paging: {
-                                hasMore: query.hasNextPage,
-                                loadingMore: query.isFetchingNextPage,
-                                failed: query.isFetchNextPageError,
-                                onLoadMore: () => void query.fetchNextPage(),
-                              },
-                              onRetry: () => void query.refetch({ cancelRefetch: false }),
+                              paging: { ...view.more, onLoadMore: () => void query.fetchNextPage() },
+                              onRetry: view.retry,
                             }
                           : {})}
                         groupBy={groupBy}
@@ -837,6 +831,7 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
                 )}
               </TaskBoardDndContext>
             )}
+            </div>
           </>
         )}
       </div>

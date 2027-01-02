@@ -1,6 +1,7 @@
 import { ListDenialFocus } from '../../../components/ListAccessRequestPanel';
 import { ListLoadMore } from '../../../components/ListLoadMore';
 import { ListStateMessage } from '../../../components/ListStateMessage';
+import { ListNotice } from '../../../lib/query/ReadContent';
 import { PERMISSION_BLOCKED_REASONS } from '../../../lib/copy/permission-reasons';
 import { TASK_REQUEST_COPY, TASK_REQUEST_LINK_MISSING_MESSAGE } from '../../../lib/copy/task-requests';
 import { RESPONSIBILITY_COPY } from '../../../lib/copy/tasks';
@@ -104,8 +105,9 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
   }, []);
   const listRef = useRef<HTMLDivElement>(null);
   const loadMoreButtonRef = useRef<HTMLButtonElement>(null);
+  const listRegionRef = useRef<HTMLDivElement>(null);
   const queueRetryButton = useCallback(() =>
-    listRef.current?.querySelector<HTMLButtonElement>('[data-testid="list-state-message"][data-variant="error"] button') ?? null,
+    listRegionRef.current?.querySelector<HTMLButtonElement>('[role="alert"] button, [data-testid="list-state-message"][data-variant="error"] button') ?? null,
   []);
   const denialCard = useRef<HTMLDivElement>(null);
   const replaceSelection = useCallback(
@@ -129,7 +131,9 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
     keepMissingSelection: renderMissingDetail !== undefined,
     ...(detailOnly ? { detailOnly } : {}),
   });
-  useDenialFocusReturn(!detailOnly && !queue.isLoading && queue.permissionDeniedError !== null, denialCard);
+  const { view } = queue;
+  const refused = view.body === 'refused';
+  useDenialFocusReturn(!detailOnly && refused, denialCard);
   // The reviewer filter is fully controlled by the committed search state
   // (route props on history navigation), so Back/Forward always re-sync it.
   const eligibleActors = useEligibleResponsibilityActors(true);
@@ -150,7 +154,7 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
   const reviewerFilterActive = activeReviewer !== undefined || activeTeam !== undefined;
   // Reviewer filtering needs `finding.manage` (Admin or scoped Developer);
   // the control stays hidden when the queue itself is permission-blocked.
-  const showReviewerFilter = !queue.permissionDeniedError && queue.currentRole !== 'user';
+  const showReviewerFilter = !refused && queue.currentRole !== 'user';
   const applyFilterValue = (value: string) => {
     if (value === 'all') changeReviewer(undefined, undefined);
     else if (value === 'me') changeReviewer('me', undefined);
@@ -172,8 +176,8 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
   ]);
   const readStates = useTaskRequestReadStates();
   const handoffRead = handoff ? readStates?.[taskRequestReadStateKey(handoff.item.id)] : undefined;
-  const queueLost = !detailOnly && (queue.queueReadRefused || (queue.hasError && !queue.hasReadAnswer));
-  if (handoff && (handoffRead?.denied || (queueLost && !queue.permissionDeniedError))) setHandoff(null);
+  const queueLost = !detailOnly && queue.queueLost;
+  if (handoff && (handoffRead?.denied || (queueLost && !refused))) setHandoff(null);
   const retainedPanel =
     !queueLost &&
     !queue.detachedReadDenied &&
@@ -184,7 +188,7 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
       ? handoff
       : null;
   useEffect(() => {
-    if (!queue.permissionDeniedError || !handoff) return;
+    if (!refused || !handoff) return;
     const frame = requestAnimationFrame(() => {
       const heading = listRef.current?.querySelector<HTMLElement>('[data-state="denied"] h4');
       if (heading) {
@@ -194,7 +198,7 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
       clearHandoff();
     });
     return () => cancelAnimationFrame(frame);
-  }, [queue.permissionDeniedError, handoff, clearHandoff]);
+  }, [refused, handoff, clearHandoff]);
   const listedItem = queue.shown.find(row => row.id === queue.selectedId);
   const selectedInQueue = listedItem !== undefined;
   const [openedInQueue, setOpenedInQueue] = useState<{
@@ -233,16 +237,16 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
   const panelItem = handoffItem ?? queue.selected ?? opened?.item ?? null;
   const recentlyApproved = panelItem !== null && queue.recentlyApprovedRequestId === panelItem.id;
   useEffect(() => {
-    if (!recentlyApproved || !queue.hasError || queue.permissionDeniedError) return;
+    if (!recentlyApproved || !queue.hasError || refused) return;
     const frame = requestAnimationFrame(() => {
       if (isFocusUnclaimed()) queueRetryButton()?.focus();
     });
     return () => cancelAnimationFrame(frame);
-  }, [recentlyApproved, queue.hasError, queue.permissionDeniedError, queueRetryButton]);
+  }, [recentlyApproved, queue.hasError, refused, queueRetryButton]);
   // Auto-close a drawer opened from this queue after a settled exclusion. A
   // just-approved request stays selected for conversion after leaving its tab,
   // and an open decision dialog holds the drawer until the user closes it.
-  const canJudgeMembership = selectedInQueue || !queue.hasMore || excludedByFilter;
+  const canJudgeMembership = selectedInQueue || !view.more.hasMore || excludedByFilter;
   const reviewerFilterRef = useRef<HTMLButtonElement>(null);
   const isInList =
     !retainedPanel &&
@@ -273,17 +277,17 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
     if (!retainedPanel || retainedPanel.result !== result) return null;
     if (result.status === 'approved') {
       if (queue.hasError) return queueRetryButton();
-      if (queue.loadMoreError) return loadMoreButtonRef.current;
+      if (view.more.failed) return loadMoreButtonRef.current ?? queueRetryButton();
       return document.querySelector<HTMLElement>('[data-testid="task-request-convert-action"]');
     }
-    if (queue.hasError || queue.isLoading) return null;
+    if (queue.hasError || view.body === 'waiting') return null;
     if (queue.selectedId !== null) {
       return (
         listRef.current?.querySelector<HTMLElement>(`[data-request-id="${queue.selectedId}"]`) ??
         null
       );
     }
-    if (!queue.queueSettled || queue.hasMore) return null;
+    if (!queue.queueSettled || view.more.hasMore) return null;
     const heading = listRef.current?.querySelector<HTMLElement>(
       '[data-testid="list-state-message"] p',
     );
@@ -303,7 +307,7 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
   }
   const phase = !settledOnce ? 'cached' : queue.shown.length === 0 ? 'empty' : 'rows';
   const selectedDocumentTitle =
-    (detailOnly || (!queue.isLoading && !queue.hasError)) &&
+    (detailOnly || (view.body !== 'waiting' && !queue.hasError)) &&
     queue.selected !== null &&
     queue.selectedId === queue.selected.id
       ? formatRecordDocumentTitle({
@@ -341,11 +345,10 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
       ? renderMissingDetail(selectedParam, () => queue.setSelectedId(null))
       : null
     : !detailOnly &&
-        queue.hasError &&
+        queueLost &&
         !retainedPanel &&
-        queue.queueReadRefused &&
         isInList !== false &&
-        (queue.permissionDeniedError !== null || !recentlyApproved)
+        (refused || !recentlyApproved)
       ? null
       : panelItem
           ? renderDetail(
@@ -381,12 +384,12 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
                 getCompletedFocusTarget: completedFocusTarget,
                 onDecisionCloseComplete: clearHandoff,
                 decisionRecovery:
-                  retainedPanel && (queue.hasError || queue.loadMoreError) ? (
+                  retainedPanel && (queue.hasError || view.more.failed) ? (
                     <div role="alert">
                       <p>Task 요청 목록을 불러오지 못했습니다</p>
                       <Button
                         type="button"
-                        onClick={queue.loadMoreError ? queue.loadMore : queue.refetch}
+                        onClick={view.more.failed ? queue.loadMore : (view.notice?.onRetry ?? view.retry)}
                       >
                         다시 시도
                       </Button>
@@ -423,7 +426,7 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
       <ListShell
         list={
           <>
-            {!queue.permissionDeniedError && <ListToolbar
+            {!refused && <ListToolbar
               tabs={queue.tabs}
               activeTab={queue.activeTab}
               onTabChange={(next) => {
@@ -480,11 +483,13 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
                 ) : undefined
               }
             />}
+            <div ref={listRegionRef} tabIndex={-1} className="flex min-h-0 flex-1 flex-col">
+            <ListNotice view={view} detailRef={listRegionRef} />
             <div ref={listRef} role={queueLabel ? 'group' : undefined} aria-label={queueLabel}
               tabIndex={queueLabel ? -1 : undefined} className="flex min-h-0 flex-1 flex-col focus:outline-2 focus:outline-focus-ring focus:-outline-offset-2">
-              {queue.isLoading ? (
+              {view.body === 'waiting' ? (
                 <div className="p-4 text-sm text-text-muted">Task 요청을 불러오는 중…</div>
-              ) : queue.permissionDeniedError ? (
+              ) : refused ? (
                 <ListDenialFocus container={denialCard} className="flex flex-col" label={TASK_REQUEST_COPY.queueTitle}>
                   <PermissionBlockedPanel
                     layout="card"
@@ -494,17 +499,14 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
                     reason={PERMISSION_BLOCKED_REASONS.taskRequestQueue}
                   />
                 </ListDenialFocus>
-              ) : null}
-              {queue.hasError && !queue.isLoading && !queue.permissionDeniedError && (
+              ) : view.body === 'failed' ? (
                 <ListStateMessage
                   variant="error"
                   title="Task 요청 목록을 불러오지 못했습니다"
                   body="잠시 후 다시 시도하세요."
-                  action={{ label: '다시 시도', onClick: queue.refetch }}
+                  action={{ label: '다시 시도', onClick: view.retry }}
                 />
-              )}
-              {!queue.isLoading && !queue.permissionDeniedError && !queue.queueReadRefused &&
-                (!queue.hasError || queue.shown.length > 0) && (
+              ) : (
                 <div
                   key={JSON.stringify([context, phase])}
                   ref={listMotion}
@@ -528,13 +530,10 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
                   ))}
                   <ListLoadMore
                     buttonRef={loadMoreButtonRef}
-                    hasMore={queue.hasMore}
-                    loadingMore={queue.loadingMore}
-                    failed={queue.loadMoreError}
+                    {...view.more}
                     onLoadMore={queue.loadMore}
                   />
-                  {!queue.hasError && queue.shown.length === 0 &&
-                    !queue.hasMore &&
+                  {view.body === 'empty' &&
                     (!retainedPanel || queue.queueSettled) &&
                     (isReviewFilteredEmpty ? (
                       <ListStateMessage
@@ -573,6 +572,7 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
                     ))}
                 </div>
               )}
+            </div>
             </div>
           </>
         }

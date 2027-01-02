@@ -10,11 +10,12 @@
 // Task panel is English. Manage permission opens the composer. For a Finding,
 // an open composer follows the notes read and submission checks permission.
 
+import { ListLoadMore } from '../../../components/ListLoadMore';
 import { ReadContent, ReadContentRegion } from '../../../lib/query/ReadContent';
 import { ApiError } from '../../../lib/api/types';
 import { personFallbackLabel } from '@ap/ui';
 import type { FindingStatus, TaskStatus } from '@ap/feature-shared';
-import { Button, EmptyState, PermissionBlockedPanel } from '@ap/ui';
+import { EmptyState, PermissionBlockedPanel } from '@ap/ui';
 import * as React from 'react';
 import { ProgressNoteEntry, type RenderStatusBadge } from './ProgressNoteEntry';
 import { ProgressNotesComposer } from './ProgressNotesComposer';
@@ -25,7 +26,6 @@ const COPY = {
     empty: '아직 진행 메모가 없습니다.',
     loading: '불러오는 중…',
     loadMore: '이전 항목 더보기',
-    loadingMore: '불러오는 중…',
     loadError: '진행 메모를 불러올 수 없습니다.',
     blockedCategory: '진행 메모',
     kindBadge: { note: '메모', status_change: '상태 변경' } as const,
@@ -34,7 +34,6 @@ const COPY = {
     empty: '아직 진행 메모가 없습니다.',
     loading: '불러오는 중…',
     loadMore: '이전 항목 더보기',
-    loadingMore: '불러오는 중…',
     loadError: '진행 메모를 불러올 수 없습니다.',
     blockedCategory: '진행 메모',
     kindBadge: { note: '메모', status_change: '상태 변경' } as const,
@@ -150,23 +149,20 @@ function ProgressNotesBody({
 
   return (
     <div className="flex flex-col" data-testid="progress-notes-section">
-      {query.hasNextPage && (
-        <div className="flex flex-wrap items-center justify-center gap-2 py-2">
-          {olderPageFailed && (
-            <span role="alert" className="text-sm text-accent-danger">
-              이전 항목을 불러오지 못했습니다.
-            </span>
-          )}
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => void query.fetchNextPage()}
-            disabled={(query.confirmed === undefined && !olderPageFailed) || query.isFetchingNextPage}
-          >
-            {query.isFetchingNextPage ? copy.loadingMore : olderPageFailed ? '다시 시도' : copy.loadMore}
-          </Button>
-        </div>
+      {olderPageFailed && (
+        <p role="alert" className="pt-2 text-center text-sm text-accent-danger">
+          이전 항목을 불러오지 못했습니다.
+        </p>
       )}
+      <ListLoadMore
+        label={copy.loadMore}
+        divider={false}
+        hasMore={query.hasNextPage}
+        loadingMore={query.isFetchingNextPage}
+        failed={olderPageFailed}
+        unavailable={query.confirmed === undefined && !olderPageFailed}
+        onLoadMore={() => void query.fetchNextPage()}
+      />
 
       {entries.length === 0 ? (
         <EmptyState size="sm" title={copy.empty} />

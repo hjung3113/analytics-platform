@@ -1,7 +1,11 @@
+import { behindGate } from '../../../lib/query/read-retention';
 import { PermissionDeniedCard } from '../../../components/PermissionDeniedCard';
 import { ScopedListDenialCard } from '../../../components/ScopedListDenialCard';
+import { ListLoadMore } from '../../../components/ListLoadMore';
 import { ListStateMessage } from '../../../components/ListStateMessage';
 import { rereadFailure, RereadFailedNotice, type RereadFailure } from '../../../components/RereadFailedNotice';
+import { ListNotice } from '../../../lib/query/ReadContent';
+import { answeredEmpty, listView } from '../../../lib/query/list-view';
 import { useMeBridge } from '../../../lib/api/me';
 import { ApiError } from '../../../lib/api/types';
 import { EVIDENCE_SOURCE_TYPE_LABELS } from '../../../lib/copy/enum-labels';
@@ -136,6 +140,7 @@ function EvidenceSession({
       ...evidenceInventoryQueryKey(), viewer, 'list',
       search.managedSystem, search.source, search.q, root,
     ],
+    meta: behindGate('findings', search.managedSystem),
     initialPageParam: root,
     getNextPageParam: (page: ListEvidenceInventoryResponse) => page.page.has_more ? page.page.cursor : undefined,
     queryFn: ({ pageParam, signal }): Promise<ListEvidenceInventoryResponse> =>
@@ -154,7 +159,6 @@ function EvidenceSession({
   });
   const loadedPages = list.data?.pages.length ?? 0;
   const needsMore = loadedPages > 0 && loadedPages < activeDepth && list.hasNextPage;
-  const listFailed = list.isError && (!list.isFetchNextPageError || needsMore);
   const visiblePages = list.data?.pages.slice(0, activeDepth) ?? [];
   const targetCursorRaw = list.data?.pageParams[visiblePages.length - 1];
   const targetCursor = typeof targetCursorRaw === 'string' ? targetCursorRaw : undefined;
@@ -162,14 +166,14 @@ function EvidenceSession({
   useEffect(() => {
     if (needsMore) {
       // The entry asks for more pages than loaded: continue with the fresh continuation while no read is running or failed.
-      if (!list.isFetching && !list.isError) void fetchNextPage({ cancelRefetch: false });
+      if (!list.isFetching && list.error === null) void fetchNextPage({ cancelRefetch: false });
       return;
     }
     // After a re-read names pages by new cursors (or ends sooner), replace the address in place with this position's cursor.
     if (list.isSuccess && !list.isFetching && visiblePages.length > 0 && search.cursor !== targetCursor) {
       write(() => ({ ...search, cursor: targetCursor }), { replace: true });
     }
-  }, [needsMore, list.isFetching, list.isError, list.isSuccess, visiblePages.length, search, targetCursor, fetchNextPage, write]);
+  }, [needsMore, list.isFetching, list.error, list.isSuccess, visiblePages.length, search, targetCursor, fetchNextPage, write]);
   const detail = useQuery({
     queryKey: [
       ...evidenceInventoryQueryKey(),
@@ -236,7 +240,7 @@ function EvidenceSession({
   const scopedPermission = useScopedEmptyListPermission({
     capability,
     managedSystemId: listSystemId(search.managedSystem),
-    empty: list.isSuccess && list.data.pages.every(page => page.items.length === 0),
+    empty: answeredEmpty([list], list.data?.pages.flatMap(page => page.items).length ?? 0),
     recheckPolicy: 'hold-request',
   });
   const { denied: listBlocked, cardProps, keptSystemId } = useListDenial({
@@ -261,10 +265,9 @@ function EvidenceSession({
       return replacement === 'gone' ? [] : [replacement ?? item];
     })).map(item => [item.id, item])).values(),
   ];
-  const retryList = () => {
-    if (list.isFetchNextPageError && needsMore) void fetchNextPage();
-    else void list.refetch();
-  };
+  const view = listView({ reads: [list], rows: items.length, gate: scopedPermission, denied: blocked });
+  // The address asks for a page that did not come.
+  const addressedPageFailed = view.body === 'rows' && view.more.failed && needsMore;
   const filtered = Boolean(search.source || search.q);
   function changeFilter(next: Search) {
     write(() => ({ ...next, cursor: undefined, pagePosition: undefined }));
@@ -281,12 +284,14 @@ function EvidenceSession({
     (row ?? searchRef.current?.querySelector<HTMLInputElement>('input'))?.focus();
     origin.current = null;
   }, [search.selected]);
+  const listRegionRef = useRef<HTMLDivElement>(null);
   const safeDetail = !blocked ? detail.data : undefined;
   return (
     <>
       <ListShell
+        notice={<ListNotice view={view} detailRef={listRegionRef} />}
         list={
-          <>
+          <div ref={listRegionRef} tabIndex={-1}>
             {/* A denied list read shows only its card; a denied selected detail keeps the list controls (#2677). */}
             {listBlocked ? null : (
               <>
@@ -329,7 +334,8 @@ function EvidenceSession({
                         disabled={manualRefresh}
                         onClick={() => {
                           setManualRefresh(true);
-                          retryList();
+                          if (addressedPageFailed) void fetchNextPage();
+                          else void list.refetch();
                           if (search.selected) void detail.refetch();
                         }}
                       >
@@ -376,21 +382,15 @@ function EvidenceSession({
                   description={archived ? PERMISSION_BLOCKED_REASONS.archivedSystem : COPY.blocked}
                 />
               </ListDenialFocus>
-            ) : scopedPermission.state === 'checking' || ((list.isPending || list.isFetching) && items.length === 0) ? (
+            ) : view.body === 'waiting' ? (
               <Skeleton className="h-32" role="status" aria-label={COPY.loading} />
-            ) : scopedPermission.state === 'error' ? (
+            ) : view.body === 'failed' ? (
               <ListStateMessage
                 variant="error"
                 title={COPY.error}
-                action={{ label: COPY.retry, onClick: scopedPermission.retry }}
+                action={{ label: COPY.retry, onClick: view.retry }}
               />
-            ) : listFailed && items.length === 0 ? (
-              <ListStateMessage
-                variant="error"
-                title={COPY.error}
-                action={{ label: COPY.retry, onClick: retryList }}
-              />
-            ) : items.length === 0 ? (
+            ) : view.body === 'empty' ? (
               filtered && search.source && search.q ? (
                 <ListStateMessage
                   variant="filtered"
@@ -469,41 +469,38 @@ function EvidenceSession({
                   />
                 ))
             )}
-            {!blocked && items.length > 0 && listFailed && (
-              <ListStateMessage
-                variant="error"
-                title={COPY.moreError}
-                action={{ label: COPY.retry, onClick: retryList }}
+            {addressedPageFailed && <ListStateMessage variant="error" title={COPY.moreError} />}
+            {view.body === 'rows' && (
+              <ListLoadMore
+                label={COPY.more}
+                hasMore={lastPage?.has_more === true}
+                loadingMore={false}
+                failed={addressedPageFailed}
+                unavailable={list.isFetching || view.more.unavailable}
+                onLoadMore={() => {
+                  if (addressedPageFailed) {
+                    void fetchNextPage();
+                    return;
+                  }
+                  if (!lastPage?.has_more) return;
+                  write((previous) => ({
+                    ...previous,
+                    cursor: lastPage.cursor,
+                    pagePosition: `${visiblePages.length + 1}:${root ?? ''}`,
+                  }));
+                  // A page that failed before Back left its error on the list. This press owns a fresh attempt.
+                  if (loadedPages === visiblePages.length && view.more.failed) void fetchNextPage({ cancelRefetch: false });
+                }}
               />
             )}
-            {!blocked && scopedPermission.state !== 'checking' && scopedPermission.state !== 'error'
-              && items.length > 0 && !listFailed && lastPage?.has_more && (
-              <div className="p-4">
-                <Button
-                  variant="subtle"
-                  size="sm"
-                  disabled={list.isFetching}
-                  onClick={() => {
-                    write((previous) => ({
-                      ...previous,
-                      cursor: lastPage.cursor,
-                      pagePosition: `${visiblePages.length + 1}:${root ?? ''}`,
-                    }));
-                    // A page that failed before Back left its error on the list. This press owns a fresh attempt.
-                    if (loadedPages === visiblePages.length && list.isFetchNextPageError) void fetchNextPage({ cancelRefetch: false });
-                  }}
-                >
-                  {COPY.more}
-                </Button>
-              </div>
-            )}
-          </>
+          </div>
         }
       />
       {search.selected && !listBlocked
         ? renderDetail(
             buildEvidencePanelParts({
               item: safeDetail,
+              read: detail,
               loading: !blocked && !safeDetail && (detail.isPending || detail.isFetching),
               error: blocked ? (list.error ?? detail.error) : detail.error,
               mismatch: Boolean(safeDetail && !matches(safeDetail, search)),

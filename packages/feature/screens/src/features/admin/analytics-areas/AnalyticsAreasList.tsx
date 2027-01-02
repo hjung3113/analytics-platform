@@ -16,7 +16,10 @@ import {
   SelectValue,
 } from '@ap/ui';
 import { Filter, Layers, Plus, Shield } from 'lucide-react';
+import { RereadFailedNotice } from '../../../components/RereadFailedNotice';
+import type { ListView } from '../../../lib/query/list-view';
 import type * as React from 'react';
+import { useRef } from 'react';
 
 import type { ResolveActorsResponse } from '../../../lib/api/actors';
 import type { AnalyticsAreaDto, ManagedSystemDto } from '../../../lib/api/registry-reads';
@@ -92,12 +95,8 @@ export function AnalyticsAreasFilter({
 export function AnalyticsAreasCatalog({
   guardrailTitle,
   guardrailBody,
-  pending,
-  catalogReady,
-  catalogError,
-  onRetryCatalog,
+  view,
   canAddArea,
-  systems,
   renderedSystems,
   areasByMs,
   resolved,
@@ -109,12 +108,8 @@ export function AnalyticsAreasCatalog({
 }: {
   guardrailTitle: string;
   guardrailBody: string;
-  pending: boolean;
-  catalogReady: boolean;
-  catalogError: unknown;
-  onRetryCatalog: () => void;
+  view: ListView;
   canAddArea: boolean;
-  systems: ManagedSystemDto[];
   renderedSystems: ManagedSystemDto[];
   areasByMs: Map<string, AnalyticsAreaDto[]>;
   resolved: ResolveActorsResponse | undefined;
@@ -124,8 +119,10 @@ export function AnalyticsAreasCatalog({
   onClearFilters: () => void;
   actions: React.ReactNode;
 }) {
+  const catalogRef = useRef<HTMLElement>(null);
+  const drawn = view.body === 'rows' || view.body === 'empty';
   return (
-    <section className="space-y-6" data-testid="analytics-areas-catalog">
+    <section ref={catalogRef} tabIndex={-1} className="space-y-6" data-testid="analytics-areas-catalog">
       <div data-testid="aa-guardrail-callout">
         <Callout tone="blue" icon={<Shield className="h-4 w-4" />} title={guardrailTitle}>
           {guardrailBody}
@@ -138,24 +135,25 @@ export function AnalyticsAreasCatalog({
             카탈로그
           </PanelSectionTitle>
           <div className="flex flex-wrap items-center justify-end gap-2">
-            {catalogReady && <span className="text-xs text-text-muted">
+            {drawn && <span className="text-xs text-text-muted">
               분석 영역 {renderedAreaCount}개 · 시스템 {renderedSystems.length}개
             </span>}
             {actions}
           </div>
         </div>
 
-        {catalogError != null && (
+        {view.notice && <div className="mb-3.5"><RereadFailedNotice failure={view.notice} detailRef={catalogRef} framed /></div>}
+        {view.body === 'failed' && (
           <div className="flex items-center gap-2">
             <p role="alert" className="text-sm text-accent-danger" data-testid="aa-list-error">
-              오류: {envelopeMessage(catalogError)}
+              오류: {envelopeMessage(view.error)}
             </p>
-            <Button size="sm" variant="secondary" onClick={onRetryCatalog}>다시 시도</Button>
+            <Button size="sm" variant="secondary" onClick={view.retry}>다시 시도</Button>
           </div>
         )}
-        {pending ? (
+        {view.body === 'waiting' ? (
           <p className="text-sm text-text-muted">불러오는 중…</p>
-        ) : !catalogReady ? null : systems.length === 0 ? (
+        ) : !drawn ? null : view.body === 'empty' ? (
           <div
             className="rounded-md border border-border-subtle bg-surface-card p-8 text-center text-sm text-text-muted"
             data-testid="aa-empty-state"

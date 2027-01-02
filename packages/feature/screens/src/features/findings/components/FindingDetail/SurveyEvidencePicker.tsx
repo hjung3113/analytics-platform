@@ -1,3 +1,4 @@
+import { ListLoadMore } from '../../../../components/ListLoadMore';
 import { ApiError } from '../../../../lib/api/types';
 import { SURVEY_EVIDENCE_PICKER_COPY as COPY } from '../../../../lib/copy/survey-evidence-picker';
 import { useManagedSystemNames } from '../../../../lib/cross-system/useManagedSystemNames';
@@ -46,6 +47,8 @@ export function SurveyEvidencePicker({
     if (value !== null && (unavailable || (candidates.isSuccess && !eligible))) onChange(null);
   }, [value, unavailable, candidates.isSuccess, eligible, onChange]);
 
+  // A refusal of the next page took the list with it: then the first page is asked again, above.
+  const pageFailed = candidates.isFetchNextPageError && candidates.hasNextPage;
   const error = candidates.error;
   const errorCopy =
     error instanceof ApiError && (error.status === 404 || error.status === 403)
@@ -107,20 +110,19 @@ export function SurveyEvidencePicker({
               <p role="alert" className="text-xs text-text-danger">
                 {errorCopy}
               </p>
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                className="self-start"
-                disabled={disabled || candidates.isFetching}
-                onClick={() =>
-                  void (candidates.isFetchNextPageError
-                    ? candidates.fetchNextPage()
-                    : candidates.refetch())
-                }
-              >
-                {COPY.retry}
-              </Button>
+              {/* A failed next page is asked again by the control below the list. */}
+              {!pageFailed && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  className="self-start"
+                  disabled={disabled || candidates.isFetching}
+                  onClick={() => void (candidates.isFetchNextPageError ? candidates.fetchNextPage() : candidates.refetch())}
+                >
+                  {COPY.retry}
+                </Button>
+              )}
             </>
           )}
           {state !== undefined && items.length === 0 && (
@@ -161,18 +163,15 @@ export function SurveyEvidencePicker({
               </div>
             </>
           )}
-          {candidates.hasNextPage && (
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              className="self-start"
-              disabled={disabled || candidates.isFetching}
-              onClick={() => void candidates.fetchNextPage()}
-            >
-              {COPY.more}
-            </Button>
-          )}
+          <ListLoadMore
+            label={COPY.more}
+            divider={false}
+            hasMore={candidates.hasNextPage}
+            loadingMore={candidates.isFetchingNextPage}
+            failed={pageFailed}
+            unavailable={disabled || candidates.isFetching}
+            onLoadMore={() => void candidates.fetchNextPage()}
+          />
         </>
       )}
     </div>

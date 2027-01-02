@@ -44,8 +44,9 @@ function SlotContent() {
 }
 vi.mock('@ap/ui', async (original) => ({
   ...(await original<typeof import('@ap/ui')>()),
-  ListShell: ({ list, detailPanel }: { list: ReactNode; detailPanel?: ReactNode }) => (
+  ListShell: ({ list, notice, detailPanel }: { list: ReactNode; notice?: ReactNode; detailPanel?: ReactNode }) => (
     <div>
+      {notice}
       {list}
       {detailPanel}
       <SlotContent />
@@ -292,7 +293,7 @@ it.each(['success', 'failure'] as const)(
     await waitFor(() => expect(settle).toBeTypeOf('function'));
     expect(router.state.location.search.cursor).toBe('page-three');
     expect(screen.getByRole('button', { name: /월간 다운로드/ })).toBeVisible();
-    expect(screen.getByRole('button', { name: '더 보기' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '더 보기' })).toHaveAttribute('aria-disabled', 'true');
     await act(async () => {
       settle(
         outcome === 'failure'
@@ -1371,7 +1372,7 @@ it('keeps the selected Evidence and its Finding link when manual refresh fails o
 
   failDetail = true;
   fireEvent.click(screen.getByRole('button', { name: '새로고침' }));
-  await screen.findByText('근거를 불러오지 못했습니다.');
+  await screen.findByText('최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.');
   expect(screen.getByRole('link', { name: 'Finding 보기' })).toBe(parentLink);
   expect(parentLink).toBeVisible();
 });
@@ -1388,7 +1389,7 @@ it.each([false, true])('refuses Evidence for a different id (reread: %s)', async
     wrong = true;
     await act(() => client.invalidateQueries({ predicate: (query) => query.queryKey.includes('detail') }));
   }
-  await screen.findByText('근거를 불러오지 못했습니다.');
+  await screen.findByText(reread ? '최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.' : '근거를 불러오지 못했습니다.');
   expect(screen.queryByText('Another evidence record')).toBeNull();
   expect(screen.queryByRole('link', { name: 'Finding 보기' }) !== null).toBe(reread);
 });

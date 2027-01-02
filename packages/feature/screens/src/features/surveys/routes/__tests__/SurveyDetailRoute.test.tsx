@@ -292,7 +292,7 @@ describe('/surveys/:surveyId route', () => {
       gateState: 'absent',
     });
     useSurveys.mockReturnValue({
-      data: [],
+      data: undefined,
       isLoading: false,
       error: new Error('list request failed'),
       refetch,

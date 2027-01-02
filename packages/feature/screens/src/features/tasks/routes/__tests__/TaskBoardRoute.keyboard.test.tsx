@@ -113,6 +113,14 @@ vi.mock('../../../../ui/index', async () => {
   };
 });
 
+// A kept column shares the board's one notice, which stands outside every column (#5016).
+const KEPT = '최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.';
+function boardNotice() {
+  const notice = screen.getByText(KEPT).closest<HTMLElement>('[role="alert"]');
+  expect(notice?.closest('section')).toBeFalsy();
+  return within(notice as HTMLElement);
+}
+
 function boardRect(left: number, width: number, height: number): DOMRect {
   return {
     x: left,
@@ -313,15 +321,15 @@ describe('TaskBoardRoute keyboard dragging', () => {
     const client = renderWithReadRetention();
     const card = await screen.findByRole('button', { name: /TASK-1000:/ });
     await failColumn(client, 'backlog');
-    const section = screen.getByLabelText('대기 열');
-    const column = within(section);
-    expect(await column.findByText('이 열을 불러오지 못했습니다.')).toBeVisible();
+    await screen.findByText(KEPT);
+    expect(screen.queryByText('이 열을 불러오지 못했습니다.')).not.toBeInTheDocument();
     vi.mocked(listTasks).mockImplementation(boardList([task]));
-    const retry = column.getByRole('button', { name: '다시 시도' });
+    const retry = boardNotice().getByRole('button', { name: '다시 시도' });
     retry.focus();
     fireEvent.click(retry);
-    await waitFor(() => expect(column.queryByRole('button', { name: '다시 시도' })).not.toBeInTheDocument());
-    expect(section).toHaveFocus();
+    await waitFor(() => expect(screen.queryByText(KEPT)).not.toBeInTheDocument());
+    expect(document.activeElement?.contains(card)).toBe(true);
+    expect(document.body).not.toHaveFocus();
     await startKeyboardDrag(card);
     await aimRight(task.display_id, '할 일');
     dropCard();
@@ -340,8 +348,8 @@ describe('TaskBoardRoute keyboard dragging', () => {
     const origin = within(await screen.findByLabelText('대기 열'));
     const card = await origin.findByRole('button', { name: /TASK-1000:/ });
     await failColumn(client, 'backlog');
-    expect(await origin.findByRole('alert')).toHaveTextContent('이 열을 불러오지 못했습니다.');
-    expect(origin.getByRole('button', { name: '다시 시도' })).toBeVisible();
+    await screen.findByText(KEPT);
+    expect(boardNotice().getByRole('button', { name: '다시 시도' })).toBeVisible();
 
     await startKeyboardDrag(card);
     await aimRight(task.display_id, '할 일');
@@ -351,8 +359,7 @@ describe('TaskBoardRoute keyboard dragging', () => {
     ));
     const destination = within(screen.getByLabelText('할 일 열'));
     expect(await destination.findByRole('button', { name: /TASK-1000:/ })).toBeVisible();
-    expect(origin.getByRole('alert')).toBeVisible();
-    expect(origin.getByRole('button', { name: '다시 시도' })).toBeVisible();
+    expect(boardNotice().getByRole('button', { name: '다시 시도' })).toBeVisible();
 
     const refetch = holdLists();
     await act(async () => {
@@ -361,8 +368,7 @@ describe('TaskBoardRoute keyboard dragging', () => {
     expect(await origin.findByRole('button', { name: /TASK-1000:/ })).toBeVisible();
     expect(destination.queryByRole('button', { name: /TASK-1000:/ })).not.toBeInTheDocument();
     expect(notify).toHaveBeenCalledWith('다른 사용자가 먼저 변경했습니다. 최신 내용을 불러올까요?');
-    expect(origin.getByRole('alert')).toBeVisible();
-    expect(origin.getByRole('button', { name: '다시 시도' })).toBeVisible();
+    expect(boardNotice().getByRole('button', { name: '다시 시도' })).toBeVisible();
     await act(async () => { refetch.release([task]); });
   });
 
@@ -386,16 +392,15 @@ describe('TaskBoardRoute keyboard dragging', () => {
       expect(await column.findByRole('button', { name: /TASK-1000:/ })).toBeVisible();
       await waitFor(() => expect(updateTaskStatus).toHaveBeenCalledTimes(1));
       if (destination === 'failed before rollback') await failColumn(client, 'todo');
-      expect(await column.findByRole('alert')).toHaveTextContent('이 열을 불러오지 못했습니다.');
-      expect(column.getByRole('button', { name: '다시 시도' })).toBeVisible();
+      await screen.findByText(KEPT);
+      expect(boardNotice().getByRole('button', { name: '다시 시도' })).toBeVisible();
 
       const refetch = holdLists();
       await act(async () => { rejectMove(new Error('Move rejected')); });
       const restored = await within(screen.getByLabelText('대기 열')).findByRole('button', { name: /TASK-1000:/ });
       expect(restored).toHaveAttribute('aria-roledescription', '끌 수 있는 Task');
       expect(client.getQueryState(key)?.status).toBe('error');
-      expect(column.getByRole('alert')).toBeVisible();
-      expect(column.getByRole('button', { name: '다시 시도' })).toBeVisible();
+      expect(boardNotice().getByRole('button', { name: '다시 시도' })).toBeVisible();
       await act(async () => { refetch.release([task]); });
     },
   );

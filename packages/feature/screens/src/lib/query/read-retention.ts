@@ -36,6 +36,47 @@ export function withdrawsRecord(error: unknown): boolean {
   return isFinalAnswer(error) && !isUnauthenticated(error);
 }
 
+/** A refused next page takes the loaded pages along only when it speaks of the reader or the list; a bad cursor does not. */
+export function withdrawsPages(error: unknown): boolean {
+  const status = httpStatus(error);
+  return status === 403 || status === 404;
+}
+
+const nextPageErrors = new WeakSet<object>();
+
+/** TanStack Query forgets that an error came from a next page as soon as the whole list is read again; the error itself still says so. */
+export function isNextPageError(error: unknown): boolean {
+  return error instanceof Error && nextPageErrors.has(error);
+}
+
+/**
+ * The permission gate a list read stands behind. Declare it as the `meta` of every query the server answers behind that gate, and on no
+ * other: a 403 to one of them withdraws them all, mounted, cached or under way. A missing role closes the gate for every Managed System, any other refusal
+ * only for the one that was asked. A detail read has a gate of its own.
+ */
+export function behindGate(gate: 'tasks' | 'task-requests' | 'findings' | 'milestones', managedSystemId: string | undefined) {
+  return { permissionGate: { gate, managedSystemId: managedSystemId ?? 'all' } };
+}
+
+type GateMeta = Partial<ReturnType<typeof behindGate>> | undefined;
+
+function withdrawGate(client: QueryClient, refused: Query, error: Error): void {
+  const closed = (refused.meta as GateMeta)?.permissionGate;
+  if (!closed) return;
+  const everySystem = isRoleRequired(error);
+  for (const query of client.getQueryCache().getAll()) {
+    const own = (query.meta as GateMeta)?.permissionGate;
+    if (query === refused || own?.gate !== closed.gate || query.state.error === error) continue;
+    // Nothing to withdraw. A refusal written here would count as asked and let a disabled query be refetched.
+    if (query.state.data === undefined && query.state.fetchStatus === 'idle') continue;
+    if (everySystem || own.managedSystemId === closed.managedSystemId) settleRefused(query, error);
+  }
+}
+
+function isRoleRequired(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 403 && error.detail?.reason === 'role_required';
+}
+
 type ReadRequest = {
   page: boolean;
   started: number;
@@ -131,7 +172,10 @@ export function retireRefusedAnswers(client: QueryClient): void {
       return;
     }
 
-    if (action.type === 'error') requests.delete(query);
+    if (action.type === 'error') {
+      requests.delete(query);
+      if (request?.page) nextPageErrors.add(action.error);
+    }
     if (action.type === 'setState' && 'data' in action.state && action.state.data === undefined) retention.starts.delete(query);
     const error = action.type === 'error' || action.type === 'failed' ? action.error
       : action.type === 'setState' && action.state.status === 'error' ? action.state.error : undefined;
@@ -143,8 +187,7 @@ export function retireRefusedAnswers(client: QueryClient): void {
     }
     if (!error || (action.type === 'setState' && error === errors.get(query))) return;
     if (withdrawsRecord(error)) {
-      const status = httpStatus(error);
-      if (query.state.fetchMeta?.fetchMore && status !== 403 && status !== 404) return;
+      if (query.state.fetchMeta?.fetchMore && !withdrawsPages(error)) return;
       if (action.type === 'failed') {
         settleRefused(query, error);
         return;
@@ -152,7 +195,8 @@ export function retireRefusedAnswers(client: QueryClient): void {
       confirmedUpdates.delete(query);
       errors.delete(query);
       if (action.type === 'error') dropAnswer(query);
-      if (status === 403 && error instanceof ApiError && error.detail?.reason === 'role_required') {
+      if (httpStatus(error) === 403) withdrawGate(client, query, error);
+      if (isRoleRequired(error)) {
         const identity = cache.getAll().find((entry) => entry.meta?.sessionIdentity === true);
         const role = (identity?.state.data as MeResponse | undefined)?.actor?.role_level;
         if (identity && (role === 'admin' || role === 'developer')) {

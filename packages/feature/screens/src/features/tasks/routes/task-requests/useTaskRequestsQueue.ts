@@ -1,6 +1,6 @@
+import { behindGate } from '../../../../lib/query/read-retention';
 import { captureApiSession } from '../../../../lib/api/client';
 import { resolveActors } from '../../../../lib/api/actors';
-import { mapUnknownError } from '../../../../lib/api/errorMapper';
 import { useMeBridge } from '../../../../lib/api/me';
 import { fetchTaskRequests, getTaskRequest } from '../../../../lib/api/task-requests';
 import { ApiError } from '../../../../lib/api/types';
@@ -18,6 +18,7 @@ import {
 import * as React from 'react';
 
 import { managedSystemsCatalogQuery } from '../../../../lib/cross-system/useManagedSystemNames';
+import { listView, type ListView } from '../../../../lib/query/list-view';
 import { withdrawsRecord } from '../../../../lib/query/refused-read';
 import { useQueryReadResult } from '../../../../lib/query/use-read';
 import { useTaskPanelSelection } from '../../hooks/useTaskPanelSelection';
@@ -63,22 +64,19 @@ export interface UseTaskRequestsQueueResult {
   currentActorId: string | null;
   currentRole: string | null;
   confirmedRole: string | null;
-  isLoading: boolean;
   queueSettled: boolean;
-  hasReadAnswer: boolean;
-  permissionDeniedError: { message: string } | null;
+  /** What the queue shows, from its pages and the counts behind the tabs. */
+  view: ListView;
+  /** Nothing of the queue is left to work from. */
+  queueLost: boolean;
+  /** The last whole read failed, with or without rows kept. */
   hasError: boolean;
-  queueReadRefused: boolean;
-  refetch: () => void;
   onDecisionComplete: (item: TaskRequestDto) => void;
   recentlyApprovedRequestId: string | null;
   hasNextRequest: boolean;
   goToNextRequest: () => Promise<void>;
   /** The decided request is opened again from outside the queue (the approve toast action). */
   reopenRequest: (id: string) => void;
-  hasMore: boolean;
-  loadingMore: boolean;
-  loadMoreError: boolean;
   loadMore: () => void;
 }
 
@@ -127,10 +125,12 @@ export function useTaskRequestsQueue({
   const reviewerFiltersActive = reviewer !== undefined || reviewerTeam !== undefined;
   const summaryQuery = useQuery({
     queryKey: ['task-requests', managedSystem, 'summary'] as const,
+    meta: behindGate('task-requests', managedSystem),
     queryFn: ({ signal }) => fetchTaskRequests({ ...scope, signal, limit: 1 }),
   });
   const filteredSummaryQuery = useQuery({
     queryKey: ['task-requests', managedSystem, 'filtered-summary', ...reviewerKey] as const,
+    meta: behindGate('task-requests', managedSystem),
     queryFn: ({ signal }) =>
       fetchTaskRequests({
         ...scope,
@@ -150,6 +150,7 @@ export function useTaskRequestsQueue({
   ] as const;
   const taskRequestsQuery = useInfiniteQuery({
     queryKey: pagesKey,
+    meta: behindGate('task-requests', managedSystem),
     staleTime: 30_000,
     initialPageParam: undefined as string | undefined,
     queryFn: async ({ signal, pageParam }) => {
@@ -415,6 +416,20 @@ export function useTaskRequestsQueue({
   );
 
   const shown = items;
+  const queueView = listView({
+    reads: [taskRequestsQuery],
+    companions: [summaryQuery],
+    rows: items.length,
+    denied: isPermissionDenied(taskRequestsQuery.error ?? summaryQuery.error),
+  });
+  const view = {
+    ...queueView,
+    retry: () => {
+      queueView.retry();
+      if (filteredSummaryQuery.error !== null) void filteredSummaryQuery.refetch();
+    },
+  };
+  const queueLost = view.body === 'refused' || (view.body === 'failed' && !view.more.failed);
 
   const isDecisionSessionCurrent = React.useMemo(() => captureApiSession(), []);
   const onDecisionComplete = React.useCallback(
@@ -553,7 +568,7 @@ export function useTaskRequestsQueue({
     }
     if (completedDecision.retained) return;
     if (items.length === 0 && taskRequestsQuery.hasNextPage) {
-      if (!taskRequestsQuery.isFetching && !taskRequestsQuery.isError)
+      if (!taskRequestsQuery.isFetching && taskRequestsQuery.error === null)
         void fetchNextPage();
       return;
     }
@@ -575,7 +590,7 @@ export function useTaskRequestsQueue({
     selectedId,
     taskRequestsQuery.isFetching,
     taskRequestsQuery.isSuccess,
-    taskRequestsQuery.isError,
+    taskRequestsQuery.error,
     taskRequestsQuery.hasNextPage,
     fetchNextPage,
     setLocalSelectedId,
@@ -588,7 +603,7 @@ export function useTaskRequestsQueue({
       setCompletedDecision(null);
       setActiveTab(tab);
     },
-    hasItems: summaryQuery.isSuccess && (summaryQuery.data.page?.total ?? 0) > 0,
+    hasItems: (summaryQuery.data?.page?.total ?? 0) > 0,
     selectedId,
     linkMissing: linkMissing || (keepMissingSelection && selectedMissing),
     detachedReadDenied,
@@ -606,32 +621,18 @@ export function useTaskRequestsQueue({
     currentActorId: meQuery.data?.actor.id ?? null,
     currentRole: meQuery.data?.actor.role_level ?? null,
     confirmedRole: meQuery.confirmed?.actor.role_level ?? null,
-    isLoading: taskRequestsQuery.isLoading || summaryQuery.isLoading,
     queueSettled:
       taskRequestsQuery.isSuccess &&
       !taskRequestsQuery.isFetching &&
       !taskRequestsQuery.isPlaceholderData,
-    hasReadAnswer: taskRequestsQuery.data !== undefined,
-    permissionDeniedError: isPermissionDenied(taskRequestsQuery.error ?? summaryQuery.error)
-      ? { message: mapUnknownError(taskRequestsQuery.error ?? summaryQuery.error).message }
-      : null,
-    hasError:
-      (taskRequestsQuery.error !== null && !taskRequestsQuery.isFetchNextPageError) ||
-      summaryQuery.isError,
-    queueReadRefused,
-    refetch: () => {
-      void taskRequestsQuery.refetch();
-      void summaryQuery.refetch();
-      if (reviewerFiltersActive) void filteredSummaryQuery.refetch();
-    },
+    view,
+    queueLost,
+    hasError: queueLost || view.notice !== null,
     onDecisionComplete,
     recentlyApprovedRequestId,
     hasNextRequest,
     goToNextRequest,
     reopenRequest,
-    hasMore: taskRequestsQuery.hasNextPage,
-    loadingMore: taskRequestsQuery.isFetchingNextPage,
-    loadMoreError: taskRequestsQuery.isFetchNextPageError,
     loadMore: () => {
       void taskRequestsQuery.fetchNextPage();
     },

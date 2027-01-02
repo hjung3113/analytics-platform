@@ -226,7 +226,7 @@ describe('TaskRequestsScreen temporary vs refused re-read while decision dialog 
     expect(screen.queryByText('Review the other candidate task')).toBeNull();
     expect(client.getQueriesData({ queryKey: ['task-requests'] }).every(([, data]) => data === undefined)).toBe(true);
   });
-  it('withdraws the refused summary and retains an independent Dashboard answer while the role stays the same', async () => {
+  it('withdraws the refused summary with every answer behind the same role gate, the Dashboard included, through a later failure', async () => {
     const server = makeServer();
     const client = createFeatureQueryClient();
     client.setDefaultOptions({ queries: { retry: false } });
@@ -241,7 +241,6 @@ describe('TaskRequestsScreen temporary vs refused re-read while decision dialog 
         if (reader === 'summary') {
           return json({ code: 'permission.denied', message: 'Role required', detail: { reason: 'role_required' } }, 403);
         }
-        if (reader === 'filtered') return json({ items: [], page: { has_more: false, total: 0 } });
         return json({ code: 'internal.unexpected', message: 'Unavailable' }, 503);
       }
       const items = reader === 'dashboard'
@@ -262,18 +261,18 @@ describe('TaskRequestsScreen temporary vs refused re-read while decision dialog 
     await act(() => client.refetchQueries({ queryKey: summaryKey, exact: true }));
     expect(client.getQueryState(summaryKey)?.status).toBe('error');
     expect(client.getQueryData(summaryKey)).toBeUndefined();
-    expect(screen.getByText(/Visible dashboard request/)).toBeVisible();
+    await waitFor(() => expect(screen.queryByText(/Visible dashboard request/)).toBeNull());
+    expect(client.getQueriesData({ queryKey: ['task-requests'] }).every(([, data]) => data === undefined)).toBe(true);
     expect(starts.get('filtered')).toBe(1);
     expect(starts.get('pages')).toBe(1);
     expect(starts.get('dashboard')).toBe(1);
 
     await act(() => client.refetchQueries({ queryKey: ['task-requests'] }));
     await act(() => client.refetchQueries({ queryKey: ['home-pending-task-requests'] }));
-    expect(client.getQueriesData({ queryKey: ['task-requests', undefined, 'filtered-summary'] })[0]?.[1])
-      .toMatchObject({ page: { total: 0 } });
+    expect(screen.queryByText('Review the other candidate task')).toBeNull();
     expect(starts.get('pages')).toBe(2);
     expect(starts.get('dashboard')).toBe(2);
-    expect(screen.getByText(/Visible dashboard request/)).toBeVisible();
+    expect(screen.queryByText(/Visible dashboard request/)).toBeNull();
   });
 
   it('closes reviewer assignment after a temporary queue reread failure and reopens it after recovery', async () => {
@@ -283,7 +282,7 @@ describe('TaskRequestsScreen temporary vs refused re-read while decision dialog 
     const opener = await screen.findByRole('button', { name: '배정 수정' });
     server.setListResponse(() => json({ code: 'internal.unexpected' }, 503));
     await act(() => client.invalidateQueries({ queryKey: ['task-requests'] }));
-    await screen.findByText('Task 요청 목록을 불러오지 못했습니다');
+    await screen.findByText('최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.');
     expect(opener.isConnected && !opener.hasAttribute('disabled')).toBe(false);
     server.setListResponse(() => json({ items: [taskRequest, otherTaskRequest], page: { has_more: false, total: 2 } }));
     await act(() => client.invalidateQueries({ queryKey: ['task-requests'] }));
@@ -317,7 +316,7 @@ describe('TaskRequestsScreen temporary vs refused re-read while decision dialog 
 
       await waitFor(() => expect(within(dialog).getByRole('alert')).toHaveTextContent(expectedNotice));
       await waitFor(() =>
-        expect(screen.getByText('Task 요청 목록을 불러오지 못했습니다')).toBeInTheDocument(),
+        expect(screen.getByText('최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.')).toBeInTheDocument(),
       );
       expect(screen.getByRole('dialog', { name: 'Task 요청 반려' })).toBe(dialog);
       expect(within(dialog).getByRole('textbox', { name: '반려 사유' })).toBe(textbox);
@@ -399,7 +398,7 @@ describe('TaskRequestsScreen temporary vs refused re-read while decision dialog 
     fireEvent.click(within(dialog).getByRole('button', { name: '반려' }));
 
     await waitFor(() =>
-      expect(screen.getByText('Task 요청 목록을 불러오지 못했습니다')).toBeInTheDocument(),
+      expect(screen.getByText('최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.')).toBeInTheDocument(),
     );
     expect(within(dialog).getByRole('textbox', { name: '반려 사유' })).toHaveValue('재시도 후 유지 사유');
 
@@ -411,7 +410,7 @@ describe('TaskRequestsScreen temporary vs refused re-read while decision dialog 
     });
 
     await waitFor(() =>
-      expect(screen.queryByText('Task 요청 목록을 불러오지 못했습니다')).not.toBeInTheDocument(),
+      expect(screen.queryByText('최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.')).not.toBeInTheDocument(),
     );
     expect(screen.getByRole('dialog', { name: 'Task 요청 반려' })).toBe(dialog);
     expect(within(dialog).getByRole('textbox', { name: '반려 사유' })).toBe(textbox);
@@ -494,7 +493,7 @@ describe('TaskRequestsScreen temporary vs refused re-read while decision dialog 
     server.setListResponse(() => json({ code: 'internal.unavailable', message: 'service unavailable' }, 503));
     fireEvent.click(within(dialog).getByRole('button', { name: '반려' }));
     await waitFor(() =>
-      expect(screen.getByText('Task 요청 목록을 불러오지 못했습니다')).toBeInTheDocument(),
+      expect(screen.getByText('최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.')).toBeInTheDocument(),
     );
 
     rerender(view(REQUEST_2));
@@ -516,7 +515,7 @@ describe('TaskRequestsScreen temporary vs refused re-read while decision dialog 
       await listClient.refetchQueries({ queryKey: ['task-requests'] });
     });
     await waitFor(() =>
-      expect(screen.getByText('Task 요청 목록을 불러오지 못했습니다')).toBeInTheDocument(),
+      expect(screen.getByText('최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.')).toBeInTheDocument(),
     );
     expect(screen.getByRole('heading', { name: '검토 결정' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '반려' })).not.toBeInTheDocument();

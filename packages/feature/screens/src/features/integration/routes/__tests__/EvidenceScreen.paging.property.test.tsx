@@ -99,10 +99,13 @@ const screenEl = () => (
     </HostSeamProvider>
   </QueryClientProvider>
 );
-/** Presses the control when it is on screen; says whether it was. */
+/** The next-page control while it can be pressed. After the last page it stays, unavailable, for as long as it has the focus. */
+const liveMore = () => screen.queryAllByRole('button', { name: /^더 보기$/ }).filter((control) => control.getAttribute('aria-disabled') !== 'true')[0] ?? null;
+/** Presses the control when it is on screen; says whether it was. A press takes the focus, as in a browser. */
 const click = async (name: string | RegExp) => {
   const control = screen.queryByRole('button', { name });
   if (!control) return false;
+  control.focus();
   fireEvent.click(control);
   await flush();
   return true;
@@ -152,6 +155,8 @@ async function checkTimeline(timeline: Command[], atEnd?: () => Promise<void>) {
   const served = new Set<Read>();
   let seen = 0;
   let anchor: { n: number; node: HTMLElement } | null = null;
+  /** The last press was on the next-page control, or on its retry: nothing else took the focus since. */
+  let onPaging = false;
   const rowButton = (n: number) => screen.queryByRole('button', { name: new RegExp(`행 ${n}\\b`) });
   /** Follows the reads the screen opened since the last look: a chain starts at its root or is read again from its root, grows by the cursor after its last page, or asks its last page once more (that page keeps its rows until the new read answers). */
   const follow = () => {
@@ -220,11 +225,11 @@ async function checkTimeline(timeline: Command[], atEnd?: () => Promise<void>) {
           const rows = drawn().length;
           const here = chain.findIndex((page) => page.cursor === (current().cursor ?? null));
           const next = chain[here + 1];
-          pressed = await click(/^더 보기$/);
+          pressed = liveMore() !== null && await click(/^더 보기$/);
           // A press brings the next page or asks for it: an earlier failure is not its answer. A list that became shorter may have answered
           // that page without rows; then the press adds none and ends the list.
           const answeredEmpty = next !== undefined && served.has(next.read) && next.rows.length === 0;
-          if (pressed) expect(pending().length === 1 || drawn().length > rows || (answeredEmpty && !screen.queryByRole('button', { name: /^더 보기$/ }))).toBe(true);
+          if (pressed) expect(pending().length === 1 || drawn().length > rows || (answeredEmpty && liveMore() === null)).toBe(true);
           break;
         }
         case 'retry': pressed = await click(/^다시 시도$/); break;
@@ -264,6 +269,12 @@ async function checkTimeline(timeline: Command[], atEnd?: () => Promise<void>) {
       // A surviving row keeps its element and the focus; a press moves the focus to the control, as in a browser.
       if (anchor !== null && pressed) anchor = null;
       if (anchor !== null && drawn().includes(anchor.n)) expect(document.activeElement === anchor.node).toBe(true);
+      // A press on the next-page control leaves the focus on a control of the list, whatever the answer and whichever page was the last.
+      if (command === 'focus' || pressed) onPaging = pressed && (command === 'more' || command === 'retry');
+      if (onPaging) {
+        const focused = document.activeElement;
+        expect(focused instanceof HTMLButtonElement && /^(더 보기|다시 시도)$/.test(focused.textContent ?? '')).toBe(true);
+      }
       // At rest the address and the drawn page are one: the address names a page of the chain, and the rows are that chain's pages
       // from its root up to the page the address names.
       if (pending().length === 0) {
@@ -336,7 +347,10 @@ it('더 보기 after Back onto a page that became empty ends the list', () =>
     expect([history.length, index, reads.length]).toEqual([2, 1, 2]);
     expect(current()).toMatchObject({ source: 'note', cursor: '1:1' });
     expect(drawn()).toEqual([1, 2, 3]);
-    expect(screen.queryByRole('button', { name: /^더 보기$/ })).toBeNull();
+    // The pressed control stays under the focus, with nothing more to ask for.
+    const ended = screen.getByRole('button', { name: /^더 보기$/ });
+    expect(ended).toHaveAttribute('aria-disabled', 'true');
+    expect(document.activeElement === ended).toBe(true);
     // Back returns the first page with its control.
     index -= 1;
     act(() => { for (const listener of listeners) listener(); });
@@ -344,7 +358,16 @@ it('더 보기 after Back onto a page that became empty ends the list', () =>
     expect(current()).toEqual({ source: 'note' });
     expect(drawn()).toEqual([1, 2, 3]);
     expect(screen.getByRole('button', { name: /^더 보기$/ })).toBeEnabled();
+    expect(liveMore()).not.toBeNull();
     expect(reads).toHaveLength(2);
+  }));
+
+it('더 보기 on the last page leaves the focus on the control, never on the body', () =>
+  checkTimeline(['more', 'answer', 'more', 'answer', 'more', 'answer'], async () => {
+    expect(drawn()).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    const ended = screen.getByRole('button', { name: /^더 보기$/ });
+    expect(ended).toHaveAttribute('aria-disabled', 'true');
+    expect(document.activeElement === ended).toBe(true);
   }));
 
 it('Back to the first page draws it from the start, and 더 보기 asks the page after it again', () =>

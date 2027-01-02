@@ -756,7 +756,7 @@ describe('InboxScreen', () => {
     ['search', { q: 'pump' }, {}, '검색 결과가 없습니다.'],
     ['loading', {}, { data: undefined, isLoading: true }, 'VOC 목록 로딩 중'],
     ['placeholder', {}, { isPlaceholderData: true }, 'VOC 목록 로딩 중'],
-    ['failure', {}, { error: new Error('failed') }, '불러오기 실패'],
+    ['failure', {}, { data: undefined, error: new Error('failed') }, '불러오기 실패'],
     ['denied', {}, { error: new ApiError(403, { code: 'permission.denied', message: 'denied' }) }, 'VOC 처리함'],
   ])('renders the %s Mine outcome', (_state, filters, result, expected) => {
     searchState = { view: 'inbox', tab: 'mine', ...filters };

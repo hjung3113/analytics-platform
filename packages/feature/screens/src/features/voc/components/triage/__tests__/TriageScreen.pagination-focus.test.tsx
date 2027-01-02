@@ -15,7 +15,7 @@ import { TriageScreen } from '../TriageScreen';
 
 beforeAll(() => registerTriageTestHost(() => ({ view: 'triage', managedSystem: '00000000-0000-4000-8000-000000000001' }), vi.fn()));
 
-it.each([false, true])('keeps load-more focus pending and hands off at the terminal page unless moved (%s)', async (moveFocus) => {
+it.each([false, true])('keeps load-more focus pending and on the control at the terminal page unless moved (%s)', async (moveFocus) => {
   let resolve!: (value: unknown) => void;
   api.apiClient.mockImplementation(async (_method: string, url: string) => {
     if (url.includes('cursor=')) return new Promise((done) => { resolve = done; });
@@ -36,7 +36,8 @@ it.each([false, true])('keeps load-more focus pending and hands off at the termi
   expect(api.apiClient).toHaveBeenCalledTimes(callsWhileBusy);
   if (moveFocus) screen.getByRole('button', { name: 'Elsewhere' }).focus();
   await act(async () => resolve({ data: { items: [], page: { has_more: false } } }));
-  await waitFor(() => expect(more.isConnected).toBe(false));
-  const queue = screen.getByRole('region', { name: '분류 대기열' });
-  expect(document.activeElement).toBe(moveFocus ? screen.getByRole('button', { name: 'Elsewhere' }) : queue);
+  await waitFor(() => expect(screen.queryByRole('button', { name: '불러오는 중…' })).toBeNull());
+  expect(more.isConnected).toBe(!moveFocus);
+  if (!moveFocus) expect(more).toHaveAttribute('aria-disabled', 'true');
+  expect(document.activeElement).toBe(moveFocus ? screen.getByRole('button', { name: 'Elsewhere' }) : more);
 });

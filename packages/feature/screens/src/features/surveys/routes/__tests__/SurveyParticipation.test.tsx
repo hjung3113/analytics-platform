@@ -477,7 +477,9 @@ describe('설문 participation page', () => {
 
     await userEvent.setup().click(await screen.findByRole('button', { name: '더 보기' }));
 
-    expect(await screen.findByRole('button', { name: '불러오는 중…' })).toBeDisabled();
+    const loading = await screen.findByRole('button', { name: '불러오는 중…' });
+    expect(loading).toHaveAttribute('aria-disabled', 'true');
+    expect(loading).toHaveFocus();
   });
 
   it('shows both empty regions when there is no answerable or submitted 설문', async () => {

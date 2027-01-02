@@ -6,6 +6,8 @@
 
 import { ListLoadMore } from '../../../../components/ListLoadMore';
 import { ListStateMessage } from '../../../../components/ListStateMessage';
+import { ListNotice } from '../../../../lib/query/ReadContent';
+import { listView } from '../../../../lib/query/list-view';
 import { LIST_SEARCH_PLACEHOLDER } from '../../../../lib/copy/list-search';
 import { SCOPE_SELECTOR_COPY } from '../../../../lib/copy/managed-system-scope';
 import { VOC_LIST_LOAD_ERROR_LABELS, VOC_SEARCH_EMPTY_LABEL } from '../../../../lib/copy/voc';
@@ -82,8 +84,7 @@ export function PublicVocListScreen({
     queryFn: ({ signal }) => fetchManagedSystems({ includeArchived: false, signal }),
   });
   const items = React.useMemo(() => list.data?.pages.flatMap((page) => page.items) ?? [], [list.data]);
-  const error = list.isFetchNextPageError && items.length > 0 ? null : list.error;
-  const retryNextPageOnly = items.length === 0 && list.hasNextPage && list.isFetchNextPageError;
+  const view = listView({ reads: [list], rows: items.length });
 
   const writeSearch = React.useCallback((draft: string): boolean | undefined => {
     if (draft.length > PUBLIC_VOC_QUERY_MAX) return false;
@@ -121,11 +122,7 @@ export function PublicVocListScreen({
   const systemItems = systems.data?.items ?? [];
   const knownSystem = systemId === null || systemItems.some((system) => system.id === systemId);
   const filtered = q !== '' || mine || systemId !== null;
-  // A query that is still pending (including paused offline) is never an empty result.
-  const loading = list.isPending && list.fetchStatus !== 'paused';
-  const offline = list.isPending && list.fetchStatus === 'paused';
-  const showEmptyError = (error !== null || offline) && items.length === 0;
-  const showLoadMore = list.hasNextPage && !showEmptyError;
+  const { hasMore, failed: pageFailed } = view.more;
 
   React.useLayoutEffect(() => {
     if (loadMoreFocusRef.current === null) return;
@@ -136,7 +133,7 @@ export function PublicVocListScreen({
     if (list.fetchStatus !== 'idle') return;
     const pending = loadMoreFocusRef.current;
     loadMoreFocusRef.current = null;
-    if (list.isFetchNextPageError && showLoadMore) {
+    if (pageFailed && hasMore) {
       loadMoreButtonRef.current?.focus({ preventScroll: true });
       return;
     }
@@ -150,27 +147,26 @@ export function PublicVocListScreen({
     } else {
       row?.focus();
     }
-  }, [list.fetchStatus, list.isFetchNextPageError, showLoadMore, list.data, queryKeyId]);
+  }, [list.fetchStatus, pageFailed, hasMore, list.data, queryKeyId]);
 
   let body: React.ReactNode;
-  if (loading && items.length === 0) {
+  if (view.body === 'waiting' && !view.paused) {
     body = <div aria-busy="true">{SKELETON_KEYS.map((key) => <div key={key} className="h-18 border-b border-border-subtle" />)}</div>;
-  } else if (showEmptyError) {
+  } else if (view.body === 'failed' || view.paused) {
     body = (
       <div role="alert">
-        <EmptyState title={VOC_LIST_LOAD_ERROR_LABELS.title} body={offline ? '연결을 확인한 뒤 다시 시도해 주세요.' : VOC_LIST_LOAD_ERROR_LABELS.body}
+        <EmptyState title={VOC_LIST_LOAD_ERROR_LABELS.title} body={view.paused ? '연결을 확인한 뒤 다시 시도해 주세요.' : VOC_LIST_LOAD_ERROR_LABELS.body}
           action={
             <Button type="button" disabled={list.isFetching} onClick={() => {
               sectionRef.current?.focus();
-              void (retryNextPageOnly ? list.fetchNextPage() : list.refetch());
+              if (view.paused) void list.refetch();
+              else view.retry();
             }}>{VOC_LIST_LOAD_ERROR_LABELS.retry}</Button>
           } />
       </div>
     );
-  } else if (items.length === 0) {
-    // Pages and cursor are kept: do not claim the list is empty while offering «더 불러오기».
-    body = list.hasNextPage ? null
-      : q !== '' ? <ListStateMessage variant="empty" title={VOC_SEARCH_EMPTY_LABEL} />
+  } else if (view.body === 'empty') {
+    body = q !== '' ? <ListStateMessage variant="empty" title={VOC_SEARCH_EMPTY_LABEL} />
       : filtered ? <ListStateMessage variant="filtered" title="조건에 맞는 VOC가 없습니다" />
       : <ListStateMessage variant="empty" title="볼 수 있는 VOC가 없습니다" />;
   } else {
@@ -239,6 +235,7 @@ export function PublicVocListScreen({
           </div>
         }
       />
+      <ListNotice view={view} detailRef={sectionRef} />
       <div
         ref={listBodyRef}
         data-testid="public-voc-list-scroll"
@@ -251,9 +248,7 @@ export function PublicVocListScreen({
         {body}
         <ListLoadMore
           buttonRef={loadMoreButtonRef}
-          hasMore={showLoadMore}
-          loadingMore={list.isFetchingNextPage}
-          failed={list.isFetchNextPageError}
+          {...view.more}
           onLoadMore={() => {
             if (loadMoreButtonRef.current !== null && document.activeElement === loadMoreButtonRef.current) {
               loadMoreFocusRef.current = {

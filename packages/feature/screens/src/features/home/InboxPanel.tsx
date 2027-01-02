@@ -16,6 +16,9 @@ import { CancelledError, useInfiniteQuery, useMutation, useQuery, useQueryClient
 import { Archive, Check } from 'lucide-react';
 import * as React from 'react';
 
+import { RereadFailedNotice } from '../../components/RereadFailedNotice';
+import { listView } from '../../lib/query/list-view';
+import { ListLoadMore } from '../../components/ListLoadMore';
 import { ListStateMessage } from '../../components/ListStateMessage';
 import { useDeclaredCapabilities } from '../../lib/api/declared-capabilities';
 import { resolveActors } from '../../lib/api/actors';
@@ -215,8 +218,9 @@ export function InboxPanel({
       if (read.isCurrent()) reportMutationError(error);
     },
   });
+  const view = listView({ reads: [list], rows: items.length });
   const unreadCount = list.data?.pages[0]?.unread_count ?? 0;
-  const showMarkAllRead = readState.active || (!list.isError && unreadCount > 0);
+  const showMarkAllRead = readState.active || (view.notice === null && unreadCount > 0);
   const archive = useMutation<NotificationDto, ApiError, Decided<string>>({
     mutationFn: ({ value }) => archiveNotification(value),
     onMutate: ({ value }) => updatePendingActionCount(value, 1),
@@ -267,7 +271,7 @@ export function InboxPanel({
   const rowActionPending = (id: string): boolean => readState.active || (pendingActionCounts[id] ?? 0) > 0;
 
   return (
-    <section ref={sectionRef} className="space-y-3" data-testid="home-inbox-list">
+    <section ref={sectionRef} tabIndex={-1} className="space-y-3" data-testid="home-inbox-list">
       {(!recent || showMarkAllRead) && (
         <div className="flex items-center justify-between gap-2">
           {!recent && (
@@ -315,22 +319,24 @@ export function InboxPanel({
       </div>}
       {bulk.kind === 'error' && <p role="status" className="text-sm text-text-secondary">{bulk.message}</p>}
 
-      {list.isPending ? (
+      {view.notice && <RereadFailedNotice failure={view.notice} detailRef={sectionRef} framed />}
+
+      {view.body === 'waiting' ? (
         <div className="space-y-2" aria-busy="true" data-testid="home-inbox-loading">
           <SkeletonRows count={3} size="compact" />
         </div>
       ) : null}
 
-      {list.isError ? (
+      {view.body === 'failed' ? (
         <div className="flex items-center gap-3 py-5">
           <p className="text-sm text-accent-danger">{HOME_INBOX_COPY.error}</p>
-          <Button variant="subtle" size="sm" onClick={() => void list.refetch()}>
+          <Button variant="subtle" size="sm" onClick={view.retry}>
             {HOME_INBOX_COPY.retry}
           </Button>
         </div>
       ) : null}
 
-      {!list.isPending && !list.isError && items.length === 0 ? (
+      {view.body === 'empty' ? (
         <div ref={emptyRef} tabIndex={-1}>
           <ListStateMessage
             variant="empty"
@@ -339,7 +345,7 @@ export function InboxPanel({
         </div>
       ) : null}
 
-      {!list.isPending && !list.isError && items.length > 0 ? (
+      {items.length > 0 ? (
         <TooltipProvider delayDuration={400}>
           <ul
             className={
@@ -376,18 +382,12 @@ export function InboxPanel({
         </TooltipProvider>
       ) : null}
 
-      {list.hasNextPage && (
-        <div className="flex justify-center">
-          <Button
-            variant="subtle"
-            size="sm"
-            disabled={list.isFetching}
-            onClick={() => void list.fetchNextPage()}
-          >
-            {list.isFetchingNextPage ? HOME_INBOX_COPY.loadingMore : HOME_INBOX_COPY.loadMore}
-          </Button>
-        </div>
-      )}
+      <ListLoadMore
+        {...view.more}
+        divider={false}
+        unavailable={list.isFetching || view.more.unavailable}
+        onLoadMore={() => void list.fetchNextPage()}
+      />
     </section>
   );
 }

@@ -115,7 +115,7 @@ describe('feature drawer single scroll region', () => {
     source_type: 'note', content_state: 'available', quote_or_summary: 'Preview evidence. '.repeat(100),
   });
   it.each(['available', 'loading', 'empty', 'mismatch', 'error'] as const)('renders the real Evidence body without a second bounded scroller: %s', state => {
-    const parts = buildEvidencePanelParts({ item: state === 'available' ? evidence : undefined, loading: state === 'loading', mismatch: state === 'mismatch', error: state === 'error' ? new Error('failed') : null, onClose: vi.fn(), onRetry: vi.fn() });
+    const parts = buildEvidencePanelParts({ item: state === 'available' ? evidence : undefined, read: { isError: false, isFetching: false, errorUpdateCount: 0, refetch: vi.fn() }, loading: state === 'loading', mismatch: state === 'mismatch', error: state === 'error' ? new Error('failed') : null, onClose: vi.fn(), onRetry: vi.fn() });
     const { container } = render(<HostSeamProvider value={{ canLink: () => false, Link: ({ children }) => <span>{children}</span>, notifyError: vi.fn(), notifySuccess: vi.fn(), useSearch: () => ({}), useNavigate: () => () => undefined }}>
       <div className="fo-detail-body overflow-y-auto">{parts.body}</div>
     </HostSeamProvider>);

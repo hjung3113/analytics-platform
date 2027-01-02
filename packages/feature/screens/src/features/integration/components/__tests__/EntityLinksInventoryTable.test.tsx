@@ -168,7 +168,7 @@ describe('EntityLinksInventoryTable load-more focus continuity (#4819)', () => {
     expect(onLoadMore).not.toHaveBeenCalled();
   });
 
-  it('moves focus to the first added row when the last page removes 더 보기 while it held focus', () => {
+  it('keeps the focus on 더 보기 after the last page, also when the page before it was empty', () => {
     const onLoadMore = vi.fn();
     const added1 = makeLink('10000000-0000-0000-0000-000000000002', 'FIN-13');
     const added2 = makeLink('10000000-0000-0000-0000-000000000003', 'FIN-14');
@@ -206,7 +206,13 @@ describe('EntityLinksInventoryTable load-more focus continuity (#4819)', () => {
 
     const rows = within(screen.getByRole('rowgroup', { name: '연결 관계 목록' })).getAllByRole('row');
     expect(rows).toHaveLength(3);
-    expect(document.activeElement).toBe(rows[1]);
+    expect(document.activeElement).toBe(button);
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+
+    view.rerender(<EntityLinksInventoryTable items={[]} hasMore onLoadMore={onLoadMore} />);
+    expect(document.activeElement).toBe(button);
+    view.rerender(<EntityLinksInventoryTable items={[added1]} hasMore={false} onLoadMore={onLoadMore} />);
+    expect(document.activeElement).toBe(button);
   });
 
   it('does not steal focus if the user moved focus elsewhere before the last page arrives', () => {

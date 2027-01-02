@@ -1,7 +1,10 @@
+import { behindGate } from '../../../lib/query/read-retention';
 import { actorLabelsById } from '../../../lib/cross-system/actor-labels';
 import { personFallbackLabel } from '@ap/ui';
 import { ListStateMessage } from '../../../components/ListStateMessage';
 import { ScopedListDenialCard } from '../../../components/ScopedListDenialCard';
+import { ListNotice } from '../../../lib/query/ReadContent';
+import { answeredEmpty, listView } from '../../../lib/query/list-view';
 import { listMilestones } from '../../../lib/api/milestones';
 import { GLOSSARY } from '../../../lib/copy/glossary';
 import { PERMISSION_BLOCKED_REASONS } from '../../../lib/copy/permission-reasons';
@@ -97,6 +100,7 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = React.useState<MilestoneTab>('all');
   const searchInputRef = React.useRef<HTMLInputElement>(null);
+  const listRegionRef = React.useRef<HTMLDivElement>(null);
   const [search, setSearch] = React.useState('');
   const [selectedId, setSelectedId] = React.useState<string | null>(selectedParam ?? null);
   // B2e — the create block is a state of the detail slot, not a route: while
@@ -147,6 +151,7 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
 
   const listQuery = useQuery({
     queryKey: milestoneListKey(managedSystem, activeTab),
+    meta: behindGate('milestones', managedSystem),
     queryFn: ({ signal }) =>
       listMilestones({
         signal,
@@ -160,6 +165,7 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
   // counts never depend on the active status tab (LinksRoute count pattern).
   const countQuery = useQuery({
     queryKey: milestoneCountKey(managedSystem),
+    meta: behindGate('milestones', managedSystem),
     queryFn: ({ signal }) =>
       listMilestones({
         signal,
@@ -188,17 +194,12 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
   const analyticsAreasQuery = useQuery(analyticsAreasCatalogQuery());
 
   const items = React.useMemo(() => listQuery.data?.items ?? [], [listQuery.data?.items]);
-  const listReadSucceeded = listQuery.isSuccess && !listQuery.isPlaceholderData;
-  const primarySettled = listReadSucceeded || listQuery.isError;
-  const primaryEmpty = listReadSucceeded && items.length === 0;
-  const countReadSucceeded = countQuery.isSuccess && !countQuery.isPlaceholderData;
-  const countEmpty = countReadSucceeded && (countQuery.data?.items.length ?? 0) === 0;
+  const countEmpty = answeredEmpty([countQuery], countQuery.data?.items.length ?? 0);
   const scopedPermission = useScopedEmptyListPermission({
     capability,
     managedSystemId: managedSystem,
-    empty: primarySettled && (primaryEmpty || countEmpty),
+    empty: answeredEmpty([listQuery], items.length) || (countEmpty && !listQuery.isPending),
   });
-  const scopeCheckFailed = primaryEmpty && scopedPermission.state === 'error';
   const { denied, cardProps } = useListDenial({
     error: listQuery.error,
     forbidden: 'permission',
@@ -207,11 +208,12 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
     identity: activeTab,
     ...(!creating && !detailTitleDirty ? { drawer: { selectedId, close: closeMilestone } } : {}),
   });
+  const view = listView({ reads: [listQuery], rows: items.length, gate: scopedPermission, denied });
   // The unfiltered counts can settle independently of the visible list.
   // Show values only after both reads and any scoped-empty permission check are usable.
-  const listVerified = listReadSucceeded &&
+  const listVerified = listQuery.isSuccess &&
     (scopedPermission.state === 'unchecked' || scopedPermission.state === 'allowed');
-  const countsUnavailable = denied || !listVerified || !countReadSucceeded;
+  const countsUnavailable = denied || !listVerified || !countQuery.isSuccess;
   const countItems = React.useMemo(
     () => (countsUnavailable ? [] : (countQuery.data?.items ?? [])),
     [countsUnavailable, countQuery.data?.items],
@@ -246,10 +248,8 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
       : []),
     ...(search.trim() !== '' ? [`검색: ${search.trim()}`] : []),
   ].join(' · ');
-  const countsConfirmEmpty =
-    countQuery.isSuccess && !countQuery.isFetching && countQuery.data?.items.length === 0;
   const filteredEmpty =
-    shown.length === 0 && filterDescription !== '' && (items.length > 0 || !countsConfirmEmpty);
+    shown.length === 0 && filterDescription !== '' && (items.length > 0 || !countEmpty);
 
   const summary = React.useMemo(
     () => ({
@@ -427,10 +427,11 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
             </div>
             </>}
 
-            <div className="min-h-0 flex-1 overflow-y-auto">
-              {listQuery.isLoading || (primaryEmpty && scopedPermission.state === 'checking') ? (
+            <ListNotice view={view} detailRef={listRegionRef} />
+            <div ref={listRegionRef} tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto">
+              {view.body === 'waiting' ? (
                 <div className="p-4 text-sm text-text-muted">{GLOSSARY.milestoneListLoading}</div>
-              ) : denied ? (
+              ) : view.body === 'refused' ? (
                 <ScopedListDenialCard
                   {...cardProps}
                   category={MILESTONE_COPY.listTitle}
@@ -439,14 +440,14 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
                   capability={capability}
                   recoverToMyVocs
                 />
-              ) : scopeCheckFailed || listQuery.error ? (
+              ) : view.body === 'failed' ? (
                 <ListStateMessage
                   variant="error"
                   title={MILESTONE_COPY.listError}
                   body="잠시 후 다시 시도하세요."
                   action={{
                     label: '다시 시도',
-                    onClick: scopeCheckFailed ? scopedPermission.retry : () => void listQuery.refetch(),
+                    onClick: view.retry,
                   }}
                 />
               ) : (

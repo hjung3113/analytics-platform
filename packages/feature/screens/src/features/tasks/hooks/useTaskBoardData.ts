@@ -1,6 +1,8 @@
+import { behindGate } from '../../../lib/query/read-retention';
 import { listAllTasks } from '../../../lib/api/list-all';
 import { listTasks } from '../../../lib/api/tasks';
 import { concreteListSystemId } from '../../../lib/cross-system/useListDenial';
+import { answeredEmpty } from '../../../lib/query/list-view';
 import { placeholderDataForSearchOnly } from '../../../lib/query/placeholder-data-for-search';
 import type { ListTasksResponse, TaskDto, TaskStatus } from '@ap/feature-shared';
 import { type QueryKey, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -60,6 +62,7 @@ export function taskBoardColumnOptions(
   const queryKey = taskBoardColumnKey(scope, filters, status);
   return {
     queryKey,
+    meta: behindGate('tasks', scope.managedSystem),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last: ListTasksResponse) =>
       last.page?.has_more ? last.page.cursor : undefined,
@@ -77,6 +80,8 @@ export function taskBoardColumnOptions(
 }
 
 const NO_TASKS: TaskDto[] = [];
+const loadedRows = (data: { pages: readonly ListTasksResponse[] } | undefined) =>
+  data?.pages.reduce((sum, page) => sum + page.items.length, 0) ?? 0;
 
 function useBoardColumn(
   status: TaskStatus,
@@ -120,6 +125,7 @@ export function useTaskBoardData({
   const openKey = taskBoardColumnKey(scope, filters, 'open');
   const openSet = useQuery<ListTasksResponse>({
     queryKey: openKey,
+    meta: behindGate('tasks', scope.managedSystem),
     enabled: !statusGrouping,
     placeholderData: (previousData, previousQuery) =>
       placeholderDataForSearchOnly(openKey, previousData, previousQuery),
@@ -170,6 +176,8 @@ export function useTaskBoardData({
   const withProjection = (column: typeof backlog, index: number) => ({
     status: column.status,
     query: column.query,
+    /** What the list itself answered, before the moves in flight are laid over it. */
+    serverRows: loadedRows(column.query.data),
     items: projectedColumns[index]?.items ?? NO_TASKS,
     total: projectedColumns[index]?.total,
   });
@@ -196,9 +204,8 @@ export function useTaskBoardData({
     [statusGrouping, projectedColumns, openItems],
   );
   const serverEmpty = statusGrouping
-    ? rawColumns.every(({ query }) => query.isSuccess && !query.isPlaceholderData &&
-      query.data?.pages.every((page) => page.items.length === 0))
-    : openSet.isSuccess && !openSet.isPlaceholderData && rawOpenItems.length === 0;
+    ? answeredEmpty(rawColumns.map(({ query }) => query), rawColumns.reduce((sum, { query }) => sum + loadedRows(query.data), 0))
+    : answeredEmpty([openSet], rawOpenItems.length);
   const selectedTask = React.useMemo(
     () => projectTaskDetail(readableDetail, statusView.status), [readableDetail, statusView]);
   return { columns, openSet, openItems, openKey, loaded, serverEmpty, selectedTask, statusView };
@@ -225,6 +232,7 @@ function useBoardSummary(kind: TaskBoardSummaryKind, scope: TaskBoardScope) {
   const queryKey = taskBoardSummaryKey(kind, scope);
   const query = useQuery<ListTasksResponse>({
     queryKey,
+    meta: behindGate('tasks', scope.managedSystem),
     placeholderData: (previousData, previousQuery) =>
       placeholderDataForSearchOnly(queryKey, previousData, previousQuery),
     queryFn: ({ signal }) =>
@@ -238,8 +246,7 @@ function useBoardSummary(kind: TaskBoardSummaryKind, scope: TaskBoardScope) {
     staleTime: 30_000,
   });
   const rawTotal = query.data?.page?.total;
-  const empty =
-    query.isSuccess && !query.isPlaceholderData && (rawTotal ?? query.data.items.length) === 0;
+  const empty = answeredEmpty([query], rawTotal ?? query.data?.items.length ?? 0);
   const total =
     query.isPlaceholderData &&
     rawTotal === 0 &&

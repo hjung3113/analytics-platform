@@ -8,6 +8,7 @@
 // C3.2: the screen controller passes optimisticRemove + optimisticRestore
 // into TriagePanel so the panel can drive queue side-effects on mutation.
 
+import { type ListRead, listView } from '../../../../lib/query/list-view';
 import { useFocusHandOver } from '../../../../components/useFocusHandOver';
 import { CreateFindingModal } from '../../../cross-system/create-finding/CreateFindingModal';
 import { VocHeaderActions } from '../detail/DetailHeader';
@@ -47,19 +48,22 @@ import type { TriageInput } from '../../lib/triage-types';
 
 export type TriageTab = 'unassigned' | 'untriaged' | 'high' | 'waiting';
 
-export interface TriageQueueRead {
-  /** No answer and no failure yet. */
-  unanswered: boolean;
-  reading: boolean;
-  failed: boolean;
-}
-
-/** Drawn rows stay through a re-read and its failure (#935). Without one, a running read is loading and a failed one is the load error, never an empty queue (#922). Only the first read expects rows: a tab that answered empty keeps its width while it is read again. */
-export function triageQueuePhase(read: TriageQueueRead | undefined, drawnRows: number) {
+/**
+ * What the queue column shows: `heldRows` were answered, `drawnRows` are left after the writes of this screen. Only the first read
+ * expects rows (`queueFirstRead`): a tab that answered empty keeps its width and says in one line that it is read again.
+ */
+export function triageQueuePhase(read: ListRead | undefined, drawnRows: number, heldRows = drawnRows) {
+  if (!read) return { queuePending: false, queueFirstRead: false, queueError: false, reread: null };
+  // Rows taken out here do not make the queue an empty answer while it is read again.
+  const emptiedHere = drawnRows === 0 && heldRows > 0 && (read.isFetching || read.error !== null);
+  const view = listView({ reads: [emptiedHere ? { ...read, isPlaceholderData: true } : read], rows: drawnRows });
+  const queuePending = view.body === 'waiting' || (view.body === 'empty' && read.isFetching);
   return {
-    queuePending: read !== undefined && (read.unanswered || (drawnRows === 0 && read.reading)),
-    queueFirstRead: read?.unanswered === true,
-    queueError: read !== undefined && drawnRows === 0 && read.failed,
+    queuePending,
+    queueFirstRead: queuePending && read.data === undefined,
+    queueError: view.body === 'failed',
+    reread: view.notice,
+    onRetryQueue: view.retry,
   };
 }
 
@@ -73,9 +77,7 @@ export interface VocTriageScreenProps {
   selectionRead?: { outcome: ReadOutcome; busy: boolean; refetch: () => Promise<unknown> };
   activeTab: TriageTab;
   /** How the active tab's queue read stands. What the column shows for it depends on the rows that are drawn (`triageQueuePhase`). */
-  queueRead?: TriageQueueRead;
-  /** #935: retry handler for a failed queue read, wired to the load-error state's button. */
-  onRetryQueue?: () => void;
+  queueRead?: ListRead;
   /** False while there is no queue answer to read rows from: before the first one, and after a refusal withdrew it. */
   queueAnswered?: boolean;
   /** Exclusion context: tab and Managed System scope, independent of selection/pin. */
@@ -129,7 +131,6 @@ export function VocTriageScreen({
   selectionRead,
   activeTab,
   queueRead,
-  onRetryQueue,
   queueAnswered = true,
   queueContext,
   queueSettled,
@@ -188,7 +189,8 @@ export function VocTriageScreen({
   const localOwnWrites = useTriageOwnWrites();
   const ownWrites = sharedOwnWrites ?? localOwnWrites;
   const queueRows = useMemo(() => liveQueue.map((voc) => shownRow(voc, ownWrites)), [liveQueue, ownWrites]);
-  const { queuePending, queueFirstRead, queueError } = triageQueuePhase(queueRead, queueRows.length);
+  const queuePhase = triageQueuePhase(queueRead, queueRows.length, items.length);
+  const { queuePending, queueFirstRead, queueError } = queuePhase;
   // The VOC whose panel is on screen: the selected one, or the first of the queue. If its row
   // leaves by a server answer of the queue while its own detail read is running, keep it on screen
   // until that read ends; if it holds a summary, keep the summary view until another selection, a
@@ -370,10 +372,7 @@ export function VocTriageScreen({
             vocs={queueRows}
             selectedId={selectedSummary !== null ? null : (panelVoc?.id ?? null)}
             onSelect={handleSelectVoc}
-            queuePending={queuePending}
-            queueFirstRead={queueFirstRead}
-            queueError={queueError}
-            {...(onRetryQueue !== undefined ? { onRetryQueue } : {})}
+            {...queuePhase}
             {...(queueTotal !== undefined ? { queueTotal } : {})}
           >{queueFooter}</TriageQueue>
         </div>

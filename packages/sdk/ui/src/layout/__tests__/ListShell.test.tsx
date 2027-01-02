@@ -38,6 +38,22 @@ describe('ListShell toolbar', () => {
   });
 });
 
+it('draws the notice between the toolbar rows and the box that scrolls the list', () => {
+  const shell = (notice?: string) => <ListShell toolbar={{ title: 'Inbox' }} tabs={<p>tabs</p>} notice={notice && <p>{notice}</p>} list={<p>rows</p>} />;
+  const { rerender } = render(shell('failed'));
+  const rows = screen.getByText('rows').parentElement as HTMLElement;
+  const notice = screen.getByText('failed');
+  expect(rows).toHaveClass('overflow-y-auto');
+  expect(rows).not.toContainElement(notice);
+  expect(notice.previousElementSibling).toContainElement(screen.getByText('tabs'));
+  expect(notice.nextElementSibling).toBe(rows);
+  // The box keeps its element and with it the row at the top of the view.
+  rows.scrollTop = 120;
+  rerender(shell());
+  expect(screen.getByText('rows').parentElement).toBe(rows);
+  expect(rows.scrollTop).toBe(120);
+});
+
 // #2482: toolbars and shell heads are canvas bands their owner marks; the detail-panel header is not.
 describe('canvas band marker', () => {
   it('marks the toolbar and the tab row, not a drawer header', () => {

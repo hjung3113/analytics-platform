@@ -17,8 +17,8 @@ export type RereadNoticeCopy = { message: string; retry: string };
 
 export type RereadQuery =
   | Pick<ReadResult<unknown, unknown>, 'shown' | 'failed' | 'rereadFailed' | 'isFetching' | 'errorUpdateCount' | 'refetch' | 'error'>
-  | (Pick<UseQueryResult<unknown>, 'isError' | 'isFetching' | 'errorUpdateCount' | 'refetch'> &
-    Partial<Pick<UseQueryResult<unknown>, 'data' | 'error' | 'isRefetchError'>>);
+  | (Pick<UseQueryResult<unknown>, 'isError' | 'isFetching' | 'errorUpdateCount'> & { refetch: () => Promise<unknown> } &
+    Partial<Pick<UseQueryResult<unknown>, 'data' | 'isRefetchError'>> & { error?: unknown });
 
 /** The failure of the reads behind a detail that is on screen, or null when none of them failed. */
 export function rereadFailure(...reads: RereadQuery[]): RereadFailure | null {

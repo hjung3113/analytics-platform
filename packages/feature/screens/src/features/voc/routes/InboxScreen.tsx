@@ -5,6 +5,7 @@
 
 import { ListLoadMore } from '../../../components/ListLoadMore';
 import { ListDenialFocus } from '../../../components/ListAccessRequestPanel';
+import { ListNotice } from '../../../lib/query/ReadContent';
 import { MyVocsRecoveryLink } from '../../../components/MyVocsRecoveryLink';
 import { PermissionRecheckAction } from '../../../components/PermissionRecheckAction';
 import { permissionCardExitAction } from '../../../components/permission-card-actions';
@@ -30,7 +31,7 @@ import {
 } from '@ap/ui';
 import { Plus } from 'lucide-react';
 import type * as React from 'react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { VocAreaFilterSelect } from '../components/VocAreaFilterSelect';
 import { VocList } from '../components/list/VocList';
 import { DEFAULT_SORT, FILTER_CATEGORIES, SORT_OPTIONS, inboxTabStrip } from './inbox-config';
@@ -51,6 +52,7 @@ export interface InboxScreenProps {
 }
 
 export function InboxScreen({ view, renderDetail }: InboxScreenProps): React.ReactElement {
+  const listRegionRef = useRef<HTMLDivElement>(null);
   const { canLink, lang = 'ko' } = useHostSeam();
   const canCreate = canLink(CREATE_HREF);
   const primaryActionTarget = useHostPrimaryActionTarget();
@@ -69,7 +71,7 @@ export function InboxScreen({ view, renderDetail }: InboxScreenProps): React.Rea
     vocList,
     items,
     outOfScopeSummary,
-    listError,
+    listed,
     permissionError,
     requestable,
     request,
@@ -284,21 +286,12 @@ export function InboxScreen({ view, renderDetail }: InboxScreenProps): React.Rea
       {permissionError === null && (
         <>
           {outOfScopeBanner}
+          <div ref={listRegionRef} tabIndex={-1}>
           <VocList
             items={items}
-            // Treat any pending read (including offline-paused reads) as loading so an
-            // unanswered list never renders the empty state. Placeholder data keeps the
-            // previous page's rows mounted while the next key loads; an empty previous
-            // page stays on the skeleton branch. A real error replaces placeholder data.
-            loading={
-              vocList.isPending ||
-              vocList.isLoading ||
-              vocList.isPlaceholderData ||
-              (items.length === 0 &&
-                (vocList.isFetching || vocList.fetchStatus === 'fetching' || vocList.fetchStatus === 'paused'))
-            }
-            hasMore={vocList.hasNextPage}
-            error={listError ?? null}
+            loading={listed.body === 'waiting'}
+            hasMore={listed.body === 'rows'}
+            error={listed.body === 'failed' ? (listed.error as Error) : null}
             selectedId={search.selected ?? null}
             onSelect={handleRowSelect}
             view={view}
@@ -309,15 +302,12 @@ export function InboxScreen({ view, renderDetail }: InboxScreenProps): React.Rea
             searching={isSearching}
             areaFiltered={view === 'inbox' && area !== undefined}
             areaLabel={areaLabel}
-            onRetry={() => {
-              void vocList.refetch();
-            }}
+            onRetry={listed.retry}
             {...(canCreate ? { onCreate: handleCreate } : {})}
           />
+          </div>
           <ListLoadMore
-            hasMore={vocList.hasNextPage}
-            loadingMore={vocList.isFetchingNextPage}
-            failed={vocList.isFetchNextPageError}
+            {...listed.more}
             onLoadMore={() => {
               void vocList.fetchNextPage();
             }}
@@ -335,5 +325,5 @@ export function InboxScreen({ view, renderDetail }: InboxScreenProps): React.Rea
         })
       : undefined;
 
-  return <ListShell list={list} {...(detailPanel !== undefined ? { detailPanel } : {})} />;
+  return <ListShell notice={<ListNotice view={listed} detailRef={listRegionRef} />} list={list} {...(detailPanel !== undefined ? { detailPanel } : {})} />;
 }

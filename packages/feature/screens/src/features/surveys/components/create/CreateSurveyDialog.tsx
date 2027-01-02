@@ -1,3 +1,4 @@
+import { ListLoadMore } from '../../../../components/ListLoadMore';
 import { SurveyQuestionsPreview } from '../SurveyQuestionsPreview';
 import { ReadAgainButton } from '../../../../components/RereadFailedNotice';
 import { mapUnknownError } from '../../../../lib/api/errorMapper';
@@ -763,16 +764,16 @@ export function CreateSurveyDialog({
                         sources.data.pages.every((page) => page.items.length === 0) && (
                           <p>{search.trim() ? COPY.searchEmpty : COPY.empty}</p>
                         )}
-                      {mode === 'existing' && sources.hasNextPage && (
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          disabled={sources.isFetchingNextPage}
-                          disabledReason={sources.isFetchingNextPage ? COPY.loading : undefined}
-                          onClick={() => void sources.fetchNextPage()}
-                        >
-                          {COPY.more}
-                        </Button>
+                      {mode === 'existing' && (
+                        <ListLoadMore
+                          label={COPY.more}
+                          divider={false}
+                          hasMore={sources.hasNextPage}
+                          loadingMore={sources.isFetchingNextPage}
+                          // The dialog tells the failure above and has its own retry of the whole list.
+                          failed={false}
+                          onLoadMore={() => void sources.fetchNextPage()}
+                        />
                       )}
                       {mode === 'existing' && sourceId && source.isFetching && (
                         <output>{COPY.loading}</output>

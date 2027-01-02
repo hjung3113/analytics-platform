@@ -1,4 +1,5 @@
-import { PermissionListNotice } from './permission-list-notice';
+import { ListNotice } from '../../../lib/query/ReadContent';
+import { PermissionListNotice, permissionListView } from './permission-list-notice';
 import { type PermissionGrantAdminItem, isDeclaredCapabilityId } from '@ap/feature-shared';
 import { OutlineBadge } from '../../../ui/index';
 import { Button, Callout, Card, ListShell, ListTabs, type ListToolbarTab, ObjectRow, isFocusUnclaimed } from '@ap/ui';
@@ -155,6 +156,8 @@ export function PermissionGrantsScreen({
   // the form opens (a candidate under an allowed self policy), and nothing is submitted for the reader. Otherwise a notice says why.
   const me = useMeBridge();
   const meId = me.data?.actor.id ?? null;
+  const view = permissionListView(admin, listQuery, visiblePermissions.length);
+  const listRef = React.useRef<HTMLElement>(null);
   const [prefillTarget, setPrefillTarget] = React.useState<GrantTarget | null>(null);
   const pendingPrefill = admin.allowed && meId !== null && !directGrantOpen ? prefillTarget : null;
   const prefillOptions = useQuery({
@@ -408,8 +411,11 @@ export function PermissionGrantsScreen({
           </div>
         </>
       ) : tabList}
+      notice={<ListNotice view={view} detailRef={listRef} copy={lang === 'en' ? { message: copy.error, retry: copy.retry } : undefined} />}
       list={
         <section
+          ref={listRef}
+          tabIndex={-1}
           id={PERMISSION_GRANTS_PANEL_ID}
           role="tabpanel"
           aria-labelledby={`permission-grant-tab-${activeTab}`}
@@ -462,13 +468,9 @@ export function PermissionGrantsScreen({
             <Card className="overflow-clip">
               <PermissionListNotice
                 layout="panel"
-                admin={admin}
-                query={listQuery}
-                empty={visiblePermissions.length === 0}
+                view={view}
                 copy={copy}
-                {...(visiblePermissions.length > 0 ? {
-                  retry: { label: copy.retry, run: () => void listQuery.refetch() },
-                } : {})}
+                retry={copy.retry}
               />
               {/* The last row's line falls on the card's own border. */}
               <div className="-mb-px">

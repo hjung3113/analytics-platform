@@ -3,6 +3,7 @@
 // runs under the standalone router and inside the platform bridge alike (platform ADR-0071).
 
 import { listForbiddenRequest, useListDenial } from '../../../lib/cross-system/useListDenial';
+import { listView } from '../../../lib/query/list-view';
 import { useHostSeam } from '../../../lib/host/host-seam';
 import { useHostSearchWriter } from '../../../lib/host/useHostSearchWriter';
 import { useAnalyticsAreaFilterLabel } from '../../../lib/useAnalyticsAreaFilterLabel';
@@ -178,8 +179,7 @@ export function useInboxState(view: 'inbox' | 'my') {
     ? listForbiddenRequest(requestable, vocList.requestSystemId)
     : undefined;
   const inboxPermissionBlocked = view === 'inbox' && denied;
-  // Ordinary next-page failures keep the loaded rows and use the paging retry.
-  const listError = permissionError ?? (vocList.isFetchNextPageError ? null : vocList.error);
+  const listed = listView({ reads: [vocList], rows: items.length, denied: permissionError !== null });
 
   // ── Handlers ──────────────────────────────────────────────────────────────
 
@@ -197,7 +197,7 @@ export function useInboxState(view: 'inbox' | 'my') {
     vocList,
     items,
     outOfScopeSummary: vocList.data?.pages[0]?.out_of_scope_summary,
-    listError,
+    listed,
     permissionError,
     requestable,
     request,

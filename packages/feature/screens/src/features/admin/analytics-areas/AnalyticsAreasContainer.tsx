@@ -1,4 +1,6 @@
 import { rereadFailure } from '../../../components/RereadFailedNotice';
+import { type ListRead, listView } from '../../../lib/query/list-view';
+import type { ReadResult } from '../../../lib/query/use-read';
 import { withdrawsRecord } from '../../../lib/query/refused-read';
 import type { PickerOption } from '../../../ui/index';
 import { useQueryClient } from '@tanstack/react-query';
@@ -19,6 +21,9 @@ import {
   useAnalyticsAreasList,
   useManagedSystemsList,
 } from './useAnalyticsAreasQueries.js';
+
+const asListRead = ({ shown, failed, rereadFailed, error, isFetching, errorUpdateCount, refetch }: ReadResult<unknown>): ListRead =>
+  ({ data: shown, isError: failed || rereadFailed, error, isFetching, errorUpdateCount, refetch });
 
 export function AnalyticsAreasBody({
   includeArchived,
@@ -127,21 +132,17 @@ export function AnalyticsAreasBody({
     await invalidateAnalyticsAreas(qc);
   }
 
+  // A system without its areas would say that it has none, so there are no rows before both reads answered.
+  const catalog = listView({ reads: [asListRead(msQuery), asListRead(aaQuery)], rows: aaQuery.shown ? systems.length : 0 });
+
   return (
     <>
       <AnalyticsAreasCatalog
         guardrailTitle={guardrailTitle}
         guardrailBody={guardrailBody}
         actions={actions}
-        pending={!(aaQuery.failed || aaQuery.rereadFailed) && !(msQuery.failed || msQuery.rereadFailed) && (aaQuery.isPending || msQuery.isPending)}
-        catalogReady={aaQuery.shown !== undefined && msQuery.shown !== undefined}
-        catalogError={msQuery.error ?? aaQuery.error}
-        onRetryCatalog={() => {
-          if (msQuery.failed || msQuery.rereadFailed) void msQuery.refetch();
-          if (aaQuery.failed || aaQuery.rereadFailed) void aaQuery.refetch();
-        }}
+        view={catalog}
         canAddArea={msQuery.confirmed !== undefined && aaQuery.confirmed !== undefined}
-        systems={systems}
         renderedSystems={renderedSystems}
         areasByMs={areasByMs}
         resolved={resolveQuery.shown}

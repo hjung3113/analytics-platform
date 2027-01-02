@@ -5,9 +5,11 @@
 // whole queue is known to be empty (queueTotal === 0), tab-scoped copy
 // otherwise (FIX1: an unknown total claims nothing about the whole queue).
 
+import type { RereadFailure } from '../../../../components/RereadFailedNotice';
 import { GLOSSARY } from '../../../../lib/copy/glossary';
 import { VOC_LIST_LOAD_ERROR_LABELS } from '../../../../lib/copy/voc';
 import { VOC_TRIAGE_PAGING_COPY } from '../../../../lib/copy/voc-views';
+import { ListNotice } from '../../../../lib/query/ReadContent';
 import type { VocListItem } from '@ap/feature-shared';
 import { Button, EmptyState } from '@ap/ui';
 import type * as React from 'react';
@@ -30,6 +32,8 @@ export interface TriageQueueProps {
   queueFirstRead?: boolean;
   /** #935: true when the queue read failed with no rows to show; renders the list load-error state. */
   queueError?: boolean;
+  /** The queue on screen could not be read again: told above the rows, which stay. */
+  reread?: RereadFailure | null;
   /** #935: retry handler wired to the load-error state's button. */
   onRetryQueue?: () => void;
   /** #922: whole-queue total; a tab can be empty while the queue is not. */
@@ -48,6 +52,7 @@ export function TriageQueue({
   queuePending,
   queueFirstRead = true,
   queueError,
+  reread = null,
   onRetryQueue,
   queueTotal,
 }: TriageQueueProps): React.ReactElement {
@@ -74,11 +79,12 @@ export function TriageQueue({
       ref={retryFocusTarget}
       aria-label={GLOSSARY.triageQueue}
       tabIndex={-1}
-      className="h-full"
+      className="flex h-full flex-col"
     >
+      {phase !== 'pending' && <ListNotice view={{ notice: reread }} detailRef={retryFocusTarget} />}
       <div
         key={JSON.stringify([context, phase])}
-        className="flex h-full flex-col overflow-y-auto bg-surface-card"
+        className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-surface-card"
       >
         {queuePending === true ? (
           // #922 FIX1: <output> carries the implicit "status" role, so the
@@ -117,8 +123,8 @@ export function TriageQueue({
           <TriageQueueTable vocs={vocs} selectedId={selectedId} showPostponed={activeTab !== 'waiting'} onSelect={onSelect} />
         )}
         {children && phase !== 'pending' && phase !== 'error' && (
-          <div className="p-3 text-xs text-text-muted">
-            {hasMore && <p>{VOC_TRIAGE_PAGING_COPY.partial(vocs.length)}</p>}
+          <div className="text-xs text-text-muted">
+            {hasMore && <p className="px-3 py-2">{VOC_TRIAGE_PAGING_COPY.partial(vocs.length)}</p>}
             {children}
           </div>
         )}

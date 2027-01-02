@@ -1,6 +1,7 @@
 import type { ReactNode, RefObject } from 'react';
 
 import { RereadFailedNotice, rereadFailure, type RereadNoticeCopy, type RereadQuery } from '../../components/RereadFailedNotice';
+import type { ListView } from './list-view';
 import type { ReadResult } from './use-read';
 import { withdrawsRecord } from './refused-read';
 
@@ -29,6 +30,19 @@ export function ReadContent<T>({
   }
   const fallback = ('failed' in read ? read.failed : read.isError) ? failed : pending;
   return typeof fallback === 'function' ? fallback() : fallback;
+}
+
+/** The one notice of a list that could not be read again. Draw it above the scroll area of the rows, in `notice` of a `ListShell`. */
+export function ListNotice({ view, detailRef, copy }: {
+  view: Pick<ListView, 'notice'>;
+  detailRef: RefObject<HTMLElement | null>;
+  copy?: RereadNoticeCopy | undefined;
+}): ReactNode {
+  return view.notice && (
+    <div className="shrink-0 border-b border-border-subtle bg-surface-canvas px-4 py-2">
+      <RereadFailedNotice failure={view.notice} detailRef={detailRef} copy={copy} framed />
+    </div>
+  );
 }
 
 /** The record's scroll boundary draws one notice for the retained reads it contains. */

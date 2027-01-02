@@ -29,6 +29,8 @@ import { ArrowRight, Filter, Plus, Shield } from 'lucide-react';
 import type * as React from 'react';
 import { useRef, useState } from 'react';
 
+import { RereadFailedNotice } from '../../../components/RereadFailedNotice';
+import { listView } from '../../../lib/query/list-view';
 import { GLOSSARY } from '../../../lib/copy/glossary';
 import { MANAGED_SYSTEM_COPY } from '../../../lib/copy/managed-systems';
 import { useFeatureTime } from '../../../components/FeatureTimestamp';
@@ -133,6 +135,8 @@ function ManagedSystemsBody({
     invalidate,
     refreshRegistration,
   } = useManagedSystemsRegistry(includeArchived);
+  const view = listView({ reads: [listQuery], rows: systems.length });
+  const registryRef = useRef<HTMLDivElement>(null);
   const registration = useSaveFrame<undefined>();
   const registering = registration.on({ queryKey: listKey, data: listQuery.data });
   const shownEditTarget = systems.find((system) => system.id === editTarget?.id);
@@ -143,7 +147,7 @@ function ManagedSystemsBody({
   return (
     <section className="space-y-8">
       {/* ── Registry ──────────────────────────────────────────────── */}
-      <div>
+      <div ref={registryRef} tabIndex={-1} className="outline-hidden">
         <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
           <h3
             id={ADMIN_LIST_FOCUS_FALLBACK_ID}
@@ -160,23 +164,24 @@ function ManagedSystemsBody({
           </div>
         </div>
 
-        {listQuery.isPending && <p className="text-sm text-text-muted">불러오는 중…</p>}
-        {listQuery.isError && (
+        {view.notice && <div className="mb-3.5"><RereadFailedNotice failure={view.notice} detailRef={registryRef} framed /></div>}
+        {view.body === 'waiting' && <p className="text-sm text-text-muted">불러오는 중…</p>}
+        {view.body === 'failed' && (
           <p className="text-sm text-accent-danger" data-testid="ms-list-error">
-            오류: {envelopeMessage(listQuery.error)}
-            <Button variant="subtle" size="sm" onClick={() => void listQuery.refetch()}>
+            오류: {envelopeMessage(view.error)}
+            <Button variant="subtle" size="sm" onClick={view.retry}>
               {MANAGED_SYSTEM_COPY.retry}
             </Button>
           </p>
         )}
-        {systems.length === 0 ? listQuery.isSuccess && (
+        {view.body === 'empty' ? (
           <div
             className="rounded-md border border-border-subtle bg-surface-card p-8 text-center text-sm text-text-muted"
             data-testid="ms-empty-state"
           >
             등록된 시스템이 없습니다.
           </div>
-        ) : (
+        ) : view.body === 'rows' && (
           <div
             data-testid="managed-systems-registry"
             className="overflow-hidden rounded-md border border-border-subtle bg-surface-card"

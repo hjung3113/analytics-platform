@@ -1,3 +1,5 @@
+import { RereadFailedNotice } from '../../components/RereadFailedNotice';
+import { listView } from '../../lib/query/list-view';
 import { ListStateMessage } from '../../components/ListStateMessage';
 import { useAnswerableSurveys } from '../surveys/hooks/useSurveys';
 import { SURVEY_TYPE_LABELS } from '../../lib/copy/enum-labels';
@@ -5,7 +7,7 @@ import { SURVEY_PARTICIPATION_COPY } from '../../lib/copy/survey-participation';
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import { Button, SkeletonRows } from '@ap/ui';
 import { ArrowRight } from 'lucide-react';
-import type { ComponentType, ReactNode } from 'react';
+import { type ComponentType, type ReactNode, useRef } from 'react';
 
 import { HostLink } from '../../lib/host/host-seam';
 
@@ -29,9 +31,11 @@ export function AnswerableSurveysSection({
 }: { SurveyLink?: ComponentType<SurveyLinkProps> }) {
   const query = useAnswerableSurveys();
   const surveys = query.data?.pages[0]?.items ?? [];
+  const view = listView({ reads: [query], rows: surveys.length });
+  const sectionRef = useRef<HTMLElement>(null);
 
   return (
-    <section>
+    <section ref={sectionRef} tabIndex={-1}>
       <div className="mb-3 flex items-center justify-between">
         <h2 className="text-xs font-semibold uppercase tracking-wide text-text-muted">
           {SURVEY_PARTICIPATION_COPY.answerableSurveys}
@@ -40,7 +44,8 @@ export function AnswerableSurveysSection({
           {SURVEY_PARTICIPATION_COPY.viewAllHome} <ArrowRight className="inline h-3 w-3" />
         </SurveyParticipationLink>
       </div>
-      {query.isPending ? (
+      {view.notice && <div className="mb-2"><RereadFailedNotice failure={view.notice} detailRef={sectionRef} framed /></div>}
+      {view.body === 'waiting' ? (
         <section
           aria-label={SURVEY_PARTICIPATION_COPY.loading}
           className="space-y-2 rounded-md border border-border-subtle bg-surface-card p-3"
@@ -50,18 +55,18 @@ export function AnswerableSurveysSection({
         >
           <SkeletonRows count={2} size="compact" />
         </section>
-      ) : query.isError && surveys.length === 0 ? (
+      ) : view.body === 'failed' ? (
         <div className="rounded-md border border-border-subtle bg-surface-card px-4 py-3">
           <ListStateMessage
             variant="error"
             title={SURVEY_PARTICIPATION_COPY.answerableLoadError}
             action={{
               label: SURVEY_PARTICIPATION_COPY.retry,
-              onClick: () => void query.refetch(),
+              onClick: view.retry,
             }}
           />
         </div>
-      ) : surveys.length === 0 ? (
+      ) : view.body === 'empty' ? (
         <div className="rounded-md border border-border-subtle bg-surface-card">
           <p className="px-4 py-5 text-sm text-text-muted">
             {SURVEY_PARTICIPATION_COPY.noAnswerableSurveys}

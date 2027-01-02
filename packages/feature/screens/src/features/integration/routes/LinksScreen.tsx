@@ -2,6 +2,8 @@ import { resolveActors } from '../../../lib/api/actors';
 import { ENTITY_LINK_RELATION_LABELS } from '../../../lib/copy/enum-labels';
 import { GLOSSARY } from '../../../lib/copy/glossary';
 import { managedSystemsCatalogQuery } from '../../../lib/cross-system/useManagedSystemNames';
+import { ListNotice } from '../../../lib/query/ReadContent';
+import { answeredEmpty, listView } from '../../../lib/query/list-view';
 import { useHostSearchWriter } from '../../../lib/host/useHostSearchWriter';
 import { useCommittedSearchDraft } from '../../../lib/useCommittedSearchDraft';
 import type { EntityLinkRelationType, EntityLinkStatus } from '@ap/feature-shared';
@@ -119,8 +121,7 @@ export function LinksScreen() {
   }, [search.q, search.status, search.type]);
   const needsUnfilteredCheck =
     activeFilterDescription !== undefined &&
-    inventory.isSuccess &&
-    inventoryItems.length === 0 &&
+    answeredEmpty([inventory], inventoryItems.length) &&
     inventory.hasNextPage !== true;
   const unfilteredInventory = useEntityLinkInventory(
     {
@@ -128,27 +129,12 @@ export function LinksScreen() {
     },
     needsUnfilteredCheck,
   );
-  const tableError =
-    inventoryItems.length === 0
-      ? (inventory.error ?? (needsUnfilteredCheck ? unfilteredInventory.error : null))
-      : null;
-  const { fetchNextPage, refetch: refetchInventory } = inventory;
-  const { refetch: refetchUnfiltered } = unfilteredInventory;
-  const retryTable = React.useCallback((): void => {
-    if (inventory.isFetchNextPageError) {
-      void fetchNextPage();
-    } else if (inventory.error) {
-      void refetchInventory();
-    } else {
-      void refetchUnfiltered();
-    }
-  }, [
-    inventory.error,
-    fetchNextPage,
-    inventory.isFetchNextPageError,
-    refetchInventory,
-    refetchUnfiltered,
-  ]);
+  const view = listView({
+    reads: [inventory],
+    companions: needsUnfilteredCheck ? [unfilteredInventory] : [],
+    rows: inventoryItems.length,
+  });
+  const listRegionRef = React.useRef<HTMLDivElement>(null);
 
   const countInventory = useEntityLinkInventory({
     ...(search.type !== undefined ? { relationType: search.type } : {}),
@@ -197,12 +183,11 @@ export function LinksScreen() {
   const actorsPending = actorIds.length > 0 && actorsQuery.isPending;
 
   const statusTabs = React.useMemo<ListToolbarTab[]>(() => {
-    // #706 — counts are unknown until the counts read succeeds (covers
-    // pending, error, and refetch-after-error without data); unknown must
-    // never render as 0 (ListTabs renders badgeCount only when set).
-    if (!countInventory.isSuccess) return STATUS_TABS;
-    const items = countInventory.data?.pages.flatMap((page) => page.items) ?? [];
-    const statusCounts = countInventory.data?.pages[0]?.page?.status_counts;
+    // #706: counts are unknown until the counts read has an answer; unknown must never render as 0 (ListTabs renders badgeCount
+    // only when set). A kept answer keeps its counts.
+    if (countInventory.data === undefined) return STATUS_TABS;
+    const items = countInventory.data.pages.flatMap((page) => page.items) ?? [];
+    const statusCounts = countInventory.data.pages[0]?.page?.status_counts;
     const counts = new Map<string, number>([
       [
         'all',
@@ -227,7 +212,7 @@ export function LinksScreen() {
         ...(tab.value === 'stale' && count > 0 ? { urgent: true } : {}),
       };
     });
-  }, [countInventory.data, countInventory.isSuccess]);
+  }, [countInventory.data]);
 
   function handleStatusChange(next: string): void {
     write((prev) => {
@@ -336,28 +321,31 @@ export function LinksScreen() {
           </div>
         }
       />
+      <div ref={listRegionRef} tabIndex={-1}>
       <EntityLinksInventoryTable
         items={inventoryItems}
-        loading={inventory.isLoading || (needsUnfilteredCheck && unfilteredInventory.isPending)}
-        error={tableError ?? null}
+        loading={view.body === 'waiting'}
+        error={view.body === 'failed' ? (view.error as Error) : null}
         managedSystemsById={managedSystemsById}
         actorsById={actorsById}
         actorsPending={actorsPending}
-        onRetry={retryTable}
+        onRetry={view.retry}
         unfilteredItemsCount={
           unfilteredInventory.data?.pages.flatMap((page) => page.items).length ?? 0
         }
         filterDescription={activeFilterDescription}
         onResetFilters={handleResetFilters}
         resetFocusTarget={resetFocusTarget}
-        hasMore={inventory.hasNextPage === true}
-        loadingMore={inventory.isFetchingNextPage}
-        loadMoreError={inventory.isFetchNextPageError ? inventory.error : null}
+        hasMore={view.more.hasMore}
+        loadingMore={view.more.loadingMore}
+        loadMoreError={view.more.failed ? inventory.error : null}
+        loadMoreUnavailable={view.more.unavailable}
         onLoadMore={() => {
           void inventory.fetchNextPage();
         }}
       />
+      </div>
     </>
   );
-  return <ListShell list={list} />;
+  return <ListShell notice={<ListNotice view={view} detailRef={listRegionRef} />} list={list} />;
 }

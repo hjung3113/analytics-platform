@@ -1,3 +1,4 @@
+import { ListLoadMore } from '../../../../components/ListLoadMore';
 import { ListStateMessage } from '../../../../components/ListStateMessage';
 import { errorMapper, mapUnknownError } from '../../../../lib/api/errorMapper';
 import { ApiError } from '../../../../lib/api/types';
@@ -33,6 +34,7 @@ import { getVisibleRespondentQuestions } from '../respond/branching';
 import { countNonEmptyRespondentAnswers } from '../respond/progress';
 import { useSurveyManageAnySystemGate } from '../../routes/SurveyPermissionGate';
 import { RereadFailedNotice } from '../../../../components/RereadFailedNotice';
+import { type ListView, listView } from '../../../../lib/query/list-view';
 import { rereadFailure } from '../../../voc/components/detail/RereadFailedNotice';
 
 type Variant = 'page' | 'embedded';
@@ -81,6 +83,10 @@ export function SurveyParticipationScreen({ variant = 'page' }: { variant?: Vari
   const history = useMySurveyResponses();
   const answerableItems = answerable.data?.pages.flatMap((page) => page.items) ?? [];
   const historyItems = history.data?.pages.flatMap((page) => page.items) ?? [];
+  const answerableView = listView({ reads: [answerable], rows: answerableItems.length });
+  const historyView = listView({ reads: [history], rows: historyItems.length });
+  const answerableRef = React.useRef<HTMLElement>(null);
+  const historyRef = React.useRef<HTMLElement>(null);
 
   return (
     <Frame variant={variant} layout="wide">
@@ -94,39 +100,31 @@ export function SurveyParticipationScreen({ variant = 'page' }: { variant?: Vari
           </header>
         )}
         {variant === 'embedded' && actionTarget !== null && canLink(MANAGEMENT_PATH) && <SurveyManagementAction />}
-        <section aria-labelledby="answerable-surveys-heading">
+        <section ref={answerableRef} tabIndex={-1} aria-labelledby="answerable-surveys-heading">
           <h2
             className="mb-3 text-sm font-semibold text-text-primary"
             id="answerable-surveys-heading"
           >
             {SURVEY_PARTICIPATION_COPY.answerableSurveys}
           </h2>
+          {answerableView.notice && <div className="mb-3"><RereadFailedNotice failure={answerableView.notice} detailRef={answerableRef} framed /></div>}
           <AnswerableSurveysRegion
             data={answerableItems}
-            isLoading={answerable.isPending}
-            isError={answerable.isError && answerable.data === undefined}
-            onRetry={() => void answerable.refetch()}
-            hasNextPage={answerable.hasNextPage ?? false}
-            isFetchingNextPage={answerable.isFetchingNextPage}
-            isNextPageError={answerable.isFetchNextPageError}
+            view={answerableView}
             onLoadMore={() => void answerable.fetchNextPage()}
           />
         </section>
-        <section aria-labelledby="survey-response-history-heading">
+        <section ref={historyRef} tabIndex={-1} aria-labelledby="survey-response-history-heading">
           <h2
             className="mb-3 text-sm font-semibold text-text-primary"
             id="survey-response-history-heading"
           >
             {SURVEY_PARTICIPATION_COPY.responseHistory}
           </h2>
+          {historyView.notice && <div className="mb-3"><RereadFailedNotice failure={historyView.notice} detailRef={historyRef} framed /></div>}
           <SurveyResponseHistoryRegion
             data={historyItems}
-            isLoading={history.isPending}
-            isError={history.isError && history.data === undefined}
-            onRetry={() => void history.refetch()}
-            hasNextPage={history.hasNextPage ?? false}
-            isFetchingNextPage={history.isFetchingNextPage}
-            isNextPageError={history.isFetchNextPageError}
+            view={historyView}
             onLoadMore={() => void history.fetchNextPage()}
           />
         </section>
@@ -150,50 +148,32 @@ function SurveyManagementAction() {
 
 function AnswerableSurveysRegion({
   data,
-  isLoading,
-  isError,
-  onRetry,
-  hasNextPage,
-  isFetchingNextPage,
-  isNextPageError,
+  view,
   onLoadMore,
 }: {
   data: AnswerableSurveysResponse['items'];
-  isLoading: boolean;
-  isError: boolean;
-  onRetry: () => void;
-  hasNextPage: boolean;
-  isFetchingNextPage: boolean;
-  isNextPageError: boolean;
+  view: ListView;
   onLoadMore: () => void;
 }) {
-  if (isLoading) {
+  if (view.body === 'waiting') {
     return <ParticipationListLoading testId="participation-answerable-loading" />;
   }
-  if (isError) {
+  if (view.body === 'failed') {
     return (
       <ListStateMessage
         variant="error"
         title={SURVEY_PARTICIPATION_COPY.answerableLoadError}
-        action={{ label: SURVEY_PARTICIPATION_COPY.retry, onClick: onRetry }}
+        action={{ label: SURVEY_PARTICIPATION_COPY.retry, onClick: view.retry }}
       />
     );
   }
-  if (data.length === 0)
+  if (view.body === 'empty')
     return (
-      <>
-        <ListStateMessage
-          variant="empty"
-          align="start"
-          title={SURVEY_PARTICIPATION_COPY.noAnswerableSurveys}
-        />
-        <SurveyParticipationLoadMore
-          hasNextPage={hasNextPage}
-          isFetchingNextPage={isFetchingNextPage}
-          isError={isNextPageError}
-          onLoadMore={onLoadMore}
-        />
-      </>
+      <ListStateMessage
+        variant="empty"
+        align="start"
+        title={SURVEY_PARTICIPATION_COPY.noAnswerableSurveys}
+      />
     );
 
   return (
@@ -222,62 +202,39 @@ function AnswerableSurveysRegion({
           </li>
         ))}
       </ul>
-      <SurveyParticipationLoadMore
-        hasNextPage={hasNextPage}
-        isFetchingNextPage={isFetchingNextPage}
-        isError={isNextPageError}
-        onLoadMore={onLoadMore}
-      />
+      <SurveyParticipationLoadMore {...view.more} onLoadMore={onLoadMore} />
     </>
   );
 }
 
 function SurveyResponseHistoryRegion({
   data,
-  isLoading,
-  isError,
-  onRetry,
-  hasNextPage,
-  isFetchingNextPage,
-  isNextPageError,
+  view,
   onLoadMore,
 }: {
   data: MySurveyResponsesResponse['items'];
-  isLoading: boolean;
-  isError: boolean;
-  onRetry: () => void;
-  hasNextPage: boolean;
-  isFetchingNextPage: boolean;
-  isNextPageError: boolean;
+  view: ListView;
   onLoadMore: () => void;
 }) {
-  if (isLoading) {
+  if (view.body === 'waiting') {
     return <ParticipationListLoading testId="participation-history-loading" />;
   }
-  if (isError) {
+  if (view.body === 'failed') {
     return (
       <ListStateMessage
         variant="error"
         title={SURVEY_PARTICIPATION_COPY.responseHistoryLoadError}
-        action={{ label: SURVEY_PARTICIPATION_COPY.retry, onClick: onRetry }}
+        action={{ label: SURVEY_PARTICIPATION_COPY.retry, onClick: view.retry }}
       />
     );
   }
-  if (data.length === 0)
+  if (view.body === 'empty')
     return (
-      <>
-        <ListStateMessage
-          variant="empty"
-          align="start"
-          title={SURVEY_PARTICIPATION_COPY.noSurveyResponses}
-        />
-        <SurveyParticipationLoadMore
-          hasNextPage={hasNextPage}
-          isFetchingNextPage={isFetchingNextPage}
-          isError={isNextPageError}
-          onLoadMore={onLoadMore}
-        />
-      </>
+      <ListStateMessage
+        variant="empty"
+        align="start"
+        title={SURVEY_PARTICIPATION_COPY.noSurveyResponses}
+      />
     );
 
   return (
@@ -297,43 +254,21 @@ function SurveyResponseHistoryRegion({
           </li>
         ))}
       </ul>
-      <SurveyParticipationLoadMore
-        hasNextPage={hasNextPage}
-        isFetchingNextPage={isFetchingNextPage}
-        isError={isNextPageError}
-        onLoadMore={onLoadMore}
-      />
+      <SurveyParticipationLoadMore {...view.more} onLoadMore={onLoadMore} />
     </>
   );
 }
 
-function SurveyParticipationLoadMore({
-  hasNextPage,
-  isFetchingNextPage,
-  isError,
-  onLoadMore,
-}: {
-  hasNextPage: boolean;
-  isFetchingNextPage: boolean;
-  isError: boolean;
-  onLoadMore: () => void;
-}) {
-  if (!hasNextPage) return null;
+function SurveyParticipationLoadMore({ onLoadMore, ...more }: ListView['more'] & { onLoadMore: () => void }) {
   return (
-    <div className="flex flex-col items-center gap-2 pt-3">
-      {isError && (
-        <p className="text-sm text-accent-danger" role="alert">
+    <>
+      {more.failed && (
+        <p className="pt-3 text-center text-sm text-accent-danger" role="alert">
           {SURVEY_PARTICIPATION_COPY.loadMoreError}
         </p>
       )}
-      <Button variant="subtle" size="sm" disabled={isFetchingNextPage} onClick={onLoadMore}>
-        {isFetchingNextPage
-          ? SURVEY_PARTICIPATION_COPY.loadingMore
-          : isError
-            ? SURVEY_PARTICIPATION_COPY.retry
-            : SURVEY_PARTICIPATION_COPY.loadMore}
-      </Button>
-    </div>
+      <ListLoadMore {...more} label={SURVEY_PARTICIPATION_COPY.loadMore} divider={false} onLoadMore={onLoadMore} />
+    </>
   );
 }
 

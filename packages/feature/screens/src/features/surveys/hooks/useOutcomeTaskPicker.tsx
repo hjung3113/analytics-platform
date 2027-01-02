@@ -1,3 +1,4 @@
+import { behindGate } from '../../../lib/query/read-retention';
 import { useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 
@@ -69,6 +70,7 @@ export function useOutcomeTaskPicker({
   const ready = enabled && showing.open && !waiting;
   const query = useCheckQuery({
     queryKey: ['tasks', 'survey-outcome-picker', pickerId, showing.generation, scope, systemId, ready ? term : null],
+    meta: behindGate('tasks', systemId),
     enabled: ready,
     staleTime: 0,
     retry: false,

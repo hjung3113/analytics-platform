@@ -2,6 +2,8 @@ import { fromConfirmed, useQueryReadResult } from '../../../lib/query/use-read';
 import { ScopedListDenialCard } from '../../../components/ScopedListDenialCard';
 import { useFeatureTime } from '../../../components/FeatureTimestamp';
 import { ListLoadMore } from '../../../components/ListLoadMore';
+import { RereadFailedNotice } from '../../../components/RereadFailedNotice';
+import { listView } from '../../../lib/query/list-view';
 import { ListStateMessage } from '../../../components/ListStateMessage';
 import { useMeBridge } from '../../../lib/api/me';
 import { fetchRecoveryDetail, fetchRecoveryHistory, fetchRecoveryItems } from '../../../lib/api/recovery';
@@ -234,6 +236,8 @@ export function useRecoveryQueueCore(
           resolution: '',
         })),
       );
+  const queueView = listView({ reads: [current], rows: items?.length ?? 0, denied });
+  const queueRef = useRef<HTMLElement>(null);
   useEffect(() => {
     if (active && selected && current.data)
       rows.current.get(selected)?.scrollIntoView({ block: 'nearest' });
@@ -316,16 +320,16 @@ export function useRecoveryQueueCore(
       </div>
       <RecoveryFreshness
         computedAt={first?.computed_at}
-        failed={current.isError}
+        failed={queueView.notice !== null || queueView.body === 'failed'}
         updatedAt={current.dataUpdatedAt}
         pageComputedAt={pageSummary.data?.computed_at}
       />
     </>
   );
   const queue = (
-    <section className="mt-9" data-testid="recovery-queue">
+    <section ref={queueRef} tabIndex={-1} className="mt-9" data-testid="recovery-queue">
       {listDenied ? null : controls}
-      {me.isPending || (current.isPending && enabled) ? (
+      {me.isPending || (queueView.body === 'waiting' && enabled) ? (
         <Skeleton className="h-24" role="status" aria-label={COPY.loading} />
       ) : listDenied ? (
         // A confirmed denial wins over a failed session refetch; the session retry then joins the way back.
@@ -355,11 +359,14 @@ export function useRecoveryQueueCore(
           action={{ label: COPY.retryQueue, onClick: () => void me.refetch() }}
         />
       ) : null}
-      {me.data && !me.isError && !denied && current.isError && !current.isFetchNextPageError && (
+      {me.data && !me.isError && queueView.notice && (
+        <RereadFailedNotice failure={queueView.notice} detailRef={queueRef} framed />
+      )}
+      {me.data && !me.isError && queueView.body === 'failed' && (
         <ListStateMessage
           variant="error"
           title={COPY.error}
-          action={{ label: COPY.retryQueue, onClick: () => void current.refetch() }}
+          action={{ label: COPY.retryQueue, onClick: queueView.retry }}
         />
       )}
       {me.data && !denied && (items?.length ? (
@@ -420,13 +427,11 @@ export function useRecoveryQueueCore(
             })}
           </div>
           <ListLoadMore
-            hasMore={!!current.hasNextPage}
-            loadingMore={current.isFetchingNextPage}
-            failed={current.isFetchNextPageError}
+            {...queueView.more}
             onLoadMore={() => void current.fetchNextPage()}
           />
         </>
-      ) : current.isSuccess && !me.isError ? (
+      ) : queueView.body === 'empty' && !me.isError ? (
         <ListStateMessage
           variant="empty"
           title={

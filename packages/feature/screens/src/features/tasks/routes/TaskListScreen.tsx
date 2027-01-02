@@ -1,8 +1,11 @@
+import { behindGate } from '../../../lib/query/read-retention';
 import { actorLabelsById } from '../../../lib/cross-system/actor-labels';
 import { personFallbackLabel } from '@ap/ui';
 import { ListLoadMore } from '../../../components/ListLoadMore';
 import { ListStateMessage } from '../../../components/ListStateMessage';
 import { ScopedListDenialCard } from '../../../components/ScopedListDenialCard';
+import { ListNotice } from '../../../lib/query/ReadContent';
+import { answeredEmpty, listView } from '../../../lib/query/list-view';
 import { useMeBridge } from '../../../lib/api/me';
 import { listTasks } from '../../../lib/api/tasks';
 import { ApiError, isPermissionDenied } from '../../../lib/api/types';
@@ -105,6 +108,7 @@ export interface TaskListScreenProps {
 
 export function TaskListScreen({ capability = 'finding.manage', view, autoSelect, renderDetail }: TaskListScreenProps) {
   // Writes fold on the latest pending search and any host navigation drops the fold (useHostSearchWriter).
+  const listRegionRef = React.useRef<HTMLDivElement>(null);
   const { search, write } = useHostSearchWriter('/tasks', validateTaskListSearch);
   const selectedParam = search.param;
   const managedSystem = search.managedSystem;
@@ -190,6 +194,7 @@ export function TaskListScreen({ capability = 'finding.manage', view, autoSelect
   const tasksKey = ['tasks', view, managedSystem, 'pages', wireFilters] as const;
   const tasksQuery = useInfiniteQuery({
     queryKey: tasksKey,
+    meta: behindGate('tasks', managedSystem),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last: ListTasksResponse) =>
       last.page?.has_more ? last.page.cursor : undefined,
@@ -226,16 +231,11 @@ export function TaskListScreen({ capability = 'finding.manage', view, autoSelect
   const scopedPermission = useScopedEmptyListPermission({
     capability,
     managedSystemId: managedSystem,
-    empty: tasksQuery.isSuccess && !tasksQuery.isPlaceholderData && items.length === 0,
+    empty: answeredEmpty([tasksQuery], items.length),
   });
-  const scopeCheckFailed = scopedPermission.state === 'error';
-  const listFailed =
-    tasksQuery.isError &&
-    (!tasksQuery.isFetchNextPageError || isPermissionDenied(tasksQuery.error));
-  const listUnavailable = scopeCheckFailed || listFailed;
   const scopedBlocked = scopedPermission.state === 'blocked';
   const { denied: listPermissionDenied, cardProps } = useListDenial({
-    error: listFailed ? tasksQuery.error : null,
+    error: tasksQuery.error,
     forbidden: 'permission',
     scopedPermission,
     managedSystemId: managedSystem,
@@ -243,9 +243,9 @@ export function TaskListScreen({ capability = 'finding.manage', view, autoSelect
     ...(scopedBlocked || isPermissionDenied(tasksQuery.error)
       ? { drawer: { selectedId, close: closePanel } } : {}),
   });
-  // A denied refetch keeps the cached pages; the blocked state shows no count derived from them.
-  const scopeUnverified = scopedPermission.state === 'checking' || scopedPermission.state === 'error';
-  const total = listPermissionDenied || scopeUnverified ? undefined : tasksQuery.data?.pages[0]?.page?.total;
+  const listed = listView({ reads: [tasksQuery], rows: items.length, gate: scopedPermission, denied: listPermissionDenied });
+  const drawn = listed.body === 'rows' || listed.body === 'empty';
+  const total = drawn ? tasksQuery.data?.pages[0]?.page?.total : undefined;
   const me = useMeBridge();
   const detailQuery = useQuery({
     ...taskDetailQueryOptions(selectedId),
@@ -347,8 +347,9 @@ export function TaskListScreen({ capability = 'finding.manage', view, autoSelect
           </div>
         ) : undefined
       }
+      notice={<ListNotice view={listed} detailRef={listRegionRef} />}
       list={
-        <>
+        <div ref={listRegionRef} tabIndex={-1}>
           {!listPermissionDenied ? (
             <ActiveFilterBar
               items={activeFilters}
@@ -356,9 +357,9 @@ export function TaskListScreen({ capability = 'finding.manage', view, autoSelect
               className="mx-5 my-2"
             />
           ) : null}
-          {tasksQuery.isLoading || scopedPermission.state === 'checking' ? (
+          {listed.body === 'waiting' ? (
             <div className="p-4 text-sm text-text-muted">Task를 불러오는 중…</div>
-          ) : listPermissionDenied ? (
+          ) : listed.body === 'refused' ? (
             <ScopedListDenialCard
               {...cardProps}
               category="Task 목록"
@@ -367,20 +368,17 @@ export function TaskListScreen({ capability = 'finding.manage', view, autoSelect
               capability={capability}
               recoverToMyVocs
             />
-          ) : null}
-          {listUnavailable && !listPermissionDenied && scopedPermission.state !== 'checking' && (
+          ) : listed.body === 'failed' ? (
             <ListStateMessage
               variant="error"
               title="Task 목록을 불러오지 못했습니다"
               body="잠시 후 다시 시도하세요."
               action={{
                 label: '다시 시도',
-                onClick: scopeCheckFailed ? scopedPermission.retry : () => void tasksQuery.refetch(),
+                onClick: listed.retry,
               }}
             />
-          )}
-          {!tasksQuery.isLoading && !listPermissionDenied && !scopeUnverified &&
-            (!listFailed || (items.length > 0)) && (
+          ) : (
             <>
               {items.map((task) => {
                 const assignee = resolveTaskAssignee(task.assignee_actor_id, actorNamesById);
@@ -429,12 +427,10 @@ export function TaskListScreen({ capability = 'finding.manage', view, autoSelect
                 );
               })}
               <ListLoadMore
-                hasMore={tasksQuery.hasNextPage}
-                loadingMore={tasksQuery.isFetchingNextPage}
-                failed={tasksQuery.isFetchNextPageError}
+                {...listed.more}
                 onLoadMore={() => void tasksQuery.fetchNextPage()}
               />
-              {items.length === 0 &&
+              {listed.body === 'empty' &&
                 (filters.q ? (
                   <ListStateMessage
                     variant="filtered"
@@ -462,7 +458,7 @@ export function TaskListScreen({ capability = 'finding.manage', view, autoSelect
                 ))}
             </>
           )}
-        </>
+        </div>
       }
       detailPanel={
         scopedBlocked ? null : linkMissing ? (

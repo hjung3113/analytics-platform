@@ -5,6 +5,8 @@
 // Supplement, edit and expiration stay in the standalone app (`OwnerPermissionRequestDialog`).
 
 import { ListStateMessage } from '../../../components/ListStateMessage';
+import { RereadFailedNotice } from '../../../components/RereadFailedNotice';
+import { listView } from '../../../lib/query/list-view';
 import { PermissionGroupCatalog } from './PermissionGroupCatalog';
 import { PermissionRequestStatusBadge } from './PermissionRequestStatusBadge';
 import { PERMISSION_GROUP_TEXT } from '../../../lib/copy/permission-groups';
@@ -768,8 +770,10 @@ function MyRequests({ id, labelledBy, hidden }: { id: string; labelledBy: string
   const queryClient = useQueryClient();
   const managedSystems = useManagedSystemsQuery();
   const list = useMyRequestsQuery();
+  const requests = list.data?.requests ?? [];
+  const view = listView({ reads: [list], rows: requests.length });
   // The newest few refused rows read their reviewer reason up front; older ones reveal it on demand (one small read per row).
-  const refusedEager = new Set((list.data?.requests ?? []).filter(row => row.status === 'rejected').slice(0, REFUSAL_REASON_ROWS).map(row => row.id));
+  const refusedEager = new Set(requests.filter(row => row.status === 'rejected').slice(0, REFUSAL_REASON_ROWS).map(row => row.id));
   const [confirmingId, setConfirmingId] = React.useState<string | null>(null);
   // Where focus goes after the next commit: the confirm's 취소, a row's 요청 철회, the row, or the panel if the row is gone.
   const [focusTarget, setFocusTarget] = React.useState<
@@ -831,22 +835,27 @@ function MyRequests({ id, labelledBy, hidden }: { id: string; labelledBy: string
 
   return (
     <section ref={panelRef} id={id} role="tabpanel" aria-labelledby={labelledBy} tabIndex={0} hidden={hidden}>
+      {view.notice && (
+        <div className="mb-2">
+          <RereadFailedNotice failure={view.notice} detailRef={panelRef} framed
+            copy={lang === 'en' ? { message: homeCopy.loadError, retry: homeCopy.retry } : undefined} />
+        </div>
+      )}
       <Card className="relative overflow-x-auto">
-        {list.isError && (
+        {view.body === 'failed' ? (
           <ListStateMessage
             variant="error"
             title={homeCopy.loadError}
-            action={{ label: homeCopy.retry, onClick: () => void list.refetch() }}
+            action={{ label: homeCopy.retry, onClick: view.retry }}
           />
-        )}
-        {list.isPending ? (
+        ) : view.body === 'waiting' ? (
           <output className="flex flex-col gap-2 p-4" aria-label={homeCopy.loading}>
             {SKELETON_KEYS.map((k) => (
               <Skeleton key={k} className="h-9 w-full" />
             ))}
           </output>
-        ) : !list.data ? null : list.data.requests.length === 0 ? (
-          list.isSuccess && <ListStateMessage variant="empty" title={COPY.empty} />
+        ) : view.body === 'empty' ? (
+          <ListStateMessage variant="empty" title={COPY.empty} />
         ) : (
           // A reason can run over many lines, so every cell starts at the top of its row.
           <div className="[&_td]:align-top [&_tr:focus-visible]:-outline-offset-2">
@@ -863,7 +872,7 @@ function MyRequests({ id, labelledBy, hidden }: { id: string; labelledBy: string
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {[...list.data.requests].sort((a, b) => requestOrder(a) - requestOrder(b)).map((row) => {
+                {[...requests].sort((a, b) => requestOrder(a) - requestOrder(b)).map((row) => {
                   const returnAction = row.status === 'approved' ? resolveReturn?.(row.return_route_intent) : null;
                   const capability = getCapabilityDisplayLabel(row.requested_capability, declared, lang);
                   const scopeTarget = requestedScopeTargetLabel(row, lang);
