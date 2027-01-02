@@ -226,7 +226,7 @@ export function TaskListScreen({ capability = 'finding.manage', view, autoSelect
   const scopedPermission = useScopedEmptyListPermission({
     capability,
     managedSystemId: managedSystem,
-    empty: answeredEmpty([tasksQuery], items.length),
+    emptyLists: [answeredEmpty([tasksQuery], items.length) && tasksKey],
   });
   const scopedBlocked = scopedPermission.state === 'blocked';
   const { denied: listPermissionDenied, cardProps } = useListDenial({

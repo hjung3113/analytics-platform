@@ -7,20 +7,21 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError } from '../../api/types';
 import { useScopedEmptyListPermission } from '../../cross-system/useListDenial';
 import { createFeatureQueryClient } from '../query-client';
-import { usePermissionCheckBridge } from '../../cross-system/usePermissionCheckBridge';
 
 /*
  * The one rule (#5016): when the reader is newly refused, the cache starts again. What it holds after that was asked for after that.
  *
- * Reads 0 and 1 answer one value, read 2 answers pages, read 3 is an open record, and read 4 is the permission check that explains an
- * empty list. An open record may stay in place for as long as it is open, because a form lives in it.
+ * Reads 0 and 1 answer one value, read 2 answers pages, read 3 is an open record, read 4 is a permission scope, and read 5 is the permission
+ * check that explains an empty list. An open record may stay in place for as long as it is open, because a form lives in it, and so may a scope.
+ * A refused scope is no refusal of content.
  * The oracle knows no query fields: it notes when each answer was asked for and when it came.
  */
-const READS = [0, 1, 2, 3] as const;
+const READS = [0, 1, 2, 3, 4] as const;
 type Read = typeof READS[number];
-const KEYS = [['one'], ['another family'], ['pages'], ['record']];
+const KEYS = [['one'], ['another family'], ['pages'], ['record'], ['permission-scope', 'voc.read']];
 const RECORD = 3;
-const CHECK = 4;
+const SCOPE = 4;
+const CHECK = 5;
 const SYSTEM = '11111111-1111-4111-8111-111111111111';
 
 /** `read` says nothing for the last three. */
@@ -54,7 +55,7 @@ async function play(events: readonly Event[]) {
         read, asked,
         settle(outcome) {
           const came = ++now;
-          if (outcome === 'refuse' && last.get(read) !== 'refuse') refusals.push({ asked, came });
+          if (outcome === 'refuse' && read !== SCOPE && last.get(read) !== 'refuse') refusals.push({ asked, came });
           last.set(read, outcome);
           if (outcome === 'answer') resolve(give({ asked, came }));
           else if (outcome === 'fail') reject(outage());
@@ -88,9 +89,10 @@ async function play(events: readonly Event[]) {
       queryKey: ['record'], retry: false,
       queryFn: ({ signal }) => ask<unknown>(RECORD, signal, (given) => ({ id: 'record', ...given }), (reject) => reject(refusal())),
     }),
+    new QueryObserver<unknown>(client, { queryKey: ['permission-scope', 'voc.read'], queryFn: readFn(SCOPE), retry: false }),
   ] as const;
   const stops = new Map<number, () => void>();
-  const gate = renderHook(({ empty }) => useScopedEmptyListPermission({ capability: 'finding.read', managedSystemId: SYSTEM, empty }), {
+  const gate = renderHook(({ empty }) => useScopedEmptyListPermission({ capability: 'finding.read', managedSystemId: SYSTEM, emptyLists: [empty && ['empty list']] }), {
     initialProps: { empty: false },
     wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
   });
@@ -104,7 +106,7 @@ async function play(events: readonly Event[]) {
     // The cache, not only the screen: what is kept there is shown at the next mount.
     for (const read of READS) for (const given of answers(read)) {
       for (const refused of refusals) {
-        const stays = read === RECORD && stops.has(RECORD) && given.came < refused.came;
+        const stays = (read === RECORD || read === SCOPE) && stops.has(read) && given.came < refused.came;
         expect(stays || given.asked > refused.came, `read ${read} holds an answer asked for before a refusal`).toBe(true);
       }
     }
@@ -169,6 +171,9 @@ it.each<[string, Event[]]>([
   ['what is left of pages when the refusal comes between two of them', [
     { do: 'mount', read: 2 }, { do: 'answer', read: 2 }, { do: 'next page', read: 0 }, { do: 'answer', read: 2 },
     { do: 'start', read: 2 }, { do: 'answer', read: 2 }, { do: 'mount', read: 1 }, { do: 'refuse', read: 1 }, { do: 'answer', read: 2 },
+  ]],
+  ['the late first answer of a permission scope', [
+    { do: 'mount', read: SCOPE }, { do: 'mount', read: 1 }, { do: 'refuse', read: 1 }, { do: 'answer', read: SCOPE },
   ]],
   ['a cached answer behind a scoped decision', [
     { do: 'mount', read: 0 }, { do: 'answer', read: 0 }, { do: 'leave', read: 0 }, { do: 'mount', read: CHECK }, { do: 'refuse', read: CHECK },
@@ -287,38 +292,70 @@ it('keeps an open record with the notice when its own read fails after a refusal
 });
 
 it.each([
-  ['takes a right away', true, undefined],
-  ['names a right the reader never had', false, 'kept'],
-])('a check that no list asked for and that %s', async (_name, hadIt, kept) => {
+  ['a check', ['permission-check', 'voc.triage', SYSTEM], { decision: { allow: true } }, { decision: { allow: false } }],
+  ['a scope', ['permission-scope', 'voc.triage'], { scope: { kind: 'scoped', managed_system_ids: ['a', 'b'] } }, { scope: { kind: 'scoped', managed_system_ids: ['b'] } }],
+  ['a refused scope', ['permission-scope', 'voc.triage'], { scope: { kind: 'all' } }, undefined],
+])('%s that takes a right away does not start the cache again: it is no content', async (_name, queryKey, before, after) => {
   const client = createFeatureQueryClient();
-  let allow = hadIt;
-  vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ state: allow ? 'approved' : 'request_access', decision: { allow } }), {
-    status: 200, headers: { 'content-type': 'application/json' },
-  }));
-  const check = renderHook(() => usePermissionCheckBridge({ capability: 'voc.triage', managedSystemId: SYSTEM }), {
-    wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
-  });
-  await turn();
+  const ask = (answer: unknown) => client.fetchQuery({ queryKey, queryFn: async () => { if (answer === undefined) throw noGrant(); return answer; } });
+  await ask(before);
   client.setQueryData(['queue'], 'kept');
-  allow = false;
-  await act(() => check.result.current.refetch());
+  await ask(after).catch(() => undefined);
   await turn();
-  expect(client.getQueryData(['permission-check', 'voc.triage', SYSTEM])).toMatchObject({ decision: { allow: false } });
-  expect(client.getQueryData(['queue'])).toBe(kept);
-  check.unmount();
+  expect(client.getQueryData(queryKey)).toEqual(after);
+  expect(client.getQueryData(['queue'])).toBe('kept');
   client.clear();
 });
 
-it('a scope that no longer names a system starts the cache again, and one that grows does not', async () => {
+it('ends a first permission read under way at a refusal, asks a failed one again, and drops an unconfirmed one with its last reader', async () => {
   const client = createFeatureQueryClient();
-  const scope = (ids: string[]) => client.fetchQuery({
-    queryKey: ['permission-scope', 'voc.triage'], queryFn: () => ({ scope: { kind: 'scoped', managed_system_ids: ids } }),
+  let serve = (): unknown => 'before the refusal';
+  let release = () => {};
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  const scope = (name: string, queryFn: () => unknown) => {
+    const observer = new QueryObserver(client, { queryKey: ['permission-scope', name], retry: false, queryFn });
+    return { observer, stop: observer.subscribe(() => {}) };
+  };
+  const late = scope('late', async () => { const answer = serve(); if (answer === 'before the refusal') await held; return answer; });
+  let down = true;
+  const failed = scope('failed', async () => { if (down) throw outage(); return 'after the refusal'; });
+  let allowed = true;
+  const known = scope('known', async () => { if (!allowed) throw outage(); return 'known'; });
+  await turn();
+  serve = () => 'after the refusal';
+  down = false;
+  allowed = false;
+  await client.fetchQuery({ queryKey: ['refused'], queryFn: () => Promise.reject(noGrant()) }).catch(() => undefined);
+  release();
+  await turn();
+  expect(late.observer.getCurrentResult().data).toBe('after the refusal');
+  expect(failed.observer.getCurrentResult().data).toBe('after the refusal');
+  expect(known.observer.getCurrentResult().data).toBe('known');
+  for (const { stop } of [late, failed, known]) stop();
+  expect(client.getQueryData(['permission-scope', 'known'])).toBeUndefined();
+  expect(client.getQueryData(['permission-scope', 'late'])).toBe('after the refusal');
+  client.clear();
+});
+
+it('leaves alone only the empty list a decision is about: another empty list is asked again, and both come to rest', async () => {
+  const client = createFeatureQueryClient();
+  const asked = { explained: 0, other: 0, check: 0 };
+  vi.stubGlobal('fetch', async () => {
+    asked.check++;
+    return new Response(JSON.stringify({ state: 'denied', decision: { allow: false, reason: 'no_grant' } }), { status: 200, headers: { 'content-type': 'application/json' } });
   });
-  await scope(['a']);
-  client.setQueryData(['queue'], 'kept');
-  await scope(['a', 'b']);
-  expect(client.getQueryData(['queue'])).toBe('kept');
-  await scope(['b']);
-  expect(client.getQueryData(['queue'])).toBeUndefined();
+  const empty = (name: 'explained' | 'other') => new QueryObserver(client, { queryKey: [name], queryFn: () => { asked[name]++; return { items: [], total: 19 }; } });
+  const stops = [empty('explained').subscribe(() => {}), empty('other').subscribe(() => {})];
+  await turn();
+  const gate = renderHook(() => useScopedEmptyListPermission({ capability: 'finding.read', managedSystemId: SYSTEM, emptyLists: [false, ['explained']] }), {
+    wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+  await turn();
+  expect(gate.result.current.state).toBe('blocked');
+  expect(asked).toEqual({ explained: 1, other: 2, check: 1 });
+  await turn();
+  expect(asked).toEqual({ explained: 1, other: 2, check: 1 });
+  gate.unmount();
+  for (const stop of stops) stop();
   client.clear();
 });

@@ -24,11 +24,11 @@ Feature-folder guides under `src/features/` describe semantic screen intents. Ru
 
 ## Lint
 
-- When an override or hard-coded value repeats, add a shared token, variant or component.
-- The root Radix rule (`@radix-ui/*` only in `@ap/ui`) is enforced here by `pnpm --filter @ap/platform-api-ops check:boundaries`.
-- The query cache listener owns retention. A reader's new refusal restarts the cache, whatever key or time. Shown reads are asked again, open records in place, the rest goes. A later own-write answer may stay. `OWN_ENTRIES` names browser-written entries, never server items. A /me role change ends the bridge session, its cache and screen copies. Passing failures keep data and identity; only a fetch confirms.
-- `apiRequest` checks the ID of parsed GET answers for UUID paths. Readers with opaque IDs check them in their parser.
-- Lists hand `listView` and their parts to `ListFrame`/`ListSection`, which place them. Pass it every shown read, counts and filter choices too. Records draw `shown` in `ReadContentRegion`. Preserve links, independent reads, selection, address, focus and drafts. Keep hooks outside drawing callbacks.
+- For a repeated override or hard-coded value, add a shared token, variant or component.
+- `pnpm --filter @ap/platform-api-ops check:boundaries` enforces the root Radix rule.
+- The query cache listener owns retention. Only refused content restarts the cache: a 403 of the reader's rights or the decision behind an empty list, never a check or scope. Shown reads are asked again; an open record stays; unconfirmed, it goes with its last reader. A later own-write answer may stay. `OWN_ENTRIES` are browser-written, no server items. A /me role change ends the bridge session, cache and screen copies. Passing failures keep data and identity; only a fetch confirms.
+- `apiRequest` checks the ID of parsed GET answers for UUID paths. Parsers check opaque IDs.
+- Lists hand `listView` and their parts to `ListFrame`/`ListSection`, which place them. Pass every shown read, counts and choices too. Records draw `shown` in `ReadContentRegion`. Preserve links, independent reads, selection, address, focus and drafts. Keep hooks outside drawing callbacks.
 - Controls and handlers share one armed action from confirmed reads and permissions. Undo uses the user's own write snapshot. Test writes during failed re-reads.
 
 ## Design rules

@@ -399,8 +399,9 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
       .concat({ key: '__unassigned', label: '미배정' });
   }, [actorNames, unknownActorLabel, teamNames, items, groupBy, systemNames, data.columns]);
 
+  const milestoneChoicesKey = ['milestones', 'board-options', managedSystem ?? null] as const;
   const milestoneChoices = useQuery({
-    queryKey: ['milestones', 'board-options', managedSystem ?? null] as const,
+    queryKey: milestoneChoicesKey,
     queryFn: ({ signal }) =>
       listMilestones({
         signal,
@@ -496,13 +497,12 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
   }
 
   const primaryEmpty = data.serverEmpty;
-  const summaryEmpty = summary.empty.all || summary.empty.unassigned || summary.empty.doing;
   const milestoneChoicesEmpty =
     answeredEmpty([milestoneChoices], milestoneChoices.data?.items.length ?? 0);
   const scopedPermission = useScopedEmptyListPermission({
     capability,
     managedSystemId: managedSystem,
-    empty: primaryEmpty || summaryEmpty || milestoneChoicesEmpty,
+    emptyLists: [...(primaryEmpty ? data.readKeys : []), ...summary.emptyLists, milestoneChoicesEmpty && milestoneChoicesKey],
   });
   const scopedBlocked = scopedPermission.state === 'blocked';
   const listPermissionError = queryStates.map((query) => query.error).find(isPermissionDenied);

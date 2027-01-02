@@ -154,6 +154,7 @@ vi.mock('../../../components/request-access-button', () => ({
 }));
 
 vi.mock('../../../features/findings/hooks/useFindingsList', () => ({
+  findingsPagesKey: (...args: unknown[]) => ['findings', 'pages', args],
   useFindingsPages: (...args: unknown[]) => {
     const result = useFindingsListMock(...args);
     return {

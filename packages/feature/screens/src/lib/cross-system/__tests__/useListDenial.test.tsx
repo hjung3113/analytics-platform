@@ -238,7 +238,7 @@ describe('useScopedEmptyListPermission', () => {
   it('classifies a scoped empty list from the server role decision and suppresses its request', async () => {
     const { fetchCheck, wrapper } = setupCheck();
     const { result } = renderHook(() => {
-      const scopedPermission = useScopedEmptyListPermission({ capability: 'finding.read', managedSystemId: SYSTEM, empty: true });
+      const scopedPermission = useScopedEmptyListPermission({ capability: 'finding.read', managedSystemId: SYSTEM, emptyLists: [['list']] });
       return useListDenial({ error: null, managedSystemId: SYSTEM, scopedPermission });
     }, { wrapper });
 
@@ -248,7 +248,7 @@ describe('useScopedEmptyListPermission', () => {
 
   it.each(['all', 'not-a-uuid'])('does not point-check an empty result for %s', (managedSystemId) => {
     const { fetchCheck, wrapper } = setupCheck();
-    const { result } = renderHook(() => useScopedEmptyListPermission({ capability: 'finding.read', managedSystemId, empty: true }), { wrapper });
+    const { result } = renderHook(() => useScopedEmptyListPermission({ capability: 'finding.read', managedSystemId, emptyLists: [['list']] }), { wrapper });
     expect(result.current).toEqual({ state: 'unchecked' });
     expect(fetchCheck).not.toHaveBeenCalled();
   });
@@ -261,7 +261,7 @@ describe('useScopedEmptyListPermission', () => {
     vi.stubGlobal('fetch', vi.fn(async () => answers.shift()));
     const client = new QueryClient();
     const wrapper = ({ children }: PropsWithChildren) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
-    const { result } = renderHook(() => useScopedEmptyListPermission({ capability: 'finding.read', managedSystemId: SYSTEM, empty: true, recheckPolicy }), { wrapper });
+    const { result } = renderHook(() => useScopedEmptyListPermission({ capability: 'finding.read', managedSystemId: SYSTEM, emptyLists: [['list']], recheckPolicy }), { wrapper });
     await waitFor(() => expect(result.current.state).toBe('allowed'));
     try {
       onlineManager.setOnline(false);

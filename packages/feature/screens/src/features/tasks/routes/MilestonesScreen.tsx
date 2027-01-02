@@ -193,7 +193,10 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
   const scopedPermission = useScopedEmptyListPermission({
     capability,
     managedSystemId: managedSystem,
-    empty: answeredEmpty([listQuery], items.length) || (countEmpty && !listQuery.isPending),
+    emptyLists: [
+      answeredEmpty([listQuery], items.length) && milestoneListKey(managedSystem, activeTab),
+      countEmpty && !listQuery.isPending && milestoneCountKey(managedSystem),
+    ],
   });
   const { denied, cardProps } = useListDenial({
     error: listQuery.error,

@@ -887,7 +887,17 @@ it.each(
     else expect(withheldRow).toBeNull();
 
     deferList = false;
-    if (restore === 'closed-refetch') {
+    if (restore === 'other-refetch') {
+      // The mark belongs to the item, so another filter does not bring the text back either.
+      await act(async () =>
+        router.navigate({ to: '/integration/evidence', search: { q: '다운로드' } }),
+      );
+      await screen.findByRole('button', { name: /다른 근거 메모/ });
+      await waitFor(() => expect(client.isFetching({ queryKey: ['evidence-inventory'] })).toBe(0));
+      expect(screen.queryByText(item.quote_or_summary as string)).toBeNull();
+      expect(screen.queryByText(/철회된 원본 제목/)).toBeNull();
+    }
+    if (restore !== 'history') {
       revoke = false;
       await act(async () =>
         router.navigate({
@@ -898,10 +908,6 @@ it.each(
       await screen.findByRole('link', { name: 'Finding 보기' });
       fireEvent.click(screen.getByRole('button', { name: '패널 닫기' }));
       await waitFor(() => expect(screen.queryByTestId('evidence-panel')).toBeNull());
-    } else if (restore === 'other-refetch') {
-      await act(async () =>
-        router.navigate({ to: '/integration/evidence', search: { q: '다운로드' } }),
-      );
     } else {
       await act(async () => {
         client.setQueryData(['me'], {
@@ -1436,5 +1442,39 @@ it('keeps its list when the reader comes back during an outage, and never the te
   expect(await screen.findByText('최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: /다른 근거 메모/ })).toBeInTheDocument();
   expect(screen.queryByText(item.quote_or_summary as string)).toBeNull();
+  client.clear();
+});
+
+it('keeps what the own read of an item withdrew under every filter, and takes it back under every filter (#5016)', async () => {
+  const { quote_or_summary: _quote, ...metadata } = item;
+  const withheld = getEvidenceInventoryResponseSchema.parse({ ...metadata, content_state: 'withheld' });
+  const other = { ...item, id: PARENT, quote_or_summary: '다른 근거 메모' };
+  let own: unknown = withheld;
+  // Every list answer lags behind: it still holds the text.
+  installFetch(() => response({ items: [item, other], page: { has_more: false } }), () => response(own));
+  const client = createFeatureQueryClient();
+  const open = async (url: string) => {
+    const view = await mount(url, client);
+    await screen.findByRole('button', { name: /다른 근거 메모/ });
+    return view;
+  };
+  const text = item.quote_or_summary as string;
+  const all = '/integration/evidence';
+  const filtered = `/integration/evidence?source=${item.source_type}`;
+
+  (await open(filtered)).unmount();
+  const withdrawing = await open(`${all}?selected=${ID}`);
+  await waitFor(() => expect(screen.queryByText(text)).toBeNull());
+  withdrawing.unmount();
+  const elsewhere = await open(filtered);
+  expect(screen.queryByText(text)).toBeNull();
+  elsewhere.unmount();
+
+  own = item;
+  const restoring = await open(`${filtered}&selected=${ID}`);
+  await waitFor(() => expect(screen.getAllByText(text).length).toBeGreaterThan(0));
+  restoring.unmount();
+  await open(all);
+  expect(screen.getAllByText(text).length).toBeGreaterThan(0);
   client.clear();
 });

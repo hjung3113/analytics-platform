@@ -9,7 +9,7 @@ import { answeredEmpty, asListRead, listView, type ListView } from '../../../../
 import { useHostPrimaryActionTarget } from '../../../../lib/host/host-seam';
 import { ScopedListDenialCard } from '../../../../components/ScopedListDenialCard';
 import { useVocClusterDetail } from '../../hooks/useVocClusterDetail';
-import { useVocClusterList } from '../../hooks/useVocClusterList';
+import { useVocClusterList, vocClusterListKey } from '../../hooks/useVocClusterList';
 import { useMeBridge } from '../../../../lib/api/me';
 import { isPermissionDenied } from '../../../../lib/api/types';
 import {
@@ -40,7 +40,7 @@ import {
   isFocusUnclaimed,
 } from '@ap/ui';
 import type { VocClusterDto } from '@ap/feature-shared';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { type QueryKey, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 import { useState } from 'react';
 import {
@@ -71,13 +71,13 @@ export function clusterListScopeKey(actorContext: string | undefined) {
 function useClusterEmptyListPermission({
   systemId,
   actorContext,
-  empty,
+  emptyList,
 }: {
   systemId: string | undefined;
   actorContext: string | undefined;
-  empty: boolean;
+  emptyList: QueryKey | false;
 }): ScopedEmptyListPermission & { retry?: () => void; scopeAnswer?: object | undefined } {
-  const enabled = empty && systemId !== undefined;
+  const enabled = emptyList !== false && systemId !== undefined;
   const scopeQuery = useQuery({
     queryKey: clusterListScopeKey(actorContext),
     queryFn: ({ signal }) => fetchCapabilityScopeViaClient(CLUSTER_LIST_CAPABILITY, { signal }),
@@ -113,7 +113,7 @@ function useClusterEmptyListPermission({
   const requestPermission = useScopedEmptyListPermission({
     capability: CLUSTER_LIST_CAPABILITY,
     managedSystemId: systemId,
-    empty: enabled && confirmed && excluded,
+    emptyLists: [enabled && confirmed && excluded && emptyList],
   });
 
   if (!enabled) return { state: 'unchecked' };
@@ -221,7 +221,7 @@ export function VocClusterListShell({
   const scopedPermission = useClusterEmptyListPermission({
     systemId,
     actorContext,
-    empty: answeredEmpty([listQuery], clusters.length),
+    emptyList: answeredEmpty([listQuery], clusters.length) && vocClusterListKey(managedSystemId),
   });
   const scopedBlocked = scopedPermission.state === 'blocked';
   const keepsSelection = scopedBlocked && !isPermissionDenied(listQuery.error) &&

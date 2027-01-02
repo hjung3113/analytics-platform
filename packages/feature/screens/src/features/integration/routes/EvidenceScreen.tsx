@@ -70,14 +70,12 @@ function denied(error: unknown) {
 
 type Withdrawn = Record<string, EvidenceInventoryItem | 'gone' | undefined>;
 /**
- * What the own read of an item last said, where that took its text away. The kept list of the same filters and its later answers can still
- * hold the old text, so this lives beside it in the cache, outlives the screen, and only the item's own read takes it back (#5016). Kept
- * lists of other filters go: they are read anew.
+ * What the own read of an item last said, where that took its text away. A kept list and its later answers, under any filter, can still hold
+ * the old text, so this lives beside them in the cache, outlives the screen, and only the item's own read takes it back (#5016).
  */
-function noteOwnAnswer(client: QueryClient, viewer: string, queryKey: QueryKey, id: string, answer: EvidenceInventoryItem | 'gone'): void {
+function noteOwnAnswer(client: QueryClient, withdrawnKey: QueryKey, id: string, answer: EvidenceInventoryItem | 'gone'): void {
   const withdrawn = answer === 'gone' || answer.content_state === 'withheld' ? answer : undefined;
-  client.setQueryData<Withdrawn>(queryKey, (known) => known || withdrawn ? { ...known, [id]: withdrawn } : undefined);
-  if (withdrawn) client.removeQueries({ queryKey: [...evidenceInventoryQueryKey(), viewer, 'list'], type: 'inactive' });
+  client.setQueryData<Withdrawn>(withdrawnKey, (known) => known || withdrawn ? { ...known, [id]: withdrawn } : undefined);
 }
 
 export type EvidenceScreenProps = {
@@ -140,17 +138,15 @@ function EvidenceSession({
   const root = position === undefined ? search.cursor : position.slice(separator + 1) || undefined;
   const activeDepth = position === undefined ? 1 : Number(position.slice(0, separator));
   const queryClient = useQueryClient();
-  const withdrawnKey = [...evidenceInventoryQueryKey(), viewer, 'withdrawn', search.managedSystem, search.source, search.q];
+  const withdrawnKey = [...evidenceInventoryQueryKey(), viewer, 'withdrawn'];
   const { shown: withdrawn } = useCheckQuery<Withdrawn>({ queryKey: withdrawnKey, queryFn: skipToken, gcTime: Infinity });
   const rows = useRef(new Map<string, HTMLDivElement>());
   const origin = useRef<string | null>(null);
   const pendingCloseFocus = useRef(false);
   const searchRef = useRef<HTMLDivElement>(null);
+  const listKey = [...evidenceInventoryQueryKey(), viewer, 'list', search.managedSystem, search.source, search.q, root];
   const list = useInfiniteQuery({
-    queryKey: [
-      ...evidenceInventoryQueryKey(), viewer, 'list',
-      search.managedSystem, search.source, search.q, root,
-    ],
+    queryKey: listKey,
     initialPageParam: root,
     getNextPageParam: (page: ListEvidenceInventoryResponse) => page.page.has_more ? page.page.cursor : undefined,
     queryFn: ({ pageParam, signal }): Promise<ListEvidenceInventoryResponse> =>
@@ -197,10 +193,10 @@ function EvidenceSession({
       const id = search.selected as string;
       try {
         const item = await fetchEvidenceDetail(id, signal);
-        if (!signal.aborted) noteOwnAnswer(queryClient, viewer, withdrawnKey, id, item);
+        if (!signal.aborted) noteOwnAnswer(queryClient, withdrawnKey, id, item);
         return item;
       } catch (error) {
-        if (!signal.aborted && error instanceof ApiError && [403, 404].includes(error.status)) noteOwnAnswer(queryClient, viewer, withdrawnKey, id, 'gone');
+        if (!signal.aborted && error instanceof ApiError && [403, 404].includes(error.status)) noteOwnAnswer(queryClient, withdrawnKey, id, 'gone');
         throw error;
       }
     },
@@ -239,7 +235,7 @@ function EvidenceSession({
   const scopedPermission = useScopedEmptyListPermission({
     capability,
     managedSystemId: listSystemId(search.managedSystem),
-    empty: answeredEmpty([list], list.data?.pages.flatMap(page => page.items).length ?? 0),
+    emptyLists: [answeredEmpty([list], list.data?.pages.flatMap(page => page.items).length ?? 0) && listKey],
     recheckPolicy: 'hold-request',
   });
   const { denied: listBlocked, cardProps, keptSystemId } = useListDenial({

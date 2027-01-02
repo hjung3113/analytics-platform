@@ -115,8 +115,9 @@ export function useDashboardData(me: MeQueryState, managedSystemId?: string) {
       }),
     retry: false,
   });
+  const myTasksKey = ['home-my-tasks', actorId, managedSystemId] as const;
   const myTasks = useQuery({
-    queryKey: ['home-my-tasks', actorId, managedSystemId] as const,
+    queryKey: myTasksKey,
     enabled: actorId !== undefined,
     queryFn: ({ signal }) =>
       listTasks({
@@ -128,8 +129,9 @@ export function useDashboardData(me: MeQueryState, managedSystemId?: string) {
       }),
     retry: false,
   });
+  const pendingRequestsKey = ['home-pending-task-requests', actorId, managedSystemId] as const;
   const pendingRequests = useQuery({
-    queryKey: ['home-pending-task-requests', actorId, managedSystemId] as const,
+    queryKey: pendingRequestsKey,
     enabled: actorId !== undefined,
     queryFn: ({ signal }) =>
       fetchTaskRequests({
@@ -205,7 +207,7 @@ export function useDashboardData(me: MeQueryState, managedSystemId?: string) {
   const scopedPermission = useScopedEmptyListPermission({
     capability: TASK_LIST_CAPABILITY,
     managedSystemId,
-    empty: preliminaryMyWork.empty,
+    emptyLists: preliminaryMyWork.empty ? [myTasksKey, pendingRequestsKey] : [],
   });
   const myWorkDenial = useListDenial({
     error: null,

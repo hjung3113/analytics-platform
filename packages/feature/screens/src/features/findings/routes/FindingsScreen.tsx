@@ -10,7 +10,7 @@ import { answeredEmpty, listView, type ListView } from '../../../lib/query/list-
 import { ScopedListDenialCard } from '../../../components/ScopedListDenialCard';
 import { getListDenialFocusTarget } from '../../../lib/cross-system/useDenialFocusReturn';
 import { useFindingDetail } from '../hooks/useFindingDetail';
-import { useFindingsPages, useFindingsTotal } from '../hooks/useFindingsList';
+import { findingsPagesKey, useFindingsPages, useFindingsTotal } from '../hooks/useFindingsList';
 import {
   getSafeVocReturnTo,
   validateFindingsSearch,
@@ -211,14 +211,8 @@ function FindingsListShell({
       ? []
       : [{ key: 'execution', label: '실행 연결 없음', onRemove: () => removeFilter('execution') }]),
   ];
-  const listQuery = useFindingsPages(
-    managedSystemId,
-    execution,
-    assignment,
-    analyticsAreaId,
-    status,
-    q,
-  );
+  const listArgs = [managedSystemId, execution, assignment, analyticsAreaId, status, q] as const;
+  const listQuery = useFindingsPages(...listArgs);
   const findings = React.useMemo(
     () => listQuery.data?.pages.flatMap((page) => page.items) ?? [],
     [listQuery.data],
@@ -226,7 +220,7 @@ function FindingsListShell({
   const scopedPermission = useScopedEmptyListPermission({
     capability,
     managedSystemId,
-    empty: answeredEmpty([listQuery], findings.length),
+    emptyLists: [answeredEmpty([listQuery], findings.length) && findingsPagesKey(...listArgs)],
     recheckPolicy: 'hold-request',
   });
   const total = listQuery.data?.pages[0]?.page?.total;

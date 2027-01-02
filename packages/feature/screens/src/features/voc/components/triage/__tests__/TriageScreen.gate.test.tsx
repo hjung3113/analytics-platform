@@ -275,26 +275,29 @@ it('keeps the workbench the scope admitted while a failed point check is read ag
 });
 
 describe('a right that is gone', () => {
-  const ELSEWHERE = ['tasks', 'list'];
   it.each([
     ['the check of the chosen System', { managedSystem: SYSTEM }, checkKey(SYSTEM), () => { answers.check = NOT_APPROVED; }],
     ['the scope without a chosen System', {}, SCOPE_KEY, () => { answers.scope = ok({ scope: { kind: 'scoped', managed_system_ids: [] } }); }],
-  ] as [string, Record<string, string>, readonly unknown[], () => void][])('starts the cache again when %s says so (#5016)', async (_name, initial, key, take) => {
-    mount(initial);
+  ] as [string, Record<string, string>, readonly unknown[], () => void][])('draws no old row after %s said so, when it is left and opened again while every read fails (#5016)', async (_name, initial, key, take) => {
+    const view = mount(initial);
     await workbench();
-    client.setQueryData(ELSEWHERE, { items: [{ id: VOC }] });
+    expect((await screen.findAllByText(ROW.title)).length).toBeGreaterThan(0);
     take();
     await reread(key);
     expect(await screen.findByRole('heading', { name: '분류', level: 2 })).toBeInTheDocument();
-    expect(client.getQueryData(ELSEWHERE)).toBeUndefined();
-  });
+    expect(screen.queryByText(ROW.title)).toBeNull();
+    view.unmount();
 
-  it('starts the cache again when the very first scope names no System (#5016)', async () => {
-    client.setQueryData(ELSEWHERE, { items: [{ id: VOC }] });
-    answers.scope = ok({ scope: { kind: 'scoped', managed_system_ids: [] } });
-    mount();
-    expect(await screen.findByRole('heading', { name: '분류', level: 2 })).toBeInTheDocument();
-    await waitFor(() => expect(client.getQueryData(ELSEWHERE)).toBeUndefined());
+    vi.stubGlobal('fetch', vi.fn(async () => failWith(503)()));
+    await act(async () => { await client.invalidateQueries({ refetchType: 'none' }); });
+    let drawn = false;
+    const watch = new MutationObserver(() => { drawn ||= document.body.textContent.includes(ROW.title); });
+    watch.observe(document.body, { childList: true, subtree: true, characterData: true });
+    mount(initial);
+    await wait(300);
+    watch.disconnect();
+    expect(drawn || document.body.textContent.includes(ROW.title)).toBe(false);
+    expect(queryWorkbench()).toBeNull();
   });
 });
 

@@ -205,7 +205,8 @@ export function useTaskBoardData({
     : answeredEmpty([openSet], rawOpenItems.length);
   const selectedTask = React.useMemo(
     () => projectTaskDetail(readableDetail, statusView.status), [readableDetail, statusView]);
-  return { columns, openSet, openItems, openKey, loaded, serverEmpty, selectedTask, statusView };
+  const readKeys = statusGrouping ? rawColumns.map(({ queryKey }) => queryKey) : [openKey];
+  return { columns, openSet, openItems, openKey, loaded, readKeys, serverEmpty, selectedTask, statusView };
 }
 
 /** Operational totals: board scope and `q` only, never the personal filters. */
@@ -249,7 +250,7 @@ function useBoardSummary(kind: TaskBoardSummaryKind, scope: TaskBoardScope) {
     concreteListSystemId(scope.managedSystem) !== undefined
       ? undefined
       : rawTotal;
-  return { query, total, empty };
+  return { query, total, empty, emptyList: empty && queryKey };
 }
 
 export function useTaskBoardSummary(scope: TaskBoardScope) {
@@ -261,6 +262,7 @@ export function useTaskBoardSummary(scope: TaskBoardScope) {
     unassigned: unassigned.total,
     doing: doing.total,
     reads: [all.query, unassigned.query, doing.query],
+    emptyLists: [all.emptyList, unassigned.emptyList, doing.emptyList],
     empty: {
       all: all.empty,
       unassigned: unassigned.empty,
