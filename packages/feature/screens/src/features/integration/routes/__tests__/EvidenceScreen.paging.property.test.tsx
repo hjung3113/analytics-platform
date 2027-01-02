@@ -129,7 +129,8 @@ function pageOf(read: Read) {
   };
 }
 
-async function checkTimeline(timeline: Command[]) {
+/** Runs the events and checks the rules after each one; `atEnd` looks at the screen that is left. */
+async function checkTimeline(timeline: Command[], atEnd?: () => Promise<void>) {
   server.generation = 1;
   server.rows = items.map((_, n) => n + 1);
   reads = [];
@@ -272,6 +273,7 @@ async function checkTimeline(timeline: Command[]) {
         expect(drawn()).toEqual(chain.slice(0, named + 1).flatMap((page) => page.rows));
       }
     }
+    await atEnd?.();
   } finally {
     view.unmount();
     client.clear();
@@ -309,7 +311,7 @@ afterEach(() => {
 
 it('keeps the address and the drawn page one over any sequence of cursor rotation, shorter lists, failed extensions and Back', async () => {
   await fc.assert(
-    fc.asyncProperty(fc.array(fc.constantFrom(...commands), { maxLength: 10 }), checkTimeline),
+    fc.asyncProperty(fc.array(fc.constantFrom(...commands), { maxLength: 10 }), (timeline) => checkTimeline(timeline)),
     { numRuns: 60, examples: [[['more', 'answer', 'refresh', 'rotate', 'answer']], [['more', 'fail', 'back', 'more', 'answer']]] },
   );
 });
@@ -329,7 +331,21 @@ it('a failed next page keeps the drawn pages and its own retry, and the address 
   checkTimeline(['more', 'fail', 'retry', 'answer']));
 
 it('더 보기 after Back onto a page that became empty ends the list', () =>
-  checkTimeline(['more', 'short', 'back', 'more']));
+  checkTimeline(['more', 'short', 'back', 'more'], async () => {
+    // The press takes a history entry of its own for the page the server already answered, and asks nothing again.
+    expect([history.length, index, reads.length]).toEqual([2, 1, 2]);
+    expect(current()).toMatchObject({ source: 'note', cursor: '1:1' });
+    expect(drawn()).toEqual([1, 2, 3]);
+    expect(screen.queryByRole('button', { name: /^더 보기$/ })).toBeNull();
+    // Back returns the first page with its control.
+    index -= 1;
+    act(() => { for (const listener of listeners) listener(); });
+    await flush();
+    expect(current()).toEqual({ source: 'note' });
+    expect(drawn()).toEqual([1, 2, 3]);
+    expect(screen.getByRole('button', { name: /^더 보기$/ })).toBeEnabled();
+    expect(reads).toHaveLength(2);
+  }));
 
 it('Back to the first page draws it from the start, and 더 보기 asks the page after it again', () =>
   checkTimeline(['more', 'answer', 'back', 'more', 'answer']));
