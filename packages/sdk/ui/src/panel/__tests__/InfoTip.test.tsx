@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Dialog, DialogContent, DialogTitle } from '../../components/shadcn/dialog.js';
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../../components/shadcn/tooltip.js';
+import { Tooltip, TooltipContent, TooltipProvider, ClickTooltipTrigger } from '../../components/shadcn/tooltip.js';
 import { TransientOverlayScope } from '../../components/TransientOverlayScope.js';
 import { InfoTip } from '../InfoTip.js';
 
@@ -108,7 +108,7 @@ describe('InfoTip (#2300)', () => {
     const changes: boolean[] = [];
     const pressed = vi.fn();
     const tip = <TooltipProvider><Tooltip defaultOpen onOpenChange={open => { changes.push(open); }}>
-      <TooltipTrigger onClickOpen={() => {}} onPointerDown={pressed}>설명</TooltipTrigger><TooltipContent>글</TooltipContent>
+      <ClickTooltipTrigger onClickOpen={() => {}} onPointerDown={pressed}>설명</ClickTooltipTrigger><TooltipContent>글</TooltipContent>
     </Tooltip></TooltipProvider>;
     render(scope === 'none' ? tip : <TransientOverlayScope active keepModals={scope === 'held'}>{tip}</TransientOverlayScope>);
     const button = screen.getByRole('button', { name: '설명' });
@@ -128,10 +128,10 @@ describe('InfoTip (#2300)', () => {
       const [open, setOpen] = useState(true);
       const [pressed, setPressed] = useState(false);
       return <><TooltipProvider><Tooltip open={open}>
-        <TooltipTrigger onClickOpen={pressed && changes === 'the option' ? undefined : () => { setOpen(true); }}
+        <ClickTooltipTrigger onClickOpen={pressed && changes === 'the option' ? undefined : () => { setOpen(true); }}
           onPointerDown={() => { if (changes !== 'nothing') flushSync(() => { setPressed(true); }); }}>
           <span key={changes === 'the pressed label' ? String(pressed) : ''}>설명</span>
-        </TooltipTrigger>
+        </ClickTooltipTrigger>
         <TooltipContent portal onPointerDownOutside={() => { setOpen(false); }}>글</TooltipContent>
       </Tooltip></TooltipProvider><p>밖</p></>;
     }
@@ -146,21 +146,24 @@ describe('InfoTip (#2300)', () => {
   it('tells the owner about a press on a panel that the trigger draws elsewhere on the page (#4694)', async () => {
     const user = userEvent.setup();
     const outside = vi.fn();
+    const opened = vi.fn();
     render(<TooltipProvider><Tooltip open>
-      <TooltipTrigger onClickOpen={() => {}}>설명{createPortal(<p>다른 판</p>, document.body)}</TooltipTrigger>
+      <ClickTooltipTrigger onClickOpen={opened}>설명{createPortal(<p>다른 판</p>, document.body)}</ClickTooltipTrigger>
       <TooltipContent portal onPointerDownOutside={outside}>글</TooltipContent>
     </Tooltip></TooltipProvider>);
     await user.pointer({ keys: '[MouseLeft>]', target: screen.getByText('다른 판') });
     expect(outside).toHaveBeenCalledOnce();
     await user.pointer({ keys: '[/MouseLeft]' });
+    expect(opened).not.toHaveBeenCalled();
     await user.pointer({ keys: '[MouseLeft]', target: screen.getByRole('button', { name: /설명/ }) });
     expect(outside).toHaveBeenCalledOnce();
+    expect(opened).toHaveBeenCalledOnce();
   });
 
   it.each([[false, false], [false, true], [true, false], [true, true]])('keeps the focused button when it starts or stops opening on a click (asChild %s, from %s) (#4694)', async (asChild, from) => {
     const user = userEvent.setup();
     const ui = (opens: boolean) => <TooltipProvider><Tooltip>
-      <TooltipTrigger asChild={asChild} onClickOpen={opens ? () => {} : undefined}>{asChild ? <button type="button">설명</button> : '설명'}</TooltipTrigger>
+      <ClickTooltipTrigger asChild={asChild} onClickOpen={opens ? () => {} : undefined}>{asChild ? <button type="button">설명</button> : '설명'}</ClickTooltipTrigger>
       <TooltipContent>글</TooltipContent>
     </Tooltip></TooltipProvider>;
     const view = render(ui(from));

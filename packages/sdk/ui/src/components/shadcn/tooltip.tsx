@@ -46,7 +46,11 @@ const TriggerButton = React.forwardRef<HTMLButtonElement, TriggerButtonProps>(({
 });
 TriggerButton.displayName = 'TriggerButton';
 
-export const TooltipTrigger = React.forwardRef<
+/** A press or click that went through the trigger itself. React also hands over one from a portal drawn from here; its path does not hold the trigger. */
+const isOwn = (event: React.SyntheticEvent) => event.nativeEvent.composedPath().includes(event.currentTarget);
+
+/** Internal to this package: `InfoTip` is the tooltip that opens on a click. */
+export const ClickTooltipTrigger = React.forwardRef<
   React.ElementRef<typeof TooltipPrimitive.Trigger>,
   React.ComponentPropsWithoutRef<typeof TooltipPrimitive.Trigger> & {
     /** Open on a click, Enter or Space; a press does not close the open tooltip. The opened tooltip takes the place of another one, as with hover. */
@@ -74,14 +78,14 @@ export const TooltipTrigger = React.forwardRef<
       onBlur={withFlush(onBlur)}
       onClick={event => {
         onClick?.(event);
-        if (!onClickOpen || event.defaultPrevented) return;
+        if (!onClickOpen || event.defaultPrevented || !isOwn(event)) return;
         event.preventDefault();
         owed.current = true;
         onClickOpen();
       }}
       onPointerDownCapture={event => {
-        // The path the press took, fixed before any handler can redraw it. React also hands over a press in a portal drawn from here; its path does not hold the button.
-        if (opensOnClick && event.nativeEvent.composedPath().includes(event.currentTarget)) ownPress.current = event.nativeEvent;
+        // Before any handler can redraw the pressed child.
+        if (opensOnClick && isOwn(event)) ownPress.current = event.nativeEvent;
         onPointerDownCapture?.(event);
       }}
       onPointerDown={opensOnClick ? undefined : onPointerDown}
@@ -91,7 +95,11 @@ export const TooltipTrigger = React.forwardRef<
     </TooltipPrimitive.Trigger>
   );
 });
-TooltipTrigger.displayName = TooltipPrimitive.Trigger.displayName;
+ClickTooltipTrigger.displayName = TooltipPrimitive.Trigger.displayName;
+
+export const TooltipTrigger: React.ForwardRefExoticComponent<
+  React.ComponentPropsWithoutRef<typeof TooltipPrimitive.Trigger> & React.RefAttributes<React.ElementRef<typeof TooltipPrimitive.Trigger>>
+> = ClickTooltipTrigger;
 
 type ShownContentProps = React.ComponentPropsWithoutRef<'div'> & { asChild: boolean; 'data-state'?: string };
 /** The content element itself. Radix hands it `data-state`, and its own listener is added after this layout effect. */

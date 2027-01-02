@@ -16,7 +16,8 @@ export * from './components/shadcn/select';
 export * from './components/shadcn/skeleton';
 export { Tabs, TabsContent } from './components/shadcn/tabs';
 export { TabsList, TabsTrigger } from './components/PlatformTabs';
-export * from './components/shadcn/tooltip';
+// ClickTooltipTrigger stays internal: InfoTip is the tooltip that opens on a click.
+export { FocusTooltip, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, type FocusTooltipProps } from './components/shadcn/tooltip';
 export { cn } from './utils/cn';
 // First consumer: EChartImpl forces echarts canvas animation off under the OS preference (#297, 06 §26).
 export { applyMotionPreference, parseMotionPreference, prefersReducedMotion, readBrowserMotionPreference, setBrowserMotionPreference, subscribeMotion, useMotionPreference, type MotionPreference } from './utils/motionPreference';
