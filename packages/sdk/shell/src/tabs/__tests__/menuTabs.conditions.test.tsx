@@ -451,11 +451,13 @@ describe('apply conditions across tab panes with real PlatformProvider (#4523)',
       let sawRecipientChangeWhileOpen = 0;
       for (const steps of sequences) {
         let pendingScopes: Array<(verdict: { status: 'valid' | 'forbidden'; grantedRooms: string[] }) => void> = [];
-        validateScopeImpl = () => new Promise(resolve => { pendingScopes.push(resolve); });
+        let scopeAsks = 0;
+        validateScopeImpl = () => new Promise(resolve => { scopeAsks += 1; pendingScopes.push(resolve); });
 
         // Use `/mars/a?scopeId=MEM` so the main overflow menu stays openable while Scope validates and resolves.
         const view = await startAt(`/mars/a?v=1&scopeId=MEM&from=${PERIODS[1].from}&to=${PERIODS[1].to}`);
         await openSide('b', queryOf(PERIODS[0]));
+        await waitFor(() => { expect(scopeAsks).toBeGreaterThan(0); });
         const readSideId = () => main.sides[0]?.id;
         let openPane: string | null = null;
         let activeRow: HTMLElement | null = null;
@@ -479,8 +481,9 @@ describe('apply conditions across tab panes with real PlatformProvider (#4523)',
           const pane = wantMain && mainHasMore ? MAIN_PANE : sid ?? MAIN_PANE;
           const container = pane === MAIN_PANE ? screen.getByRole('main') : document.getElementById(`platform-side-${pane}`);
           if (!container) return;
-          const more = within(container).queryByRole('button', { name: '더보기' });
-          if (!more) return;
+          // The main page shows no ⋯ while its Scope is checked; a side always gets one, once its code is there.
+          if (pane === MAIN_PANE && !mainHasMore) return;
+          const more = await within(container).findByRole('button', { name: '더보기' });
           await act(async () => { fireEvent.click(more); });
           activeRow = await screen.findByRole('button', { name: '이 조건을 모든 칸에 적용' });
           openPane = pane;
@@ -512,10 +515,10 @@ describe('apply conditions across tab panes with real PlatformProvider (#4523)',
         const sidePeriod = steps.length % PERIODS.length;
         const ofMain = pendingScopes.length;
         await act(async () => { main.setSide({ menuId: 'b', params: {}, query: `${queryOf(PERIODS[sidePeriod]!)}&scopeId=MEM` }, { replace: true }); });
+        // The side asks for its Scope in an effect of its own; the main page has asked for its own before.
+        await waitFor(() => { expect(pendingScopes.length).toBeGreaterThan(ofMain); });
         await settle();
         const ofSide = pendingScopes.splice(ofMain);
-        // The side has its ⋯ once the code of the tabs is there.
-        await within(document.getElementById(`platform-side-${readSideId()}`)!).findByRole('button', { name: '더보기' });
         await openMenu('side');
         expect(openPane).toBe(readSideId());
         await waitFor(() => { expect(activeRow).toHaveAccessibleDescription('이 칸의 조건이 확인되지 않았습니다'); });
@@ -576,10 +579,11 @@ describe('apply conditions across tab panes with real PlatformProvider (#4523)',
             pendingScopes = [];
             await act(async () => { for (const resolve of waiters) resolve({ status: step.verdict, grantedRooms: [] }); });
           } else if (step.kind === 'sourceVerdict') {
+            const asked = scopeAsks;
             await act(async () => { host.retryScope(); });
+            expect(scopeAsks, 'a retry asks for the Scope again').toBeGreaterThan(asked);
             const waiters = pendingScopes;
             pendingScopes = [];
-            expect(waiters.length, 'a retry asks for the Scope again').toBeGreaterThan(0);
             await act(async () => { for (const resolve of waiters) resolve({ status: 'valid', grantedRooms: [] }); });
           } else if (step.kind === 'toggleMenu') {
             if (step.open) await openMenu(step.target);
