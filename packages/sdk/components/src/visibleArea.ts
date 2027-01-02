@@ -6,6 +6,23 @@ export function isScrollable(element: Element, readStyle = getComputedStyle): bo
   return /(auto|scroll|overlay)/.test(readStyle(element).overflowY);
 }
 
+/** Whether any part of `element` shows through every vertical scroll area around it and the window. Reads layout. */
+export function showsInScroll(element: Element): boolean {
+  const view = element.ownerDocument.defaultView;
+  if (!view) return false;
+  let { top, bottom } = element.getBoundingClientRect();
+  top = Math.max(top, 0);
+  bottom = Math.min(bottom, view.innerHeight);
+  const { body, documentElement } = element.ownerDocument;
+  for (let node = element.parentElement; node && node !== body && node !== documentElement; node = node.parentElement) {
+    if (!isScrollable(node)) continue;
+    const paneTop = node.getBoundingClientRect().top + node.clientTop;
+    top = Math.max(top, paneTop);
+    bottom = Math.min(bottom, paneTop + node.clientHeight);
+  }
+  return bottom - top > 1; // Rects are fractional, clientHeight is not.
+}
+
 function stickyChrome(page: Element | null) {
   return {
     header: page?.querySelector<HTMLElement>('[data-page-sticky-header]'),

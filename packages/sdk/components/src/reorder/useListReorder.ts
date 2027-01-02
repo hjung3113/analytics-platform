@@ -9,6 +9,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { isFocusUnclaimed, readMotionTiming, subscribeMotion } from '@ap/ui';
+import { showsInScroll } from '../visibleArea';
 import { clampReorderOffset, computeReorderOffsets, pickReorderSlot, type ReorderRowGeometry } from './reorderLayout';
 import { useHandleDrag } from './useHandleDrag';
 
@@ -145,6 +146,14 @@ function edgeScrollDelta(scroller: HTMLElement, clientY: number): number {
     return Math.max(1, Math.ceil(Math.min(1, Math.max(0, (clientY - (rect.bottom - edge)) / edge)) * EDGE_SCROLL_MAX_STEP_PX));
   }
   return 0;
+}
+
+function focusedInRows(rows: Iterable<HTMLElement>): Element | null {
+  for (const row of rows) {
+    const focused = row.ownerDocument.activeElement;
+    if (focused && row.contains(focused)) return focused;
+  }
+  return null;
 }
 
 /** Shared pointer-drag, button, and Alt+ArrowUp/Down reordering mechanics for an ordered list of ids. */
@@ -326,19 +335,24 @@ export function useListReorder({ ids, onMove, animate = false }: ListReorderOpti
     ? new Map([...rowNodes.current].map(([id, node]) => [id, node.offsetTop + seenTransformY(node)]))
     : null;
 
+  // The focused element in a row that the person sees now, before the new order is in the DOM. It only reads, as above.
+  const seenFocus = sameIds(prevIdsRef.current, ids) ? null : focusedInRows(rowNodes.current.values());
+  const keepInSight = seenFocus && showsInScroll(seenFocus) ? seenFocus : null;
+
   useLayoutEffect(() => {
-    const previousIds = prevIdsRef.current;
-    const idsChanged = !sameIds(previousIds, ids);
+    const idsChanged = !sameIds(prevIdsRef.current, ids);
     prevIdsRef.current = ids;
     idsRef.current = ids;
     onMoveRef.current = onMove;
 
-    // A row that moves under its own focus gets no scroll from the browser, whoever changed the order (a key, an undo).
-    // Ask before the animation below draws the row at its old place.
+    // The browser does not scroll after a row that moves under its own focus. What the person saw before the new order stays in sight after it,
+    // whoever changed the order, and so does what they move by key. Anything else they had scrolled away from, and it stays away.
     if (idsChanged) {
-      for (const [id, node] of rowNodes.current) {
-        const focused = node.ownerDocument.activeElement;
-        if (focused && node.contains(focused) && previousIds.indexOf(id) !== ids.indexOf(id)) focused.scrollIntoView?.({ block: 'nearest' });
+      const focused = focusedInRows(rowNodes.current.values());
+      if (focused && (focused === keepInSight || focusPlan.current?.held)) {
+        // Where the rows settle counts, not where a running slide shows them: `place` below starts each slide again from `seenTops`.
+        if (animate) for (const node of rowNodes.current.values()) { setStyle(node.style, 'transition', 'none'); setStyle(node.style, 'transform', ''); }
+        focused.scrollIntoView?.({ block: 'nearest' });
       }
     }
 

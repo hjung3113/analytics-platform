@@ -1,4 +1,4 @@
 | 다음 릴리스 (#4694) | `@ap/components`, `@ap/shell` | 화면에서 `useVocCompose()`로 레일과 같은 VOC 등록 드로어를 열고, 닫을 때 누른 버튼으로 돌아갑니다. 제공자 콜백은 누른 화면의 첨부 필드를 담은 `VocComposeScreen`을 받습니다. `useTimelineCanUndo(view)`는 시간선 보기의 되돌리기 가능 여부를 구독합니다. | `useVocCompose()` 호출법은 그대로입니다. `VocComposeActionContext`를 제공하는 곳에서는 콜백의 두 번째 인수를 `VocComposeScreen` 값으로 받습니다. |
 | 다음 릴리스 (#4694) | `@ap/components` | `VirtualList`는 `scrollParentRef`를 받으면 상위 스크롤 영역을 공유합니다. `FloatingWindow`에서 이동·크기 조절 중 Escape를 누르면 끌기를 취소합니다. | 목록 앞뒤에 같은 영역에서 스크롤할 내용이 있으면 `scrollParentRef`에 상위 스크롤 요소의 ref를 넘깁니다. |
 | 다음 릴리스 (#4694) | `@ap/components` | `VirtualList`는 높이가 다른 행과 목록 안의 그룹을 지원합니다. | 높이가 다른 행은 `getRowHeight`로 지정하고, 현재 그려지는 행을 그룹으로 묶을 때는 `renderItems`를 사용합니다. |
-| 다음 릴리스 (#4694) | `@ap/components` | `useListReorder`는 초점이 있는 줄의 순서가 바뀌면 어떤 경로로 바뀌었든(키, 되돌리기) 그 줄이 보이게 스크롤합니다. | 바꿀 것이 없습니다. |
+| 다음 릴리스 (#4694) | `@ap/components` | `useListReorder`는 순서가 바뀌면 보이던 초점 줄이 계속 보이게 스크롤합니다. 키와 단추로 옮긴 줄도 보이게 합니다. 사람이 스크롤해 벗어난 줄은 따라가지 않습니다. | 바꿀 것이 없습니다. |
