@@ -287,12 +287,12 @@ it('counts the visible rows in the partial footer after a pending action hides o
   await act(async () => { patch.resolve(json({ updated_at: '2026-01-02T00:00:00.000Z' })); });
 });
 
-it.each([[403, true], [503, true], [403, false]] as const)('retries only the selection after HTTP %i (found: %s)', async (status, found) => {
+it.each([true, false])('retries only the selection after HTTP 503 (found: %s)', async (found) => {
   const recovery = deferred();
   let recover = false;
   mount({
     initialItems: rows.filter((row) => row.id !== rows[1]?.id),
-    pin: () => recover ? recovery.promise : json({ code: status === 403 ? 'permission.denied' : 'service.unavailable', message: 'failed' }, status),
+    pin: () => recover ? recovery.promise : json({ code: 'service.unavailable', message: 'failed' }, 503),
   });
   const row = await screen.findByRole('button', { name: /VOC-1/ });
   const retry = await screen.findByRole('button', { name: '다시 시도' });

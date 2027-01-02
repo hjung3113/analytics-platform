@@ -71,7 +71,7 @@ const commands = [
 ] as const;
 type Command = (typeof commands)[number];
 
-type Read = { tab: Tab; cursor: string | null; generation: number; pin: string | null; limit: string | null; settle: (response: Response) => void; settled: boolean };
+type Read = { tab: Tab; system: string | null; cursor: string | null; generation: number; pin: string | null; limit: string | null; settle: (response: Response) => void; settled: boolean };
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -127,11 +127,14 @@ async function checkTimeline(timeline: Command[]) {
   searchState = { view: 'triage', managedSystem: MS, tab: 'untriaged' };
   client = createFeatureQueryClient();
   client.setDefaultOptions({ queries: { retryDelay: 1 } });
-  // The model: the single visit depth for the current scope, the pin, a failed read, and the row and scroller the person is on.
+  // Accepted pages belong to the answer that supplied them, even when the server changes before another page answers.
+  const accepted = new Map<Tab, string[][]>();
+  const replays = new Map<Tab, string[][]>();
+  const selected = new Map<string, boolean>();
+  const failed = new Set<Tab>();
   let depth = 1;
   let tab: Tab = 'untriaged';
   let pin: string | undefined;
-  let failed = false;
   let keptRows: string[] = [];
   let anchor: { id: string; node: HTMLButtonElement } | null = null;
   let scroller: HTMLElement | null = null;
@@ -146,21 +149,48 @@ async function checkTimeline(timeline: Command[]) {
     }
     return dedupe(pages.flat());
   };
-  const rank = (value: string) => server.rows[tab].indexOf(value);
+  function answerPageInModel(read: Read) {
+    const response = page(read);
+    answer(read, response);
+    if (read.pin !== null) {
+      selected.set(read.pin, response.ok && server.rows[read.tab].includes(read.pin));
+      return;
+    }
+    const previous = accepted.get(read.tab) ?? [];
+    const replay = read.cursor === null ? [] : replays.get(read.tab);
+    if (!response.ok) {
+      if (replay) accepted.delete(read.tab);
+      replays.delete(read.tab);
+      failed.add(read.tab);
+      return;
+    }
+    const start = pageIndex(read) * PAGE;
+    const pageRows = server.rows[read.tab].slice(start, start + PAGE);
+    const pages = [...(replay ?? previous), pageRows];
+    if (replay && pages.length < previous.length && start + PAGE < server.rows[read.tab].length) {
+      replays.set(read.tab, pages);
+      return;
+    }
+    replays.delete(read.tab);
+    failed.delete(read.tab);
+    accepted.set(read.tab, pages);
+  }
   /** After every event: the tab's own rows once each in server order (a hoisted pin first), a surviving row keeping its element and the focus, the scroller its offset. */
   const invariants = () => {
     const now = drawn();
-    const ordered = pin !== undefined && now[0] === pin ? now.slice(1) : now;
-    expect(now.every((value) => rank(value) >= 0)).toBe(true);
+    const baseRows = dedupe((accepted.get(tab) ?? []).slice(0, depth).flat());
+    const hoisted = pin !== undefined && selected.get(pin) && !baseRows.includes(pin) ? pin : undefined;
+    const ordered = hoisted !== undefined && now[0] === hoisted ? now.slice(1) : now;
+    expect(ordered.every((value) => baseRows.includes(value))).toBe(true);
     expect(dedupe(now).length).toBe(now.length);
-    expect(ordered.every((value, index) => index === 0 || rank(ordered[index - 1] ?? '') < rank(value))).toBe(true);
-    if (anchor !== null && rank(anchor.id) >= 0) {
+    expect(ordered.every((value, index) => index === 0 || baseRows.indexOf(ordered[index - 1] ?? '') < baseRows.indexOf(value))).toBe(true);
+    if (anchor !== null && (baseRows.includes(anchor.id) || hoisted === anchor.id)) {
       expect(anchor.node.isConnected).toBe(true);
       expect(document.activeElement === anchor.node).toBe(true);
     }
     if (scroller !== null && scroller.isConnected) expect(scroller.scrollTop).toBe(160);
     // A failed read with rows kept offers Retry.
-    if (failed && keptRows.length > 0 && now.length > 0) {
+    if (failed.has(tab) && keptRows.length > 0 && now.length > 0) {
       const queue = region();
       expect(queue !== null && within(queue).queryByRole('button', { name: '다시 시도' }) !== null).toBe(true);
       expect(queue === null || within(queue).queryByRole('button', { name: '더 보기' }) === null).toBe(true);
@@ -173,7 +203,7 @@ async function checkTimeline(timeline: Command[]) {
     await waitFor(() => expect(reads).toHaveLength(1));
     const first = reads[0];
     if (!first) throw new Error('the first page was not asked');
-    answer(first, page(first));
+    answerPageInModel(first);
     await waitFor(() => expect(drawn()).toHaveLength(PAGE));
     invariants();
     for (const command of timeline) {
@@ -185,22 +215,30 @@ async function checkTimeline(timeline: Command[]) {
           if (!read) break;
           if (command === 'short') server.rows[read.tab] = server.rows[read.tab].slice(0, -2);
           if (command === 'rotate') server.generation += 1;
-          answer(read, page(read));
+          answerPageInModel(read);
           await flush();
-          failed = false;
           break;
         case 'fail': {
           if (!read) break;
-          keptRows = drawn();
+          const scope = { managedSystemId: MS, tab: read.tab };
+          const queryKey = read.pin === null
+            ? ['vocs', 'triage', 'pages', scope]
+            : ['vocs', 'triage', 'selected', scope, read.pin];
+          const nextForOwner = () => pending().find((open) => open.tab === read.tab && open.pin === read.pin);
+          const fetching = () => client.isFetching({ queryKey, exact: true });
+          if (read.pin === null) keptRows = drawn();
           answer(read, json({ code: 'internal.unavailable', message: 'down' }, 503));
-          await flush();
           // First-page/replay reads retry once; next-page reads make one attempt on 503 (C9).
-          const retry = pending()[0];
+          await waitFor(() => expect(nextForOwner() !== undefined || fetching() === 0).toBe(true));
+          const retry = nextForOwner();
           if (retry) {
             answer(retry, json({ code: 'internal.unavailable', message: 'down' }, 503));
-            await flush();
+            await waitFor(() => expect(fetching()).toBe(0));
           }
-          failed = true;
+          if (read.pin === null) {
+            replays.delete(read.tab);
+            failed.add(read.tab);
+          } else selected.delete(read.pin);
           break;
         }
         case 'refuse':
@@ -209,7 +247,10 @@ async function checkTimeline(timeline: Command[]) {
           await flush();
           // The refusal withdraws the rows; the chain is asked from its first page, and paging is not requested.
           depth = 1;
-          failed = false;
+          failed.clear();
+          accepted.clear();
+          replays.clear();
+          selected.clear();
           anchor = null;
           scroller = null;
           break;
@@ -220,7 +261,7 @@ async function checkTimeline(timeline: Command[]) {
           if (!control || control.getAttribute('aria-disabled') === 'true') break;
           keptRows = drawn();
           if (command === 'more') depth += 1;
-          failed = false;
+          failed.delete(tab);
           // A press moves the focus to the control, as in a browser.
           anchor = null;
           fireEvent.click(control);
@@ -247,10 +288,11 @@ async function checkTimeline(timeline: Command[]) {
           await flush();
           break;
         case 'scope':
+          replays.delete(tab);
+          failed.delete(tab);
           tab = tab === 'untriaged' ? 'high' : 'untriaged';
           pin = undefined;
           depth = 1;
-          failed = false;
           anchor = null;
           scroller = null;
           searchState = { view: 'triage', managedSystem: MS, tab };
@@ -259,7 +301,7 @@ async function checkTimeline(timeline: Command[]) {
           break;
         case 'reread':
           keptRows = drawn();
-          failed = false;
+          failed.delete(tab);
           await act(async () => { void client.invalidateQueries({ queryKey: ['vocs', 'triage'] }); });
           await flush();
           break;
@@ -285,6 +327,8 @@ async function checkTimeline(timeline: Command[]) {
           if (!first) break;
           await act(async () => { removeVocFromLists(client, first); });
           if (anchor?.id === first) anchor = null;
+          for (const [scope, pages] of accepted) accepted.set(scope, pages.map((page) => page.filter((value) => value !== first)));
+          selected.delete(first);
           keptRows = keptRows.filter((value) => value !== first);
           await flush();
           break;
@@ -294,11 +338,11 @@ async function checkTimeline(timeline: Command[]) {
       invariants();
     }
     // Open reads land first, so that the re-read is not folded into one of them. A re-read supersedes a failed next page.
-    failed = false;
+    failed.clear();
     for (let count = 0; pending().length > 0; count += 1) {
       if (count > 12) throw new Error('the chain does not come to rest');
       for (const open of pending()) {
-        answer(open, page(open));
+        answerPageInModel(open);
       }
       await flush();
     }
@@ -307,7 +351,7 @@ async function checkTimeline(timeline: Command[]) {
     await act(async () => { void client.invalidateQueries({ queryKey: ['vocs', 'triage'] }); });
     for (let count = 0; pending().length > 0 || count === 0; count += 1) {
       if (count > 12) throw new Error('the chain does not come to rest');
-      for (const open of pending()) answer(open, page(open));
+      for (const open of pending()) answerPageInModel(open);
       await flush();
     }
     const replay = reads.slice(before);
@@ -340,6 +384,7 @@ beforeAll(async () => {
       return new Promise<Response>((resolve, reject) => {
         const read: Read = {
           tab: url.searchParams.get('tab') as Tab,
+          system: url.searchParams.get('managed_system_id'),
           cursor: url.searchParams.get('cursor'),
           generation: server.generation,
           pin: url.searchParams.get('pin_voc_id'),
@@ -372,6 +417,7 @@ it('keeps scope, pin, depth and the focused row over any sequence of events', as
         [['more', 'answer', 'more', 'answer', 'focus', 'reread', 'rotate', 'answer', 'answer', 'answer']],
         [['more', 'answer', 'more', 'answer', 'focus', 'pin', 'rotate', 'answer', 'answer', 'answer']],
         [['more', 'answer', 'more', 'answer', 'scope', 'answer', 'scope']],
+        [['scope', 'answer', 'more', 'short']], // seed -921753188, path 18:8:15
       ],
     },
   );
@@ -475,8 +521,8 @@ it('a failed selected read keeps the loaded pages in server order', async () => 
 it('a failed next page keeps the loaded rows and offers its own retry', () =>
   checkTimeline(['more', 'answer', 'more', 'fail']));
 
-type Visit = { tab: Tab; enabled?: boolean; pinVocId?: string };
-const visitSteps = ['shared depth', 'failed More on return', 'fast growth', 'gate closes', 'two selections', 'selection refused'] as const;
+type Visit = { tab: Tab; enabled?: boolean; pinVocId?: string; managedSystemId?: string };
+const visitSteps = ['shared depth', 'failed More on return', 'fast growth', 'gate closes', 'two selections', 'selected 403 withdraws the shared scope', 'selected 200 omits only the target'] as const;
 
 it.each(visitSteps)('keeps request and row ownership through %s', (step) =>
   fc.assert(fc.asyncProperty(fc.boolean(), async (swapTabs) => {
@@ -503,6 +549,7 @@ it.each(visitSteps)('keeps request and row ownership through %s', (step) =>
     const more = () => act(() => first.result.current.loadMore());
     const reread = () => act(() => { void client.invalidateQueries({ queryKey: ['vocs', 'triage'] }); });
     let second: ReturnType<typeof mount> | undefined;
+    let sibling: ReturnType<typeof mount> | undefined;
     try {
       await reply();
       await waitFor(() => expect(rows()).toEqual(full.slice(0, PAGE)));
@@ -587,38 +634,65 @@ it.each(visitSteps)('keeps request and row ownership through %s', (step) =>
           expect(walk().slice(3)).toEqual([[tab, '1:1', null], [tab, '1:2', null]]);
           break;
         }
-        case 'selection refused': {
+        case 'selected 200 omits only the target': {
           const pin = present(full[8]);
+          first.rerender({ tab, pinVocId: pin });
+          await waitFor(() => expect(pending()).toHaveLength(1));
+          const selected = present(pending()[0]);
+          expect(selected).toMatchObject({ pin, limit: '1' });
+          answer(selected, json({ items: [row(present(full[0]))], page: { has_more: true, cursor: '1:1' } }));
+          await waitFor(() => expect(first.result.current.selectionRead?.outcome).toBe('answered'));
+          expect(rows()).toEqual(full.slice(0, PAGE));
+          expect(first.result.current.hasMore).toBe(true);
+          expect(first.result.current.pageError).toBe(false);
+          expect(reads).toHaveLength(2);
+          break;
+        }
+        case 'selected 403 withdraws the shared scope': {
+          const pin = present(full[8]);
+          const otherSystem = '00000000-0000-4000-8000-000000000002';
+          sibling = mount({ tab: other, managedSystemId: otherSystem });
+          await reply();
           first.rerender({ tab, pinVocId: pin });
           await reply();
           expect(rows()).toEqual([pin, ...full.slice(0, PAGE)]);
           second = mount({ tab });
           reread();
-          await waitFor(() => expect(pending()).toHaveLength(2));
-          const baseRead = present(pending().find((read) => read.pin === null));
+          await waitFor(() => expect(pending()).toHaveLength(3));
+          const baseRead = present(pending().find((read) => read.pin === null && read.tab === tab));
           answer(present(pending().find((read) => read.pin === pin)), json({ code: 'permission.denied', message: 'forbidden' }, 403));
-          await waitFor(() => expect(first.result.current.selectionRead?.outcome).toBe('refused'));
-          expect(rows()).toEqual(full.slice(0, PAGE));
-          expect(rows(second)).toEqual(full.slice(0, PAGE));
-          expect(first.result.current.isError).toBe(false);
-          expect(reads).toHaveLength(4);
+          // A selected 403 decides the same scope as the base. The held base cannot keep or restore its rows.
+          await waitFor(() => expect(rows()).toBeUndefined());
+          expect(rows(second)).toBeUndefined();
+          expect(baseRead.settled).toBe(true);
+          await waitFor(() => expect(pending()).toHaveLength(2));
+          expect(reads).toHaveLength(8);
           answerPage(baseRead);
           await flush();
-          expect(reads).toHaveLength(4);
-          reread();
-          await waitFor(() => expect(pending()).toHaveLength(2));
-          for (const read of pending()) answerPage(read);
+          expect(rows()).toBeUndefined();
+          answer(present(pending().find((read) => read.tab === tab)), json({ code: 'permission.denied', message: 'forbidden' }, 403));
+          await waitFor(() => expect(first.result.current.isError).toBe(true));
+          expect(rows()).toBeUndefined();
+          const allowed = present(pending().find((read) => read.system === otherSystem));
+          server.rows[other] = [id(other, 2)];
+          answerPage(allowed);
+          await waitFor(() => expect(rows(sibling)).toEqual(server.rows[other]));
+          expect(sibling.result.current.isError).toBe(false);
+          // A fresh authorized answer can recover the same base and selected address.
+          act(() => { void first.result.current.refetch(); });
+          await reply();
+          await reply();
           await flush();
           expect(rows()).toEqual([pin, ...full.slice(0, PAGE)]);
           expect(rows(second)).toEqual(full.slice(0, PAGE));
           expect(first.result.current.isError).toBe(false);
-          expect(reads).toHaveLength(6);
-          expect(walk().slice(4)).toEqual(expect.arrayContaining([[tab, null, null], [tab, null, pin]]));
+          expect(walk().slice(-2)).toEqual([[tab, null, null], [tab, null, pin]]);
           break;
         }
       }
     } finally {
       fast = false;
+      sibling?.unmount();
       second?.unmount();
       first.unmount();
       client.clear();

@@ -689,10 +689,10 @@ ListShell detail-panel slot. Strict URL keys: `managedSystem` (UUID or `all`), `
 highlight UUID), `cursor` (opaque). Omit unfiltered defaults; drop invalid keys
 independently. Clients map scope/source to `managed_system_id`/`source_type`.
 
-The host stores the requested page depth and chain root on each history entry. Back and Forward restore that entry's position even when two entries have the same visible cursor. A re-read preserves the requested position and displays the last available page when the list gets shorter. It replaces the current entry's visible cursor when it changes. A pasted address starts its own chain at its cursor.
-A next page interrupted by a re-read is read again once the re-read has answered. A later-page URL
-opened without a cached first-page chain offers compact `처음부터 보기` above the rows;
-it pushes the same filters and selection without `cursor`. Scope/source/
+The host stores the requested page depth and chain root in `pagePosition`. Back and Forward restore each entry's position. A re-read preserves the requested position, displays the last available page when the list gets shorter, and replaces the current entry's cursor when it changes. A copied state address includes `pagePosition`, so pasting it restores the sender's chain root and requested depth. In v1, `pagePosition` stays in history state, so a pasted v1 address starts a new chain at its cursor.
+A next page interrupted by a re-read is read again once the re-read has answered. A chain that
+starts at a later cursor offers compact `처음부터 보기` above the rows. The action
+pushes the same filters and selection with the paging position cleared. Scope/source/
 search changes clear cursor and reconcile selection against safe detail/current
 filters. Resolve explicit selection directly via `GET /evidence-highlights/:id`;
 page absence alone never clears it. Missing/unreadable selection shows not-found

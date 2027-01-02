@@ -25,7 +25,7 @@ function holdView(list: HTMLElement): () => void {
   const hold = () => {
     const now = new Set(rows());
     const moves = seen.filter(([row]) => now.has(row)).map(([row, top]) => row.offsetTop - top);
-    // Any other place than the old one, or the end of a list that got shorter, is a scroll the screen asked for.
+    // Treat the old position clamped to the new end as untouched, even if the screen scrolled there in the same update.
     const untouched = list.scrollTop === Math.min(at, list.scrollHeight - list.clientHeight);
     if (at > 0 && untouched && moves.length > 0) {
       list.scrollTop = at + moves.reduce((least, move) => (Math.abs(move) < Math.abs(least) ? move : least));

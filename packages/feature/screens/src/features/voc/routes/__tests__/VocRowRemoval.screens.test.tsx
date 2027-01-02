@@ -805,8 +805,8 @@ const twoRows = (hasMore = false) =>
   json({ items: [listRow(VOC_1, '첫 번째 VOC'), listRow(VOC_2, '두 번째 VOC')], page: hasMore ? { has_more: true, cursor: 'c2' } : { has_more: false } });
 const VOC_3 = '10000000-0000-4000-8000-000000000103';
 
-describe('a page the cache has let go does not draw the removed row again', () => {
-  it('triage keeps the row out after a failed pin read and the older list left the cache', async () => {
+describe('a detail refusal after a selected read fails', () => {
+  it('removes the retained row from the visible triage queue', async () => {
     let refused = false;
     installTransport({
       triage: (url) =>

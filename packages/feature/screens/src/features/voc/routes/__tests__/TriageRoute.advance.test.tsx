@@ -609,6 +609,14 @@ it.each(['row click', 'action advance'])(
     await waitFor(() => expect(router.state.location.search.selected).toBe(third.id));
     // Selecting an already-loaded row sends no extra list GET; action advance invalidates after PATCH.
     expect(triageFails).toBe(action === 'row click' ? 0 : 1);
+    if (action === 'action advance') {
+      await waitFor(() => {
+        expect(client.getQueryState(scopeKey)?.status).toBe('error');
+        expect(client.getQueryState(scopeKey)?.fetchStatus).toBe('idle');
+      }, { timeout: 5000 });
+      expect(triageFails).toBe(2);
+      expect(within(screen.getByRole('region', { name: '분류 대기열' })).getByRole('button', { name: '다시 시도' })).toBeInTheDocument();
+    }
     expect(screen.getByRole('button', { name: /VOC-1/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /VOC-3/ })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('heading', { name: third.title })).toBeInTheDocument();

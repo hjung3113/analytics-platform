@@ -112,6 +112,11 @@ function answer(read: Read, response: Response) {
   read.settled = true;
   read.settle(response);
 }
+
+function checkedPage(read: Read | undefined) {
+  if (read === undefined) throw new Error('Expected an Evidence page request');
+  return read;
+}
 /** The page `read` asks for, from the rows the server holds now, and the cursor of the page after it, in the generation of the answer. */
 function pageOf(read: Read) {
   const pageIndex = read.cursor === null ? 0 : Number(read.cursor.split(':')[1]);
@@ -326,17 +331,20 @@ it('More, Refresh, rotated first-page answer continues with the fresh continuati
   const view = render(screenEl());
   try {
     await waitFor(() => expect(reads).toHaveLength(1));
-    answer(reads[0]!, json(pageOf(reads[0]!).body));
+    const first = checkedPage(reads[0]);
+    answer(first, json(pageOf(first).body));
     await waitFor(() => expect(drawn()).toEqual([1, 2, 3]));
     fireEvent.click(screen.getByRole('button', { name: /^더 보기$/ }));
     await waitFor(() => expect(pending()).toHaveLength(1));
     fireEvent.click(screen.getByRole('button', { name: /^새로고침$/ }));
     await waitFor(() => expect(pending()).toHaveLength(1));
     server.generation += 1;
-    answer(pending()[0]!, json(pageOf(pending()[0]!).body));
+    const refreshed = checkedPage(pending()[0]);
+    answer(refreshed, json(pageOf(refreshed).body));
     await waitFor(() => expect(pending()).toHaveLength(1));
     expect(pending()[0]?.cursor).toBe('2:1');
-    answer(pending()[0]!, json(pageOf(pending()[0]!).body));
+    const next = checkedPage(pending()[0]);
+    answer(next, json(pageOf(next).body));
     await waitFor(() => expect(drawn()).toEqual([1, 2, 3, 4, 5, 6]));
     await waitFor(() => expect(current().cursor).toBe('2:1'));
   } finally {
@@ -358,15 +366,18 @@ it('pages 2 and 3, Back to 2, Refresh with rotated cursors keeps page 2 cursor a
   const view = render(screenEl());
   try {
     await waitFor(() => expect(reads).toHaveLength(1));
-    answer(reads[0]!, json(pageOf(reads[0]!).body));
+    const first = checkedPage(reads[0]);
+    answer(first, json(pageOf(first).body));
     await waitFor(() => expect(drawn()).toEqual([1, 2, 3]));
     fireEvent.click(screen.getByRole('button', { name: /^더 보기$/ }));
     await waitFor(() => expect(pending()).toHaveLength(1));
-    answer(pending()[0]!, json(pageOf(pending()[0]!).body));
+    const second = checkedPage(pending()[0]);
+    answer(second, json(pageOf(second).body));
     await waitFor(() => expect(drawn()).toEqual([1, 2, 3, 4, 5, 6]));
     fireEvent.click(screen.getByRole('button', { name: /^더 보기$/ }));
     await waitFor(() => expect(pending()).toHaveLength(1));
-    answer(pending()[0]!, json(pageOf(pending()[0]!).body));
+    const third = checkedPage(pending()[0]);
+    answer(third, json(pageOf(third).body));
     await waitFor(() => expect(drawn()).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]));
     // Back to page 2.
     act(() => {
@@ -404,11 +415,13 @@ it('refreshing after rotated cursor replacement issues exactly one detail GET', 
   const view = render(screenEl());
   try {
     await waitFor(() => expect(reads).toHaveLength(1));
-    answer(reads[0]!, json(pageOf(reads[0]!).body));
+    const first = checkedPage(reads[0]);
+    answer(first, json(pageOf(first).body));
     await waitFor(() => expect(drawn()).toEqual([1, 2, 3]));
     fireEvent.click(screen.getByRole('button', { name: /^더 보기$/ }));
     await waitFor(() => expect(pending()).toHaveLength(1));
-    answer(pending()[0]!, json(pageOf(pending()[0]!).body));
+    const second = checkedPage(pending()[0]);
+    answer(second, json(pageOf(second).body));
     await waitFor(() => expect(drawn()).toEqual([1, 2, 3, 4, 5, 6]));
     fireEvent.click(screen.getByRole('button', { name: /행 1\b/ }));
     await waitFor(() => expect(detailGets).toBe(1));

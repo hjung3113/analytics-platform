@@ -140,6 +140,32 @@ const listAnswer = (...ids: string[]) => ({
 });
 const forbidden = () => new ApiError(403, { code: 'permission.denied', message: 'forbidden' });
 
+it('does not send the selected read on reconnect after the reader selects a loaded row', async () => {
+  apiClient.mockReset().mockResolvedValue(listAnswer('a'));
+  const client = new QueryClient();
+  const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  const { result, rerender, unmount } = renderHook(
+    ({ pinVocId }) => useTriagePages({ view: 'triage', pinVocId }), { wrapper, initialProps: { pinVocId: 'a' } },
+  );
+  try {
+    await waitFor(() => expect(result.current.data?.items.map(({ id }) => id)).toEqual(['a']));
+    act(() => onlineManager.setOnline(false));
+    rerender({ pinVocId: 'p' });
+    const selected = client.getQueryCache().find({ queryKey: ['vocs', 'triage', 'selected'], exact: false, predicate: (query) => query.queryKey.at(-1) === 'p' });
+    await waitFor(() => expect(selected?.state.fetchStatus).toBe('paused'));
+    expect(apiClient).toHaveBeenCalledTimes(1);
+    rerender({ pinVocId: 'a' });
+    act(() => onlineManager.setOnline(true));
+    await waitFor(() => expect(selected?.state.fetchStatus).toBe('idle'));
+    expect(apiClient).toHaveBeenCalledTimes(1);
+    expect(result.current.data?.items.map(({ id }) => id)).toEqual(['a']);
+  } finally {
+    unmount();
+    onlineManager.setOnline(true);
+    client.clear();
+  }
+});
+
 it('aborts a held selected read when the base supplies its row', async () => {
   const held = pendingFailure();
   apiClient.mockReset().mockResolvedValueOnce(listAnswer('a')).mockImplementationOnce(() => held.promise)
@@ -157,21 +183,21 @@ it('aborts a held selected read when the base supplies its row', async () => {
   expect(apiClient).toHaveBeenCalledTimes(3);
 });
 
-it('asks for a refused selection on a new visit without disturbing the base', async () => {
-  let deny = true;
+it('asks for an omitted selection on a new visit without disturbing the base', async () => {
+  let omit = true;
   apiClient.mockReset().mockImplementation(async (_method: string, url: string) => {
     if (!url.includes('pin_voc_id=')) return listAnswer('a');
-    if (deny) throw forbidden();
-    return listAnswer('p');
+    return omit ? listAnswer('a') : listAnswer('p');
   });
   const client = new QueryClient();
   const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
   const visit = () => renderHook(() => useTriagePages({ view: 'triage', pinVocId: 'p' }), { wrapper });
   const first = visit();
   await waitFor(() => expect(apiClient.mock.calls.some(([, url]) => url.includes('pin_voc_id='))).toBe(true));
-  await waitFor(() => expect(first.result.current.isFetching).toBe(false));
+  await waitFor(() => expect(first.result.current.selectionRead?.outcome).toBe('answered'));
+  expect(first.result.current.data?.items.map(({ id }) => id)).toEqual(['a']);
   first.unmount();
-  deny = false;
+  omit = false;
   const second = visit();
   await waitFor(() => expect(second.result.current.data?.items.map(({ id }) => id)).toEqual(['p', 'a']));
   expect(apiClient.mock.calls.map(([, url]) => url.includes('pin_voc_id='))).toEqual([false, true, true]);

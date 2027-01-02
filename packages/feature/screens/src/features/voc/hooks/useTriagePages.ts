@@ -1,4 +1,4 @@
-import { CancelledError, hashKey, useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
+import { CancelledError, hashKey, type QueryKey, useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { useVocListRemovalRevision } from '../../../lib/cross-system/vocListRemoval';
 import { isFinalAnswer } from '../../../lib/query/refused-read';
@@ -28,20 +28,19 @@ export function useTriagePages({ managedSystemId, tab, filters, pinVocId, enable
   const depth = visit.key === visitKey ? visit.depth : 1;
   if (visit.key !== visitKey) setVisit({ key: visitKey, depth });
 
-  const params = { view: 'triage', ...scope, q: undefined, sort: undefined } as const;
+  const read = (key: QueryKey, signal: AbortSignal, pinVocId?: string, cursor?: string) => {
+    if (!client.getQueryCache().find({ queryKey: key, exact: true })?.isActive()) {
+      throw new CancelledError({ revert: true });
+    }
+    const limit = pinVocId !== undefined ? 1 : cursor === undefined ? undefined : VOC_PAGE_SIZE;
+    return readVocList({ client, family: 'triage', queryKey: key, signal },
+      () => fetchVocListPage({ ...scope, view: 'triage', q: undefined, sort: undefined, pinVocId, limit }, { signal, cursor }));
+  };
   const list = useInfiniteQuery({
     queryKey,
     enabled,
     initialPageParam: undefined as string | undefined,
-    queryFn: ({ signal, pageParam, queryKey: key }) => {
-      if (!client.getQueryCache().find({ queryKey: key, exact: true })?.isActive()) {
-        throw new CancelledError({ revert: true });
-      }
-      return readVocList({ client, family: 'triage', queryKey: key, signal }, () => fetchVocListPage(
-        { ...params, pinVocId: undefined, limit: pageParam === undefined ? undefined : VOC_PAGE_SIZE },
-        { signal, cursor: pageParam },
-      ));
-    },
+    queryFn: ({ signal, pageParam, queryKey: key }) => read(key, signal, undefined, pageParam),
     getNextPageParam: nextCursor,
     staleTime: STALE_TIME,
     retry: (count, error) => canRetry(count, error) &&
@@ -77,7 +76,7 @@ export function useTriagePages({ managedSystemId, tab, filters, pinVocId, enable
     queryKey: ['vocs', 'triage', 'selected', scope, id] as const,
     // An invalidation keeps the last server answer. A local removal edits it and cannot start a new selection read.
     enabled: id !== undefined && (!markedStale || baseReadStart > 0),
-    queryFn: ({ signal }) => fetchVocListPage({ ...params, pinVocId: id, limit: 1 }, { signal, cursor: undefined }),
+    queryFn: ({ signal, queryKey: key }) => read(key, signal, id),
     retry: canRetry,
     staleTime: (query) => query.state.error === null && query.state.data?.items.some((item) => item.id === id) ? STALE_TIME : 0,
   });
