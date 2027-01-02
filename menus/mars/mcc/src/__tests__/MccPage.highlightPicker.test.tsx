@@ -940,7 +940,7 @@ describe('MCC name picker (#4922)', () => {
     setInputValue(searchInput()!, 'VTM1, NO_SUCH_NAME');
     await wait(() => expect(document.querySelector('[data-missing]')).toBeTruthy());
     expect(options().some(option => option.textContent?.includes('VTM1'))).toBe(true);
-    // The smallest strip holds its first message only.
+    // The smallest strip holds its first row only.
     const messages = [...document.querySelector('[data-picker-messages]')!.children];
     expect(messages).toHaveLength(2);
     expect(messages[0]!.contains(retry)).toBe(true);
@@ -1003,6 +1003,44 @@ describe('MCC name picker (#4922)', () => {
     pickerResized();
     expect(document.activeElement === row).toBe(true);
     expect(reveal).toHaveBeenCalledTimes(reveals);
+  });
+
+  it('C18: reveals the focused chosen row that a growing line above pushed out of its pane', async () => {
+    const observed: { target: Element; callback: ResizeObserverCallback }[] = [];
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private callback: ResizeObserverCallback) {}
+      observe(target: Element) { observed.push({ target, callback: this.callback }); }
+      unobserve() {}
+      disconnect() {}
+    });
+    load(defaultQuery());
+    await wait(() => expect(drawn()).toBe(true));
+    act(() => { highlightTrigger()?.click(); });
+    for (const name of ['PM1', 'VTM1']) {
+      await wait(() => expect(options().some(option => option.textContent?.includes(name))).toBe(true));
+      act(() => { options().find(option => option.textContent?.includes(name))!.click(); });
+    }
+    await wait(() => expect(ruleRows()).toHaveLength(2));
+    // Every pane keeps its size; only the lines inside grow.
+    let linesHeight = 64;
+    const lines = ruleRows()[0]!.closest('ul')!;
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this === lines ? linesHeight : 33;
+    });
+    const resized = () => act(() => {
+      observed.filter(entry => entry.target === lines).forEach(entry => entry.callback([], {} as ResizeObserver));
+    });
+    resized();
+    const row = ruleRows()[1]!;
+    const reveal = vi.fn();
+    row.scrollIntoView = reveal;
+    act(() => { row.focus(); });
+    reveal.mockClear();
+
+    linesHeight = 82;
+    resized();
+    expect(document.activeElement === row).toBe(true);
+    expect(reveal).toHaveBeenCalledExactlyOnceWith({ block: 'nearest' });
   });
 
   it('C4: IME gets Escape first, then Escape clears search and closes the window', async () => {

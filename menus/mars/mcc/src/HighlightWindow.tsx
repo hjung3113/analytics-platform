@@ -201,8 +201,11 @@ export function HighlightWindow(props: HighlightWindowProps) {
     const body = bodyRef.current;
     const list = pickerListRef.current;
     const picker = list?.parentElement;
-    if (!body || !list || !picker) return;
-    const boxes = [body, picker, list];
+    const names = list?.firstElementChild;
+    const lines = listRef.current;
+    if (!body || !list || !picker || !names || !lines) return;
+    // The panes, and what scrolls in them: a line that grows above the keyboard moves it with every pane still the same size.
+    const boxes = [body, picker, list, names, lines];
     const readSize = () => boxes.map(box => `${box.clientWidth}x${box.clientHeight}`).join();
     let size = readSize();
     let scrolledAway: Element | null = null;
@@ -393,39 +396,36 @@ export function HighlightWindow(props: HighlightWindowProps) {
     item.label ?? m('highlightHiddenRow', { field: item.field, position: formatNumber(index + 1, lang) });
   const quiet = 'opacity-0 group-hover/line:opacity-100 has-[[data-state=open]]:opacity-100 group-has-[:focus-visible]/line:opacity-100 group-focus-visible/line:opacity-100';
 
-  // The smallest strip has room for one message with its button, so those with a button come first.
-  const messages = [
-    browser.limitAlert && {
-      action: null,
-      node: <p key="limit" role="alert" className="text-xs text-text-danger-label">
-        {m('highlightLimitReached', { max: formatNumber(MAX_HIGHLIGHT_LINES, lang) })}
-      </p>,
-    },
-    browser.unmatchedNames.length > 0 && {
-      action: null,
-      node: namesKnown
-        ? <p key="not-found" role="alert" data-missing title={browser.unmatchedNames.join(', ')} className="truncate text-xs text-text-danger-label">
-          {m('highlightNotFound', { names: browser.unmatchedNames.join(', ') })}
-        </p>
-        : <p key="not-checked" role="status" title={browser.unmatchedNames.join(', ')} className="truncate text-xs text-text-secondary">
-          {m('highlightNotChecked', { names: browser.unmatchedNames.join(', ') })}
-        </p>,
-    },
-    ...notices.map(({ kind, text, action }) => ({
-      action,
-      node: <div key={kind} className="flex items-center justify-between gap-2 text-xs text-text-secondary">
-        <span role={kind === 'reading' ? 'status' : undefined} className="min-w-0 break-words">{text}</span>
-        {action && <Button type="button" size="toolbar" variant="outline" className="shrink-0" onClick={action.run}>{action.label}</Button>}
-      </div>,
-    })),
-  ].filter(message => message !== false).sort((a, b) => Number(!a.action) - Number(!b.action));
-
   const pickerMessages = hasPickerMessages || notices.length > 0 ? (
     // The same gutter and width as the list above, so that the two boxes line up.
     <div className={cn('mcc-highlight-messages shrink-0 overflow-x-hidden [scrollbar-gutter:stable]', SCROLL_PANE)}>
       <div className="w-[min(100cqi,calc(100%+8px))] px-3">
         <div data-picker-messages={hasPickerMessages ? '' : undefined} className="grid gap-1 rounded-b-md border border-t-0 border-border-subtle bg-surface-sunken px-2.5 py-1">
-          {messages.map(message => message.node)}
+          {/* The smallest strip shows its first row only: every button stands there, beside the reasons. */}
+          {notices.length > 0 && <div className="flex items-start justify-between gap-2 text-xs text-text-secondary">
+            <div className="grid min-h-8 min-w-0 content-center">
+              {notices.map(({ kind, text }) => <span key={kind} role={kind === 'reading' ? 'status' : undefined} className="break-words">{text}</span>)}
+            </div>
+            <div className="flex shrink-0 gap-1">
+              {notices.map(({ kind, action }) => action &&
+                <Button key={kind} type="button" size="toolbar" variant="outline" onClick={action.run}>{action.label}</Button>)}
+            </div>
+          </div>}
+          {browser.limitAlert && (
+            <p role="alert" className="text-xs text-text-danger-label">
+              {m('highlightLimitReached', { max: formatNumber(MAX_HIGHLIGHT_LINES, lang) })}
+            </p>
+          )}
+          {browser.unmatchedNames.length > 0 && !namesKnown && (
+            <p role="status" title={browser.unmatchedNames.join(', ')} className="truncate text-xs text-text-secondary">
+              {m('highlightNotChecked', { names: browser.unmatchedNames.join(', ') })}
+            </p>
+          )}
+          {browser.unmatchedNames.length > 0 && namesKnown && (
+            <p role="alert" data-missing title={browser.unmatchedNames.join(', ')} className="truncate text-xs text-text-danger-label">
+              {m('highlightNotFound', { names: browser.unmatchedNames.join(', ') })}
+            </p>
+          )}
         </div>
       </div>
     </div>

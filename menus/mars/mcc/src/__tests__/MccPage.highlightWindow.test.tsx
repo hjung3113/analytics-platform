@@ -1226,6 +1226,9 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
       expect(labels).toContain('다시 읽기');
       expect(labels).toContain('기간 요약 다시 읽기');
     });
+    // The smallest strip shows its first row only, so both stand there.
+    const firstRow = floatingWindow()!.querySelector('[data-picker-messages]')!.firstElementChild!;
+    expect([...firstRow.querySelectorAll('button')].map(button => button.textContent?.trim())).toEqual(['다시 읽기', '기간 요약 다시 읽기']);
 
     // Clicking «기간 요약 다시 읽기» inside Highlights reloads summary and recovers
     summaryVersion = 'v2';

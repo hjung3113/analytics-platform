@@ -30,8 +30,8 @@ Page
 
 
 **VOC 등록 드로어(Decided, [ADR-0070](../../adr/0070-global-features-platform-menu-and-voc-drawer.md)):** 셸이 소유하는 오른쪽 자리이고 페이지 슬롯이 아니다.
-레일 `VOC 등록`과 FAQ·내 VOC의 `VOC 남기기`가 현재 주소에서 같은 드로어를 연다. 화면은 `useVocCompose()`의 `openFrom`에 누른 버튼을 넘기고, 이 훅이 값을 주는 동안 해당 화면의 권한에 따라 버튼을 표시한다.
-훅은 버튼을 누른 화면의 경로·플랫폼 화면 구분·Context·page 쌍·절대 주소 함수·메뉴 레지스트리로 `VocComposeScreen`을 만들어 `VocComposeActionContext` 제공자에게 넘긴다.
+레일 `VOC 등록`과 FAQ·내 VOC의 `VOC 남기기`가 현재 주소에서 같은 드로어를 연다. 화면은 `useVocCompose()`가 값을 줄 때만 버튼을 그리고 `openFrom`에 넘긴다.
+`VocComposeScreen`은 누른 화면의 정보다.
 상세 슬롯처럼 본문을 밀어내는 도킹 패널이며 overlay·scrim·본문 inert를 쓰지 않는다.
 열 때 지금 화면의 Context를 고정해 지울 수 있는 칩으로 보인다 — 시스템·메뉴, 시각까지 쓴 기간, Global Context(Condition·Selection 포함), 보이는 Correlation ID, 그리고 화면의 URL page key 전부를 묶은 칩 하나 `화면 조건: N개 · 주소에 포함`(키 이름과 값은 보이지 않는다). 메뉴 칩을 지우면 주소가 빠지므로 `화면 조건` 칩도 함께 빠진다.
 지운 칩은 첨부하지 않는다(첨부되는 주소에서도 빠진다).
@@ -45,7 +45,7 @@ Kernel 세션이 바뀌거나 `vocCompose` 슬롯이 사라지면 고정 Context
 라우트 오류 카드의 「이 오류 신고»도 같은 드로어를 연다. 사용할 수 있는 VOC 목적지가 확인되면 이 동작을 표시한다.
 셸 훅 `useErrorReport(traceId)`가 `{ status: 'available' | 'denied' | 'off', open, submitted }`를 주고, `open`은 레일 버튼과 똑같이 그 화면의 Context를 고정한 뒤 칩 `추적 번호`(`client-…` 오류 id)와 `메뉴`(실패한 메뉴)를 더한다.
 두 칩은 첨부되고(`VocComposeContext.traceId`·`errorMenuId`), 화면 칩과 서로 독립으로 지워진다(추적 번호 칩을 지우면 `traceId`가 빠져 `trace_id` 없이 접수된다).
-일반 등록(레일과 화면 버튼)에서는 둘 다 null이다.
+그 외에는 둘 다 null이다.
 `denied`/`off`는 앱이 `vocCompose.availability`로 알려 주는 값이고(없으면 `available`), 판정이 던지거나 `client-` 형식이 아닌 id면 `off`다 — 오류 화면은 이 판정 때문에 깨지지 않는다.
 클라이언트는 제출 전에 사용자의 VOC 등록 권한과 화면의 Managed System 허용 여부를 알 수 없어, 브리지는 실서버가 없을 때만 `off`를 주고 나머지는 `available`로 두며 제출 때 거절은 폼의 기존 오류 처리가 보여 준다.
 내용에는 제목 `<메뉴 이름> 오류 신고`, 본문 `화면을 사용하는 중 오류가 발생했습니다.`와 안내 문구(본문이 아님)가 미리 채워지고, 이 초안은 처음에는 작성 중이 아니다.
