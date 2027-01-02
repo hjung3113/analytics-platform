@@ -471,9 +471,11 @@ export function HighlightCandidateBrowser({
       {search}
     </div>
     {!model.isMultiPaste && (
-      <div className="pointer-events-none z-10 px-3 [grid-area:1/1]"
-        // eslint-disable-next-line shadcn/no-inline-styles -- the strip starts after the chosen names and is reachable deep within them
-        style={{ paddingTop: SEARCH_BLOCK_HEIGHT_PX + 1 + (pastFirstPage ? 0 : chosenHeight) }}>
+      <div className="mcc-highlight-kinds-place pointer-events-none z-10 px-3 [grid-area:1/1]"
+        style={{
+          '--mcc-kinds-slot': `${SEARCH_BLOCK_HEIGHT_PX + 1 + chosenHeight}px`,
+          '--mcc-kinds-top': pastFirstPage ? `${SEARCH_BLOCK_HEIGHT_PX + 1}px` : 'var(--mcc-kinds-slot)',
+        } as CSSProperties}>
         <div data-highlight-kinds="" className="mcc-highlight-sticky @container/kinds pointer-events-auto sticky top-11 mx-px flex h-10 items-center border-b border-border-subtle bg-surface-card px-1">
           <ToggleGroup
             type="single" size="sm" appearance="filter" aria-label={m('highlightKindGroup')}

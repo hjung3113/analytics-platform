@@ -396,14 +396,18 @@ describe('MCC name picker (#4922)', () => {
     const activeId = search.getAttribute('aria-activedescendant')!;
     expect(group.contains(document.getElementById(activeId))).toBe(true);
     const strip = kindRadios()[0]!.closest('[data-highlight-kinds]')!.parentElement!;
-    const stripAtTop = strip.style.paddingTop;
+    const kindsTop = () => strip.style.getPropertyValue('--mcc-kinds-top');
+    const stripAtTop = kindsTop();
+    const slot = strip.style.getPropertyValue('--mcc-kinds-slot');
     act(() => {
       scroller.scrollTop = PICKER_ROW_HEIGHT * 1500;
       scroller.dispatchEvent(new Event('scroll'));
     });
     expect(options().length).toBeLessThan(40);
     expect(options().some(option => option.textContent?.includes('wafer W1500'))).toBe(true);
-    expect(strip.style.paddingTop).not.toBe(stripAtTop);
+    expect(kindsTop()).not.toBe(stripAtTop);
+    // The place kept between the two groups, which a very short window uses, does not move with the scroll.
+    expect(strip.style.getPropertyValue('--mcc-kinds-slot')).toBe(slot);
     expect(document.getElementById(activeId)?.getAttribute('aria-posinset')).toBe('1');
     expect(document.getElementById(activeId)?.getAttribute('aria-setsize')).toBe('3001');
     key(search, 'ArrowUp');

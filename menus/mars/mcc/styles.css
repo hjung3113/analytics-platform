@@ -18,11 +18,21 @@
   max-height: min(var(--mcc-picker-opening), calc(100% - 41px));
 }
 
+/* The sticky strip moves up once the list has scrolled past its first page, so it stays reachable deep within the chosen names. */
+.mcc-highlight-kinds-place {
+  padding-top: var(--mcc-kinds-top);
+}
+
 /* Too short for these minimums: search and kinds scroll with their list, so the picker needs only the search box and a chosen row stays in sight. */
 @container mcc-highlight-body (height < 155px) {
   .mcc-highlight-picker {
     min-height: 47px;
     scroll-padding-top: 0;
+  }
+
+  /* The strip scrolls with the list and stays in the place kept for it between the two groups. */
+  .mcc-highlight-kinds-place {
+    padding-top: var(--mcc-kinds-slot);
   }
 
   .mcc-highlight-sticky {
