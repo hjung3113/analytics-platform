@@ -26,6 +26,7 @@
 //   packages/sdk/components/src/drawer/ source and the held-surfaces fixture → also drawer-focus (#4819)
 //   the page, query bar and focus hook files that hand focus on when the conditions line leaves → also conditions-line-focus (#4819)
 //   the area that keeps focus, the VOC focus handover hook, the three screens the spec opens and what makes their controls leave (select, cursor paging, issue table, triage controller) → also screen-focus (#4819)
+//   the page header (PlatformPage, HeaderOverflowItem, headerYield) → also permission-grants-toolbar (#5083)
 //   FocusTooltip and the shared name-tag focus rule → also contract-live-tabs (#5078)
 //   shared popup focus and DetailDrawer.tsx → also dialog-focus (#4968, #5065)
 //   axe-audited sources (#4694) → their guard specs (hw-time, mcc-highlight-tabs, eqv-studio, features-log-explorer)
@@ -89,6 +90,8 @@ const WATCHED = [
   { path: new RegExp(`^${HELD_SURFACES_FIXTURE}/`), specs: [HELD_SURFACES_SPEC, 'drawer-focus.spec.ts'] },
   // #4819: jsdom keeps focus on controls a browser takes it from, so where focus goes is checked only in these two specs.
   { path: sdkSource('components/src/drawer'), specs: ['drawer-focus.spec.ts'] },
+  // #5083: a page header change passed its PR and broke this spec on main. It measures the header beside the toolbar and the detail.
+  { path: /^packages\/sdk\/components\/src\/archetypes\/(?:PlatformPage|HeaderOverflowItem|headerYield)\.tsx?$/, specs: ['permission-grants-toolbar.spec.ts'] },
   { path: /^packages\/sdk\/(?:components\/src\/archetypes\/(?:PlatformPage|WorkspaceQueryBar)|components\/src\/state\/useDetachFocusFallback|shell\/src\/context\/(?:QueryBar|GlobalContextBar))\.tsx?$/, specs: ['conditions-line-focus.spec.ts'] },
   { path: /^(?:packages\/sdk\/(?:ui\/src\/(?:useFocusHome|components\/shadcn\/select)|kernel\/src\/query\/cursor-paging|shell\/src\/tabs\/TabStrip|components\/src\/drawer\/DetailDrawer)|packages\/feature\/screens\/src\/(?:components\/useFocusHandOver|features\/(?:log-lifecycle\/(?:RoundScreen|Discussion|VfReviewPanel)|voc\/components\/triage\/(?:PanelContent|TriagePanel|VocTriageScreen)|voc\/components\/triage\/useVocTriageScreenController))|menus\/log-dev\/(?:log-cross\/src\/pages\/DefectsPage|log-models\/src\/pages\/(?:WorkspaceMaterials|WorkspaceUpload|RegistrationAttachments)))\.tsx?$/, specs: ['screen-focus.spec.ts'] },
   // #4971: the document-wide focus-home arbiter affects screen, drawer and dialog focus recovery alike.
@@ -332,7 +335,11 @@ function selfTest() {
   for (const f of [`${C}chart/EChartImpl.tsx`, `${C}chart/nested/a.ts`]) check(`watch: PR ${f}`, pr([f], all), sub(`${BASE_SPECS} ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
   check('watch: the drawer also runs its focus spec', pr([`${C}drawer/DetailDrawer.tsx`], all),
     sub(`contract-chart.spec.ts dialog-focus.spec.ts drawer-focus.spec.ts log-lifecycle.spec.ts menu-depths.spec.ts screen-focus.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
-  for (const f of [`${C}archetypes/PlatformPage.tsx`, `${C}archetypes/WorkspaceQueryBar.tsx`, `${C}state/useDetachFocusFallback.ts`]) check(`watch: PR ${f} → conditions line focus`, pr([f], all),
+  check('watch: the page header → conditions line focus and the grants header', pr([`${C}archetypes/PlatformPage.tsx`], all),
+    sub(`conditions-line-focus.spec.ts permission-grants-toolbar.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
+  for (const f of [`${C}archetypes/HeaderOverflowItem.tsx`, `${C}archetypes/headerYield.ts`]) check(`watch: PR ${f} → the grants header`, [existsSync(join(repo, f)), pr([f], all)],
+    [true, sub(`permission-grants-toolbar.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`)]);
+  for (const f of [`${C}archetypes/WorkspaceQueryBar.tsx`, `${C}state/useDetachFocusFallback.ts`]) check(`watch: PR ${f} → conditions line focus`, pr([f], all),
     sub(`conditions-line-focus.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
   check('watch: the shared home handlers → popup and screen focus', pr(['packages/sdk/ui/src/useFocusHome.ts'], all),
     sub(`dialog-focus.spec.ts drawer-focus.spec.ts screen-focus.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
