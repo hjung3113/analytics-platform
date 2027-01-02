@@ -81,6 +81,16 @@ describe('InfoTip (#2300)', () => {
     expect(screen.getByRole('tooltip')).toHaveTextContent('다른 글');
   });
 
+  it('closes on the first Escape after a press that the owner of the button cancelled (#4694)', async () => {
+    const user = userEvent.setup();
+    render(<InfoTip label="설명" onPointerDown={event => { event.preventDefault(); }}>조회 기준 설명</InfoTip>);
+    await user.tab();
+    await user.pointer({ keys: '[MouseRight]', target: screen.getByRole('button', { name: '설명' }) });
+    expect(screen.getByRole('tooltip')).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('tooltip')).toBeNull();
+  });
+
   it('takes the place of a tip open by hover when Enter opens it again, so one Escape leaves none (#4694)', async () => {
     const user = userEvent.setup();
     render(<><InfoTip label="설명">조회 기준 설명</InfoTip><InfoTip label="다른 설명">다른 글</InfoTip></>);

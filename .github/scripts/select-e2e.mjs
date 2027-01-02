@@ -95,7 +95,7 @@ const WATCHED = [
   { path: /^packages\/sdk\/ui\/src\/focusHome\.ts$/, specs: ['dialog-focus.spec.ts', 'drawer-focus.spec.ts', 'screen-focus.spec.ts'] },
   { path: /^packages\/sdk\/ui\/src\/components\/(?:shadcn\/tooltip\.tsx|nameTagFocus\.ts)$/, specs: ['contract-live-tabs.spec.ts'] },
   // #4694: source-only changes to axe-audited surfaces select their guard specs.
-  { path: /^packages\/(?:sdk\/ui\/src\/panel\/InfoTip|sdk\/components\/src\/chart\/(?:Timeline|timeline\/TimelineTools))\.tsx$/, specs: ['mcc-highlight-tabs.spec.ts'] },
+  { path: /^packages\/(?:sdk\/ui\/src\/(?:panel\/InfoTip|components\/shadcn\/tooltip)|sdk\/components\/src\/chart\/(?:Timeline|timeline\/TimelineTools))\.tsx$/, specs: ['mcc-highlight-tabs.spec.ts'] },
   { path: /^packages\/sdk\/components\/src\/chart\/(?:analysisChartFrameParts|ChartInteractionToolbar|FrameLegend|ChartStatusLegend)\.tsx$/, specs: ['hw-time.spec.ts'] },
   { path: /^packages\/eqv\/renderer\/src\/(?:scene\.ts|TopViewer\.tsx)$/, specs: ['eqv-studio.spec.ts'] },
   { path: /^(?:menus\/log-dev\/log-analysis\/src\/pages\/LogExplorer|packages\/sdk\/ui\/src\/components\/shadcn\/tabs)\.tsx$/, specs: ['features-log-explorer.spec.ts'] },
@@ -378,6 +378,7 @@ function selfTest() {
   // #4694: source-only changes to axe-audited surfaces select their guard specs.
   for (const [f, want] of [
     ['packages/sdk/ui/src/panel/InfoTip.tsx', ['mcc-highlight-tabs.spec.ts']],
+    ['packages/sdk/ui/src/components/shadcn/tooltip.tsx', ['mcc-highlight-tabs.spec.ts']],
     [`${C}chart/timeline/TimelineTools.tsx`, ['mcc-highlight-tabs.spec.ts']],
     [`${C}chart/analysisChartFrameParts.tsx`, ['hw-time.spec.ts']],
     [`${C}chart/FrameLegend.tsx`, ['hw-time.spec.ts']],
