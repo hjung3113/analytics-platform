@@ -804,7 +804,7 @@ it('closes approval and leaves a failed current-tab refetch to the list retry', 
     );
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(screen.queryByRole('button', { name: 'Task로 전환' })).not.toBeInTheDocument();
-    expect(screen.getByText('Task 요청 목록을 불러오지 못했습니다')).toBeVisible();
+    expect(screen.getByText('최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.')).toBeVisible();
     const retry = screen.getByRole('button', { name: '다시 시도' });
     await waitFor(() => expect(retry).toHaveFocus());
     const readsBeforeRetry = fetch.mock.calls.length;

@@ -16,6 +16,8 @@ import { apiHref } from '../../../../lib/api/client';
  *   .panel-footer handled by TriageActions component
  */
 
+import { ReadAgainButton, RereadFailedNotice } from '../../../../components/RereadFailedNotice';
+import { listView } from '../../../../lib/query/list-view';
 import { formatRecordDocumentTitle } from '../../../../lib/host/document-title-format';
 import { useHostTitle } from '../../../../lib/host/host-seam';
 import {
@@ -148,6 +150,8 @@ export function TriagePanel({
     ...(onOptimisticRollback !== undefined ? { onOptimisticRollback } : {}),
     ...(onOptimisticRestore !== undefined ? { onOptimisticRestore } : {}),
   });
+  const areas = listView({ reads: [analyticsAreasQuery], rows: aaOptions.length });
+  const areaSection = React.useRef<HTMLDivElement>(null);
   const documentTitleRecord =
     vocDetailQuery.isSuccess &&
     !vocDetailQuery.isFetching &&
@@ -269,13 +273,17 @@ export function TriagePanel({
                 </p>
               </div>
 
-              <div>
+              <div ref={areaSection} tabIndex={-1}>
                 <PanelSectionTitle>분석 영역 연결</PanelSectionTitle>
-                {analyticsAreasQuery.isLoading ? (
+                {areas.notice && <div className="mb-2"><RereadFailedNotice failure={areas.notice} detailRef={areaSection} framed /></div>}
+                {areas.body === 'waiting' ? (
                   <p className="text-xs text-text-muted">분석 영역을 불러오는 중입니다.</p>
-                ) : analyticsAreasQuery.isError ? (
-                  <p className="text-xs text-text-danger">분석 영역을 불러오지 못했습니다.</p>
-                ) : aaOptions.length === 0 ? (
+                ) : areas.body === 'failed' ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p role="alert" className="text-xs text-text-danger">분석 영역을 불러오지 못했습니다.</p>
+                    <ReadAgainButton failure={{ count: 0, retrying: false, onRetry: areas.retry }} />
+                  </div>
+                ) : areas.body === 'empty' ? (
                   <p className="text-xs text-text-muted">
                     이 시스템에 선택할 수 있는 분석 영역이 없습니다.
                   </p>

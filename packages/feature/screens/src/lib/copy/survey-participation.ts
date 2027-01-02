@@ -12,7 +12,6 @@ export const SURVEY_PARTICIPATION_COPY = {
   answerableLoadError: '응답할 설문을 불러오지 못했습니다.',
   responseHistoryLoadError: '응답 이력을 불러오지 못했습니다.',
   loadMore: '더 보기',
-  loadingMore: '불러오는 중…',
   loadMoreError: '추가 설문을 불러오지 못했습니다.',
   formLoadError: '응답 양식을 불러오지 못했습니다.',
   loading: '불러오는 중…',

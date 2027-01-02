@@ -272,7 +272,7 @@ describe('useTaskRequestsQueue tab counts (#706)', () => {
       undefined,
     ]);
 
-    act(() => result.current.refetch());
+    act(() => result.current.view.retry());
 
     await waitFor(() => expect(filteredSummaryReads).toBe(2));
     await waitFor(() => expect(badgeFor(result.current.tabs, 'all')).toBe(1));
@@ -353,7 +353,7 @@ describe('useTaskRequestsQueue tab counts (#706)', () => {
       undefined,
     ]);
 
-    act(() => result.current.refetch());
+    act(() => result.current.view.retry());
 
     // Post-error refetch resets to pending with no data: the error clears and
     // the counts stay absent while it is unresolved.

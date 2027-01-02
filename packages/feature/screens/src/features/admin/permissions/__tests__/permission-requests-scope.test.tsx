@@ -21,7 +21,7 @@ const mocks = vi.hoisted(() => ({ useConsole: vi.fn(), mutate: vi.fn() }));
 
 vi.mock('@ap/ui', async () => {
   const actual = await vi.importActual<typeof import('@ap/ui')>('@ap/ui');
-  return { ...actual, ListShell: ({ list }: { list: ReactNode }) => <main>{list}</main> };
+  return { ...actual, ListShell: ({ notice, list }: { notice?: ReactNode; list: ReactNode }) => <main>{notice}{list}</main> };
 });
 vi.mock('../use-permission-requests-console.js', () => ({
   usePermissionRequestsConsole: mocks.useConsole,

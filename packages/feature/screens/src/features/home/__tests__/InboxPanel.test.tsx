@@ -597,10 +597,10 @@ describe('InboxPanel', () => {
         calls.filter(({ method, path }) => method === 'GET' && path.startsWith('/notifications')),
       ).toHaveLength(2),
     );
-    await waitFor(() => expect(loadMore).toBeDisabled());
+    await waitFor(() => expect(loadMore).toHaveAttribute('aria-disabled', 'true'));
 
     releaseHeldListRequest();
-    await waitFor(() => expect(loadMore).toBeEnabled());
+    await waitFor(() => expect(loadMore).not.toHaveAttribute('aria-disabled', 'true'));
   });
 
   it('archives a row and removes it after the list refetches', async () => {

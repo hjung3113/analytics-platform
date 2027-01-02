@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type * as React from 'react';
-import { HOME_INBOX_COPY } from '../lib/copy/home';
+import { HOME_INBOX_COPY } from '../../lib/copy/home';
 import { Button } from '@ap/ui';
 
 // Same control placement and states as the shipped Entity Link inventory (#4819). It never moves focus, and a change of
@@ -13,14 +13,23 @@ export function ListLoadMore({
   hasMore,
   loadingMore,
   failed,
+  unavailable = false,
   onLoadMore,
   buttonRef,
+  label = HOME_INBOX_COPY.loadMore,
+  divider = true,
 }: {
   hasMore: boolean;
   loadingMore: boolean;
   failed: boolean;
+  /** In place, but the whole list has to be read again first. */
+  unavailable?: boolean;
   onLoadMore: () => void;
   buttonRef?: React.Ref<HTMLButtonElement>;
+  /** What a press asks for, in the words of the screen. */
+  label?: string;
+  /** The line above the button, for rows that run on to it. Off under a framed list and in a form. */
+  divider?: boolean;
 }) {
   // True while the button has focus: without a next page the control stays mounted only for that long.
   const [focused, setFocused] = useState(false);
@@ -30,16 +39,17 @@ export function ListLoadMore({
   if (!gone && placeKept) setPlaceKept(false);
   if (gone && !focused) {
     // The footer below without its line and its button: the same border, padding and small Button height.
-    return placeKept ? <div aria-hidden="true" className="border-t border-transparent py-2"><div className="h-8" /></div> : null;
+    return placeKept ? <div aria-hidden="true" className={divider ? 'border-t border-transparent py-2' : 'py-2'}><div className="h-8" /></div> : null;
   }
   return (
-    <div className="flex justify-center border-t border-border-subtle py-2">
+    <div className={divider ? 'flex justify-center border-t border-border-subtle py-2' : 'flex justify-center py-2'}>
       <Button
+        type="button"
         ref={buttonRef}
         variant="ghost"
         size="sm"
-        aria-disabled={loadingMore || gone || undefined}
-        className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
+        aria-disabled={loadingMore || gone || unavailable || undefined}
+        className="aria-disabled:cursor-default aria-disabled:opacity-50 aria-disabled:hover:bg-transparent"
         onFocus={() => setFocused(true)}
         onBlur={(event) => {
           // Switching to another window blurs the button while `document.activeElement` stays on it: focus has not left.
@@ -50,7 +60,7 @@ export function ListLoadMore({
         // One hold is one press: the button keeps focus after a page, so the key's repeats would ask for page after page.
         onKeyDown={(event) => { if (event.key === 'Enter' && event.repeat) event.preventDefault(); }}
         onClick={() => {
-          if (loadingMore || gone) return;
+          if (loadingMore || gone || unavailable) return;
           onLoadMore();
         }}
       >
@@ -58,7 +68,7 @@ export function ListLoadMore({
           ? HOME_INBOX_COPY.loadingMore
           : failed && !gone
             ? HOME_INBOX_COPY.retry
-            : HOME_INBOX_COPY.loadMore}
+            : label}
       </Button>
     </div>
   );

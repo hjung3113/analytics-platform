@@ -1,3 +1,4 @@
+import { ListSection } from '../../../../components/ListFrame';
 import { ListStateMessage } from '../../../../components/ListStateMessage';
 import { errorMapper, mapUnknownError } from '../../../../lib/api/errorMapper';
 import { ApiError } from '../../../../lib/api/types';
@@ -13,8 +14,6 @@ import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
 import { HostLink, useHostLang, useHostPrimaryActionTarget, useHostSeam } from '../../../../lib/host/host-seam';
 import { HostPrimaryAction } from '../../../../lib/host/HostPrimaryAction';
 import {
-  type AnswerableSurveysResponse,
-  type MySurveyResponsesResponse,
   type SurveyRespondentQuestion,
   type SurveyResponseSubmission,
   surveyResponseSubmissionSchema,
@@ -33,6 +32,7 @@ import { getVisibleRespondentQuestions } from '../respond/branching';
 import { countNonEmptyRespondentAnswers } from '../respond/progress';
 import { useSurveyManageAnySystemGate } from '../../routes/SurveyPermissionGate';
 import { RereadFailedNotice } from '../../../../components/RereadFailedNotice';
+import { listView } from '../../../../lib/query/list-view';
 import { rereadFailure } from '../../../voc/components/detail/RereadFailedNotice';
 
 type Variant = 'page' | 'embedded';
@@ -81,6 +81,8 @@ export function SurveyParticipationScreen({ variant = 'page' }: { variant?: Vari
   const history = useMySurveyResponses();
   const answerableItems = answerable.data?.pages.flatMap((page) => page.items) ?? [];
   const historyItems = history.data?.pages.flatMap((page) => page.items) ?? [];
+  const answerableView = listView({ reads: [answerable], rows: answerableItems.length });
+  const historyView = listView({ reads: [history], rows: historyItems.length });
 
   return (
     <Frame variant={variant} layout="wide">
@@ -94,42 +96,91 @@ export function SurveyParticipationScreen({ variant = 'page' }: { variant?: Vari
           </header>
         )}
         {variant === 'embedded' && actionTarget !== null && canLink(MANAGEMENT_PATH) && <SurveyManagementAction />}
-        <section aria-labelledby="answerable-surveys-heading">
-          <h2
-            className="mb-3 text-sm font-semibold text-text-primary"
-            id="answerable-surveys-heading"
-          >
-            {SURVEY_PARTICIPATION_COPY.answerableSurveys}
-          </h2>
-          <AnswerableSurveysRegion
-            data={answerableItems}
-            isLoading={answerable.isPending}
-            isError={answerable.isError && answerable.data === undefined}
-            onRetry={() => void answerable.refetch()}
-            hasNextPage={answerable.hasNextPage ?? false}
-            isFetchingNextPage={answerable.isFetchingNextPage}
-            isNextPageError={answerable.isFetchNextPageError}
-            onLoadMore={() => void answerable.fetchNextPage()}
-          />
-        </section>
-        <section aria-labelledby="survey-response-history-heading">
-          <h2
-            className="mb-3 text-sm font-semibold text-text-primary"
-            id="survey-response-history-heading"
-          >
-            {SURVEY_PARTICIPATION_COPY.responseHistory}
-          </h2>
-          <SurveyResponseHistoryRegion
-            data={historyItems}
-            isLoading={history.isPending}
-            isError={history.isError && history.data === undefined}
-            onRetry={() => void history.refetch()}
-            hasNextPage={history.hasNextPage ?? false}
-            isFetchingNextPage={history.isFetchingNextPage}
-            isNextPageError={history.isFetchNextPageError}
-            onLoadMore={() => void history.fetchNextPage()}
-          />
-        </section>
+        <ListSection
+          view={answerableView}
+          region={{ 'aria-labelledby': 'answerable-surveys-heading' }}
+          head={
+            <h2
+              className="mb-3 text-sm font-semibold text-text-primary"
+              id="answerable-surveys-heading"
+            >
+              {SURVEY_PARTICIPATION_COPY.answerableSurveys}
+            </h2>
+          }
+          waiting={<ParticipationListLoading testId="participation-answerable-loading" />}
+          failed={
+            <ListStateMessage
+              variant="error"
+              title={SURVEY_PARTICIPATION_COPY.answerableLoadError}
+              action={{ label: SURVEY_PARTICIPATION_COPY.retry, onClick: answerableView.retry }}
+            />
+          }
+          empty={<ListStateMessage variant="empty" align="start" title={SURVEY_PARTICIPATION_COPY.noAnswerableSurveys} />}
+          more={{ ...PARTICIPATION_MORE, onLoadMore: () => void answerable.fetchNextPage() }}
+        >
+          <ul className="overflow-hidden rounded-md border border-border-subtle bg-surface-card">
+            {answerableItems.map((survey) => (
+              <li key={survey.survey_id} className="border-b border-border-subtle last:border-b-0">
+                <div className="flex items-center gap-3 px-4 py-3">
+                  <HostLink
+                    to={`/surveys/${survey.survey_id}/respond`}
+                    className="min-w-0 flex-1 rounded-sm hover:bg-surface-row-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring"
+                  >
+                    <span className="block text-sm font-medium text-text-primary">{survey.title}</span>
+                    <span className="mt-1 block text-xs text-text-muted">
+                      {survey.display_id} · {SURVEY_TYPE_LABELS[survey.type]} ·{' '}
+                      {SURVEY_PARTICIPATION_COPY.questionCount(survey.question_count)} ·{' '}
+                      <FeatureTimestamp at={survey.opened_at} notation="list" />
+                    </span>
+                  </HostLink>
+                  <Button asChild variant="primary" size="sm">
+                    <HostLink to={`/surveys/${survey.survey_id}/respond`}>
+                      {SURVEY_PARTICIPATION_COPY.respond}
+                    </HostLink>
+                  </Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </ListSection>
+        <ListSection
+          view={historyView}
+          region={{ 'aria-labelledby': 'survey-response-history-heading' }}
+          head={
+            <h2
+              className="mb-3 text-sm font-semibold text-text-primary"
+              id="survey-response-history-heading"
+            >
+              {SURVEY_PARTICIPATION_COPY.responseHistory}
+            </h2>
+          }
+          waiting={<ParticipationListLoading testId="participation-history-loading" />}
+          failed={
+            <ListStateMessage
+              variant="error"
+              title={SURVEY_PARTICIPATION_COPY.responseHistoryLoadError}
+              action={{ label: SURVEY_PARTICIPATION_COPY.retry, onClick: historyView.retry }}
+            />
+          }
+          empty={<ListStateMessage variant="empty" align="start" title={SURVEY_PARTICIPATION_COPY.noSurveyResponses} />}
+          more={{ ...PARTICIPATION_MORE, onLoadMore: () => void history.fetchNextPage() }}
+        >
+          <ul className="overflow-hidden rounded-md border border-border-subtle bg-surface-card">
+            {historyItems.map((response) => (
+              <li
+                key={`${response.survey_id}-${response.submitted_at}`}
+                className="border-b border-border-subtle px-4 py-3 last:border-b-0"
+              >
+                <span className="block text-sm font-medium text-text-primary">
+                  {response.survey_title}
+                </span>
+                <span className="mt-1 block text-xs text-text-muted">
+                  제출 <FeatureTimestamp at={response.submitted_at} notation="feed" />
+                </span>
+              </li>
+            ))}
+          </ul>
+        </ListSection>
       </Landmark>
     </Frame>
   );
@@ -148,194 +199,15 @@ function SurveyManagementAction() {
   );
 }
 
-function AnswerableSurveysRegion({
-  data,
-  isLoading,
-  isError,
-  onRetry,
-  hasNextPage,
-  isFetchingNextPage,
-  isNextPageError,
-  onLoadMore,
-}: {
-  data: AnswerableSurveysResponse['items'];
-  isLoading: boolean;
-  isError: boolean;
-  onRetry: () => void;
-  hasNextPage: boolean;
-  isFetchingNextPage: boolean;
-  isNextPageError: boolean;
-  onLoadMore: () => void;
-}) {
-  if (isLoading) {
-    return <ParticipationListLoading testId="participation-answerable-loading" />;
-  }
-  if (isError) {
-    return (
-      <ListStateMessage
-        variant="error"
-        title={SURVEY_PARTICIPATION_COPY.answerableLoadError}
-        action={{ label: SURVEY_PARTICIPATION_COPY.retry, onClick: onRetry }}
-      />
-    );
-  }
-  if (data.length === 0)
-    return (
-      <>
-        <ListStateMessage
-          variant="empty"
-          align="start"
-          title={SURVEY_PARTICIPATION_COPY.noAnswerableSurveys}
-        />
-        <SurveyParticipationLoadMore
-          hasNextPage={hasNextPage}
-          isFetchingNextPage={isFetchingNextPage}
-          isError={isNextPageError}
-          onLoadMore={onLoadMore}
-        />
-      </>
-    );
-
-  return (
-    <>
-      <ul className="overflow-hidden rounded-md border border-border-subtle bg-surface-card">
-        {data.map((survey) => (
-          <li key={survey.survey_id} className="border-b border-border-subtle last:border-b-0">
-            <div className="flex items-center gap-3 px-4 py-3">
-              <HostLink
-                to={`/surveys/${survey.survey_id}/respond`}
-                className="min-w-0 flex-1 rounded-sm hover:bg-surface-row-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring"
-              >
-                <span className="block text-sm font-medium text-text-primary">{survey.title}</span>
-                <span className="mt-1 block text-xs text-text-muted">
-                  {survey.display_id} · {SURVEY_TYPE_LABELS[survey.type]} ·{' '}
-                  {SURVEY_PARTICIPATION_COPY.questionCount(survey.question_count)} ·{' '}
-                  <FeatureTimestamp at={survey.opened_at} notation="list" />
-                </span>
-              </HostLink>
-              <Button asChild variant="primary" size="sm">
-                <HostLink to={`/surveys/${survey.survey_id}/respond`}>
-                  {SURVEY_PARTICIPATION_COPY.respond}
-                </HostLink>
-              </Button>
-            </div>
-          </li>
-        ))}
-      </ul>
-      <SurveyParticipationLoadMore
-        hasNextPage={hasNextPage}
-        isFetchingNextPage={isFetchingNextPage}
-        isError={isNextPageError}
-        onLoadMore={onLoadMore}
-      />
-    </>
-  );
-}
-
-function SurveyResponseHistoryRegion({
-  data,
-  isLoading,
-  isError,
-  onRetry,
-  hasNextPage,
-  isFetchingNextPage,
-  isNextPageError,
-  onLoadMore,
-}: {
-  data: MySurveyResponsesResponse['items'];
-  isLoading: boolean;
-  isError: boolean;
-  onRetry: () => void;
-  hasNextPage: boolean;
-  isFetchingNextPage: boolean;
-  isNextPageError: boolean;
-  onLoadMore: () => void;
-}) {
-  if (isLoading) {
-    return <ParticipationListLoading testId="participation-history-loading" />;
-  }
-  if (isError) {
-    return (
-      <ListStateMessage
-        variant="error"
-        title={SURVEY_PARTICIPATION_COPY.responseHistoryLoadError}
-        action={{ label: SURVEY_PARTICIPATION_COPY.retry, onClick: onRetry }}
-      />
-    );
-  }
-  if (data.length === 0)
-    return (
-      <>
-        <ListStateMessage
-          variant="empty"
-          align="start"
-          title={SURVEY_PARTICIPATION_COPY.noSurveyResponses}
-        />
-        <SurveyParticipationLoadMore
-          hasNextPage={hasNextPage}
-          isFetchingNextPage={isFetchingNextPage}
-          isError={isNextPageError}
-          onLoadMore={onLoadMore}
-        />
-      </>
-    );
-
-  return (
-    <>
-      <ul className="overflow-hidden rounded-md border border-border-subtle bg-surface-card">
-        {data.map((response) => (
-          <li
-            key={`${response.survey_id}-${response.submitted_at}`}
-            className="border-b border-border-subtle px-4 py-3 last:border-b-0"
-          >
-            <span className="block text-sm font-medium text-text-primary">
-              {response.survey_title}
-            </span>
-            <span className="mt-1 block text-xs text-text-muted">
-              제출 <FeatureTimestamp at={response.submitted_at} notation="feed" />
-            </span>
-          </li>
-        ))}
-      </ul>
-      <SurveyParticipationLoadMore
-        hasNextPage={hasNextPage}
-        isFetchingNextPage={isFetchingNextPage}
-        isError={isNextPageError}
-        onLoadMore={onLoadMore}
-      />
-    </>
-  );
-}
-
-function SurveyParticipationLoadMore({
-  hasNextPage,
-  isFetchingNextPage,
-  isError,
-  onLoadMore,
-}: {
-  hasNextPage: boolean;
-  isFetchingNextPage: boolean;
-  isError: boolean;
-  onLoadMore: () => void;
-}) {
-  if (!hasNextPage) return null;
-  return (
-    <div className="flex flex-col items-center gap-2 pt-3">
-      {isError && (
-        <p className="text-sm text-accent-danger" role="alert">
-          {SURVEY_PARTICIPATION_COPY.loadMoreError}
-        </p>
-      )}
-      <Button variant="subtle" size="sm" disabled={isFetchingNextPage} onClick={onLoadMore}>
-        {isFetchingNextPage
-          ? SURVEY_PARTICIPATION_COPY.loadingMore
-          : isError
-            ? SURVEY_PARTICIPATION_COPY.retry
-            : SURVEY_PARTICIPATION_COPY.loadMore}
-      </Button>
-    </div>
-  );
-}
+const PARTICIPATION_MORE = {
+  label: SURVEY_PARTICIPATION_COPY.loadMore,
+  divider: false,
+  error: (
+    <p className="pt-3 text-center text-sm text-accent-danger" role="alert">
+      {SURVEY_PARTICIPATION_COPY.loadMoreError}
+    </p>
+  ),
+};
 
 function ParticipationListLoading({ testId }: { testId: string }) {
   return (

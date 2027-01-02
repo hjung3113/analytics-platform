@@ -894,6 +894,9 @@ test.describe('일괄 적용 조회 바 (06 §11·§19, ADR-0061)', () => {
     const second = tabPane(page, 1);
     const firstBar = first.getByRole('region', { name: '조회 조건', exact: true }).and(first.locator('[data-query-bar]'));
     const secondBar = second.getByRole('region', { name: '조회 조건', exact: true }).and(second.locator('[data-query-bar]'));
+    // An edit made before the bar takes its one-line form keeps that editor open in place, by design.
+    // Only the one-line form gives this button a title.
+    await expect(firstBar.getByRole('button', { name: '조회 조건 펼치기' })).toHaveAttribute('title');
     await expandQueryBar(page, firstBar);
     await queryEditor(page, firstBar).getByRole('button', { name: '최근 7일', exact: true }).click();
     await expect(queryEditor(page, firstBar)).toContainText('미적용 변경 1개 · 공유에서 제외');

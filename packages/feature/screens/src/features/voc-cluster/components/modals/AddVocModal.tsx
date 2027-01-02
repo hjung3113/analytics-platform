@@ -1,3 +1,4 @@
+import { asListRead, listView } from '../../../../lib/query/list-view';
 import { fromConfirmed, type Decided } from '../../../../lib/query/use-read';
 import { ReadAgainButton, rereadFailure, type RereadFailure } from '../../../../components/RereadFailedNotice';
 // Add existing VOCs to a VOC Cluster. Mounted only when the detail panel is canMutate and stays
@@ -20,7 +21,7 @@ import {
 import type * as React from 'react';
 import { useEffect, useRef, useState } from 'react';
 
-import { ListLoadMore } from '../../../../components/ListLoadMore';
+import { ListLoadMore } from '../../../../ui/components/ListLoadMore';
 import { useAddClusterMember } from '../../hooks/useAddClusterMember';
 import { useCandidatePeers } from '../../hooks/useCandidatePeers';
 import { errorMapper } from '../../../../lib/api/errorMapper';
@@ -252,9 +253,7 @@ function AddVocPicker({
         {/* Another search is another list: it does not take over the place of a finished pager. */}
         <ListLoadMore
           key={q}
-          hasMore={candidatePeers.hasNextPage}
-          loadingMore={candidatePeers.isFetchingNextPage}
-          failed={candidatePeers.isFetchNextPageError}
+          {...listView({ reads: [asListRead(candidatePeers)], rows: rows.length }).more}
           onLoadMore={() => void candidatePeers.fetchNextPage()}
         />
       </div>

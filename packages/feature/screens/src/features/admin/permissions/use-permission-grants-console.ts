@@ -1,3 +1,4 @@
+import type { ListRead } from '../../../lib/query/list-view';
 import { grantTargetOf, type GrantTarget } from './permission-grant-target';
 import {
   canReadAdminLists,
@@ -57,7 +58,7 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
   handleCreatedGrant: (id: string) => void;
   admin: ReturnType<typeof useWorkspaceAdmin>;
   selectedConfirmed: boolean;
-  listQuery: { isPending: boolean; isError: boolean; isSuccess: boolean; error: unknown; refetch(): Promise<unknown> };
+  listQuery: ListRead & { isSuccess: boolean };
   grantCountKnown: boolean;
   denyCountKnown: boolean;
   handleTabChange: (next: PermissionGrantTab) => void;

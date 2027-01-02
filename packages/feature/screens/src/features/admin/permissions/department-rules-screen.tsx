@@ -1,7 +1,8 @@
+import { ListFrame } from '../../../components/ListFrame';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
-import { Button, ListShell, ObjectRow, personFallbackLabel } from '@ap/ui';
+import { Button, ObjectRow, personFallbackLabel } from '@ap/ui';
 import { resolveActors } from '../../../lib/api/actors';
 import { useWorkspaceAdmin } from '../../../lib/api/admin-read-denial';
 import { useDepartmentRules } from '../../../lib/api/department-rules';
@@ -13,7 +14,7 @@ import type { ClosableDetailParts } from '../../../lib/host/detail-parts';
 import { HostPrimaryAction } from '../../../lib/host/HostPrimaryAction';
 import { useHostSeam } from '../../../lib/host/host-seam';
 import { useHostSearchWriter } from '../../../lib/host/useHostSearchWriter';
-import { PermissionListNotice, permissionListState } from './permission-list-notice';
+import { PermissionListNotice, permissionListView } from './permission-list-notice';
 import { DepartmentRuleCreate } from './department-rule-create';
 import { DepartmentRuleDetail, departmentRuleScopeLabel } from './department-rule-parts';
 
@@ -40,8 +41,8 @@ export function DepartmentRulesScreen({ renderDetail }: {
   const [creating, setCreating] = useState(false);
   const rules = useDepartmentRules();
   const admin = useWorkspaceAdmin();
-  const listState = permissionListState(admin, rules);
   const rows = admin.allowed ? (rules.data ?? []) : [];
+  const view = permissionListView(admin, rules, rows.length);
   // A denial also drops the create intent, so a later authorized read leaves the drawer closed.
   useEffect(() => { if (!admin.allowed) setCreating(false); }, [admin.allowed]);
   const actorIds = [...new Set(rows.map(rule => rule.created_by_actor_id))].sort();
@@ -79,24 +80,23 @@ export function DepartmentRulesScreen({ renderDetail }: {
   else if (search.selected) detail = <DepartmentRuleDetail key={search.selected} rule={selected}
     creator={selected ? creatorLabel(selected.created_by_actor_id) : COPY.actorUnavailable}
     scope={selected ? departmentRuleScopeLabel(selected, systemNames, lang) : ''}
-    pending={listState === 'loading'} failed={listState === 'error'} denied={listState === 'denied'} renderDetail={drawer} onClose={close} />;
+    pending={view.body === 'waiting'} failed={view.body === 'failed' || view.notice !== null} denied={view.body === 'refused'} renderDetail={drawer} onClose={close} />;
 
-  const list = <section aria-label={COPY.title}>
-    <PermissionListNotice layout="inline" admin={admin} query={rules} empty={rows.length === 0}
-      copy={{ ...COPY, error: COPY.loadError }}
-      retry={{ label: COPY.retry, run: () => { void (admin.failed ? admin.refetch() : rules.refetch()); } }} />
-    {rows.map(rule => <ObjectRow
-      key={rule.id} title={rule.department}
-      selected={rule.id === selected?.id}
-      meta={`${rule.group_name} · ${departmentRuleScopeLabel(rule, systemNames, lang)}`}
-      trailing={<span className="text-xs text-text-secondary">{creatorLabel(rule.created_by_actor_id)} · <FeatureTimestamp at={rule.created_at} notation="list" /></span>}
-      onClick={() => { setCreating(false); write(() => ({ selected: rule.id })); }}
-    />)}
-  </section>;
   return <>
     {hostOwnsTitle && admin.allowed ? <HostPrimaryAction>{action}</HostPrimaryAction> : null}
-    <ListShell {...(hostOwnsTitle ? {} : { toolbar: { title: COPY.title, ...(admin.allowed ? { actions: action } : {}) } })} list={list}
-      {...(renderDetail ? {} : { detailPanel: detail })} />
+    <ListFrame view={view} {...(hostOwnsTitle ? {} : { toolbar: { title: COPY.title, ...(admin.allowed ? { actions: action } : {}) } })}
+      copy={lang === 'en' ? { message: COPY.loadError, retry: COPY.retry } : undefined}
+      region={{ role: 'region', 'aria-label': COPY.title }}
+      {...(renderDetail ? {} : { detailPanel: detail })}>
+      <PermissionListNotice layout="inline" view={view} copy={{ ...COPY, error: COPY.loadError }} retry={COPY.retry} />
+      {rows.map(rule => <ObjectRow
+        key={rule.id} title={rule.department}
+        selected={rule.id === selected?.id}
+        meta={`${rule.group_name} · ${departmentRuleScopeLabel(rule, systemNames, lang)}`}
+        trailing={<span className="text-xs text-text-secondary">{creatorLabel(rule.created_by_actor_id)} · <FeatureTimestamp at={rule.created_at} notation="list" /></span>}
+        onClick={() => { setCreating(false); write(() => ({ selected: rule.id })); }}
+      />)}
+    </ListFrame>
     {renderDetail ? detail : null}
   </>;
 }

@@ -1,3 +1,5 @@
+import { ListSection } from '../../components/ListFrame';
+import { listView } from '../../lib/query/list-view';
 import { withdrawsRecord } from '../../lib/query/refused-read';
 import { readableActorLabel } from '../../lib/cross-system/actor-labels';
 import { type ReactNode, type RefObject, useRef, useState } from 'react';
@@ -80,6 +82,7 @@ export function ApiTokensScreen({ service = false, canManageService = false, ren
     retry: false,
   });
   const rows = tokens.data?.items ?? [];
+  const view = listView({ reads: [tokens], rows: rows.length });
   if (revoke && withdrawsRecord(tokens.error)) setRevoke(null);
   const canRevoke = tokens.isSuccess && rows.some(row => row.id === revoke?.id && !row.revokedAt);
   const actorIds = [...new Set(rows.map(row => row.actorId).filter(Boolean))].sort();
@@ -123,38 +126,42 @@ export function ApiTokensScreen({ service = false, canManageService = false, ren
     }
     finally { revokeLock.current = false; setRevoking(false); }
   }
-  return <div className="flex w-full flex-col gap-4 break-keep" data-testid={service ? 'service-tokens' : 'api-tokens'}>
-    <HostPrimaryAction>{primary}</HostPrimaryAction>
-    <div className="flex items-center justify-between gap-4">
-      <p className="text-sm text-text-secondary">{service ? COPY.serviceList : COPY.personalIntersection}</p>
-      {service ? <div className="flex shrink-0 items-center gap-4">
-        <label className="flex items-center gap-2 text-sm"><Checkbox checked={noExpiry} onCheckedChange={value => write(previous => ({ ...previous, noExpiry: value === true ? 'true' : undefined }))} />{COPY.noExpiry}</label>
-        <label className="flex items-center gap-2 text-sm"><Checkbox checked={kind === undefined} onCheckedChange={value => write(previous => ({ ...previous, kind: value === true ? 'all' : undefined }))} />{COPY.includePersonal}</label>
-      </div> : null}
-    </div>
-    {tokens.isPending && <p role="status">{COPY.loading}</p>}
-    {tokens.isError && <Callout tone="red" title={mapUnknownError(tokens.error).message} action={<Button variant="secondary" size="sm" onClick={() => void tokens.refetch()}>{COPY.retry}</Button>}>{null}</Callout>}
-    {tokens.data && (rows.length === 0 ? <><EmptyState icon={<KeyRound className="size-4" />} title={noExpiry || page.index > 0 ? COPY.noResults : COPY.empty} body={COPY.emptyHint} action={<Button variant="primary" size="sm" disabled={issuing || revoking} onClick={() => setIssuing(true)}>{COPY.firstIssue}</Button>} />{page.index > 0 ? pagination : null}</>
-      : renderTable({ rows, columns, preferenceKey: service ? 'service-tokens' : 'api-tokens',
-        summary: `현재 페이지 ${rows.length}건 · ${page.index + 1}페이지`, pagination,
-        rowAction: row => row.revokedAt ? <span className="text-xs text-text-muted">폐기 완료</span> : <Button variant="secondary" size="toolbar" aria-label={`${row.name} 폐기`} disabled={issuing || revoking || !tokens.isSuccess} onClick={() => { setRevokeError(null); setRevoke(row); }}>폐기</Button>,
-      }))}
-    {service ? (
-      <SystemActorGrantStatus
-        actors={actors.data ?? []}
-        tokens={statusTokens.data ?? []}
-        tokensPending={statusTokens.isPending}
-        tokensError={statusTokens.isError}
-      />
-    ) : null}
-    {issuing ? <TokenIssueDrawer returnFocusRef={issueTrigger} service={service} actors={actors} renderDrawer={renderDrawer} onClose={() => setIssuing(false)} onIssued={refresh} /> : null}
-    <AlertDialog open={revoke !== null} onOpenChange={open => { if (!open && !revoking) setRevoke(null); }}>
-      <AlertDialogContent className="break-keep"><AlertDialogHeader><AlertDialogTitle>{COPY.revokeTitle}</AlertDialogTitle><AlertDialogDescription>{COPY.revokeHint}</AlertDialogDescription></AlertDialogHeader>
-        <p className="text-sm font-medium">{revoke?.name}</p><p className="font-mono text-xs">ap_{revoke?.prefix}_…</p>
-        <p className="text-xs text-text-secondary">{revoke?.lastUsedAt ? <FeatureTimestamp at={revoke.lastUsedAt} notation="summary" /> : COPY.noUse} · {revoke?.lastUsedIp ?? COPY.noAddress}</p>
-        {revokeError ? <p role="alert" className="text-sm text-text-danger-label">{revokeError}</p> : null}
-        <AlertDialogFooter><AlertDialogCancel disabled={revoking}>{COPY.cancel}</AlertDialogCancel><Button variant="destructive" disabled={revoking || !canRevoke} onClick={() => void confirmRevoke()}>{COPY.revoke}</Button></AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
-  </div>;
+  return <ListSection view={view} region={{ className: 'flex w-full flex-col gap-4 break-keep', 'data-testid': service ? 'service-tokens' : 'api-tokens' }}
+    head={<>
+      <HostPrimaryAction>{primary}</HostPrimaryAction>
+      <div className="flex items-center justify-between gap-4">
+        <p className="text-sm text-text-secondary">{service ? COPY.serviceList : COPY.personalIntersection}</p>
+        {service ? <div className="flex shrink-0 items-center gap-4">
+          <label className="flex items-center gap-2 text-sm"><Checkbox checked={noExpiry} onCheckedChange={value => write(previous => ({ ...previous, noExpiry: value === true ? 'true' : undefined }))} />{COPY.noExpiry}</label>
+          <label className="flex items-center gap-2 text-sm"><Checkbox checked={kind === undefined} onCheckedChange={value => write(previous => ({ ...previous, kind: value === true ? 'all' : undefined }))} />{COPY.includePersonal}</label>
+        </div> : null}
+      </div>
+    </>}
+    waiting={<p role="status">{COPY.loading}</p>}
+    failed={<Callout tone="red" title={mapUnknownError(view.error).message} action={<Button variant="secondary" size="sm" onClick={view.retry}>{COPY.retry}</Button>}>{null}</Callout>}
+    empty={<><EmptyState icon={<KeyRound className="size-4" />} title={noExpiry || page.index > 0 ? COPY.noResults : COPY.empty} body={COPY.emptyHint} action={<Button variant="primary" size="sm" disabled={issuing || revoking} onClick={() => setIssuing(true)}>{COPY.firstIssue}</Button>} />{page.index > 0 ? pagination : null}</>}
+    footer={<>
+      {service ? (
+        <SystemActorGrantStatus
+          actors={actors.data ?? []}
+          tokens={statusTokens.data ?? []}
+          tokensPending={statusTokens.isPending}
+          tokensError={statusTokens.isError}
+        />
+      ) : null}
+      {issuing ? <TokenIssueDrawer returnFocusRef={issueTrigger} service={service} actors={actors} renderDrawer={renderDrawer} onClose={() => setIssuing(false)} onIssued={refresh} /> : null}
+      <AlertDialog open={revoke !== null} onOpenChange={open => { if (!open && !revoking) setRevoke(null); }}>
+        <AlertDialogContent className="break-keep"><AlertDialogHeader><AlertDialogTitle>{COPY.revokeTitle}</AlertDialogTitle><AlertDialogDescription>{COPY.revokeHint}</AlertDialogDescription></AlertDialogHeader>
+          <p className="text-sm font-medium">{revoke?.name}</p><p className="font-mono text-xs">ap_{revoke?.prefix}_…</p>
+          <p className="text-xs text-text-secondary">{revoke?.lastUsedAt ? <FeatureTimestamp at={revoke.lastUsedAt} notation="summary" /> : COPY.noUse} · {revoke?.lastUsedIp ?? COPY.noAddress}</p>
+          {revokeError ? <p role="alert" className="text-sm text-text-danger-label">{revokeError}</p> : null}
+          <AlertDialogFooter><AlertDialogCancel disabled={revoking}>{COPY.cancel}</AlertDialogCancel><Button variant="destructive" disabled={revoking || !canRevoke} onClick={() => void confirmRevoke()}>{COPY.revoke}</Button></AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>}>
+    {renderTable({ rows, columns, preferenceKey: service ? 'service-tokens' : 'api-tokens',
+      summary: `현재 페이지 ${rows.length}건 · ${page.index + 1}페이지`, pagination,
+      rowAction: row => row.revokedAt ? <span className="text-xs text-text-muted">폐기 완료</span> : <Button variant="secondary" size="toolbar" aria-label={`${row.name} 폐기`} disabled={issuing || revoking || !tokens.isSuccess} onClick={() => { setRevokeError(null); setRevoke(row); }}>폐기</Button>,
+    })}
+  </ListSection>;
 }

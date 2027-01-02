@@ -102,7 +102,7 @@ vi.mock('@tanstack/react-router', () => ({
     select({ location: { pathname: '/', searchStr: '', hash: '' } }),
 }));
 
-import { VocClusterDetailPanel } from '../VocClusterDetailPanel';
+import { useClusterDetailParts, VocClusterDetailPanel } from '../VocClusterDetailPanel';
 
 const cluster = clusterState.data as unknown as VocClusterDto;
 
@@ -187,6 +187,13 @@ describe('VocClusterDetailPanel identity', () => {
     expect(title).toHaveFocus();
     expect(within(dialog).getByTestId('create-finding-from-cluster-submit')).toBeDisabled();
     expect(within(dialog).getByRole('button', { name: '다시 시도' })).toBeInTheDocument();
+  });
+
+  it.each(['the drawer', 'the panel'])('draws the re-read notice on the surface of %s (#5016)', (place) => {
+    const Drawer = () => <div>{useClusterDetailParts({ clusterId: cluster.id }).body}</div>;
+    clusterState.readFailed = true;
+    render(place === 'the drawer' ? <Drawer /> : <VocClusterDetailPanel clusterId={cluster.id} />);
+    expect(screen.getByRole('alert')).toHaveClass(place === 'the drawer' ? 'bg-surface-card' : 'bg-surface-canvas');
   });
 
   it('shows owner and confirmer names instead of UUID fragments', () => {

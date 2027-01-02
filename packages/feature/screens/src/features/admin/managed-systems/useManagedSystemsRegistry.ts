@@ -38,6 +38,7 @@ export function useManagedSystemsRegistry(includeArchived: boolean): {
     isError: boolean;
     isFetching: boolean;
     error: unknown;
+    errorUpdateCount: number;
     refetch: () => Promise<{ data?: { items: ManagedSystemDto[]; total: number } | undefined; isError: boolean }>;
   };
   diagnosticsQuery: ReturnType<typeof useDefaultDiagnostics>;
@@ -114,6 +115,7 @@ export function useManagedSystemsRegistry(includeArchived: boolean): {
       isError: listQuery.isError,
       isFetching: listQuery.isFetching || areasQuery.isFetching,
       error: listQuery.error,
+      errorUpdateCount: listQuery.errorUpdateCount,
       refetch: () => listQuery.refetch(),
     },
     diagnosticsQuery,

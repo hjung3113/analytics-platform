@@ -1,11 +1,12 @@
+import { ListFrame } from '../../../components/ListFrame';
 import { personFallbackLabel } from '@ap/ui';
-import { PermissionListNotice } from './permission-list-notice';
+import { PermissionListNotice, permissionListView } from './permission-list-notice';
 import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
 import { PERMISSION_REVIEW_TEXT as COPY } from '../../../lib/copy/admin-permissions';
 import { permissionRequestStatusText } from '../../../lib/copy/enum-labels';
 import { OutlineBadge } from '../../../ui/index';
-import { ListShell, ListTabs, type ListToolbarTab, ObjectRow } from '@ap/ui';
-import type { ReactNode } from 'react';
+import { ListTabs, type ListToolbarTab, ObjectRow } from '@ap/ui';
+import { type ReactNode } from 'react';
 
 import type { AdminPermissionRequestRow } from '../../../lib/api/permission-reads';
 import { requestedScopeTargetLabel } from '../../../lib/copy/permission-scope';
@@ -55,6 +56,7 @@ export function PermissionRequestsScreen({
   // #706 — counts are unknown until the requests read succeeds (covers
   // pending, error, and refetch-after-error without data); unknown must never
   // render as 0 (ListTabs renders badgeCount only when set).
+  const view = permissionListView(admin, listQuery, visibleRequests.length);
   const countsKnown = admin.allowed && listQuery.isSuccess;
   const tabs: ListToolbarTab[] = permissionRequestTabs.map((tab) => ({
     value: tab.value,
@@ -86,7 +88,8 @@ export function PermissionRequestsScreen({
   ) : undefined;
 
   const shell = (
-    <ListShell
+    <ListFrame
+      view={view}
       {...(hostOwnsTitle
         ? {}
         : {
@@ -103,33 +106,32 @@ export function PermissionRequestsScreen({
           ariaLabel={COPY.statuses[lang]}
         />
       }
-      list={
-        <section
-          id={PERMISSION_REQUESTS_PANEL_ID}
-          role="tabpanel"
-          aria-labelledby={`permission-request-tab-${activeTab}`}
-          data-testid="permission-requests-list"
-        >
-          <PermissionListNotice layout="panel" admin={admin} query={listQuery} empty={visibleRequests.length === 0}
-            copy={{ loading: COPY.loading[lang], denied: COPY.denied[lang], error: COPY.error[lang], empty: COPY.empty[lang] }} />
-          {visibleRequests.map((request) => (
-            <PermissionRequestRow
-              key={request.id}
-              request={request}
-              actorName={personFallbackLabel({ id: request.requester_actor_id, displayName: actorNames[request.requester_actor_id], pending: actorsPending, unavailableText: COPY.unknownName[lang] })}
-              managedSystemName={
-                request.requested_managed_system_id
-                  ? managedSystemNames[request.requested_managed_system_id]
-                  : undefined
-              }
-              selected={selected?.id === request.id}
-              onSelect={() => handleSelect(request.id)}
-            />
-          ))}
-        </section>
-      }
+      copy={lang === 'en' ? { message: COPY.error.en, retry: COPY.retry.en } : undefined}
+      region={{
+        id: PERMISSION_REQUESTS_PANEL_ID,
+        role: 'tabpanel',
+        'aria-labelledby': `permission-request-tab-${activeTab}`,
+        'data-testid': 'permission-requests-list',
+      }}
       {...(renderDetail ? {} : { detailPanel: detail })}
-    />
+    >
+      <PermissionListNotice layout="panel" view={view} retry={COPY.retry[lang]}
+        copy={{ loading: COPY.loading[lang], denied: COPY.denied[lang], error: COPY.error[lang], empty: COPY.empty[lang] }} />
+      {visibleRequests.map((request) => (
+        <PermissionRequestRow
+          key={request.id}
+          request={request}
+          actorName={personFallbackLabel({ id: request.requester_actor_id, displayName: actorNames[request.requester_actor_id], pending: actorsPending, unavailableText: COPY.unknownName[lang] })}
+          managedSystemName={
+            request.requested_managed_system_id
+              ? managedSystemNames[request.requested_managed_system_id]
+              : undefined
+          }
+          selected={selected?.id === request.id}
+          onSelect={() => handleSelect(request.id)}
+        />
+      ))}
+    </ListFrame>
   );
 
   return renderDetail ? (

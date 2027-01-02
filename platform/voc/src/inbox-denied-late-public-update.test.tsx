@@ -71,7 +71,7 @@ beforeEach(async () => {
 });
 afterEach(() => { cleanup(); setFeatureApi(null); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
 
-it('keeps a late Public Update response out of the detail cache after an Inbox denial closed the drawer', async () => {
+it('keeps a late Public Update response out of the detail cache after an Inbox denial closed the drawer and the record left the cache', async () => {
   let denied = false;
   let detailPending = false;
   let releasePublicUpdate: (response: Response) => void = () => {};
@@ -107,12 +107,14 @@ it('keeps a late Public Update response out of the detail cache after an Inbox d
   await act(async () => { await featureQueryClient.refetchQueries({ queryKey: ['vocs', 'inbox', 'pages'], type: 'active' }); });
   await screen.findByRole('heading', { name: 'VOC 처리함', level: 3 });
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-  expect(featureQueryClient.getQueryState(DETAIL_KEY)).toBeUndefined();
+  expect(featureQueryClient.getQueryState(DETAIL_KEY)).toMatchObject({ isInvalidated: true });
+  featureQueryClient.removeQueries({ queryKey: DETAIL_KEY });
 
   await act(async () => { releasePublicUpdate(json(LATE_PUBLIC_UPDATE, 201)); });
   await waitFor(() => expect(publicUpdateMutation()).toBe('success'));
 
   detailPending = true;
+  const readsBefore = detailReads().length;
   await reopen();
   await waitFor(() => expect(featureQueryClient.getQueryState(DETAIL_KEY)).toBeDefined());
   const assertNoFullDetail = () => {
@@ -122,7 +124,7 @@ it('keeps a late Public Update response out of the detail cache after an Inbox d
     expect(screen.queryByText(FULL_BODY)).toBeNull();
   };
   assertNoFullDetail();
-  await waitFor(() => expect(detailReads()).toHaveLength(2));
+  await waitFor(() => expect(detailReads()).toHaveLength(readsBefore + 1));
   expect(featureQueryClient.getQueryState(DETAIL_KEY)?.fetchStatus).toBe('fetching');
   assertNoFullDetail();
 });

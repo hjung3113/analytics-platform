@@ -1,8 +1,10 @@
+import { ListFrame } from '../../../components/ListFrame';
 import { groupPersonLabel, type GroupDraft } from './permission-group-parts';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { listView } from '../../../lib/query/list-view';
 import { Plus } from 'lucide-react';
-import { Button, FieldList, FieldRow, ListShell, ListTabs, ObjectRow, PanelSectionTitle, requestFormExit, useFormSurface, type FormExitRef } from '@ap/ui';
+import { Button, FieldList, FieldRow, ListTabs, ObjectRow, PanelSectionTitle, requestFormExit, useFormSurface, type FormExitRef } from '@ap/ui';
 import { PERMISSION_BATCH_MAX_ITEMS, createPermissionGroupSchema, updatePermissionGroupSchema, type PermissionGroupItem } from '@ap/feature-shared';
 import { ListStateMessage } from '../../../components/ListStateMessage';
 import { HostPrimaryAction } from '../../../lib/host/HostPrimaryAction';
@@ -33,23 +35,25 @@ export function PermissionGroupsScreen({ renderDetail }: { renderDetail?: (parts
   const COPY = PERMISSION_GROUP_TEXT[lang];
   const { search, write } = useHostSearchWriter('/admin/permissions/groups', validateSearch);
   const list = usePermissionGroups({ scope: 'all' });
+  const groups = list.data ?? [];
+  const view = listView({ reads: [list], rows: groups.length });
   const [creating, setCreating] = useState(false);
   const exitRef = useRef<FormExitRef['current']>(null);
   const tab = (search.tab ?? 'all') as Tab;
-  const group = list.data?.find(item => item.id === search.selected);
+  const group = groups.find(item => item.id === search.selected);
   const close = () => { setCreating(false); write(({ selected: _selected, ...rest }) => rest); };
   const action = <Button size="sm" onClick={() => requestFormExit(exitRef, () => setCreating(true))}><Plus className="size-3.5" aria-hidden />{COPY.create}</Button>;
   const detail = creating ? <GroupDrawer group={null} exitRef={exitRef} onClose={close} onDiscardCreate={() => setCreating(false)} {...(renderDetail ? { renderDetail } : {})} /> : search.selected ? <SelectedGroupDrawer key={search.selected} id={search.selected} exitRef={exitRef} {...(group ? { placeholder: group } : {})} onClose={close} {...(renderDetail ? { renderDetail } : {})} /> : undefined;
-  const shell = <ListShell {...(hostOwnsTitle ? {} : { toolbar: { title: COPY.title, actions: action } })}
-    tabs={<ListTabs ariaLabel={COPY.title} activeTab={tab} onTabChange={next => write(previous => ({ ...previous, tab: next }))} tabs={(['all', 'operator', 'personal'] as const).map(value => ({ value, label: COPY.tabs[value], id: `pg-tab-${value}`, controlsId: 'pg-list', ...(!list.isPending && !list.isError ? { badgeCount: list.data.filter(item => value === 'all' || item.kind === value).length } : {}) }))} />}
-    list={<section id="pg-list" role="tabpanel" aria-labelledby={`pg-tab-${tab}`}>
-      {list.isPending ? <p role="status">{COPY.loading}</p> : null}
-      {list.isError ? <div role="alert">{COPY.error}<Button onClick={() => void list.refetch()}>{COPY.retry}</Button></div> : null}
-      {!list.isPending && !list.isError && !list.data.length ? (
-        <div className="px-5 py-3"><ListStateMessage variant="empty" align="start" title={COPY.empty} /></div>
-      ) : null}
-      {list.data?.filter(item => tab === 'all' || item.kind === tab).map(item => <ObjectRow key={item.id} id={COPY.tabs[item.kind]} title={item.name} selected={item.id === search.selected} onClick={() => { if (!creating && item.id === search.selected) return; requestFormExit(exitRef, () => { setCreating(false); write(previous => ({ ...previous, selected: item.id })); }); }} meta={<span>{COPY.count(item.capabilities.length)} · {groupPersonLabel(item.owner, COPY.nameUnavailable)} · {item.kind === 'operator' ? COPY.grantCount(item.grant_count) : COPY.shareCount(item.shared_with.length)} · <FeatureTimestamp at={item.updated_at} notation="list" /></span>} />)}
-    </section>} {...(renderDetail ? {} : { detailPanel: detail })} />;
+  const shell = <ListFrame view={view} {...(hostOwnsTitle ? {} : { toolbar: { title: COPY.title, actions: action } })}
+    tabs={<ListTabs ariaLabel={COPY.title} activeTab={tab} onTabChange={next => write(previous => ({ ...previous, tab: next }))} tabs={(['all', 'operator', 'personal'] as const).map(value => ({ value, label: COPY.tabs[value], id: `pg-tab-${value}`, controlsId: 'pg-list', ...(list.data ? { badgeCount: groups.filter(item => value === 'all' || item.kind === value).length } : {}) }))} />}
+    copy={lang === 'en' ? { message: COPY.error, retry: COPY.retry } : undefined}
+    region={{ id: 'pg-list', role: 'tabpanel', 'aria-labelledby': `pg-tab-${tab}` }}
+    waiting={<p role="status">{COPY.loading}</p>}
+    failed={<div role="alert">{COPY.error}<Button onClick={view.retry}>{COPY.retry}</Button></div>}
+    empty={<div className="px-5 py-3"><ListStateMessage variant="empty" align="start" title={COPY.empty} /></div>}
+    {...(renderDetail ? {} : { detailPanel: detail })}>
+      {groups.filter(item => tab === 'all' || item.kind === tab).map(item => <ObjectRow key={item.id} id={COPY.tabs[item.kind]} title={item.name} selected={item.id === search.selected} onClick={() => { if (!creating && item.id === search.selected) return; requestFormExit(exitRef, () => { setCreating(false); write(previous => ({ ...previous, selected: item.id })); }); }} meta={<span>{COPY.count(item.capabilities.length)} · {groupPersonLabel(item.owner, COPY.nameUnavailable)} · {item.kind === 'operator' ? COPY.grantCount(item.grant_count) : COPY.shareCount(item.shared_with.length)} · <FeatureTimestamp at={item.updated_at} notation="list" /></span>} />)}
+  </ListFrame>;
   return <>{hostOwnsTitle ? <HostPrimaryAction>{action}</HostPrimaryAction> : null}{shell}{renderDetail ? detail : null}</>;
 }
 

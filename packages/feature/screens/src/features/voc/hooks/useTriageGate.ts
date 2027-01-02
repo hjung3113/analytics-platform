@@ -7,6 +7,8 @@ import { usePermissionCheckBridge } from '../../../lib/cross-system/usePermissio
 import { type OutcomeRead, useReadOutcome } from '../../../lib/query/useReadOutcome';
 import { readFailure } from './usePublicUpdateAccess';
 
+const scopeKey = ['permission-scope', 'voc.triage'] as const;
+
 const admits = (scope: CapabilityScope | undefined): boolean =>
   scope?.kind === 'all' || (scope?.kind === 'scoped' && scope.managed_system_ids.length > 0);
 
@@ -50,7 +52,7 @@ export function useTriageGate(managedSystemId: string | undefined) {
   const checkAllows = check.data?.state === 'approved';
   const needsScope = managedSystemId === undefined && checked !== 'waiting' && !checkAllows;
   const scope = useQuery({
-    queryKey: ['permission-scope', 'voc.triage'],
+    queryKey: scopeKey,
     queryFn: ({ signal }) => fetchCapabilityScopeViaClient('voc.triage', { signal }),
     enabled: needsScope,
     retry: false,

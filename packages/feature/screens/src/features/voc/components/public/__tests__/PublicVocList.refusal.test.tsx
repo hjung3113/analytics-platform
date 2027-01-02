@@ -1,5 +1,7 @@
 import type { PublicVocListResponse, PublicVocView, VocDetailEnvelope } from '@ap/feature-shared';
-import { type InfiniteData, QueryClient, QueryClientProvider, focusManager, onlineManager } from '@tanstack/react-query';
+import type { QueryClient } from '@tanstack/react-query';
+import { type InfiniteData, QueryClientProvider, focusManager, onlineManager } from '@tanstack/react-query';
+import { createFeatureQueryClient } from '../../../../../lib/query/query-client';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -144,7 +146,8 @@ function ListAndPane({
 }
 
 beforeEach(() => {
-  client = new QueryClient({ defaultOptions: { queries: { retryDelay: 1 } } });
+  client = createFeatureQueryClient();
+  client.setDefaultOptions({ queries: { retryDelay: 1 } });
   retireRefusedAnswers(client);
   paths = [];
   listPage1 = () => json({ items: [listItem(ID_1, '첫 번째 VOC'), listItem(ID_2, '두 번째 VOC')], page: { has_more: true, cursor: 'c2' } });
@@ -312,7 +315,7 @@ describe('public VOC list follows final answers at once', () => {
 });
 
 describe('public VOC list itself handles final vs non-final answers', () => {
-  it('clears all cached public list queries without retrying when a list re-read returns 403', async () => {
+  it('takes its own rows without retrying, and leaves another public list out of date, when a list re-read returns 403', async () => {
     seedOtherListQuery();
     render(
       <QueryClientProvider client={client}>
@@ -336,10 +339,10 @@ describe('public VOC list itself handles final vs non-final answers', () => {
     expect(await screen.findByText('불러오기 실패')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /첫 번째 VOC/ })).toBeNull();
     expect(listRequests()).toHaveLength(callsBefore + 1);
-    expect(client.getQueryData(OTHER_LIST_KEY)).toBeUndefined();
+    expect(client.getQueryState(OTHER_LIST_KEY)).toMatchObject({ data: expect.anything(), isInvalidated: true });
   });
 
-  it('clears all cached public list queries without retrying when loading a later page returns 403', async () => {
+  it('takes its own rows without retrying, and leaves another public list out of date, when loading a later page returns 403', async () => {
     seedOtherListQuery();
     render(
       <QueryClientProvider client={client}>
@@ -362,7 +365,7 @@ describe('public VOC list itself handles final vs non-final answers', () => {
     expect(screen.queryByRole('button', { name: /첫 번째 VOC/ })).toBeNull();
     expect(screen.queryByText('볼 수 있는 VOC가 없습니다')).toBeNull();
     expect(listRequests()).toHaveLength(callsBefore + 1);
-    expect(client.getQueryData(OTHER_LIST_KEY)).toBeUndefined();
+    expect(client.getQueryState(OTHER_LIST_KEY)).toMatchObject({ data: expect.anything(), isInvalidated: true });
   });
 
   it.each([400, 422])('keeps the loaded rows and other cached queries when a later page returns %s', async (status) => {
@@ -651,7 +654,7 @@ function SearchableList({ initialQ }: { initialQ: string }) {
 }
 
 describe('overlapping searches paused offline and resumed around a 403', () => {
-  it('403 first: drops the inactive search so its older 200 cannot repopulate it without a new read, and visible retry works', async () => {
+  it('403 first: the first read of the inactive search goes on and its 200 shows on return, and visible retry works', async () => {
     const first = deferred<Response>();
     const second = deferred<Response>();
     let firstStarted = false;
@@ -699,7 +702,7 @@ describe('overlapping searches paused offline and resumed around a 403', () => {
     expect(await screen.findByText('불러오기 실패')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '다시 시도' })).toBeInTheDocument();
 
-    // The older first search finishes with 200 afterwards: it must not repopulate the cache.
+    // The older first search finishes with 200 afterwards: the server allowed it when it was asked.
     await act(async () => {
       first.resolve(json({ items: [listItem(ID_1, '첫 번째 VOC')], page: { has_more: false } }));
       await first.promise;
@@ -709,17 +712,16 @@ describe('overlapping searches paused offline and resumed around a 403', () => {
     fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
     expect(await screen.findByRole('button', { name: /네 번째 VOC/ })).toBeInTheDocument();
 
-    // Switching back to the first search must send a new request, never replay the older 200.
+    // Switching back to the first search shows that answer.
     const firstCallsBefore = listRequests().filter((p) => p.includes('q=first')).length;
     fireEvent.change(searchInput, { target: { value: 'first' } });
     fireEvent.keyDown(searchInput, { key: 'Enter' });
 
-    expect(await screen.findByRole('button', { name: /세 번째 VOC/ })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /첫 번째 VOC/ })).toBeNull();
-    expect(listRequests().filter((p) => p.includes('q=first'))).toHaveLength(firstCallsBefore + 1);
+    expect(await screen.findByRole('button', { name: /첫 번째 VOC/ })).toBeInTheDocument();
+    expect(listRequests().filter((p) => p.includes('q=first'))).toHaveLength(firstCallsBefore);
   });
 
-  it('403 last: clears the already-answered visible search into load-error with working retry (never stuck pending/idle)', async () => {
+  it('403 last: whatever order the answers came in, the search on the screen is asked once more', async () => {
     const first = deferred<Response>();
     const second = deferred<Response>();
     let firstStarted = false;
@@ -769,16 +771,12 @@ describe('overlapping searches paused offline and resumed around a 403', () => {
       await first.promise;
     });
 
-    expect(await screen.findByText('불러오기 실패')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /두 번째 VOC/ })).toBeNull();
-    expect(document.querySelector('[aria-busy="true"]')).toBeNull();
-
-    const retry = screen.getByRole('button', { name: '다시 시도' });
-    fireEvent.click(retry);
     expect(await screen.findByRole('button', { name: /네 번째 VOC/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /두 번째 VOC/ })).toBeNull();
+    expect(listRequests().filter((p) => p.includes('q=second'))).toHaveLength(2);
   });
 
-  it('403 on inactive search while visible search is still in-flight: older visible 200 cannot overwrite the refusal, and retry works', async () => {
+  it('403 on inactive search while visible search is still in-flight: the visible first read goes on and its 200 shows', async () => {
     const first = deferred<Response>();
     const second = deferred<Response>();
     let firstStarted = false;
@@ -820,18 +818,14 @@ describe('overlapping searches paused offline and resumed around a 403', () => {
       first.resolve(failWith(403, 'permission.denied')());
       await first.promise;
     });
-    expect(await screen.findByText('불러오기 실패')).toBeInTheDocument();
 
-    // Now the older in-flight second search resolves with 200: it must not overwrite the error state.
+    // The server allowed the second search when it was asked, so its first answer is taken and nothing is asked again.
     await act(async () => {
       second.resolve(json({ items: [listItem(ID_2, '두 번째 VOC')], page: { has_more: false } }));
       await second.promise;
     });
-    expect(screen.queryByRole('button', { name: /두 번째 VOC/ })).toBeNull();
-    expect(screen.getByText('불러오기 실패')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
-    expect(await screen.findByRole('button', { name: /네 번째 VOC/ })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /두 번째 VOC/ })).toBeInTheDocument();
+    expect(listRequests().filter((p) => p.includes('q=second'))).toHaveLength(1);
   });
 });
 

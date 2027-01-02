@@ -11,12 +11,12 @@ import type { ClosableDetailParts } from '../../../../lib/host/detail-parts';
 
 vi.mock('@ap/ui', async importOriginal => ({
   ...(await importOriginal<typeof import('@ap/ui')>()),
-  ListShell: ({ toolbar, tabs, list, detailPanel }: {
+  ListShell: ({ toolbar, tabs, notice, list, detailPanel }: {
     toolbar?: { title: ReactNode; actions?: ReactNode };
     tabs: ReactNode;
-    list: ReactNode;
+    notice?: ReactNode; list: ReactNode;
     detailPanel?: ReactNode;
-  }) => <main><div>{toolbar?.title}{toolbar?.actions}</div>{tabs}{list}{detailPanel}</main>,
+  }) => <main><div>{toolbar?.title}{toolbar?.actions}</div>{tabs}{notice}{list}{detailPanel}</main>,
 }));
 
 const ID_1 = '11111111-1111-4111-8111-111111111111';

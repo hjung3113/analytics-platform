@@ -1,7 +1,8 @@
-import type { ReactNode, RefObject } from 'react';
+import { useRef, type ReactNode, type RefObject } from 'react';
 import { Inbox } from 'lucide-react';
 
 import { Button, EmptyState } from '@ap/ui';
+import { useFocusHandOver } from './useFocusHandOver';
 
 export type ListStateVariant = 'empty' | 'filtered' | 'error';
 
@@ -37,6 +38,9 @@ export function ListStateMessage({
   actionContent,
   align = 'center',
 }: ListStateMessageProps) {
+  // A press can take the message away with the focus on its button, as a retry does while the first read runs again.
+  const ref = useRef<HTMLDivElement>(null);
+  useFocusHandOver(ref);
   const renderedAction =
     action !== undefined ? (
       <Button
@@ -62,7 +66,7 @@ export function ListStateMessage({
 
   if (align === 'start') {
     return (
-      <div data-testid="list-state-message" data-variant={variant}>
+      <div ref={ref} data-testid="list-state-message" data-variant={variant}>
         <div role="status" className="flex min-h-24 flex-col items-start gap-2 rounded-md bg-surface-sunken p-4 text-text-secondary">
           <p className="flex items-center gap-2 text-sm font-semibold">
             <Inbox className="size-4 shrink-0" aria-hidden="true" />
@@ -76,7 +80,7 @@ export function ListStateMessage({
   }
 
   return (
-    <div data-testid="list-state-message" data-variant={variant}>
+    <div ref={ref} data-testid="list-state-message" data-variant={variant}>
       <EmptyState title={title} {...(body !== undefined ? { body } : {})} action={renderedAction} />
     </div>
   );

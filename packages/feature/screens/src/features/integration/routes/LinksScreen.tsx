@@ -1,14 +1,15 @@
+import { ListFrame } from '../../../components/ListFrame';
 import { resolveActors } from '../../../lib/api/actors';
 import { ENTITY_LINK_RELATION_LABELS } from '../../../lib/copy/enum-labels';
 import { GLOSSARY } from '../../../lib/copy/glossary';
 import { managedSystemsCatalogQuery } from '../../../lib/cross-system/useManagedSystemNames';
+import { answeredEmpty, listView } from '../../../lib/query/list-view';
 import { useHostSearchWriter } from '../../../lib/host/useHostSearchWriter';
 import { useCommittedSearchDraft } from '../../../lib/useCommittedSearchDraft';
 import type { EntityLinkRelationType, EntityLinkStatus } from '@ap/feature-shared';
 import {
   Button,
   ListFilterButton,
-  ListShell,
   ListToolbar,
   type ListToolbarTab,
   SearchInput,
@@ -119,8 +120,7 @@ export function LinksScreen() {
   }, [search.q, search.status, search.type]);
   const needsUnfilteredCheck =
     activeFilterDescription !== undefined &&
-    inventory.isSuccess &&
-    inventoryItems.length === 0 &&
+    answeredEmpty([inventory], inventoryItems.length) &&
     inventory.hasNextPage !== true;
   const unfilteredInventory = useEntityLinkInventory(
     {
@@ -128,32 +128,16 @@ export function LinksScreen() {
     },
     needsUnfilteredCheck,
   );
-  const tableError =
-    inventoryItems.length === 0
-      ? (inventory.error ?? (needsUnfilteredCheck ? unfilteredInventory.error : null))
-      : null;
-  const { fetchNextPage, refetch: refetchInventory } = inventory;
-  const { refetch: refetchUnfiltered } = unfilteredInventory;
-  const retryTable = React.useCallback((): void => {
-    if (inventory.isFetchNextPageError) {
-      void fetchNextPage();
-    } else if (inventory.error) {
-      void refetchInventory();
-    } else {
-      void refetchUnfiltered();
-    }
-  }, [
-    inventory.error,
-    fetchNextPage,
-    inventory.isFetchNextPageError,
-    refetchInventory,
-    refetchUnfiltered,
-  ]);
-
   const countInventory = useEntityLinkInventory({
     ...(search.type !== undefined ? { relationType: search.type } : {}),
     ...(search.managedSystem !== undefined ? { managedSystemId: search.managedSystem } : {}),
     ...(search.q !== undefined ? { q: search.q } : {}),
+  });
+  const view = listView({
+    reads: [inventory],
+    companions: needsUnfilteredCheck ? [unfilteredInventory] : [],
+    beside: [countInventory],
+    rows: inventoryItems.length,
   });
 
   const managedSystemsQuery = useQuery(managedSystemsCatalogQuery());
@@ -197,12 +181,11 @@ export function LinksScreen() {
   const actorsPending = actorIds.length > 0 && actorsQuery.isPending;
 
   const statusTabs = React.useMemo<ListToolbarTab[]>(() => {
-    // #706 — counts are unknown until the counts read succeeds (covers
-    // pending, error, and refetch-after-error without data); unknown must
-    // never render as 0 (ListTabs renders badgeCount only when set).
-    if (!countInventory.isSuccess) return STATUS_TABS;
-    const items = countInventory.data?.pages.flatMap((page) => page.items) ?? [];
-    const statusCounts = countInventory.data?.pages[0]?.page?.status_counts;
+    // #706: counts are unknown until the counts read has an answer; unknown must never render as 0 (ListTabs renders badgeCount
+    // only when set). A kept answer keeps its counts.
+    if (countInventory.data === undefined) return STATUS_TABS;
+    const items = countInventory.data.pages.flatMap((page) => page.items) ?? [];
+    const statusCounts = countInventory.data.pages[0]?.page?.status_counts;
     const counts = new Map<string, number>([
       [
         'all',
@@ -227,7 +210,7 @@ export function LinksScreen() {
         ...(tab.value === 'stale' && count > 0 ? { urgent: true } : {}),
       };
     });
-  }, [countInventory.data, countInventory.isSuccess]);
+  }, [countInventory.data]);
 
   function handleStatusChange(next: string): void {
     write((prev) => {
@@ -297,67 +280,66 @@ export function LinksScreen() {
   const searchInputRef = React.useRef<HTMLInputElement>(null);
   const resetFocusTarget = () => searchInputRef.current;
 
-  const list = (
-    <>
-      <ListToolbar
-        tabs={statusTabs}
-        activeTab={activeTab}
-        onTabChange={handleStatusChange}
-        action={
-          <div className="flex items-center gap-2">
-            <SearchInput
-              inputRef={searchInputRef}
-              placeholder={`${GLOSSARY.entityLinks} 검색…`}
-              value={searchDraft}
-              onValueChange={(value) => setSearchDraft(value.slice(0, INTEGRATION_LINKS_SEARCH_MAX))}
-              onCommit={commitSearch}
-            />
-            <ListFilterButton
-              categories={FILTER_CATEGORIES}
-              values={currentFilters}
-              onChange={handleFiltersChange}
-            />
-            {search.managedSystem !== undefined && search.managedSystem !== 'all' && (
-              <span className="rounded border border-border-subtle px-2 py-1 font-mono text-xs text-text-muted">
-                {search.managedSystem.slice(0, 8)}
-              </span>
-            )}
-            <Button
-              variant="subtle"
-              size="sm"
-              spacing="compact"
-              onClick={() => {
-                void inventory.refetch();
-              }}
-            >
-              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-              {GLOSSARY.refresh}
-            </Button>
-          </div>
-        }
-      />
+  return (
+    <ListFrame
+      view={view}
+      head={
+        <ListToolbar
+          tabs={statusTabs}
+          activeTab={activeTab}
+          onTabChange={handleStatusChange}
+          action={
+            <div className="flex items-center gap-2">
+              <SearchInput
+                inputRef={searchInputRef}
+                placeholder={`${GLOSSARY.entityLinks} 검색…`}
+                value={searchDraft}
+                onValueChange={(value) => setSearchDraft(value.slice(0, INTEGRATION_LINKS_SEARCH_MAX))}
+                onCommit={commitSearch}
+              />
+              <ListFilterButton
+                categories={FILTER_CATEGORIES}
+                values={currentFilters}
+                onChange={handleFiltersChange}
+              />
+              {search.managedSystem !== undefined && search.managedSystem !== 'all' && (
+                <span className="rounded border border-border-subtle px-2 py-1 font-mono text-xs text-text-muted">
+                  {search.managedSystem.slice(0, 8)}
+                </span>
+              )}
+              <Button
+                variant="subtle"
+                size="sm"
+                spacing="compact"
+                onClick={() => {
+                  void inventory.refetch();
+                }}
+              >
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                {GLOSSARY.refresh}
+              </Button>
+            </div>
+          }
+        />
+      }
+      more={{ label: '더 보기', onLoadMore: () => void inventory.fetchNextPage() }}
+    >
       <EntityLinksInventoryTable
         items={inventoryItems}
-        loading={inventory.isLoading || (needsUnfilteredCheck && unfilteredInventory.isPending)}
-        error={tableError ?? null}
+        loading={view.body === 'waiting'}
+        error={view.body === 'failed' ? (view.error as Error) : null}
         managedSystemsById={managedSystemsById}
         actorsById={actorsById}
         actorsPending={actorsPending}
-        onRetry={retryTable}
+        onRetry={view.retry}
         unfilteredItemsCount={
           unfilteredInventory.data?.pages.flatMap((page) => page.items).length ?? 0
         }
         filterDescription={activeFilterDescription}
         onResetFilters={handleResetFilters}
         resetFocusTarget={resetFocusTarget}
-        hasMore={inventory.hasNextPage === true}
-        loadingMore={inventory.isFetchingNextPage}
-        loadMoreError={inventory.isFetchNextPageError ? inventory.error : null}
-        onLoadMore={() => {
-          void inventory.fetchNextPage();
-        }}
+        hasMore={view.more.hasMore}
       />
-    </>
+    </ListFrame>
   );
-  return <ListShell list={list} />;
 }

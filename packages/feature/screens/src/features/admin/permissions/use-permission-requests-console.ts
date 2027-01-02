@@ -1,3 +1,4 @@
+import type { ListRead } from '../../../lib/query/list-view';
 import { actorLabelsById } from '../../../lib/cross-system/actor-labels';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
@@ -40,7 +41,7 @@ export function usePermissionRequestsConsole({
   approvalSystemNames: Record<string, string>;
   systemNamesRead: SystemNamesRead;
   admin: ReturnType<typeof useWorkspaceAdmin>;
-  listQuery: { isPending: boolean; isError: boolean; isSuccess: boolean; error: unknown };
+  listQuery: ListRead & { isSuccess: boolean };
   handleTabChange: (next: ReviewTab) => void;
   handleSelect: (id: string) => void;
   handleClose: () => void;

@@ -67,6 +67,7 @@ function mount({ pin, initialItems = rows, partial, patch }: {
       const url = new URL(String(input), 'http://localhost');
       if (url.pathname === '/me/permissions/check')
         return json({ state: 'approved', decision: { allow: true } });
+      if (url.pathname === '/me/permissions/scope') return json({ scope: { kind: 'all' } });
       if (init?.method === 'PATCH') {
         const id = url.pathname.split('/')[2] as string;
         if (JSON.parse(String(init.body)).triage_state === 'untriaged') processed.delete(id);

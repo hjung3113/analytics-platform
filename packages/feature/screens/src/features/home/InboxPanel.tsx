@@ -1,3 +1,4 @@
+import { ListSection } from '../../components/ListFrame';
 import { fromConfirmed, useQueryReadResult, type Decided } from '../../lib/query/use-read';
 import { actorLabelsById } from '../../lib/cross-system/actor-labels';
 import { type DeclaredCapabilityItem, type NotificationDto, isCapability, isDeclaredCapabilityId } from '@ap/feature-shared';
@@ -16,6 +17,7 @@ import { CancelledError, useInfiniteQuery, useMutation, useQuery, useQueryClient
 import { Archive, Check } from 'lucide-react';
 import * as React from 'react';
 
+import { listView } from '../../lib/query/list-view';
 import { ListStateMessage } from '../../components/ListStateMessage';
 import { useDeclaredCapabilities } from '../../lib/api/declared-capabilities';
 import { resolveActors } from '../../lib/api/actors';
@@ -215,8 +217,9 @@ export function InboxPanel({
       if (read.isCurrent()) reportMutationError(error);
     },
   });
+  const view = listView({ reads: [list], rows: items.length });
   const unreadCount = list.data?.pages[0]?.unread_count ?? 0;
-  const showMarkAllRead = readState.active || (!list.isError && unreadCount > 0);
+  const showMarkAllRead = readState.active || (view.notice === null && unreadCount > 0);
   const archive = useMutation<NotificationDto, ApiError, Decided<string>>({
     mutationFn: ({ value }) => archiveNotification(value),
     onMutate: ({ value }) => updatePendingActionCount(value, 1),
@@ -267,128 +270,118 @@ export function InboxPanel({
   const rowActionPending = (id: string): boolean => readState.active || (pendingActionCounts[id] ?? 0) > 0;
 
   return (
-    <section ref={sectionRef} className="space-y-3" data-testid="home-inbox-list">
-      {(!recent || showMarkAllRead) && (
-        <div className="flex items-center justify-between gap-2">
-          {!recent && (
-            <ToggleGroup
-              type="single"
-              value={filter}
-              onValueChange={(value) => {
-                if (value === 'unread' || value === 'all') setFilter(value);
-              }}
-              variant="outline"
-              size="sm"
-              appearance="filter"
-              className="w-fit"
-              aria-label={HOME_INBOX_COPY.filterLabel}
-            >
-              <ToggleGroupItem value="unread" appearance="selected-filter">
-                {HOME_INBOX_COPY.unread}
-              </ToggleGroupItem>
-              <ToggleGroupItem value="all" appearance="selected-filter">
-                {HOME_INBOX_COPY.all}
-              </ToggleGroupItem>
-            </ToggleGroup>
+    <ListSection
+      view={view}
+      sectionRef={sectionRef}
+      region={{ className: 'space-y-3', 'data-testid': 'home-inbox-list' }}
+      head={
+        <>
+          {(!recent || showMarkAllRead) && (
+            <div className="flex items-center justify-between gap-2">
+              {!recent && (
+                <ToggleGroup
+                  type="single"
+                  value={filter}
+                  onValueChange={(value) => {
+                    if (value === 'unread' || value === 'all') setFilter(value);
+                  }}
+                  variant="outline"
+                  size="sm"
+                  appearance="filter"
+                  className="w-fit"
+                  aria-label={HOME_INBOX_COPY.filterLabel}
+                >
+                  <ToggleGroupItem value="unread" appearance="selected-filter">
+                    {HOME_INBOX_COPY.unread}
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="all" appearance="selected-filter">
+                    {HOME_INBOX_COPY.all}
+                  </ToggleGroupItem>
+                </ToggleGroup>
+              )}
+              {showMarkAllRead && (
+                <Button type="button" variant="subtle" size="sm" className="ml-auto"
+                  disabled={readState.active || readState.singleReads > 0 || Object.keys(pendingActionCounts).length > 0}
+                  onClick={() => void readState.startBulkRead()}>
+                  {readState.active ? HOME_INBOX_COPY.markAllReading : HOME_INBOX_COPY.markAllRead}
+                </Button>
+              )}
+            </div>
           )}
-          {showMarkAllRead && (
-            <Button type="button" variant="subtle" size="sm" className="ml-auto"
-              disabled={readState.active || readState.singleReads > 0 || Object.keys(pendingActionCounts).length > 0}
-              onClick={() => void readState.startBulkRead()}>
-              {readState.active ? HOME_INBOX_COPY.markAllReading : HOME_INBOX_COPY.markAllRead}
-            </Button>
-          )}
-        </div>
-      )}
-      {bulk.kind === 'waiting' && <>
-        <p role="status" className="text-sm text-text-secondary">{HOME_INBOX_COPY.markAllReadResume(bulk.seconds)}</p>
-        {bulk.rows.length > 0 && <details className="text-sm text-text-secondary">
-          <summary>{HOME_INBOX_COPY.markAllReadWaiting(bulk.rows.length)}</summary>
-          <ul>{bulk.rows.map(row => <li key={row.id}>{row.summary}</li>)}</ul>
-        </details>}
-      </>}
-      {bulk.kind === 'finished' && <div role="status" className="text-sm text-text-secondary">
-        <p>{HOME_INBOX_COPY.markAllReadDone(bulk.succeeded)}</p>
-        {bulk.failures.size > 0 && <ul>
-          {[...bulk.failures].map(([message, count]) => <li key={message}>{HOME_INBOX_COPY.markAllReadFailed(count)} {message}</li>)}
-        </ul>}
-      </div>}
-      {bulk.kind === 'error' && <p role="status" className="text-sm text-text-secondary">{bulk.message}</p>}
-
-      {list.isPending ? (
+          {bulk.kind === 'waiting' && <>
+            <p role="status" className="text-sm text-text-secondary">{HOME_INBOX_COPY.markAllReadResume(bulk.seconds)}</p>
+            {bulk.rows.length > 0 && <details className="text-sm text-text-secondary">
+              <summary>{HOME_INBOX_COPY.markAllReadWaiting(bulk.rows.length)}</summary>
+              <ul>{bulk.rows.map(row => <li key={row.id}>{row.summary}</li>)}</ul>
+            </details>}
+          </>}
+          {bulk.kind === 'finished' && <div role="status" className="text-sm text-text-secondary">
+            <p>{HOME_INBOX_COPY.markAllReadDone(bulk.succeeded)}</p>
+            {bulk.failures.size > 0 && <ul>
+              {[...bulk.failures].map(([message, count]) => <li key={message}>{HOME_INBOX_COPY.markAllReadFailed(count)} {message}</li>)}
+            </ul>}
+          </div>}
+          {bulk.kind === 'error' && <p role="status" className="text-sm text-text-secondary">{bulk.message}</p>}
+        </>
+      }
+      waiting={
         <div className="space-y-2" aria-busy="true" data-testid="home-inbox-loading">
           <SkeletonRows count={3} size="compact" />
         </div>
-      ) : null}
-
-      {list.isError ? (
+      }
+      failed={
         <div className="flex items-center gap-3 py-5">
           <p className="text-sm text-accent-danger">{HOME_INBOX_COPY.error}</p>
-          <Button variant="subtle" size="sm" onClick={() => void list.refetch()}>
+          <Button variant="subtle" size="sm" onClick={view.retry}>
             {HOME_INBOX_COPY.retry}
           </Button>
         </div>
-      ) : null}
-
-      {!list.isPending && !list.isError && items.length === 0 ? (
+      }
+      empty={
         <div ref={emptyRef} tabIndex={-1}>
           <ListStateMessage
             variant="empty"
             title={filter === 'unread' ? HOME_INBOX_COPY.emptyUnread : HOME_INBOX_COPY.emptyAll}
           />
         </div>
-      ) : null}
-
-      {!list.isPending && !list.isError && items.length > 0 ? (
-        <TooltipProvider delayDuration={400}>
-          <ul
-            className={
-              recent
-                ? 'bg-surface-card'
-                : 'overflow-hidden rounded-md border border-border-subtle bg-surface-card'
-            }
-          >
-            {items.map((notification) => {
-              const target = fromConfirmed({ confirmedItems }, ({ confirmedItems: rows }) =>
-                rows.find((row) => row.id === notification.id)?.id);
-              return <NotificationRow
-                key={notification.id}
-                notification={notification}
-                compact={recent}
-                actorName={actorNames.get(String(notification.detail['actor_id'])) ?? null}
-                actionsDisabled={rowActionPending(notification.id)}
-                canWrite={target !== undefined}
-                onMarkRead={() => {
-                  if (!target) return;
-                  const read = readState.beginSingleRead();
-                  if (!read) return;
-                  rememberFocus(notification.id);
-                  markRead.mutate({ target, read });
-                }}
-                onArchive={() => {
-                  if (!target) return;
-                  rememberFocus(notification.id);
-                  archive.mutate(target);
-                }}
-              />;
-            })}
-          </ul>
-        </TooltipProvider>
-      ) : null}
-
-      {list.hasNextPage && (
-        <div className="flex justify-center">
-          <Button
-            variant="subtle"
-            size="sm"
-            disabled={list.isFetching}
-            onClick={() => void list.fetchNextPage()}
-          >
-            {list.isFetchingNextPage ? HOME_INBOX_COPY.loadingMore : HOME_INBOX_COPY.loadMore}
-          </Button>
-        </div>
-      )}
-    </section>
+      }
+      more={{ divider: false, onLoadMore: () => void list.fetchNextPage() }}
+    >
+      <TooltipProvider delayDuration={400}>
+        <ul
+          className={
+            recent
+              ? 'bg-surface-card'
+              : 'overflow-hidden rounded-md border border-border-subtle bg-surface-card'
+          }
+        >
+          {items.map((notification) => {
+            const target = fromConfirmed({ confirmedItems }, ({ confirmedItems: rows }) =>
+              rows.find((row) => row.id === notification.id)?.id);
+            return <NotificationRow
+              key={notification.id}
+              notification={notification}
+              compact={recent}
+              actorName={actorNames.get(String(notification.detail['actor_id'])) ?? null}
+              actionsDisabled={rowActionPending(notification.id)}
+              canWrite={target !== undefined}
+              onMarkRead={() => {
+                if (!target) return;
+                const read = readState.beginSingleRead();
+                if (!read) return;
+                rememberFocus(notification.id);
+                markRead.mutate({ target, read });
+              }}
+              onArchive={() => {
+                if (!target) return;
+                rememberFocus(notification.id);
+                archive.mutate(target);
+              }}
+            />;
+          })}
+        </ul>
+      </TooltipProvider>
+    </ListSection>
   );
 }
 

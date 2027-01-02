@@ -29,12 +29,14 @@ vi.mock('@ap/ui', async (importOriginal) => ({
   ListShell: ({
     toolbar,
     tabs,
-    list,
+    notice,
+      list,
     detailPanel,
   }: {
     toolbar?: { title?: ReactNode; actions?: ReactNode };
     tabs?: ReactNode;
-    list: ReactNode;
+    notice?: ReactNode;
+      list: ReactNode;
     detailPanel?: ReactNode;
   }) => (
     <main>
@@ -43,7 +45,7 @@ vi.mock('@ap/ui', async (importOriginal) => ({
         {toolbar?.actions}
       </header>
       <div data-testid="task-tabs">{tabs}</div>
-      {list}
+      {notice}{list}
       <aside data-testid="task-detail">{detailPanel}</aside>
     </main>
   ),

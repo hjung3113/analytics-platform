@@ -10,6 +10,8 @@ export interface ListShellProps {
   list: React.ReactNode;
   /** Optional tabs row below the toolbar (Inbox: untriaged/high/unassigned/…). */
   tabs?: React.ReactNode;
+  /** What the list says about itself, such as a failed re-read. It stands above the scroll area, so it covers neither toolbar nor row. */
+  notice?: React.ReactNode;
   /** Optional detail-panel intent. Forwarded to AppFrame's global slot. */
   detailPanel?: React.ReactNode;
   className?: string;
@@ -17,9 +19,9 @@ export interface ListShellProps {
 
 /**
  * ListShell — filter+list+detail routes (VOC inbox/my, Tasks, Findings, Evidence, Entity Links).
- * Layout: 50px toolbar + optional tabs + main list. detailPanel forwards to AppFrame slot.
+ * Layout: 50px toolbar + optional tabs + optional notice + main list. detailPanel forwards to AppFrame slot.
  */
-export function ListShell({ toolbar, list, tabs, detailPanel, className }: ListShellProps) {
+export function ListShell({ toolbar, list, tabs, notice, detailPanel, className }: ListShellProps) {
   useDetailPanelContent(detailPanel);
   return (
     <div
@@ -37,6 +39,7 @@ export function ListShell({ toolbar, list, tabs, detailPanel, className }: ListS
           {tabs}
         </div>
       )}
+      {notice}
       <div className="flex-1 min-h-0 overflow-y-auto">{list}</div>
     </div>
   );

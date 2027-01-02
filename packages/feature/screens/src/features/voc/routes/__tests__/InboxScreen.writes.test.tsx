@@ -42,6 +42,7 @@ vi.mock('../../components/list/VocList', () => ({
     </>
   ),
 }));
+vi.mock('../../hooks/useVocAreaChoices', () => ({ useVocAreaChoices: () => ({ offered: [], systemNames: new Map(), reads: [] }) }));
 vi.mock('../../components/VocAreaFilterSelect', () => ({
   VocAreaFilterSelect: ({ onChange }: { onChange: (next: string | undefined) => void }) => (
     <>

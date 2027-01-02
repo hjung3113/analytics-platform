@@ -897,6 +897,8 @@ describe('TaskBoardRoute', () => {
   it('shows task detail read errors with a retry that refetches the task', async () => {
     api.listTasks.mockImplementation(boardList([task]));
     api.getTask.mockRejectedValue(new Error('detail failed'));
+    // Only the detail fails: the board's own choices are answered.
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ items: [] }), { status: 200, headers: { 'content-type': 'application/json' } })));
     renderBoard();
 
     fireEvent.click(

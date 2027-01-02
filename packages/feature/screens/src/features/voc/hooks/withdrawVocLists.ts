@@ -1,15 +1,14 @@
-import { type Query, type QueryClient, type QueryKey, notifyManager } from '@tanstack/react-query';
+import { type QueryClient, type QueryKey, notifyManager } from '@tanstack/react-query';
 import { useCallback, useSyncExternalStore } from 'react';
 import { isListForbidden } from '../../../lib/cross-system/useListDenial';
 import { markVocListAnswer } from '../../../lib/cross-system/vocListRemoval';
 import { clearAnswer, settleRefused } from '../../../lib/query/refused-read';
 
 export type VocListFamilyName = 'triage' | 'inbox';
-export type VocListFamily = readonly ['vocs', VocListFamilyName];
 
 /** How many refusals each family has seen. It counts and does not use the clock, which can be set back. */
 const refusalEpochs = new WeakMap<QueryClient, Map<VocListFamilyName, number>>();
-/** The epoch in which a list got its rows. A refusal empties every cached list, so an older epoch means a list the cache had already let go. */
+/** The epoch in which a list got its rows. Rows from before a refusal stay under their own key; they never stand in for another one. */
 const answeredIn = new WeakMap<object, number>();
 const refusalListeners = new WeakMap<QueryClient, Map<VocListFamilyName, Set<() => void>>>();
 
@@ -57,8 +56,8 @@ function notifyVocListRefusal(client: QueryClient, family: VocListFamilyName): v
 }
 
 /**
- * Notifies mounted list hooks in the same operator family when a 403 clears cached answers,
- * so retained pages, placeholder data and later-page requests reset immediately.
+ * Notifies mounted list hooks in the same operator family when a 403 refuses one of them,
+ * so placeholder data and later-page requests reset immediately.
  */
 export function useVocListRefusalEpoch(client: QueryClient, family: VocListFamilyName | null): number {
   return useSyncExternalStore(
@@ -72,60 +71,9 @@ export function useVocListRefusalEpoch(client: QueryClient, family: VocListFamil
 }
 
 /**
- * Clears the other lists of an operator family after a 403, without passing the error on: each list has an answer of its own.
- * A 403 is about the reader, so it covers every tab, filter, pin and page. It can also be about one Managed System only; then the lists of
- * the others are read again, which is on the safe side.
- * A visible, enabled page chain with rows or a running read is asked once more. Other reads are only cleared. A chain already in error
- * without rows is left alone, so that two visible lists cannot keep asking each other. The triage chain itself, refused while it was
- * extending, still held its first page: like any visible list with rows it is cleared and asked once more, from page one.
- */
-function withdrawVocLists(
-  client: QueryClient,
-  family: VocListFamily,
-  refusedQuery?: Query,
-  refusedWhileExtending = false,
-): void {
-  const queries = client.getQueryCache().findAll({ queryKey: family });
-  const toClearOnly: Query[] = [];
-  const toClearAndAsk: Query[] = [];
-
-  for (const query of queries) {
-    if (query === refusedQuery) {
-      if (
-        family[1] === 'triage' &&
-        refusedWhileExtending &&
-        query.getObserversCount() > 0 &&
-        !query.isDisabled()
-      ) {
-        toClearAndAsk.push(query);
-      }
-      continue;
-    }
-    if (query.queryKey[2] !== 'pages' || !query.isActive()) {
-      toClearOnly.push(query);
-      continue;
-    }
-    if (query.state.status === 'error' && query.state.data === undefined && query.state.fetchStatus === 'idle') {
-      continue;
-    }
-    if (query.state.data !== undefined || query.state.fetchStatus !== 'idle') {
-      toClearAndAsk.push(query);
-    }
-  }
-
-  notifyManager.batch(() => {
-    for (const query of toClearOnly) clearAnswer(client, query);
-    for (const query of toClearAndAsk) clearAnswer(client, query);
-    for (const query of toClearAndAsk) {
-      if (query.isActive()) void query.fetch().catch(() => undefined);
-    }
-    notifyVocListRefusal(client, family[1]);
-  });
-}
-
-/**
- * Runs one page read of an operator VOC list. On a non-aborted 403 it drops this query's own answer
- * and withdraws its `family` (`null` for `my`, which stands alone). Other errors are left untouched.
+ * Runs one page read of an operator VOC list. A non-aborted 403 settles the query at once, and the cache listener has the other reads
+ * asked again. The mounted hooks of the `family` (`null` for `my`, which stands alone) hear of it, because they can show rows of another key. The
+ * triage chain, refused while it was extending, still held its first page, so like any visible list with rows it is asked once more.
  */
 export async function readVocList<T>(
   { client, family, queryKey, signal }: {
@@ -150,8 +98,14 @@ export async function readVocList<T>(
     const refused = issuing();
     // Read before settling, which ends the read and with it this mark.
     const refusedWhileExtending = refused?.state.fetchMeta?.fetchMore !== undefined;
-    if (refused) settleRefused(refused, error);
-    if (family !== null) withdrawVocLists(client, ['vocs', family], refused, refusedWhileExtending);
+    notifyManager.batch(() => {
+      if (refused) settleRefused(refused, error);
+      if (family === 'triage' && refused?.isActive() && refusedWhileExtending) {
+        clearAnswer(client, refused);
+        void refused.fetch().catch(() => undefined);
+      }
+      if (family !== null) notifyVocListRefusal(client, family);
+    });
     throw error;
   }
 }

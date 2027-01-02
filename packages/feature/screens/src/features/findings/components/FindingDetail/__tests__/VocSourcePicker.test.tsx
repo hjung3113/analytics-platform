@@ -181,10 +181,11 @@ describe('VocSourcePicker', () => {
     fetchMock.mockImplementation(async () =>
       jsonResponse({ code: 'internal.unexpected', message: 'Unavailable' }, 503),
     );
+    const searched = searchedFetchUrls(fetchMock.mock.calls).length;
     fireEvent.change(screen.getByPlaceholderText('VOC ID 또는 제목 검색'), {
       target: { value: '로그인 오류' },
     });
-    await waitFor(() => expect(searchedFetchUrls(fetchMock.mock.calls)).toHaveLength(2));
+    await waitFor(() => expect(searchedFetchUrls(fetchMock.mock.calls)).toHaveLength(searched + 1));
     expect(screen.queryByRole('option', { name: 'VOC-12 · 로그인 오류' })).not.toBeInTheDocument();
   });
 

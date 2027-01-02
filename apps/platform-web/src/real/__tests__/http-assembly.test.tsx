@@ -945,7 +945,7 @@ describe('a feature 401 of an earlier sign-in (#4342)', () => {
           expect(app.server.bootstraps).toBe(2);
           app.expectDraftKept();
           expect(app.container).not.toHaveTextContent('synthetic-second');
-          await act(async () => { fireEvent.click(view.getByRole('button', { name: '다시 확인' })); });
+          await act(async () => { fireEvent.click(view.getByRole('button', { name: '다시 시도' })); });
         }
         await waitFor(() => expect(app.reload).toHaveBeenCalledOnce());
         await settle();

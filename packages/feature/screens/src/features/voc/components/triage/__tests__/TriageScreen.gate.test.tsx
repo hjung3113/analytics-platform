@@ -274,6 +274,33 @@ it('keeps the workbench the scope admitted while a failed point check is read ag
   expect(screen.getByTestId('editor')).toBe(editor);
 });
 
+describe('a right that is gone', () => {
+  it.each([
+    ['the check of the chosen System', { managedSystem: SYSTEM }, checkKey(SYSTEM), () => { answers.check = NOT_APPROVED; }],
+    ['the scope without a chosen System', {}, SCOPE_KEY, () => { answers.scope = ok({ scope: { kind: 'scoped', managed_system_ids: [] } }); }],
+  ] as [string, Record<string, string>, readonly unknown[], () => void][])('draws no old row after %s said so, when it is left and opened again while every read fails (#5016)', async (_name, initial, key, take) => {
+    const view = mount(initial);
+    await workbench();
+    expect((await screen.findAllByText(ROW.title)).length).toBeGreaterThan(0);
+    take();
+    await reread(key);
+    expect(await screen.findByRole('heading', { name: '분류', level: 2 })).toBeInTheDocument();
+    expect(screen.queryByText(ROW.title)).toBeNull();
+    view.unmount();
+
+    vi.stubGlobal('fetch', vi.fn(async () => failWith(503)()));
+    await act(async () => { await client.invalidateQueries({ refetchType: 'none' }); });
+    let drawn = false;
+    const watch = new MutationObserver(() => { drawn ||= (document.body.textContent ?? '').includes(ROW.title); });
+    watch.observe(document.body, { childList: true, subtree: true, characterData: true });
+    mount(initial);
+    await wait(300);
+    watch.disconnect();
+    expect(drawn || (document.body.textContent ?? '').includes(ROW.title)).toBe(false);
+    expect(queryWorkbench()).toBeNull();
+  });
+});
+
 describe('another target', () => {
   it('does not carry the answer of one Managed System to the next', async () => {
     answers.check = (system) => (system === SYSTEM ? APPROVED() : failWith(503)());
@@ -558,16 +585,17 @@ describe('the queue is read again', () => {
     });
   });
 
-  it('withdraws the other tabs of the queue too', async () => {
+  it('keeps the other tabs of the queue, with the notice when they cannot be read again', async () => {
     await openQueue();
     act(() => setSearch({ view: 'triage', tab: 'high', selected: VOC }));
     await waitFor(() => expect(rows()).not.toHaveLength(0));
     await refuseQueue();
     queue = failWith(503);
     act(() => setSearch({ view: 'triage', tab: 'untriaged', selected: VOC }));
-    expect(rows()).toHaveLength(0);
+    expect(rows()).not.toHaveLength(0);
     await wait(1500);
-    expectLoadError();
+    expect(rows()).not.toHaveLength(0);
+    expect(screen.getByText('최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.')).toBeInTheDocument();
   });
 
   it('withdraws every page when a later page is refused, and opens on a good read', async () => {

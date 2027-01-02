@@ -19,7 +19,7 @@ const peers = vi.hoisted(() => {
       page: { has_more: true },
     }],
   };
-  return { data, hasNextPage: true };
+  return { data, hasNextPage: true, fetchStatus: 'idle', fetchNextPage: vi.fn() };
 });
 
 vi.mock('../../../hooks/useAddClusterMember', () => ({
@@ -32,13 +32,14 @@ vi.mock('../../../hooks/useCandidatePeers', () => ({
     confirmed: peers.data,
     isPending: false,
     isFetching: false,
+    fetchStatus: peers.fetchStatus,
     failed: false,
     rereadFailed: false,
     refetch: vi.fn(),
     hasNextPage: peers.hasNextPage,
     isFetchingNextPage: false,
     isFetchNextPageError: false,
-    fetchNextPage: vi.fn(),
+    fetchNextPage: peers.fetchNextPage,
   }),
 }));
 
@@ -49,6 +50,7 @@ const candidateId = '60000000-0000-0000-0000-000000000006';
 describe('AddVocModal paging control (#5131)', () => {
   beforeEach(() => {
     peers.hasNextPage = true;
+    peers.fetchStatus = 'idle';
   });
 
   it.each([
@@ -75,6 +77,15 @@ describe('AddVocModal paging control (#5131)', () => {
       expect(done === null).toBe(true);
       expect(more.isConnected).toBe(false);
     }
+  });
+
+  it('keeps the next page waiting while the whole read waits for the network (#5016)', () => {
+    peers.fetchStatus = 'paused';
+    render(<AddVocModal open clusterId="cluster-1" writeTarget={fromConfirmed({}, () => 'cluster-1')} onClose={vi.fn()} />);
+    const more = screen.getByRole('button', { name: '더 불러오기' });
+    expect(more).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(more);
+    expect(peers.fetchNextPage).not.toHaveBeenCalled();
   });
 
   it('does not keep the place of a finished pager for another search', async () => {

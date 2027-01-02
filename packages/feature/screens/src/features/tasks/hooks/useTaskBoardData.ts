@@ -1,6 +1,7 @@
 import { listAllTasks } from '../../../lib/api/list-all';
 import { listTasks } from '../../../lib/api/tasks';
 import { concreteListSystemId } from '../../../lib/cross-system/useListDenial';
+import { answeredEmpty } from '../../../lib/query/list-view';
 import { placeholderDataForSearchOnly } from '../../../lib/query/placeholder-data-for-search';
 import type { ListTasksResponse, TaskDto, TaskStatus } from '@ap/feature-shared';
 import { type QueryKey, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -77,6 +78,8 @@ export function taskBoardColumnOptions(
 }
 
 const NO_TASKS: TaskDto[] = [];
+const loadedRows = (data: { pages: readonly ListTasksResponse[] } | undefined) =>
+  data?.pages.reduce((sum, page) => sum + page.items.length, 0) ?? 0;
 
 function useBoardColumn(
   status: TaskStatus,
@@ -170,6 +173,8 @@ export function useTaskBoardData({
   const withProjection = (column: typeof backlog, index: number) => ({
     status: column.status,
     query: column.query,
+    /** What the list itself answered, before the moves in flight are laid over it. */
+    serverRows: loadedRows(column.query.data),
     items: projectedColumns[index]?.items ?? NO_TASKS,
     total: projectedColumns[index]?.total,
   });
@@ -196,12 +201,12 @@ export function useTaskBoardData({
     [statusGrouping, projectedColumns, openItems],
   );
   const serverEmpty = statusGrouping
-    ? rawColumns.every(({ query }) => query.isSuccess && !query.isPlaceholderData &&
-      query.data?.pages.every((page) => page.items.length === 0))
-    : openSet.isSuccess && !openSet.isPlaceholderData && rawOpenItems.length === 0;
+    ? answeredEmpty(rawColumns.map(({ query }) => query), rawColumns.reduce((sum, { query }) => sum + loadedRows(query.data), 0))
+    : answeredEmpty([openSet], rawOpenItems.length);
   const selectedTask = React.useMemo(
     () => projectTaskDetail(readableDetail, statusView.status), [readableDetail, statusView]);
-  return { columns, openSet, openItems, openKey, loaded, serverEmpty, selectedTask, statusView };
+  const readKeys = statusGrouping ? rawColumns.map(({ queryKey }) => queryKey) : [openKey];
+  return { columns, openSet, openItems, openKey, loaded, readKeys, serverEmpty, selectedTask, statusView };
 }
 
 /** Operational totals: board scope and `q` only, never the personal filters. */
@@ -238,15 +243,14 @@ function useBoardSummary(kind: TaskBoardSummaryKind, scope: TaskBoardScope) {
     staleTime: 30_000,
   });
   const rawTotal = query.data?.page?.total;
-  const empty =
-    query.isSuccess && !query.isPlaceholderData && (rawTotal ?? query.data.items.length) === 0;
+  const empty = answeredEmpty([query], rawTotal ?? query.data?.items.length ?? 0);
   const total =
     query.isPlaceholderData &&
     rawTotal === 0 &&
     concreteListSystemId(scope.managedSystem) !== undefined
       ? undefined
       : rawTotal;
-  return { total, empty };
+  return { query, total, empty, emptyList: empty && queryKey };
 }
 
 export function useTaskBoardSummary(scope: TaskBoardScope) {
@@ -257,6 +261,8 @@ export function useTaskBoardSummary(scope: TaskBoardScope) {
     all: all.total,
     unassigned: unassigned.total,
     doing: doing.total,
+    reads: [all.query, unassigned.query, doing.query],
+    emptyLists: [all.emptyList, unassigned.emptyList, doing.emptyList],
     empty: {
       all: all.empty,
       unassigned: unassigned.empty,

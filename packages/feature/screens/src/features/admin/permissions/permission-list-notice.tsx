@@ -1,17 +1,19 @@
 import { Button } from '@ap/ui';
 import { ListStateMessage } from '../../../components/ListStateMessage';
 
+import { type ListRead, type ListView, listView } from '../../../lib/query/list-view';
 import { adminListDenied, type useWorkspaceAdmin } from '../../../lib/api/admin-read-denial';
 
 type Admin = Pick<ReturnType<typeof useWorkspaceAdmin>, 'allowed' | 'pending' | 'failed'>;
-type ListQuery = { isPending: boolean; isError: boolean; error: unknown };
 
-export function permissionListState(admin: Admin, query: ListQuery) {
-  if (adminListDenied(admin, query.error)) return 'denied';
-  if (admin.failed) return 'error';
-  if (admin.pending || query.isPending) return 'loading';
-  if (query.isError) return 'error';
-  return 'ready';
+/** The workspace-admin check stands in front of the whole list, so callers hold rows back until it allows them. */
+export function permissionListView(admin: Admin & { refetch?: () => unknown }, query: ListRead, rows: number): ListView {
+  return listView({
+    reads: [query],
+    rows,
+    denied: adminListDenied(admin, query.error),
+    gate: { state: admin.failed ? 'error' : admin.pending ? 'checking' : 'unchecked', retry: () => void admin.refetch?.() },
+  });
 }
 
 /**
@@ -21,33 +23,31 @@ export function permissionListState(admin: Admin, query: ListQuery) {
  */
 export type PermissionListNoticeLayout = 'panel' | 'inline';
 
-export function PermissionListNotice({ admin, query, empty, copy, retry, layout = 'panel' }: {
-  admin: Admin;
-  query: ListQuery;
-  empty: boolean;
+export function PermissionListNotice({ view, copy, retry, layout = 'panel' }: {
+  view: ListView;
   copy: { loading: string; denied: string; error: string; empty: string };
-  retry?: { label: string; run: () => void };
+  retry?: string;
   layout?: PermissionListNoticeLayout;
 }) {
-  const state = permissionListState(admin, query);
   const inline = layout === 'inline';
-  const retryButton = retry && <Button size="sm" variant="secondary" onClick={retry.run}>{retry.label}</Button>;
-  switch (state) {
-    case 'loading':
+  const retryButton = retry && <Button size="sm" variant="secondary" onClick={view.retry}>{retry}</Button>;
+  switch (view.body) {
+    case 'waiting':
       return inline
         ? <p role="status">{copy.loading}</p>
         : <p className="p-6 text-sm text-text-muted">{copy.loading}</p>;
-    case 'denied':
+    case 'refused':
       return inline
         ? <p role="alert">{copy.denied}</p>
         : <p role="alert" className="p-6 text-sm text-text-danger-label">{copy.denied}</p>;
-    case 'error':
+    case 'failed':
       if (inline) return <div role="alert">{copy.error}{retryButton && <> {retryButton}</>}</div>;
       return retryButton
         ? <div role="alert" className="p-6 text-sm text-text-danger-label">{copy.error} {retryButton}</div>
         : <p role="alert" className="p-6 text-sm text-text-danger-label">{copy.error}</p>;
-    case 'ready':
-      if (!empty) return null;
+    case 'rows':
+      return null;
+    case 'empty':
       return inline
         ? <div className="px-5 py-3"><ListStateMessage variant="empty" align="start" title={copy.empty} /></div>
         : <ListStateMessage variant="empty" title={copy.empty} />;

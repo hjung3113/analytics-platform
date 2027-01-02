@@ -1,6 +1,7 @@
 import { CancelledError, hashKey, type QueryKey, useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { useVocListRemovalRevision } from '../../../lib/cross-system/vocListRemoval';
+import { hasFetchedAnswer } from '../../../lib/query/read-retention';
 import { isFinalAnswer } from '../../../lib/query/refused-read';
 import { useCheckQuery, useReadStarts } from '../../../lib/query/use-read';
 import { useReadOutcome } from '../../../lib/query/useReadOutcome';
@@ -88,16 +89,23 @@ export function useTriagePages({ managedSystemId, tab, filters, pinVocId, enable
   if (selected) items.unshift(selected);
   const error = list.isFetchNextPageError && !extensionFailed ? null : list.error;
 
+  const hasMore = last !== undefined && nextCursor(last) !== undefined;
+
   return {
     ...list,
+    // The chain as far as this visit reads it.
+    hasMore,
+    hasNextPage: hasMore,
+    isFetchingNextPage: waiting && list.isFetching,
+    pageError: extensionFailed,
+    isFetchNextPageError: extensionFailed,
+    // A queue emptied by a removal on this screen is no answer while it is read again.
+    isPlaceholderData: (list.isFetching || error !== null) && !hasFetchedAnswer(client, hashKey(queryKey)),
     data: last === undefined ? undefined : { ...last, items },
     selectionRead: id === undefined ? undefined : { outcome, busy: pin.fetchStatus !== 'idle', refetch: pin.refetch },
     error,
     isError: error !== null,
     isSuccess: last !== undefined && error === null,
-    hasMore: last !== undefined && nextCursor(last) !== undefined,
-    pageError: loaded > 0 && (extensionFailed || list.isRefetchError),
-    isFetchingNextPage: waiting && list.isFetching,
     // A removal updated the rows locally. Only a read can confirm them.
     markedStale,
     loadMore: () => {
@@ -107,9 +115,7 @@ export function useTriagePages({ managedSystemId, tab, filters, pinVocId, enable
       if (depth === loaded && list.isFetchNextPageError) void fetchNextPage({ cancelRefetch: false });
     },
     retryPage: () => {
-      if (!enabled) return;
-      if (extensionFailed) void fetchNextPage({ cancelRefetch: false });
-      else void list.refetch();
+      if (enabled) void fetchNextPage({ cancelRefetch: false });
     },
   };
 }

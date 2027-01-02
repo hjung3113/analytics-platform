@@ -50,6 +50,8 @@ export interface SurveyListProps {
   actorNamesById?: ReadonlyMap<string, string> | undefined;
   /** The system selected in the list Context; `survey.manage` is granted per system, so the in-place request needs it. */
   requestManagedSystemId?: string | undefined;
+  /** Places the toolbar and the rows, which share their filters. Without it they stand in one box. */
+  children?: (parts: { head?: React.ReactNode; body: React.ReactNode }) => React.ReactNode;
 }
 
 export function SurveyList({
@@ -68,6 +70,7 @@ export function SurveyList({
   managedSystemNamesById,
   actorNamesById,
   requestManagedSystemId,
+  children = ({ head, body }) => <div data-testid="survey-list">{head}{body}</div>,
 }: SurveyListProps) {
   const { canLink } = useHostSeam();
   const hostTarget = useHostPrimaryActionTarget();
@@ -82,7 +85,7 @@ export function SurveyList({
       `${survey.display_id} ${survey.title}`.toLowerCase().includes(search.toLowerCase()),
   );
   if (isLoading)
-    return viewMode === 'list' ? (
+    return children({ body: viewMode === 'list' ? (
       <SurveyTable busy>
         <SurveyTableLoadingRow />
         <SurveyTableLoadingRow />
@@ -91,9 +94,9 @@ export function SurveyList({
       <div className="space-y-2 p-4" data-testid="survey-list-skeleton">
         <SkeletonRows count={2} size="regular" />
       </div>
-    );
+    ) });
   if (error)
-    return (
+    return children({ body: (
       <div data-testid="survey-list-error">
         <ListStateMessage
           variant="error"
@@ -102,7 +105,7 @@ export function SurveyList({
           {...(onRetry !== undefined ? { action: { label: '다시 시도', onClick: onRetry } } : {})}
         />
       </div>
-    );
+    ) });
   const activeConditions = [
     ...urlFilters.map((filter) => filter.label),
     ...(status !== 'all' ? [`상태: ${surveyStatusLabel(status)}`] : []),
@@ -123,8 +126,8 @@ export function SurveyList({
         ? surveys.length
         : surveys.filter((survey) => survey.status === tab.value).length,
   }));
-  return (
-    <div data-testid="survey-list">
+  return children({ head: (
+    <>
       <ListToolbar
         tabs={toolbarTabs}
         activeTab={status}
@@ -188,6 +191,8 @@ export function SurveyList({
           className="mx-5 my-2"
         />
       )}
+    </>
+  ), body: (
       <div id={SURVEY_LIST_PANEL_ID} role="tabpanel" aria-labelledby={`survey-tab-${status}`}>
         {visible.length === 0 ? (
           isFilteredEmpty ? (
@@ -328,6 +333,5 @@ export function SurveyList({
           </div>
         )}
       </div>
-    </div>
-  );
+  ) });
 }

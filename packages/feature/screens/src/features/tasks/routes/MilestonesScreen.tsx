@@ -1,7 +1,9 @@
+import { ListFrame } from '../../../components/ListFrame';
 import { actorLabelsById } from '../../../lib/cross-system/actor-labels';
 import { personFallbackLabel } from '@ap/ui';
 import { ListStateMessage } from '../../../components/ListStateMessage';
 import { ScopedListDenialCard } from '../../../components/ScopedListDenialCard';
+import { answeredEmpty, listView } from '../../../lib/query/list-view';
 import { listMilestones } from '../../../lib/api/milestones';
 import { GLOSSARY } from '../../../lib/copy/glossary';
 import { PERMISSION_BLOCKED_REASONS } from '../../../lib/copy/permission-reasons';
@@ -19,7 +21,6 @@ import {
   Button,
   DirtyConfirmation,
   Input,
-  ListShell,
   ListToolbar,
   type ListToolbarTab,
 } from '@ap/ui';
@@ -188,17 +189,15 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
   const analyticsAreasQuery = useQuery(analyticsAreasCatalogQuery());
 
   const items = React.useMemo(() => listQuery.data?.items ?? [], [listQuery.data?.items]);
-  const listReadSucceeded = listQuery.isSuccess && !listQuery.isPlaceholderData;
-  const primarySettled = listReadSucceeded || listQuery.isError;
-  const primaryEmpty = listReadSucceeded && items.length === 0;
-  const countReadSucceeded = countQuery.isSuccess && !countQuery.isPlaceholderData;
-  const countEmpty = countReadSucceeded && (countQuery.data?.items.length ?? 0) === 0;
+  const countEmpty = answeredEmpty([countQuery], countQuery.data?.items.length ?? 0);
   const scopedPermission = useScopedEmptyListPermission({
     capability,
     managedSystemId: managedSystem,
-    empty: primarySettled && (primaryEmpty || countEmpty),
+    emptyLists: [
+      answeredEmpty([listQuery], items.length) && milestoneListKey(managedSystem, activeTab),
+      countEmpty && !listQuery.isPending && milestoneCountKey(managedSystem),
+    ],
   });
-  const scopeCheckFailed = primaryEmpty && scopedPermission.state === 'error';
   const { denied, cardProps } = useListDenial({
     error: listQuery.error,
     forbidden: 'permission',
@@ -207,11 +206,12 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
     identity: activeTab,
     ...(!creating && !detailTitleDirty ? { drawer: { selectedId, close: closeMilestone } } : {}),
   });
+  const view = listView({ reads: [listQuery], beside: [countQuery], rows: items.length, gate: scopedPermission, denied });
   // The unfiltered counts can settle independently of the visible list.
   // Show values only after both reads and any scoped-empty permission check are usable.
-  const listVerified = listReadSucceeded &&
+  const listVerified = listQuery.isSuccess &&
     (scopedPermission.state === 'unchecked' || scopedPermission.state === 'allowed');
-  const countsUnavailable = denied || !listVerified || !countReadSucceeded;
+  const countsUnavailable = denied || !listVerified || !countQuery.isSuccess;
   const countItems = React.useMemo(
     () => (countsUnavailable ? [] : (countQuery.data?.items ?? [])),
     [countsUnavailable, countQuery.data?.items],
@@ -246,10 +246,8 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
       : []),
     ...(search.trim() !== '' ? [`검색: ${search.trim()}`] : []),
   ].join(' · ');
-  const countsConfirmEmpty =
-    countQuery.isSuccess && !countQuery.isFetching && countQuery.data?.items.length === 0;
   const filteredEmpty =
-    shown.length === 0 && filterDescription !== '' && (items.length > 0 || !countsConfirmEmpty);
+    shown.length === 0 && filterDescription !== '' && (items.length > 0 || !countEmpty);
 
   const summary = React.useMemo(
     () => ({
@@ -358,12 +356,12 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
   // R6 (Astra P2) — list loading/denied/error present INSIDE the list slot:
   // the shell and the detail slot keep their lifetime across tab refetches,
   // so uncached tab switches can no longer destroy create or title drafts.
-  // Retained rows stay hidden on a settled list error, and the counts read
-  // keeps its own independent suppression.
+  // Rows stay on a failed re-read; the counts are blank until they are read.
   return (
     <>
-      <ListShell
-        list={
+      <ListFrame
+        view={view}
+        head={
           <>
             {/* Keep the hosted action mounted through loading so the denial
                 focus handler can move focus when the button disappears. */}
@@ -426,82 +424,66 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
               <div className="flex-1" />
             </div>
             </>}
-
-            <div className="min-h-0 flex-1 overflow-y-auto">
-              {listQuery.isLoading || (primaryEmpty && scopedPermission.state === 'checking') ? (
-                <div className="p-4 text-sm text-text-muted">{GLOSSARY.milestoneListLoading}</div>
-              ) : denied ? (
-                <ScopedListDenialCard
-                  {...cardProps}
-                  category={MILESTONE_COPY.listTitle}
-                  reason={PERMISSION_BLOCKED_REASONS.milestoneList}
-                  returnRouteIntent="/tasks?view=milestones"
-                  capability={capability}
-                  recoverToMyVocs
-                />
-              ) : scopeCheckFailed || listQuery.error ? (
-                <ListStateMessage
-                  variant="error"
-                  title={MILESTONE_COPY.listError}
-                  body="잠시 후 다시 시도하세요."
-                  action={{
-                    label: '다시 시도',
-                    onClick: scopeCheckFailed ? scopedPermission.retry : () => void listQuery.refetch(),
-                  }}
-                />
-              ) : (
-                <>
-                  {shown.map((milestone) => {
-                    const areaName =
-                      milestone.analytics_area_id !== null
-                        ? analyticsAreaNamesById.get(milestone.analytics_area_id)
-                        : undefined;
-                    const ownerName = actorNamesById.get(milestone.owner_actor_id);
-                    return (
-                      <MilestoneRow
-                        key={milestone.id}
-                        milestone={milestone}
-                        selected={milestone.id === selectedId}
-                        managedSystemName={
-                          managedSystemNamesById.get(milestone.primary_managed_system_id) ??
-                          '시스템'
-                        }
-                        {...(areaName !== undefined ? { areaName } : {})}
-                        {...(ownerName !== undefined ? { owner: { display_name: ownerName } } : {})}
-                        ownerPending={actorsPending}
-                        onSelect={selectMilestone}
-                      />
-                    );
-                  })}
-                  {shown.length === 0 &&
-                    (filteredEmpty ? (
-                      <ListStateMessage
-                        variant="filtered"
-                        title={MILESTONE_COPY.filteredEmpty}
-                        body={`선택한 조건: ${filterDescription}`}
-                        action={{
-                          label: '필터 초기화',
-                          focusTarget: searchInputRef,
-                          onClick: () => {
-                            setActiveTab('all');
-                            setSearch('');
-                          },
-                        }}
-                      />
-                    ) : (
-                      // Prototype-verbatim copy retains this surface's lowercase spelling.
-                      <ListStateMessage
-                        variant="empty"
-                        title={MILESTONE_COPY.emptyTitle}
-                        body={MILESTONE_COPY.emptyBody}
-                      />
-                    ))}
-                </>
-              )}
-            </div>
           </>
         }
-      />
+        waiting={GLOSSARY.milestoneListLoading}
+        failed={MILESTONE_COPY.listError}
+        refused={
+          <ScopedListDenialCard
+            {...cardProps}
+            category={MILESTONE_COPY.listTitle}
+            reason={PERMISSION_BLOCKED_REASONS.milestoneList}
+            returnRouteIntent="/tasks?view=milestones"
+            capability={capability}
+            recoverToMyVocs
+          />
+        }
+      >
+        {shown.map((milestone) => {
+          const areaName =
+            milestone.analytics_area_id !== null
+              ? analyticsAreaNamesById.get(milestone.analytics_area_id)
+              : undefined;
+          const ownerName = actorNamesById.get(milestone.owner_actor_id);
+          return (
+            <MilestoneRow
+              key={milestone.id}
+              milestone={milestone}
+              selected={milestone.id === selectedId}
+              managedSystemName={
+                managedSystemNamesById.get(milestone.primary_managed_system_id) ??
+                '시스템'
+              }
+              {...(areaName !== undefined ? { areaName } : {})}
+              {...(ownerName !== undefined ? { owner: { display_name: ownerName } } : {})}
+              ownerPending={actorsPending}
+              onSelect={selectMilestone}
+            />
+          );
+        })}
+        {shown.length === 0 && (filteredEmpty ? (
+          <ListStateMessage
+            variant="filtered"
+            title={MILESTONE_COPY.filteredEmpty}
+            body={`선택한 조건: ${filterDescription}`}
+            action={{
+              label: '필터 초기화',
+              focusTarget: searchInputRef,
+              onClick: () => {
+                setActiveTab('all');
+                setSearch('');
+              },
+            }}
+          />
+        ) : (
+          // Prototype-verbatim copy retains this surface's lowercase spelling.
+          <ListStateMessage
+            variant="empty"
+            title={MILESTONE_COPY.emptyTitle}
+            body={MILESTONE_COPY.emptyBody}
+          />
+        ))}
+      </ListFrame>
       {/* B2d: the selected row stays in the list; the detail fills the host's
           detail frame. B2e: the create block takes the same place until it is
           submitted or cancelled. Rendered in place, not through ListShell's

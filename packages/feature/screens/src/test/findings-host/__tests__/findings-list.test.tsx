@@ -32,11 +32,13 @@ vi.mock('@ap/ui', async () => {
     ListShell: ({
       toolbar,
       tabs,
+      notice,
       list,
       detailPanel,
     }: {
       toolbar?: { title: string; subtitle?: string; actions?: React.ReactNode };
       tabs?: React.ReactNode;
+      notice?: React.ReactNode;
       list: React.ReactNode;
       detailPanel?: React.ReactNode;
     }) => (
@@ -49,7 +51,7 @@ vi.mock('@ap/ui', async () => {
           </header>
         )}
         {tabs && <div data-testid="list-shell-tabs">{tabs}</div>}
-        <main>{list}</main>
+        <main>{notice}{list}</main>
         <aside data-testid="list-shell-detail-slot">{detailPanel}</aside>
       </div>
     ),
@@ -152,6 +154,7 @@ vi.mock('../../../components/request-access-button', () => ({
 }));
 
 vi.mock('../../../features/findings/hooks/useFindingsList', () => ({
+  findingsPagesKey: (...args: unknown[]) => ['findings', 'pages', args],
   useFindingsPages: (...args: unknown[]) => {
     const result = useFindingsListMock(...args);
     return {

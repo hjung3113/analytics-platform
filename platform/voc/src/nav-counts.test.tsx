@@ -197,11 +197,10 @@ describe('navCounts slot', () => {
       expect(listStatus()).toBe('error');
 
       if (denied) {
-        await waitFor(() => {
-          expect(featureQueryClient.getQueryData(countsKey)).toBeUndefined();
-          expect(badge()).toBe('');
-        });
-        expect(featureQueryClient.getQueryState(countsKey)?.fetchStatus).toBe('fetching');
+        // The counts are asked again in place.
+        await waitFor(() => expect(featureQueryClient.getQueryState(countsKey)?.fetchStatus).toBe('fetching'));
+        expect(featureQueryClient.getQueryData(countsKey)).toEqual(cachedCounts);
+        expect(badge()).toBe('12');
         view.rerender(content());
         expect(countRequests()).toEqual([ALL, ALL]);
         await act(async () => { releaseCounts(json(freshCounts)); });
@@ -309,7 +308,7 @@ describe('hosted Inbox list denial', () => {
     expect(screen.queryByRole('button', { name: '더 불러오기' })).toBeNull();
   });
 
-  it('loads an earlier tab afresh when returning after a different tab is denied', async () => {
+  it('keeps an earlier tab and asks it again when returning after a different tab is denied', async () => {
     let denied = false;
     const calls = stubFetch(path => {
       if (!isList(path)) return json({ items: [] });
@@ -324,12 +323,12 @@ describe('hosted Inbox list denial', () => {
     await visit('/flow/inbox?tab=high');
     await blocked();
     await visit('/flow/inbox');
-    expect(screen.queryByText(ROW.title)).toBeNull();
-    expect(screen.queryByText(SUMMARY)).toBeNull();
+    expect(screen.getByText(ROW.title)).toBeTruthy();
+    expect(screen.getByText(SUMMARY)).toBeTruthy();
     await waitFor(() => expect(calls.filter(isList)).toHaveLength(3));
   });
 
-  it('closes the focused drawer and evicts its cached content when only the list is denied', async () => {
+  it('closes the focused drawer and leaves its cached content out of date when only the list is denied', async () => {
     let denied = false;
     const detail = {
       ...ROW, title: 'Cached VOC detail',
@@ -355,9 +354,10 @@ describe('hosted Inbox list denial', () => {
     await blocked();
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(new URLSearchParams(window.location.search).has('focus')).toBe(false);
-    expect(featureQueryClient.getQueryState(DETAIL_KEY)).toBeUndefined();
-    expect(featureQueryClient.getQueryState(CONVERSATION_KEY)).toBeUndefined();
+    expect(featureQueryClient.getQueryState(DETAIL_KEY)).toMatchObject({ data: { title: detail.title }, isInvalidated: true });
+    expect(featureQueryClient.getQueryState(CONVERSATION_KEY)).toMatchObject({ data: { items: ['Cached conversation'] }, isInvalidated: true });
     expect(calls.filter(isList).length).toBeLessThanOrEqual(2);
-    expect(calls.filter(path => path === `/api/features/vocs/${ID}`)).toHaveLength(1);
+    // The refusal asks the open record again once (#5016); the closing drawer ends that read.
+    expect(calls.filter(path => path === `/api/features/vocs/${ID}`)).toHaveLength(2);
   });
 });

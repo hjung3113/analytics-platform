@@ -3,7 +3,7 @@
 // banners, VocList) and composes it with the detail the host renders for the selected VOC, so this
 // module never imports the detail tree. URL state: see useInboxState.
 
-import { ListLoadMore } from '../../../components/ListLoadMore';
+import { ListFrame } from '../../../components/ListFrame';
 import { ListDenialFocus } from '../../../components/ListAccessRequestPanel';
 import { MyVocsRecoveryLink } from '../../../components/MyVocsRecoveryLink';
 import { PermissionRecheckAction } from '../../../components/PermissionRecheckAction';
@@ -22,7 +22,6 @@ import {
   ActiveFilterBar,
   Button,
   ListFilterButton,
-  ListShell,
   ListSortButton,
   ListToolbar,
   PermissionBlockedPanel,
@@ -69,7 +68,8 @@ export function InboxScreen({ view, renderDetail }: InboxScreenProps): React.Rea
     vocList,
     items,
     outOfScopeSummary,
-    listError,
+    listed,
+    areaChoices,
     permissionError,
     requestable,
     request,
@@ -167,7 +167,7 @@ export function InboxScreen({ view, renderDetail }: InboxScreenProps): React.Rea
   const mineEmptyTitle = mineFiltered
     ? VOC_AREA_FILTER_EMPTY_COPY.title
     : VOC_INBOX_ASSIGNMENT_COPY[lang].mineEmpty;
-  const list = (
+  const head = (
     <>
       {!showToolbar && deniedCreateAction}
       {showToolbar && <ListToolbar
@@ -194,7 +194,7 @@ export function InboxScreen({ view, renderDetail }: InboxScreenProps): React.Rea
               />
               <VocAreaFilterSelect
                 value={area}
-                managedSystemId={search.managedSystem}
+                choices={areaChoices}
                 onChange={handleAreaChange}
               />
               <ListFilterButton
@@ -240,6 +240,24 @@ export function InboxScreen({ view, renderDetail }: InboxScreenProps): React.Rea
           className="mx-4 my-2"
         />
       )}
+    </>
+  );
+
+  const detailPanel =
+    search.selected !== undefined
+      ? renderDetail(search.selected, {
+          managedSystemId: keptSystemId ?? search.managedSystem,
+          onClose: handlePanelClose,
+        })
+      : undefined;
+
+  return (
+    <ListFrame
+      view={listed}
+      head={head}
+      more={{ onLoadMore: () => void vocList.fetchNextPage() }}
+      {...(detailPanel !== undefined ? { detailPanel } : {})}
+    >
       {(permissionError !== null || requestTarget !== undefined) && (
         <ListDenialFocus container={deniedRef} {...(permissionError !== null ? { className: 'm-4 space-y-3' } : {})}>
           {requestTarget ? (
@@ -286,19 +304,9 @@ export function InboxScreen({ view, renderDetail }: InboxScreenProps): React.Rea
           {outOfScopeBanner}
           <VocList
             items={items}
-            // Treat any pending read (including offline-paused reads) as loading so an
-            // unanswered list never renders the empty state. Placeholder data keeps the
-            // previous page's rows mounted while the next key loads; an empty previous
-            // page stays on the skeleton branch. A real error replaces placeholder data.
-            loading={
-              vocList.isPending ||
-              vocList.isLoading ||
-              vocList.isPlaceholderData ||
-              (items.length === 0 &&
-                (vocList.isFetching || vocList.fetchStatus === 'fetching' || vocList.fetchStatus === 'paused'))
-            }
-            hasMore={vocList.hasNextPage}
-            error={listError ?? null}
+            loading={listed.body === 'waiting'}
+            hasMore={listed.body === 'rows'}
+            error={listed.body === 'failed' ? (listed.error as Error) : null}
             selectedId={search.selected ?? null}
             onSelect={handleRowSelect}
             view={view}
@@ -309,31 +317,11 @@ export function InboxScreen({ view, renderDetail }: InboxScreenProps): React.Rea
             searching={isSearching}
             areaFiltered={view === 'inbox' && area !== undefined}
             areaLabel={areaLabel}
-            onRetry={() => {
-              void vocList.refetch();
-            }}
+            onRetry={listed.retry}
             {...(canCreate ? { onCreate: handleCreate } : {})}
-          />
-          <ListLoadMore
-            hasMore={vocList.hasNextPage}
-            loadingMore={vocList.isFetchingNextPage}
-            failed={vocList.isFetchNextPageError}
-            onLoadMore={() => {
-              void vocList.fetchNextPage();
-            }}
           />
         </>
       )}
-    </>
+    </ListFrame>
   );
-
-  const detailPanel =
-    search.selected !== undefined
-      ? renderDetail(search.selected, {
-          managedSystemId: keptSystemId ?? search.managedSystem,
-          onClose: handlePanelClose,
-        })
-      : undefined;
-
-  return <ListShell list={list} {...(detailPanel !== undefined ? { detailPanel } : {})} />;
 }

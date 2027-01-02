@@ -21,6 +21,7 @@ vi.mock('@ap/ui', async (original) => ({
       <div>
         {props.toolbar?.actions}
         {props.tabs as React.ReactNode}
+        {props.notice as React.ReactNode}
         {props.list as React.ReactNode}
       </div>
     );

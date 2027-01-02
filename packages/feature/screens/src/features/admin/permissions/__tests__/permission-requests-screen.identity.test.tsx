@@ -27,7 +27,7 @@ const consoleState = vi.hoisted(() => ({
     string
   >,
   admin: { allowed: true, pending: false, failed: false },
-  listQuery: { isPending: false, isError: false, isSuccess: true, error: null },
+  listQuery: { data: {}, isPending: false, isError: false, isSuccess: true, error: null },
   handleTabChange: vi.fn(),
   handleSelect: vi.fn(),
   handleClose: vi.fn(),
@@ -38,7 +38,7 @@ vi.mock('@ap/ui', async () => {
   const actual = await vi.importActual<typeof import('@ap/ui')>('@ap/ui');
   return {
     ...actual,
-    ListShell: ({ list }: { list: ReactNode }) => <main>{list}</main>,
+    ListShell: ({ notice, list }: { notice?: ReactNode; list: ReactNode }) => <main>{notice}{list}</main>,
   };
 });
 

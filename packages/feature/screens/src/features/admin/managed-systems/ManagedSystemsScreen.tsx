@@ -1,3 +1,4 @@
+import { ListSection } from '../../../components/ListFrame';
 import { withdrawsRecord } from '../../../lib/query/refused-read';
 import { readableActorLabel } from '../../../lib/cross-system/actor-labels';
 // /admin/managed-systems — Managed System Registry (issue #87).
@@ -29,6 +30,7 @@ import { ArrowRight, Filter, Plus, Shield } from 'lucide-react';
 import type * as React from 'react';
 import { useRef, useState } from 'react';
 
+import { listView } from '../../../lib/query/list-view';
 import { GLOSSARY } from '../../../lib/copy/glossary';
 import { MANAGED_SYSTEM_COPY } from '../../../lib/copy/managed-systems';
 import { useFeatureTime } from '../../../components/FeatureTimestamp';
@@ -133,6 +135,7 @@ function ManagedSystemsBody({
     invalidate,
     refreshRegistration,
   } = useManagedSystemsRegistry(includeArchived);
+  const view = listView({ reads: [listQuery], rows: systems.length });
   const registration = useSaveFrame<undefined>();
   const registering = registration.on({ queryKey: listKey, data: listQuery.data });
   const shownEditTarget = systems.find((system) => system.id === editTarget?.id);
@@ -143,62 +146,65 @@ function ManagedSystemsBody({
   return (
     <section className="space-y-8">
       {/* ── Registry ──────────────────────────────────────────────── */}
-      <div>
-        <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
-          <h3
-            id={ADMIN_LIST_FOCUS_FALLBACK_ID}
-            tabIndex={-1}
-            className="text-xs font-semibold uppercase tracking-wide text-text-muted outline-hidden"
-          >
-            레지스트리
-          </h3>
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            <span className="text-xs text-text-muted">
-              시스템 {systems.length}개 · 분석 영역 {renderedAreaCount}개
-            </span>
-            {actions}
+      <ListSection
+        view={view}
+        region={{ className: 'outline-hidden' }}
+        head={
+          <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
+            <h3
+              id={ADMIN_LIST_FOCUS_FALLBACK_ID}
+              tabIndex={-1}
+              className="text-xs font-semibold uppercase tracking-wide text-text-muted outline-hidden"
+            >
+              레지스트리
+            </h3>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <span className="text-xs text-text-muted">
+                시스템 {systems.length}개 · 분석 영역 {renderedAreaCount}개
+              </span>
+              {actions}
+            </div>
           </div>
-        </div>
-
-        {listQuery.isPending && <p className="text-sm text-text-muted">불러오는 중…</p>}
-        {listQuery.isError && (
+        }
+        waiting={<p className="text-sm text-text-muted">불러오는 중…</p>}
+        failed={
           <p className="text-sm text-accent-danger" data-testid="ms-list-error">
-            오류: {envelopeMessage(listQuery.error)}
-            <Button variant="subtle" size="sm" onClick={() => void listQuery.refetch()}>
+            오류: {envelopeMessage(view.error)}
+            <Button variant="subtle" size="sm" onClick={view.retry}>
               {MANAGED_SYSTEM_COPY.retry}
             </Button>
           </p>
-        )}
-        {systems.length === 0 ? listQuery.isSuccess && (
+        }
+        empty={
           <div
             className="rounded-md border border-border-subtle bg-surface-card p-8 text-center text-sm text-text-muted"
             data-testid="ms-empty-state"
           >
             등록된 시스템이 없습니다.
           </div>
-        ) : (
-          <div
-            data-testid="managed-systems-registry"
-            className="overflow-hidden rounded-md border border-border-subtle bg-surface-card"
-          >
-            {systems.map((m, i) => (
-              <RegistryRow
-                key={m.id}
-                row={m}
-                areas={areasByMs.get(m.id) ?? []}
-                resolved={resolved}
-                actorsPending={actorsPending}
-                last={i === systems.length - 1}
-                warning={Boolean(
-                  diagnosticsQuery.data?.items.some((item) => item.managed_system_id === m.id),
-                )}
-                canConfigure={listQuery.isSuccess}
-                onConfigure={(trigger) => openSettings(m, trigger)}
-              />
-            ))}
-          </div>
-        )}
-      </div>
+        }
+      >
+        <div
+          data-testid="managed-systems-registry"
+          className="overflow-hidden rounded-md border border-border-subtle bg-surface-card"
+        >
+          {systems.map((m, i) => (
+            <RegistryRow
+              key={m.id}
+              row={m}
+              areas={areasByMs.get(m.id) ?? []}
+              resolved={resolved}
+              actorsPending={actorsPending}
+              last={i === systems.length - 1}
+              warning={Boolean(
+                diagnosticsQuery.data?.items.some((item) => item.managed_system_id === m.id),
+              )}
+              canConfigure={listQuery.isSuccess}
+              onConfigure={(trigger) => openSettings(m, trigger)}
+            />
+          ))}
+        </div>
+      </ListSection>
 
       {diagnosticsQuery.isPending ? (
         <output className="block text-sm text-text-muted">

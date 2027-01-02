@@ -1,13 +1,15 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef } from 'react';
+import { type QueryKey, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { isFocusUnclaimed } from '@ap/ui';
 
 import { isRequestablePermissionState } from '../api/permission-request-progress';
 import type { PermissionCheckResponse } from '../api/permission-reads';
 import { ApiError, isPermissionDenied } from '../api/types';
+import { noteListDenial } from '../query/read-retention';
 import { permissionCheckStatus } from './permission-check-status';
 import { focusListDenialCard, useDenialFocusReturn } from './useDenialFocusReturn';
-import { usePermissionCheckBridge } from './usePermissionCheckBridge';
+import { permissionCheckQueryKey, usePermissionCheckBridge } from './usePermissionCheckBridge';
 
 export { focusListDenialCard } from './useDenialFocusReturn';
 
@@ -51,15 +53,18 @@ export function listForbiddenRequest(hint: ReturnType<typeof listForbiddenHint>,
 export function useScopedEmptyListPermission({
   capability,
   managedSystemId,
-  empty,
+  emptyLists,
   recheckPolicy = 'retain-request',
 }: {
   capability: string;
   managedSystemId: string | undefined;
-  empty: boolean;
+  /** The keys of the reads that answered with no rows; the decision explains those, and only those. */
+  emptyLists: readonly (QueryKey | false)[];
   recheckPolicy?: 'hold-request' | 'retain-request';
 }): ScopedEmptyListPermission {
   const systemId = concreteListSystemId(managedSystemId);
+  const named = emptyLists.filter((key) => key !== false);
+  const empty = named.length > 0;
   const enabled = empty && systemId !== undefined;
   const check = usePermissionCheckBridge({
     capability,
@@ -71,6 +76,14 @@ export function useScopedEmptyListPermission({
         ? 'always'
         : true,
   });
+  const client = useQueryClient();
+  const refused = enabled && check.isSuccess && !check.data.decision.allow;
+  const noteDenial = useEffectEvent(() => {
+    if (systemId !== undefined) noteListDenial(client, permissionCheckQueryKey({ capability, managedSystemId: systemId }), named);
+  });
+  useLayoutEffect(() => {
+    if (refused) noteDenial();
+  }, [capability, refused, systemId]);
   if (!empty || systemId === undefined) return { state: 'unchecked' };
   const block: ScopedListBlock | undefined = check.data?.decision.allow === false
     ? { state: 'blocked', ...classifyPermissionBlock(check.data, capability, systemId) }

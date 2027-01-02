@@ -10,7 +10,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent, { PointerEventsCheckLevel } from '@testing-library/user-event';
 import * as React from 'react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useConfirmedQueryValue } from '../../../../lib/query/useConfirmedQueryValue';
 import { SurveyBuilder } from '../../components/builder/SurveyBuilder';
 import { surveyKeys, useSurvey } from '../../hooks/useSurveys';
@@ -1097,3 +1097,56 @@ it.each(['catalog', 'snapshot', 'create'])(
     expect(created).not.toHaveBeenCalled();
   },
 );
+
+describe('a survey to start from, when its list cannot be read (#5016)', () => {
+  const page = () => new Response(JSON.stringify({
+    items: surveyCopySourcesVisualFixture.items, page: { has_more: true, cursor: 'next' },
+  }));
+  const outage = () => new Response(JSON.stringify({ code: 'internal', message: 'down' }), { status: 503 });
+  /** `lists` answers the list, call by call; the last one goes on. */
+  function serve(next: () => Response, ...lists: (() => Response | Promise<Response>)[]) {
+    vi.stubGlobal('fetch', vi.fn(async (url) => {
+      const path = String(url);
+      if (path.includes('/copy-source') && !path.includes('/copy-sources?'))
+        return new Response(JSON.stringify(surveyCopySourceVisualFixture));
+      if (!path.includes('/copy-sources?')) return new Response(JSON.stringify({ items: [] }));
+      if (path.includes('cursor=next')) return next();
+      return ((lists.length > 1 ? lists.shift() : lists[0]) ?? page)();
+    }));
+  }
+  const choice = () => screen.queryByRole('radio', { name: /지난 라운드 문항/ });
+
+  it('keeps the loaded choices when only the next page fails, and asks that page again', async () => {
+    const user = userEvent.setup();
+    const next = vi.fn(outage);
+    serve(next);
+    mountDialog();
+    await existing(user);
+    await user.click(await screen.findByRole('radio', { name: /지난 라운드 문항/ }));
+    await user.click(screen.getByRole('button', { name: '더 보기' }));
+    const again = await screen.findByRole('button', { name: '다시 시도' });
+    expect(choice()).toBeChecked();
+    expect(await screen.findByText(/분기:/)).toBeVisible();
+    await user.click(again);
+    await waitFor(() => expect(next).toHaveBeenCalledTimes(2));
+  });
+
+  it('keeps the choices when they cannot be read again, says so, and reads them again', async () => {
+    const user = userEvent.setup();
+    let answer!: (response: Response) => void;
+    const held = new Promise<Response>((resolve) => { answer = resolve; });
+    serve(page, page, () => held, page);
+    mountDialog();
+    await existing(user);
+    await screen.findByRole('radio', { name: /지난 라운드 문항/ });
+    await user.click(screen.getByRole('button', { name: '새로고침' }));
+    expect(choice()).not.toBeNull();
+    await waitFor(() => expect(screen.getByRole('button', { name: '더 보기' })).toHaveAttribute('aria-disabled', 'true'));
+    await act(async () => answer(outage()));
+    const notice = await screen.findByText('최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.');
+    expect(choice()).not.toBeNull();
+    await user.click(within(notice.closest('[role="alert"]') as HTMLElement).getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(notice).not.toBeInTheDocument());
+    expect(choice()).not.toBeNull();
+  });
+});

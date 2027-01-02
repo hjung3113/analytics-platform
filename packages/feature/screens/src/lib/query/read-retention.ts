@@ -1,6 +1,8 @@
-import { isCancelledError, type Query, type QueryClient } from '@tanstack/react-query';
+import { isCancelledError, type Query, type QueryClient, type QueryKey } from '@tanstack/react-query';
 
 import type { MeResponse } from '../api/me-query';
+import { isApiPathId } from '../api/path-id';
+import type { PermissionCheckResponse } from '../api/permission-reads';
 import { ApiError } from '../api/types';
 import { UnauthenticatedError } from '../api/unauthenticated';
 
@@ -36,6 +38,67 @@ export function withdrawsRecord(error: unknown): boolean {
   return isFinalAnswer(error) && !isUnauthenticated(error);
 }
 
+/** A refused next page takes the loaded pages along only when it speaks of the reader or the list; a bad cursor does not. */
+export function withdrawsPages(error: unknown): boolean {
+  const status = httpStatus(error);
+  return status === 403 || status === 404;
+}
+
+const nextPageErrors = new WeakSet<object>();
+
+/** TanStack Query forgets that an error came from a next page as soon as the whole list is read again; the error itself still says so. */
+export function isNextPageError(error: unknown): boolean {
+  return error instanceof Error && nextPageErrors.has(error);
+}
+
+/** What the server calls a right the reader lacks. Any other reason, such as `not_reporter`, is about the record that was asked for. */
+const READER_REASONS: ReadonlySet<unknown> = new Set([
+  'role_required', 'no_grant', 'explicit_deny', 'grant_revoked', 'grant_expired', 'workspace_mismatch',
+]);
+
+/**
+ * Whether a refusal says something about the reader, and so about every other answer, or only about one record. The reason decides. Without
+ * one, a path that names a record speaks of that record, and a read of a whole list speaks of the reader.
+ */
+function refusesReader(error: unknown): boolean {
+  if (httpStatus(error) !== 403) return false;
+  if (!(error instanceof ApiError)) return true;
+  const reason = error.detail?.reason;
+  if (error.code === 'permission.scope_required' || READER_REASONS.has(reason)) return true;
+  return reason === undefined && !error.path?.split('/').some(isApiPathId);
+}
+
+/** Answers about what the reader may do, by the head of their key. They are no content: refused or smaller, they say nothing about the other answers. */
+const PERMISSION_KEYS: ReadonlySet<unknown> = new Set(['permission-check', 'permission-scope', 'managed-system-scope']);
+const isPermission = ({ queryKey }: Query) => PERMISSION_KEYS.has(queryKey[0]);
+
+/**
+ * The server newly refused the reader some content, so every other answer is out of date (#5016): what is mounted is asked again at once, in
+ * place, and the rest when it is opened. Each read then decides for itself, as on any other day, and a first read or a command's read under
+ * way goes on. `sources` are the reads that brought the refusal. They, and a read that is itself refused or gone, have nothing to doubt, and
+ * that is what lets the reads come to rest. The session identity has a check of its own.
+ */
+function outdateOthers(client: QueryClient, refusedAs: Map<string, string>, sources: readonly Query[], refusal: string): void {
+  const hash = sources[0]?.queryHash;
+  if (hash === undefined || refusedAs.get(hash) === refusal) return;
+  refusedAs.set(hash, refusal);
+  void client.invalidateQueries({
+    predicate: (query) => query.meta?.sessionIdentity !== true && !sources.includes(query) &&
+      !(query.state.data === undefined && withdrawsRecord(query.state.error)),
+  });
+}
+
+/** The server explained empty lists: this check says the reader may not read them. They stay as they are, under that decision. */
+export function noteListDenial(client: QueryClient, checkKey: QueryKey, emptyLists: readonly QueryKey[]): void {
+  const retention = retentionByClient.get(client);
+  const sources = [checkKey, ...emptyLists].flatMap((queryKey) => client.getQueryCache().find({ queryKey, exact: true }) ?? []);
+  if (retention) outdateOthers(client, retention.refusedAs, sources, 'denied');
+}
+
+function isRoleRequired(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 403 && error.detail?.reason === 'role_required';
+}
+
 type ReadRequest = {
   page: boolean;
   started: number;
@@ -45,6 +108,8 @@ type ReadRequest = {
 type ReadRetention = {
   confirmedUpdates: WeakMap<Query, number>;
   starts: WeakMap<Query, { fullStart: number; answers: WeakMap<object, number> }>;
+  /** By query hash, so it outlives the entry: what a read was last refused as. The same refusal again is no news. */
+  refusedAs: Map<string, string>;
   revision: number;
   subscribers: Set<() => void>;
 };
@@ -80,11 +145,13 @@ export function retireRefusedAnswers(client: QueryClient): void {
   const requests = new WeakMap<Query, ReadRequest>();
   const confirmedUpdates = new WeakMap<Query, number>();
   const errors = new WeakMap<Query, Error>();
-  const retention: ReadRetention = { confirmedUpdates, starts: new WeakMap(), revision: 0, subscribers: new Set() };
+  const retention: ReadRetention = { confirmedUpdates, starts: new WeakMap(), refusedAs: new Map(), revision: 0, subscribers: new Set() };
   retentionByClient.set(client, retention);
 
   cache.subscribe((event) => {
     const { query } = event;
+    // An emptied cache is the end of a session.
+    if (event.type === 'removed' && cache.getAll().length === 0) retention.refusedAs.clear();
     if (event.type !== 'updated') return;
     const { action } = event;
     const request = requests.get(query);
@@ -101,6 +168,8 @@ export function retireRefusedAnswers(client: QueryClient): void {
       let reader = retention.starts.get(query);
       if (!action.manual) {
         requests.delete(query);
+        // The same «no» of a check again is no news.
+        if ((data as Partial<PermissionCheckResponse> | null)?.decision?.allow !== false) retention.refusedAs.delete(query.queryHash);
         if (request && !request.page) {
           reader = { fullStart: request.started, answers: reader?.answers ?? new WeakMap() };
           retention.starts.set(query, reader);
@@ -131,7 +200,10 @@ export function retireRefusedAnswers(client: QueryClient): void {
       return;
     }
 
-    if (action.type === 'error') requests.delete(query);
+    if (action.type === 'error') {
+      requests.delete(query);
+      if (request?.page) nextPageErrors.add(action.error);
+    }
     if (action.type === 'setState' && 'data' in action.state && action.state.data === undefined) retention.starts.delete(query);
     const error = action.type === 'error' || action.type === 'failed' ? action.error
       : action.type === 'setState' && action.state.status === 'error' ? action.state.error : undefined;
@@ -143,8 +215,7 @@ export function retireRefusedAnswers(client: QueryClient): void {
     }
     if (!error || (action.type === 'setState' && error === errors.get(query))) return;
     if (withdrawsRecord(error)) {
-      const status = httpStatus(error);
-      if (query.state.fetchMeta?.fetchMore && status !== 403 && status !== 404) return;
+      if (query.state.fetchMeta?.fetchMore && !withdrawsPages(error)) return;
       if (action.type === 'failed') {
         settleRefused(query, error);
         return;
@@ -152,7 +223,11 @@ export function retireRefusedAnswers(client: QueryClient): void {
       confirmedUpdates.delete(query);
       errors.delete(query);
       if (action.type === 'error') dropAnswer(query);
-      if (status === 403 && error instanceof ApiError && error.detail?.reason === 'role_required') {
+      if (refusesReader(error) && !isPermission(query)) {
+        const { code, detail } = error instanceof ApiError ? error : { code: '', detail: undefined };
+        outdateOthers(client, retention.refusedAs, [query], `${code} ${String(detail?.reason)}`);
+      } else retention.refusedAs.delete(query.queryHash);
+      if (isRoleRequired(error)) {
         const identity = cache.getAll().find((entry) => entry.meta?.sessionIdentity === true);
         const role = (identity?.state.data as MeResponse | undefined)?.actor?.role_level;
         if (identity && (role === 'admin' || role === 'developer')) {
@@ -161,7 +236,9 @@ export function retireRefusedAnswers(client: QueryClient): void {
       }
       return;
     }
-    if (action.type === 'error' && !request?.page) errors.set(query, error);
+    if (action.type !== 'error') return;
+    retention.refusedAs.delete(query.queryHash);
+    if (!request?.page) errors.set(query, error);
   });
 }
 

@@ -802,9 +802,11 @@ describe('분류 flow — integration (C6.3)', () => {
     const ui = (queueRead: { reading: boolean; failed: boolean }) => (
       <VocTriageScreen
         items={MOCK_VOCS.slice(0, 1)}
-        queueRead={{ unanswered: false, ...queueRead }}
+        queueRead={{
+          data: {}, error: queueRead.failed ? new Error('down') : null, errorUpdateCount: 0, refetch: async () => undefined,
+          isFetching: queueRead.reading, isError: queueRead.failed,
+        }}
         queueFooter={<button type="button">footer retry</button>}
-        onRetryQueue={vi.fn()}
         selectedId={FIRST_VOC_ID}
         activeTab="high"
         onSelectVoc={vi.fn()}

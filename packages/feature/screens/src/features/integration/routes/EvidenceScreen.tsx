@@ -1,7 +1,9 @@
+import { ListFrame } from '../../../components/ListFrame';
 import { PermissionDeniedCard } from '../../../components/PermissionDeniedCard';
 import { ScopedListDenialCard } from '../../../components/ScopedListDenialCard';
 import { ListStateMessage } from '../../../components/ListStateMessage';
 import { rereadFailure, RereadFailedNotice, type RereadFailure } from '../../../components/RereadFailedNotice';
+import { answeredEmpty, listView } from '../../../lib/query/list-view';
 import { useMeBridge } from '../../../lib/api/me';
 import { ApiError } from '../../../lib/api/types';
 import { EVIDENCE_SOURCE_TYPE_LABELS } from '../../../lib/copy/enum-labels';
@@ -13,6 +15,8 @@ import { PERMISSION_BLOCKED_REASONS } from '../../../lib/copy/permission-reasons
 import type { ClosableDetailParts } from '../../../lib/host/detail-parts';
 import { useHostSearchWriter } from '../../../lib/host/useHostSearchWriter';
 import { withdrawsRecord } from '../../../lib/query/refused-read';
+import { nextReadOrder } from '../../../lib/query/read-retention';
+import { useCheckQuery, useReadStarts } from '../../../lib/query/use-read';
 import type { EvidenceInventoryItem, ListEvidenceInventoryResponse } from '@ap/feature-shared';
 import {
   Button,
@@ -21,7 +25,7 @@ import {
   SearchInput,
   Skeleton,
 } from '@ap/ui';
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { type QueryClient, type QueryKey, skipToken, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ListDenialFocus } from '../../../components/ListAccessRequestPanel';
@@ -63,6 +67,18 @@ function matches(item: EvidenceInventoryItem, search: Search) {
 }
 function denied(error: unknown) {
   return error instanceof ApiError && error.status === 403;
+}
+
+/** A withheld item as its own read gave it, or where that read's 403 or 404 stands in the order of reads (`nextReadOrder`). */
+type Withdrawn = Record<string, EvidenceInventoryItem | number | undefined>;
+/**
+ * What the own read of an item last said, where that took its text away. A kept list and its later answers, under any filter, can still hold
+ * the old text, so this lives beside them in the cache, outlives the screen, and only the item's own read takes it back (#5016). An item
+ * that is gone has no row until the list, read again from its start after that, names it on any page: then it has one without its text, so that it can be opened.
+ */
+function noteOwnAnswer(client: QueryClient, withdrawnKey: QueryKey, id: string, answer: EvidenceInventoryItem | number): void {
+  const withdrawn = typeof answer === 'number' || answer.content_state === 'withheld' ? answer : undefined;
+  client.setQueryData<Withdrawn>(withdrawnKey, (known) => known || withdrawn ? { ...known, [id]: withdrawn } : undefined);
 }
 
 export type EvidenceScreenProps = {
@@ -124,18 +140,17 @@ function EvidenceSession({
   const separator = position?.indexOf(':') ?? 0;
   const root = position === undefined ? search.cursor : position.slice(separator + 1) || undefined;
   const activeDepth = position === undefined ? 1 : Number(position.slice(0, separator));
-  const [withdrawn, setWithdrawn] = useState(
-    new Map<string, { item: EvidenceInventoryItem | 'gone'; updatedAt: number }>(),
-  );
+  const queryClient = useQueryClient();
+  const withdrawnKey = [...evidenceInventoryQueryKey(), viewer, 'withdrawn'];
+  const { shown: withdrawn } = useCheckQuery<Withdrawn>({ queryKey: withdrawnKey, queryFn: skipToken, gcTime: Infinity });
+  const readStartOf = useReadStarts(withdrawn !== undefined);
   const rows = useRef(new Map<string, HTMLDivElement>());
   const origin = useRef<string | null>(null);
   const pendingCloseFocus = useRef(false);
   const searchRef = useRef<HTMLDivElement>(null);
+  const listKey = [...evidenceInventoryQueryKey(), viewer, 'list', search.managedSystem, search.source, search.q, root];
   const list = useInfiniteQuery({
-    queryKey: [
-      ...evidenceInventoryQueryKey(), viewer, 'list',
-      search.managedSystem, search.source, search.q, root,
-    ],
+    queryKey: listKey,
     initialPageParam: root,
     getNextPageParam: (page: ListEvidenceInventoryResponse) => page.page.has_more ? page.page.cursor : undefined,
     queryFn: ({ pageParam, signal }): Promise<ListEvidenceInventoryResponse> =>
@@ -149,12 +164,10 @@ function EvidenceSession({
         signal,
       ),
     retry: false,
-    gcTime: 0,
     staleTime: 0,
   });
   const loadedPages = list.data?.pages.length ?? 0;
   const needsMore = loadedPages > 0 && loadedPages < activeDepth && list.hasNextPage;
-  const listFailed = list.isError && (!list.isFetchNextPageError || needsMore);
   const visiblePages = list.data?.pages.slice(0, activeDepth) ?? [];
   const targetCursorRaw = list.data?.pageParams[visiblePages.length - 1];
   const targetCursor = typeof targetCursorRaw === 'string' ? targetCursorRaw : undefined;
@@ -162,14 +175,14 @@ function EvidenceSession({
   useEffect(() => {
     if (needsMore) {
       // The entry asks for more pages than loaded: continue with the fresh continuation while no read is running or failed.
-      if (!list.isFetching && !list.isError) void fetchNextPage({ cancelRefetch: false });
+      if (!list.isFetching && list.error === null) void fetchNextPage({ cancelRefetch: false });
       return;
     }
     // After a re-read names pages by new cursors (or ends sooner), replace the address in place with this position's cursor.
     if (list.isSuccess && !list.isFetching && visiblePages.length > 0 && search.cursor !== targetCursor) {
       write(() => ({ ...search, cursor: targetCursor }), { replace: true });
     }
-  }, [needsMore, list.isFetching, list.isError, list.isSuccess, visiblePages.length, search, targetCursor, fetchNextPage, write]);
+  }, [needsMore, list.isFetching, list.error, list.isSuccess, visiblePages.length, search, targetCursor, fetchNextPage, write]);
   const detail = useQuery({
     queryKey: [
       ...evidenceInventoryQueryKey(),
@@ -180,32 +193,22 @@ function EvidenceSession({
       search.q,
       search.selected,
     ],
-    queryFn: ({ signal }) => fetchEvidenceDetail(search.selected as string, signal),
+    queryFn: async ({ signal }) => {
+      const id = search.selected as string;
+      try {
+        const item = await fetchEvidenceDetail(id, signal);
+        if (!signal.aborted) noteOwnAnswer(queryClient, withdrawnKey, id, item);
+        return item;
+      } catch (error) {
+        if (!signal.aborted && error instanceof ApiError && [403, 404].includes(error.status)) noteOwnAnswer(queryClient, withdrawnKey, id, nextReadOrder());
+        throw error;
+      }
+    },
     enabled: Boolean(search.selected),
     retry: false,
     gcTime: 0,
     staleTime: 0,
   });
-  // Withdrawal outlives selection and page responses, but resets with this keyed
-  // session/scope. Only a newer successful detail read may restore available text.
-  if (search.selected && !detail.isFetching) {
-    const previous = withdrawn.get(search.selected);
-    const unreadable =
-      denied(detail.error) || (detail.error instanceof ApiError && detail.error.status === 404);
-    const updatedAt = detail.isError ? detail.errorUpdatedAt : detail.dataUpdatedAt;
-    if (updatedAt > (previous?.updatedAt ?? 0)) {
-      const item = unreadable ? 'gone' : detail.isSuccess ? detail.data : undefined;
-      if (item === 'gone' || item?.content_state === 'withheld') {
-        const entries = new Map(withdrawn);
-        entries.set(search.selected, { item, updatedAt });
-        setWithdrawn(entries);
-      } else if (previous && item?.content_state === 'available') {
-        const entries = new Map(withdrawn);
-        entries.delete(search.selected);
-        setWithdrawn(entries);
-      }
-    }
-  }
   useEffect(() => {
     const error = list.error;
     const fields = error instanceof ApiError ? error.detail?.fields : undefined;
@@ -236,7 +239,7 @@ function EvidenceSession({
   const scopedPermission = useScopedEmptyListPermission({
     capability,
     managedSystemId: listSystemId(search.managedSystem),
-    empty: list.isSuccess && list.data.pages.every(page => page.items.length === 0),
+    emptyLists: [answeredEmpty([list], list.data?.pages.flatMap(page => page.items).length ?? 0) && listKey],
     recheckPolicy: 'hold-request',
   });
   const { denied: listBlocked, cardProps, keptSystemId } = useListDenial({
@@ -255,16 +258,18 @@ function EvidenceSession({
     origin.current = null;
   }, [blocked]);
   const lastPage = visiblePages.at(-1)?.page;
+  // A further page does not read the earlier ones again, so the start of the chain counts: every page drawn is at least as new.
+  const listStart = readStartOf({ queryKey: listKey, data: list.data });
   const items = blocked ? [] : [
     ...new Map(visiblePages.flatMap(page => page.items.flatMap(item => {
-      const replacement = withdrawn.get(item.id)?.item;
-      return replacement === 'gone' ? [] : [replacement ?? item];
+      const answer = withdrawn?.[item.id] ?? item;
+      if (typeof answer !== 'number') return [answer];
+      return listStart > answer ? [{ ...item, content_state: 'withheld' as const }] : [];
     })).map(item => [item.id, item])).values(),
   ];
-  const retryList = () => {
-    if (list.isFetchNextPageError && needsMore) void fetchNextPage();
-    else void list.refetch();
-  };
+  const view = listView({ reads: [list], rows: items.length, gate: scopedPermission, denied: blocked });
+  // The address asks for a page that did not come.
+  const addressedPageFailed = view.body === 'rows' && view.more.failed && needsMore;
   const filtered = Boolean(search.source || search.q);
   function changeFilter(next: Search) {
     write(() => ({ ...next, cursor: undefined, pagePosition: undefined }));
@@ -284,8 +289,9 @@ function EvidenceSession({
   const safeDetail = !blocked ? detail.data : undefined;
   return (
     <>
-      <ListShell
-        list={
+      <ListFrame
+        view={view}
+        head={
           <>
             {/* A denied list read shows only its card; a denied selected detail keeps the list controls (#2677). */}
             {listBlocked ? null : (
@@ -329,7 +335,8 @@ function EvidenceSession({
                         disabled={manualRefresh}
                         onClick={() => {
                           setManualRefresh(true);
-                          retryList();
+                          if (addressedPageFailed) void fetchNextPage();
+                          else void list.refetch();
                           if (search.selected) void detail.refetch();
                         }}
                       >
@@ -359,151 +366,134 @@ function EvidenceSession({
                 </Button>
               </div>
             )}
-            {listBlocked ? (
-              <ScopedListDenialCard
-                {...cardProps}
-                category={COPY.title}
-                reason={COPY.blocked}
-                returnRouteIntent="/integration/evidence"
-                capability={capability}
-                recoverToMyVocs
-              />
-            ) : blocked ? (
-              <ListDenialFocus container={cardProps.deniedRef}>
-                <PermissionDeniedCard
-                  layout="card"
-                  category="근거"
-                  description={archived ? PERMISSION_BLOCKED_REASONS.archivedSystem : COPY.blocked}
-                />
-              </ListDenialFocus>
-            ) : scopedPermission.state === 'checking' || ((list.isPending || list.isFetching) && items.length === 0) ? (
-              <Skeleton className="h-32" role="status" aria-label={COPY.loading} />
-            ) : scopedPermission.state === 'error' ? (
-              <ListStateMessage
-                variant="error"
-                title={COPY.error}
-                action={{ label: COPY.retry, onClick: scopedPermission.retry }}
-              />
-            ) : listFailed && items.length === 0 ? (
-              <ListStateMessage
-                variant="error"
-                title={COPY.error}
-                action={{ label: COPY.retry, onClick: retryList }}
-              />
-            ) : items.length === 0 ? (
-              filtered && search.source && search.q ? (
-                <ListStateMessage
-                  variant="filtered"
-                  title={COPY.filteredEmpty}
-                  actionContent={
-                    <div className="flex items-center justify-center gap-2">
-                      <Button
-                        type="button"
-                        size="sm"
-                        onClick={() => changeFilter({ ...search, source: undefined })}
-                      >
-                        {COPY.searchAll}
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="subtle"
-                        size="sm"
-                        onClick={() =>
-                          changeFilter({
-                            managedSystem: search.managedSystem,
-                            selected: search.selected,
-                          })
-                        }
-                      >
-                        {COPY.clear}
-                      </Button>
-                    </div>
-                  }
-                />
-              ) : (
-                <ListStateMessage
-                  variant={filtered ? 'filtered' : 'empty'}
-                  title={filtered ? COPY.filteredEmpty : COPY.empty}
-                  {...(filtered
-                    ? {
-                        action: {
-                          label: COPY.clear,
-                          onClick: () =>
-                            changeFilter({
-                              managedSystem: search.managedSystem,
-                              selected: search.selected,
-                            }),
-                        },
-                      }
-                    : {})}
-                />
-              )
-            ) : (
-              items
-                .filter(
-                  (item) =>
-                    !(
-                      item.id === search.selected &&
-                      detail.error instanceof ApiError &&
-                      detail.error.status === 404
-                    ),
-                )
-                .map((item) => (
-                  <EvidenceRow
-                    key={item.id}
-                    item={item.id === search.selected && safeDetail ? safeDetail : item}
-                    loading={
-                      !manualRefresh && !safeDetail &&
-                      item.id === search.selected &&
-                      (detail.isPending || detail.isFetching || detail.isError)
-                    }
-                    rowRef={(node) => {
-                      if (node) rows.current.set(item.id, node);
-                      else rows.current.delete(item.id);
-                    }}
-                    selected={search.selected === item.id}
-                    onSelect={() => {
-                      origin.current = item.id;
-                      write((previous) => ({ ...previous, selected: item.id }));
-                    }}
-                  />
-                ))
-            )}
-            {!blocked && items.length > 0 && listFailed && (
-              <ListStateMessage
-                variant="error"
-                title={COPY.moreError}
-                action={{ label: COPY.retry, onClick: retryList }}
-              />
-            )}
-            {!blocked && scopedPermission.state !== 'checking' && scopedPermission.state !== 'error'
-              && items.length > 0 && !listFailed && lastPage?.has_more && (
-              <div className="p-4">
-                <Button
-                  variant="subtle"
-                  size="sm"
-                  disabled={list.isFetching}
-                  onClick={() => {
-                    write((previous) => ({
-                      ...previous,
-                      cursor: lastPage.cursor,
-                      pagePosition: `${visiblePages.length + 1}:${root ?? ''}`,
-                    }));
-                    // A page that failed before Back left its error on the list. This press owns a fresh attempt.
-                    if (loadedPages === visiblePages.length && list.isFetchNextPageError) void fetchNextPage({ cancelRefetch: false });
-                  }}
-                >
-                  {COPY.more}
-                </Button>
-              </div>
-            )}
           </>
         }
-      />
+        waiting={<Skeleton className="h-32" role="status" aria-label={COPY.loading} />}
+        refused={
+          listBlocked ? (
+            <ScopedListDenialCard
+              {...cardProps}
+              category={COPY.title}
+              reason={COPY.blocked}
+              returnRouteIntent="/integration/evidence"
+              capability={capability}
+              recoverToMyVocs
+            />
+          ) : (
+            <ListDenialFocus container={cardProps.deniedRef}>
+              <PermissionDeniedCard
+                layout="card"
+                category="근거"
+                description={archived ? PERMISSION_BLOCKED_REASONS.archivedSystem : COPY.blocked}
+              />
+            </ListDenialFocus>
+          )
+        }
+        failed={
+          <ListStateMessage
+            variant="error"
+            title={COPY.error}
+            action={{ label: COPY.retry, onClick: view.retry }}
+          />
+        }
+        empty={
+          filtered && search.source && search.q ? (
+            <ListStateMessage
+              variant="filtered"
+              title={COPY.filteredEmpty}
+              actionContent={
+                <div className="flex items-center justify-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => changeFilter({ ...search, source: undefined })}
+                  >
+                    {COPY.searchAll}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="subtle"
+                    size="sm"
+                    onClick={() =>
+                      changeFilter({
+                        managedSystem: search.managedSystem,
+                        selected: search.selected,
+                      })
+                    }
+                  >
+                    {COPY.clear}
+                  </Button>
+                </div>
+              }
+            />
+          ) : (
+            <ListStateMessage
+              variant={filtered ? 'filtered' : 'empty'}
+              title={filtered ? COPY.filteredEmpty : COPY.empty}
+              {...(filtered
+                ? {
+                    action: {
+                      label: COPY.clear,
+                      onClick: () =>
+                        changeFilter({
+                          managedSystem: search.managedSystem,
+                          selected: search.selected,
+                        }),
+                    },
+                  }
+                : {})}
+            />
+          )
+        }
+        more={{
+          label: COPY.more,
+          hasMore: view.body === 'rows' && lastPage?.has_more === true,
+          loadingMore: false,
+          failed: addressedPageFailed,
+          unavailable: list.isFetching || view.more.unavailable,
+          error: <ListStateMessage variant="error" title={COPY.moreError} />,
+          onLoadMore: () => {
+            if (addressedPageFailed) {
+              void fetchNextPage();
+              return;
+            }
+            if (!lastPage?.has_more) return;
+            write((previous) => ({
+              ...previous,
+              cursor: lastPage.cursor,
+              pagePosition: `${visiblePages.length + 1}:${root ?? ''}`,
+            }));
+            // A page that failed before Back left its error on the list. This press owns a fresh attempt.
+            if (loadedPages === visiblePages.length && view.more.failed) void fetchNextPage({ cancelRefetch: false });
+          },
+        }}
+      >
+        {items.map((item) => (
+            <EvidenceRow
+              key={item.id}
+              item={item.id === search.selected && safeDetail ? safeDetail : item}
+              loading={
+                !manualRefresh && !safeDetail &&
+                item.id === search.selected &&
+                (detail.isPending || detail.isFetching || (detail.isError && item.content_state === 'available'))
+              }
+              rowRef={(node) => {
+                if (node) rows.current.set(item.id, node);
+                else rows.current.delete(item.id);
+              }}
+              selected={search.selected === item.id}
+              onSelect={() => {
+                origin.current = item.id;
+                write((previous) => ({ ...previous, selected: item.id }));
+              }}
+            />
+        ))}
+      </ListFrame>
       {search.selected && !listBlocked
         ? renderDetail(
             buildEvidencePanelParts({
               item: safeDetail,
+              read: detail,
               loading: !blocked && !safeDetail && (detail.isPending || detail.isFetching),
               error: blocked ? (list.error ?? detail.error) : detail.error,
               mismatch: Boolean(safeDetail && !matches(safeDetail, search)),

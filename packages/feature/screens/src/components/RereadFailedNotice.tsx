@@ -1,5 +1,5 @@
 import { Button, Callout } from '@ap/ui';
-import type { UseQueryResult } from '@tanstack/react-query';
+import type { RefetchOptions, UseQueryResult } from '@tanstack/react-query';
 import type { ReadResult } from '../lib/query/use-read';
 import { TriangleAlert } from 'lucide-react';
 import * as React from 'react';
@@ -17,8 +17,15 @@ export type RereadNoticeCopy = { message: string; retry: string };
 
 export type RereadQuery =
   | Pick<ReadResult<unknown, unknown>, 'shown' | 'failed' | 'rereadFailed' | 'isFetching' | 'errorUpdateCount' | 'refetch' | 'error'>
-  | (Pick<UseQueryResult<unknown>, 'isError' | 'isFetching' | 'errorUpdateCount' | 'refetch'> &
-    Partial<Pick<UseQueryResult<unknown>, 'data' | 'error' | 'isRefetchError'>>);
+  | (Pick<UseQueryResult<unknown>, 'isError' | 'isFetching' | 'errorUpdateCount'> & { refetch: (options?: RefetchOptions) => Promise<unknown> } &
+    Partial<Pick<UseQueryResult<unknown>, 'data' | 'isRefetchError'>> & { error?: unknown });
+
+/**
+ * Asks reads again after one press: one fetch for each. Two readers of one key are one read, so the second joins the fetch the first started.
+ */
+export function readAgain(reads: readonly { refetch: (options?: RefetchOptions) => Promise<unknown> }[]): void {
+  for (const read of reads) void read.refetch({ cancelRefetch: false });
+}
 
 /** The failure of the reads behind a detail that is on screen, or null when none of them failed. */
 export function rereadFailure(...reads: RereadQuery[]): RereadFailure | null {
@@ -32,9 +39,7 @@ export function rereadFailure(...reads: RereadQuery[]): RereadFailure | null {
   return {
     count: reads.reduce((sum, read) => sum + (read.errorUpdateCount ?? 0), 0),
     retrying: failed.some((read) => read.isFetching),
-    onRetry: () => {
-      for (const read of failed) void read.refetch();
-    },
+    onRetry: () => readAgain(failed),
   };
 }
 

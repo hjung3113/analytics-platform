@@ -3,7 +3,8 @@
 // runs under the standalone router and inside the platform bridge alike (platform ADR-0071).
 
 import { listForbiddenRequest, useListDenial } from '../../../lib/cross-system/useListDenial';
-import { useHostSeam } from '../../../lib/host/host-seam';
+import { listView } from '../../../lib/query/list-view';
+import { useVocAreaChoices } from '../hooks/useVocAreaChoices';
 import { useHostSearchWriter } from '../../../lib/host/useHostSearchWriter';
 import { useAnalyticsAreaFilterLabel } from '../../../lib/useAnalyticsAreaFilterLabel';
 import { useCommittedSearchDraft } from '../../../lib/useCommittedSearchDraft';
@@ -22,7 +23,6 @@ import { type VocSearch, validateVocSearch } from './voc-search';
 type SearchUpdate = (previous: VocSearch) => VocSearch;
 
 export function useInboxState(view: 'inbox' | 'my') {
-  const { clearDeniedVocRead } = useHostSeam();
   // Writes fold on the latest pending search and any host navigation drops the fold (useHostSearchWriter).
   const { search, write: writeSearch } = useHostSearchWriter('/vocs', validateVocSearch);
   const write = React.useCallback(
@@ -166,7 +166,6 @@ export function useInboxState(view: 'inbox' | 'my') {
     managedSystemId: search.managedSystem,
     identity: keyHash,
     ...(view === 'inbox' ? {
-      onDenied: () => clearDeniedVocRead?.(keyHash),
       drawer: {
         selectedId: search.selected ?? null,
         close: () => writeSearch(({ selected: _selected, ...rest }) => rest, { replace: true }),
@@ -178,8 +177,8 @@ export function useInboxState(view: 'inbox' | 'my') {
     ? listForbiddenRequest(requestable, vocList.requestSystemId)
     : undefined;
   const inboxPermissionBlocked = view === 'inbox' && denied;
-  // Ordinary next-page failures keep the loaded rows and use the paging retry.
-  const listError = permissionError ?? (vocList.isFetchNextPageError ? null : vocList.error);
+  const areaChoices = useVocAreaChoices(search.managedSystem, permissionError === null);
+  const listed = listView({ reads: [vocList], beside: areaChoices.reads, rows: items.length, denied: permissionError !== null });
 
   // ── Handlers ──────────────────────────────────────────────────────────────
 
@@ -197,7 +196,8 @@ export function useInboxState(view: 'inbox' | 'my') {
     vocList,
     items,
     outOfScopeSummary: vocList.data?.pages[0]?.out_of_scope_summary,
-    listError,
+    listed,
+    areaChoices,
     permissionError,
     requestable,
     request,

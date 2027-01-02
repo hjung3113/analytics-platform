@@ -37,14 +37,16 @@ vi.mock('@ap/ui', async () => {
   return {
     ...actual,
     ListShell: ({
+      notice,
       list,
       detailPanel,
     }: {
+      notice?: React.ReactNode;
       list: React.ReactNode;
       detailPanel?: React.ReactNode;
     }) => (
       <div data-shell="list">
-        <main>{list}</main>
+        <main>{notice}{list}</main>
         <aside>
           {detailPanel}
           <SlotContent />
@@ -362,9 +364,9 @@ describe('TaskRequestsRoute display ids', () => {
   });
 
   it('keeps a non-permission queue failure unavailable', async () => {
-    vi.mocked(fetchTaskRequests).mockRejectedValueOnce(
-      new ApiError(500, { code: 'internal.unexpected', message: 'server failed' }),
-    );
+    // The list and its counts both fail on the first try.
+    const failure = new ApiError(500, { code: 'internal.unexpected', message: 'server failed' });
+    vi.mocked(fetchTaskRequests).mockRejectedValueOnce(failure).mockRejectedValueOnce(failure);
     renderWithClient(<TaskRequestsRoute />);
 
     expect(await screen.findByText('Task 요청 목록을 불러오지 못했습니다')).toBeInTheDocument();
@@ -375,6 +377,18 @@ describe('TaskRequestsRoute display ids', () => {
     await userEvent.click(screen.getByRole('button', { name: '다시 시도' }));
     expect(await screen.findByRole('button', { name: /REQ-42/ })).toBeInTheDocument();
     expect(vi.mocked(fetchTaskRequests).mock.calls.length).toBeGreaterThan(attemptsBeforeRetry);
+  });
+
+  it('tells that one of the two reads failed above the rows the other one brought', async () => {
+    vi.mocked(fetchTaskRequests).mockRejectedValueOnce(
+      new ApiError(500, { code: 'internal.unexpected', message: 'server failed' }),
+    );
+    renderWithClient(<TaskRequestsRoute />);
+
+    const notice = await screen.findByText('최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.');
+    expect(screen.getByRole('button', { name: /REQ-42/ })).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(notice).not.toBeInTheDocument());
   });
 
   it('hides the reviewer filter while the queue is permission-blocked', async () => {

@@ -1,6 +1,6 @@
 # Frontend Agent Guide
 
-Feature-folder guides under `src/features/` describe semantic screen intents. Runtime registration belongs to platform menus and `@ap/feature-bridge`; standalone routes and `*Route` compositions are retired (#597). Adapters under `src/test` are test-only.
+Feature-folder guides under `src/features/` describe semantic screen intents. Runtime registration belongs to platform menus and `@ap/feature-bridge`; standalone routes and `*Route` compositions are retired (#597). `src/test` is test-only.
 
 **Frozen ([ADR-0133](../../../docs/adr/0133-feature-screens-frozen-new-screens-on-sdk.md)):** do not add new feature folders or screens here; new platform features go in `platform/<feature>/` as SDK consumers. Bug fixes and behaviour changes to existing screens stay here.
 
@@ -18,17 +18,17 @@ Feature-folder guides under `src/features/` describe semantic screen intents. Ru
 
 - Public screen/core entries are libraries mounted by the platform bridge (#597, ADR-0097); there is no standalone runtime, generated route tree, login or app layout.
 - `package.json` `exports` is the one list of bridge entries (exact keys, no wildcard: a new folder must not become public by existing). The boundary lint (`featureBridgeMenuPreset`), its fixtures and `feature-entry-graph.node.test.ts` read it, so adding an entry means adding one `exports` key; an entry that departs from the default graph assertions is listed in that test's `ENTRY_ALLOWANCES`.
-- Test-local memory-router hosts live under `src/test`; private legacy feature components still using TanStack keep that dependency.
-- Build every API path that carries a value with `apiPath` from `src/lib/api/path.ts`. Ids from the URL and from responses alike. A detail read checks the response `id` against the requested one (`withRequestedId`). A success response with `Content-Disposition: attachment` is refused by the client (#2049).
+- Test-local memory-router hosts live under `src/test`; legacy components on TanStack keep it.
+- Build every API path that carries a value, from the URL or a response, with `apiPath` (`src/lib/api/path.ts`). A detail read checks the response `id` against the requested one (`withRequestedId`). The client refuses a success response with `Content-Disposition: attachment` (#2049).
 - Route ownership per feature: `docs/agents/feature-implementation.md` → Implementation Boundaries (canonical list, includes `voc-cluster`); Finding and Integration details in `features/findings/AGENTS.md` and `features/integration/AGENTS.md`.
 
 ## Lint
 
-- When the same override or hard-coded value repeats, add a shared token, variant or component instead of repeating it.
-- The root Radix rule (`@radix-ui/*` only in `@ap/ui`) is enforced here by `pnpm --filter @ap/platform-api-ops check:boundaries`.
-- The query cache listener owns retention. Refusals withdraw their answers. A confirmed /me role change starts a new bridge session generation and ends the previous cache, reads and screen copies. Passing failures keep current data and identity. Only a fetch confirms data.
-- `apiRequest` checks the ID of parsed GET answers for UUID paths. Readers with opaque IDs check them in their parser.
-- Draw `shown` and group retry in `ReadContentRegion`. Preserve its links, independent reads, selection, address, focus and drafts. Keep hooks outside drawing callbacks.
+- For a repeated override or hard-coded value, add a shared token, variant or component.
+- `pnpm --filter @ap/platform-api-ops check:boundaries` enforces the root Radix rule.
+- The query cache listener owns retention. A refusal of the reader (a 403 of their rights on content or the decision behind an empty list, never a check or scope) makes every other server answer out of date: mounted reads are asked again in place, the rest when opened. Each read's own answer then decides, and a failed one keeps its content with the notice. A /me role change ends the bridge session, cache and screen copies. Passing failures keep data and identity; only a fetch confirms.
+- `apiRequest` checks the ID of parsed GET answers for UUID paths. Parsers check opaque IDs.
+- Lists hand `listView` and their parts to `ListFrame`/`ListSection`, which place them. Pass every shown read, counts and choices too. Records draw `shown` in `ReadContentRegion`. Preserve links, independent reads, selection, address, focus and drafts. Keep hooks outside drawing callbacks.
 - Controls and handlers share one armed action from confirmed reads and permissions. Undo uses the user's own write snapshot. Test writes during failed re-reads.
 
 ## Design rules
@@ -38,15 +38,15 @@ Feature-folder guides under `src/features/` describe semantic screen intents. Ru
 - Keep reporter-facing status separate from internal workflow status, visually and structurally.
 - Keep row click, inline controls, keyboard focus, hover, selected, active, disabled, loading, error and permission-limited states distinct.
 - Right detail panels preserve list context on desktop.
-- Permission-limited content shows an approved summary or a request path, never a blank failure.
+- Permission-limited content shows an approved summary or a request path, never a blank.
 - Role Level labels: Admin, Developer, User; backend capability checks remain authoritative.
 - Keep Public Update, Reporter Reply and Internal Comment as separate communication surfaces.
 - `WorkbenchShell.toolbar` is optional: high-density screens (e.g. VOC Triage) may omit it and express route identity via an inline kicker as the first child of the route-owned toolbar; the inner toolbar must stay 50px (FO ADR-0020 §2; toolbar-kicker rule in FO ADR-0020 §Amendment).
 
 ## Component intake
 
-- Build repeated UI patterns as feature-local components and compose them in screens, never directly in screens; before a new component check `packages/feature/screens/src/ui`, the feature's existing components and `packages/feature/screens/docs/component-inventory.md`.
-- Add new tokens or variants to docs before using them broadly.
+- Build repeated UI patterns as feature-local components and compose them in screens, never directly in screens; before a new component check `src/ui`, the feature's own components and the component inventory.
+- Document new tokens or variants before broad use.
 
 ## Verification
 
@@ -55,7 +55,7 @@ Feature-folder guides under `src/features/` describe semantic screen intents. Ru
 ## New surfaces and gaps
 
 - The shipped UI is the reference for existing screens (`docs/agents/feature-implementation.md` → UI Authority, FO ADR-0060). New surfaces follow current platform contracts and the owner-confirmed prototype per the root `AGENTS.md`; historical standalone captures are reference only.
-- Undecided behavior or visual questions: check `packages/feature/screens/docs/specs/`, `docs/product/features/` and the ADRs; if all are silent, ask — never fill the gap with framework defaults or personal taste. Record the resolution in the PR body.
+- Undecided behavior or visual questions: check `packages/feature/screens/docs/specs/`, `docs/product/features/` and the ADRs; if all are silent, ask, and record the answer in the PR body.
 
 ## Invariants
 

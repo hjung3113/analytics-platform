@@ -30,7 +30,7 @@ vi.mock('../../../../lib/api/permission-reads', async importOriginal => ({
 vi.mock('../../../../lib/cross-system/useWorkspaceActors', () => ({ useWorkspaceActors: () => ({ actors: [] }) }));
 vi.mock('../../../../lib/cross-system/useManagedSystemNames', () => ({ managedSystemsCatalogQuery: () => ({ queryKey: ['test-systems'], queryFn: async () => ({ items: [] }) }) }));
 vi.mock('../permission-request-batch-detail', () => ({ PermissionRequestBatchDetail: ({ id }: { id: string }) => <output data-testid="batch-detail" data-batch={id} /> }));
-vi.mock('@ap/ui', async importOriginal => ({ ...(await importOriginal<typeof import('@ap/ui')>()), ListShell: ({ list, tabs, detailPanel }: { list: ReactNode; tabs: ReactNode; detailPanel: ReactNode }) => <main>{tabs}<section data-testid="review-list">{list}</section>{detailPanel}</main> }));
+vi.mock('@ap/ui', async importOriginal => ({ ...(await importOriginal<typeof import('@ap/ui')>()), ListShell: ({ notice, list, tabs, detailPanel }: { notice?: ReactNode; list: ReactNode; tabs: ReactNode; detailPanel: ReactNode }) => <main>{tabs}<section data-testid="review-list">{notice}{list}</section>{detailPanel}</main> }));
 afterEach(() => { state.failure = null; state.hang = false; state.adminAllowed = true; vi.clearAllMocks(); });
 
 const batchId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';

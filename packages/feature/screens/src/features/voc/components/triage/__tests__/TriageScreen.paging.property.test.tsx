@@ -18,14 +18,13 @@ import type * as PermissionCheckModule from '../../../../../lib/cross-system/use
 vi.mock('../VocTriageScreen', async (original) => {
   const { triageQueuePhase } = await original<typeof VocTriageScreenModule>();
   return {
-  VocTriageScreen: ({ items, queueFooter, hasMore, queueRead, onRetryQueue, onSelectVoc }: VocTriageScreenProps) => (
+  VocTriageScreen: ({ items, queueFooter, hasMore, queueRead, onSelectVoc }: VocTriageScreenProps) => (
     <TriageQueue
       vocs={items}
       {...(hasMore === true ? { hasMore } : {})}
       selectedId={null}
       onSelect={(id) => onSelectVoc(id)}
       {...triageQueuePhase(queueRead, items.length)}
-      {...(onRetryQueue !== undefined ? { onRetryQueue } : {})}
     >
       {queueFooter}
     </TriageQueue>
@@ -200,7 +199,8 @@ async function checkTimeline(timeline: Command[]) {
     if (failed.has(tab) && keptRows.length > 0 && now.length > 0) {
       const queue = region();
       expect(queue !== null && within(queue).queryByRole('button', { name: '다시 시도' }) !== null).toBe(true);
-      expect(queue === null || within(queue).queryByRole('button', { name: '더 보기' }) === null).toBe(true);
+      const more = queue && within(queue).queryByRole('button', { name: '더 보기' });
+      expect(!more || more.getAttribute('aria-disabled') === 'true').toBe(true);
     }
   };
   const view = render(ui());
@@ -528,7 +528,7 @@ it('a failed next page keeps the loaded rows and offers its own retry', () =>
   checkTimeline(['more', 'answer', 'more', 'fail']));
 
 type Visit = { tab: Tab; enabled?: boolean; pinVocId?: string; managedSystemId?: string };
-const visitSteps = ['shared depth', 'failed More on return', 'fast growth', 'gate closes', 'two selections', 'selected 403 withdraws the shared scope', 'selected 200 omits only the target'] as const;
+const visitSteps = ['shared depth', 'failed More on return', 'fast growth', 'gate closes', 'two selections', 'selected 403 takes the selection and asks the shared scope again', 'selected 200 omits only the target'] as const;
 
 it.each(visitSteps)('keeps request and row ownership through %s', (step) =>
   fc.assert(fc.asyncProperty(fc.boolean(), async (swapTabs) => {
@@ -654,7 +654,7 @@ it.each(visitSteps)('keeps request and row ownership through %s', (step) =>
           expect(reads).toHaveLength(2);
           break;
         }
-        case 'selected 403 withdraws the shared scope': {
+        case 'selected 403 takes the selection and asks the shared scope again': {
           const pin = present(full[8]);
           const otherSystem = '00000000-0000-4000-8000-000000000002';
           sibling = mount({ tab: other, managedSystemId: otherSystem });
@@ -667,15 +667,15 @@ it.each(visitSteps)('keeps request and row ownership through %s', (step) =>
           await waitFor(() => expect(pending()).toHaveLength(3));
           const baseRead = present(pending().find((read) => read.pin === null && read.tab === tab));
           answer(present(pending().find((read) => read.pin === pin)), json({ code: 'permission.denied', message: 'forbidden' }, 403));
-          // A selected 403 decides the same scope as the base. The held base cannot keep or restore its rows.
-          await waitFor(() => expect(rows()).toBeUndefined());
-          expect(rows(second)).toBeUndefined();
+          // A selected 403 takes only the selected row. The base stays while it is asked again, and its held read from before cannot answer for it.
+          await waitFor(() => expect(rows()).toEqual(full.slice(0, PAGE)));
+          expect(rows(second)).toEqual(full.slice(0, PAGE));
           expect(baseRead.settled).toBe(true);
           await waitFor(() => expect(pending()).toHaveLength(2));
           expect(reads).toHaveLength(8);
-          answerPage(baseRead);
+          answer(baseRead, json({ items: [row(id(tab, 99))], page: { has_more: false } }));
           await flush();
-          expect(rows()).toBeUndefined();
+          expect(rows()).toEqual(full.slice(0, PAGE));
           answer(present(pending().find((read) => read.tab === tab)), json({ code: 'permission.denied', message: 'forbidden' }, 403));
           await waitFor(() => expect(first.result.current.isError).toBe(true));
           expect(rows()).toBeUndefined();

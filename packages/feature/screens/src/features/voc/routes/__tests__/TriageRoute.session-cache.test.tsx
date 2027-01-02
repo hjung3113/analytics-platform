@@ -385,12 +385,14 @@ describe('TriageRoute — failed queue read (#935)', () => {
         });
       }
       const panel = screen.getByRole('tabpanel');
-      expect(await within(panel).findByText('불러오기 실패', {}, SETTLE)).toBeInTheDocument();
+      // A held answer stays, an empty one too, and the failure stands above it (#5016).
+      const reason = kind === 'b' ? '최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.' : '불러오기 실패';
+      expect(await within(panel).findByText(reason, {}, SETTLE)).toBeInTheDocument();
       expect(within(panel).getByRole('button', { name: '다시 시도' })).toBeInTheDocument();
       // Toolbar and tablist stay mounted, as for queuePending.
       expect(screen.getByRole('tab', { name: /미분류/ })).toBeInTheDocument();
       expect(screen.queryByText('큐가 비었습니다')).not.toBeInTheDocument();
-      expect(screen.queryByText(VOC_TRIAGE_TAB_EMPTY_LABEL)).not.toBeInTheDocument();
+      expect(screen.queryByText(VOC_TRIAGE_TAB_EMPTY_LABEL) !== null).toBe(kind === 'b');
 
       // Reads succeed again → retry refetches the queue and renders rows.
       failReads = false;

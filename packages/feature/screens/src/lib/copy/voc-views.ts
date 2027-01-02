@@ -45,9 +45,7 @@ export const PUBLISH_ACCESS_COPY = {
 export const VOC_TRIAGE_PAGING_COPY = {
   partial: (count: number) => `${count}건 표시 중 · 더 있습니다.`,
   more: '더 보기',
-  loading: '불러오는 중…',
   error: 'VOC 목록을 불러오지 못했습니다.',
-  retry: '다시 시도',
   selectionLoading: 'VOC 정보를 불러오는 중…',
   selectionRefused: '선택한 VOC를 볼 수 없습니다.',
 } as const;

@@ -26,6 +26,7 @@ vi.mock('../../hooks/useVocListPages', () => ({
     fetchNextPage: vi.fn(),
   }),
 }));
+vi.mock('../../hooks/useVocAreaChoices', () => ({ useVocAreaChoices: () => ({ offered: [], systemNames: new Map(), reads: [] }) }));
 vi.mock('../../components/VocAreaFilterSelect', () => ({ VocAreaFilterSelect: () => null }));
 vi.mock('../../../../lib/useAnalyticsAreaFilterLabel', () => ({ useAnalyticsAreaFilterLabel: () => 'Area' }));
 vi.mock('../../components/list/VocList', () => ({ VocList: () => null }));

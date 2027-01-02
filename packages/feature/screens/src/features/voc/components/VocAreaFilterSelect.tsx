@@ -1,10 +1,6 @@
-import { useMeBridge } from '../../../lib/api/me';
-import { fetchCapabilityScopeViaClient } from '../../../lib/api/permission-reads';
-import { fetchManagedSystems } from '../../../lib/api/registry-reads';
 import { AREA_REPORT_COPY as AREA_COPY } from '../../../lib/copy/area-report';
-import { analyticsAreasCatalogQuery } from '../../../lib/cross-system/analyticsAreasCatalog';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@ap/ui';
-import { useQuery } from '@tanstack/react-query';
+import type { useVocAreaChoices } from '../hooks/useVocAreaChoices';
 
 const ALL = 'all';
 
@@ -15,47 +11,15 @@ const ALL = 'all';
  */
 export function VocAreaFilterSelect({
   value,
-  managedSystemId,
+  choices: { offered, systemNames },
   onChange,
 }: {
   value: string | undefined;
-  managedSystemId: string | undefined;
+  choices: ReturnType<typeof useVocAreaChoices>;
   /** `undefined` clears the filter. */
   onChange: (next: string | undefined) => void;
 }) {
-  const me = useMeBridge();
-  const actorId = typeof me.data?.actor?.id === 'string' ? me.data.actor.id : undefined;
-  // `all` and an absent Managed System both query without a System scope.
-  const scope =
-    managedSystemId !== undefined && managedSystemId !== ALL ? managedSystemId : undefined;
-  const capabilityScope = useQuery({
-    queryKey: ['managed-system-scope', actorId, 'voc.read'] as const,
-    enabled: actorId !== undefined,
-    queryFn: ({ signal }) => fetchCapabilityScopeViaClient('voc.read', { signal }),
-    staleTime: 60_000,
-    retry: false,
-  });
-  // Reuse the global Managed System switcher's visible registry query.
-  const systems = useQuery({
-    queryKey: ['managed-systems', 'scope-selector'] as const,
-    queryFn: ({ signal }) => fetchManagedSystems({ signal }),
-    staleTime: 5 * 60_000,
-    retry: false,
-  });
-  const areas = useQuery({ ...analyticsAreasCatalogQuery(scope), retry: false });
-
-  const systemNames = new Map((systems.data?.items ?? []).map((item) => [item.id, item.name]));
-  // A background refetch keeps the last known scope; only no data yet (pending/failed) hides areas.
-  const scopeData = capabilityScope.data;
-  const offeredAreas = (areas.data?.items ?? []).filter(
-    (item) =>
-      scopeData !== undefined &&
-      systemNames.has(item.managed_system_id) &&
-      (scopeData.scope.kind === 'all' ||
-        scopeData.scope.managed_system_ids.includes(item.managed_system_id)) &&
-      (scope === undefined || item.managed_system_id === scope),
-  );
-  const showSystemName = new Set(offeredAreas.map((item) => item.managed_system_id)).size > 1;
+  const showSystemName = new Set(offered.map((item) => item.managed_system_id)).size > 1;
 
   return (
     <Select
@@ -71,7 +35,7 @@ export function VocAreaFilterSelect({
         <SelectGroup>
           <SelectItem value={ALL}>{AREA_COPY.allAreas}</SelectItem>
           <SelectItem value="unset">{AREA_COPY.unset}</SelectItem>
-          {offeredAreas.map((item) => (
+          {offered.map((item) => (
             <SelectItem key={item.id} value={item.id}>
               {item.name}
               {showSystemName ? ` · ${systemNames.get(item.managed_system_id)}` : ''}

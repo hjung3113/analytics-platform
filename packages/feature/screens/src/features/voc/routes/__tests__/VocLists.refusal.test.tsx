@@ -139,8 +139,8 @@ describe('TriageScreen later page refusal', () => {
   });
 });
 
-describe('InboxScreen denial, evictDeniedVocRead, focus, and [guard] C9', () => {
-  it('evicts cached VOC data, closes the selected detail, and focuses the denial on visible 403', async () => {
+describe('InboxScreen denial, focus, and [guard] C9', () => {
+  it('leaves cached VOC data out of date, closes the selected detail, and focuses the denial on visible 403', async () => {
     let deny = false;
     vi.stubGlobal(
       'fetch',
@@ -197,7 +197,7 @@ describe('InboxScreen denial, evictDeniedVocRead, focus, and [guard] C9', () => 
 
     await waitFor(() => expect(screen.queryByText('수신함 VOC')).toBeNull());
     await waitFor(() => expect(currentSearch.selected).toBeUndefined());
-    await waitFor(() => expect(client.getQueryData(['voc', VOC_1])).toBeUndefined());
+    expect(client.getQueryState(['voc', VOC_1])).toMatchObject({ data: { title: '캐시된 상세' }, isInvalidated: true });
     await waitFor(() => {
       const heading = screen.getByRole('heading', { name: /VOC 처리함/ });
       const card = heading.closest('[tabindex="-1"]');
@@ -347,7 +347,7 @@ describe('InboxScreen sibling replacement under real host seam', () => {
     });
     expect(await screen.findByText('B 이전 행')).toBeInTheDocument();
 
-    // A returns 403; B's replacement starts and is held pending while A's visible denial runs host eviction.
+    // A returns 403; B's replacement starts and is held pending while A's visible denial closes its drawer.
     await act(async () => {
       pendingVocCalls
         .find((c) => c.managedSystemId === MS_A)
@@ -368,7 +368,7 @@ describe('InboxScreen sibling replacement under real host seam', () => {
     const replacement = pendingVocCalls[2];
     expect(replacement?.managedSystemId).toBe(MS_B);
     expect(replacement?.signal?.aborted).toBe(false);
-    expect(screen.queryByText('B 이전 행')).toBeNull();
+    expect(screen.getByText('B 이전 행')).toBeInTheDocument();
 
     await act(async () => {
       replacement?.resolve(json({ items: [row(VOC_3, 'B 최신 행', MS_B)], page: { has_more: false } }));
@@ -377,7 +377,7 @@ describe('InboxScreen sibling replacement under real host seam', () => {
     expect(pendingVocCalls.map((c) => c.managedSystemId)).toEqual([MS_A, MS_B, MS_B]);
   });
 
-  it('shows loading instead of empty state during an offline inbox replacement, then renders the answer after reconnect', async () => {
+  it('keeps the rows during an offline inbox replacement, then renders the answer after reconnect', async () => {
     const pendingVocCalls: PendingVocCall[] = [];
     vi.stubGlobal(
       'fetch',
@@ -449,8 +449,8 @@ describe('InboxScreen sibling replacement under real host seam', () => {
       );
     });
 
-    await waitFor(() => expect(screen.queryByText('B 이전 행')).toBeNull());
-    expect(screen.getByRole('rowgroup', { name: 'VOC 목록 로딩 중' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText('A 행')).toBeNull());
+    expect(screen.getByText('B 이전 행')).toBeInTheDocument();
     expect(screen.queryByText('큐가 비었습니다')).toBeNull();
 
     // Reconnect: B's replacement runs and renders its own fresh answer.
@@ -481,6 +481,7 @@ describe('later-page non-403 failures keep loaded rows and paging retry', () => 
         const url = new URL(String(input), 'http://localhost');
         requestedUrls.push(url);
         if (url.pathname === '/me') return json(SESSION);
+        if (url.pathname === '/me/permissions/scope') return json({ scope: { kind: 'all' } });
         if (url.pathname === '/nav/counts') return json({ counts: {} });
         if (url.pathname === '/vocs') {
           if (url.searchParams.has('cursor')) return errorBody(status);
@@ -512,6 +513,7 @@ describe('later-page non-403 failures keep loaded rows and paging retry', () => 
         const url = new URL(String(input), 'http://localhost');
         requestedUrls.push(url);
         if (url.pathname === '/me') return json(SESSION);
+        if (url.pathname === '/me/permissions/scope') return json({ scope: { kind: 'all' } });
         if (url.pathname === '/nav/counts') return json({ counts: {} });
         if (url.pathname === '/vocs') {
           if (url.searchParams.has('cursor')) return errorBody(status);

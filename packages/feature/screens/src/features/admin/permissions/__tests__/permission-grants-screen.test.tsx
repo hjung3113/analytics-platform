@@ -61,11 +61,13 @@ vi.mock('@ap/ui', async (importOriginal) => {
     ListShell: ({
       toolbar,
       tabs,
+      notice,
       list,
       detailPanel,
     }: {
       toolbar?: { title?: string; subtitle?: string; actions?: React.ReactNode };
       tabs?: React.ReactNode;
+      notice?: React.ReactNode;
       list: React.ReactNode;
       detailPanel?: React.ReactNode;
     }) => (
@@ -76,6 +78,7 @@ vi.mock('@ap/ui', async (importOriginal) => {
           {toolbar?.actions}
         </header>
         {tabs}
+        {notice}
         {list}
         {detailPanel}
       </div>
@@ -1065,7 +1068,7 @@ describe('/admin/permissions/grants screen', () => {
 
     api.failList(tab, new ApiError(500, { code: 'internal.unexpected', message: 'refresh failed' }));
     await act(() => queryClient.refetchQueries({ queryKey: key }));
-    await screen.findByText(ADMIN_PERMISSIONS_COPY.error);
+    await screen.findByText('최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.');
     expect(selected).toBeInTheDocument();
     expect(within(detail).getByRole('button', { name: action })).toBeInTheDocument();
   });
@@ -1190,7 +1193,7 @@ describe('/admin/permissions/grants screen', () => {
     api.failList('grants', undefined);
     await act(() => queryClient.refetchQueries({ predicate: q => ['permission-check', 'permission-grants'].includes(String(q.queryKey[0])) }));
     await waitFor(() => expect(screen.queryByText(ADMIN_PERMISSIONS_COPY.denied)).not.toBeInTheDocument());
-    expect(within(list).queryByRole('button')).not.toBeInTheDocument();
+    expect(within(list).getAllByRole('button').map(button => button.textContent)).toEqual([ADMIN_PERMISSIONS_COPY.retry]);
     expect(screen.queryByRole('button', { name: '차단 해제' })).not.toBeInTheDocument();
   });
 

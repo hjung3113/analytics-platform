@@ -16,9 +16,9 @@ import { EvidenceScreen } from '../EvidenceScreen';
 const listShell = vi.hoisted(() => ({ detailPanels: [] as unknown[] }));
 vi.mock('@ap/ui', async (original) => ({
   ...(await original<typeof import('@ap/ui')>()),
-  ListShell: ({ list, detailPanel }: { list: ReactNode; detailPanel?: ReactNode }) => {
+  ListShell: ({ notice, list, detailPanel }: { notice?: ReactNode; list: ReactNode; detailPanel?: ReactNode }) => {
     listShell.detailPanels.push(detailPanel);
-    return <div>{list}</div>;
+    return <div>{notice}{list}</div>;
   },
 }));
 

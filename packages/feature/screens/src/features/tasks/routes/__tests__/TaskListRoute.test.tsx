@@ -25,14 +25,16 @@ vi.mock('@ap/ui', async () => {
   return {
     ...actual,
     ListShell: ({
+      notice,
       list,
       detailPanel,
     }: {
+      notice?: React.ReactNode;
       list: React.ReactNode;
       detailPanel?: React.ReactNode;
     }) => (
       <div data-shell="list">
-        <main>{list}</main>
+        <main>{notice}{list}</main>
         <aside>{detailPanel}</aside>
       </div>
     ),
@@ -799,7 +801,7 @@ describe('Task detail Milestone row (#514 B3b)', () => {
     const denied = new ApiError(403, {
       code: 'permission.denied',
       message: 'milestone read denied',
-    });
+    }, undefined, undefined, undefined, `/milestones/${MILESTONE_ID}`);
     vi.mocked(getMilestone).mockReturnValueOnce(request);
     let refetch!: Promise<void>;
     act(() => {

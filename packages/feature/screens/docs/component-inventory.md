@@ -247,16 +247,40 @@ Rich content constraints:
 - Permission-limited states must show PermissionBlockedPanel or summary-visible content.
 ```
 
+### ListFrame and ListSection (application list composition)
+
+`packages/feature/screens/src/components/ListFrame.tsx` places the parts of a list. A screen hands over what
+`listView` said, its rows, one piece for each other state (waiting, failed, refused, empty) and the action of
+the next page. `ListFrame` fills a screen through `ListShell`; `ListSection` stands in a page or pane, with a
+scroll box of its own when it gets `scroll`. Both draw the same order: toolbar, tabs, `head`, the notice, then
+the body and `ListLoadMore` last. The notice stays outside the scroll box. The next page control stays mounted
+in every state but a refusal, so it can keep its focus when the rows are gone. A board column, a field of a form
+and a record feed place their parts themselves; `list-body-guard.node.test.ts` names each with its reason.
+They still take `more` from `listView`. Filter choices and counts go in as `beside` reads: the same notice tells
+their failure, and one press asks each failed key once.
+A refusal of one read takes only its own rows. The other lists stay in place while they are asked again, and a
+failure of that read shows the notice over the rows.
+
+A part that leaves with the focus in it hands the focus to the nearest named frame around it through
+`useFocusHandOver`: a failed first read, and the board columns when every one of them is empty. A focus the
+user has moved elsewhere stays there.
+
 ### ListLoadMore (application list composition)
 
-`packages/feature/screens/src/components/ListLoadMore.tsx` composes the existing ghost,
+`packages/feature/screens/src/ui/components/ListLoadMore.tsx` composes the existing ghost,
 small Button with the Entity Link inventory's centred footer placement. Finding,
-Task list, Task Request queue, Recovery queue, Task board columns, the Add VOC
-dialog, Inbox and the public VOC list consume it. It never moves focus, and a
+Task list, Task Request queue, Recovery queue, Evidence, Entity Link inventory, Task
+board columns, the Triage queue, the Add VOC dialog, the survey pickers, survey participation,
+notifications, progress notes, Inbox and the public VOC list consume it. A screen gives its
+own words with `label` and takes the line above away with `divider={false}` where the rows
+do not run on to it. It never moves focus, and a
 change of focus never changes the layout. It is absent without another page, busy
 while loading (`aria-disabled`, like the inventory's own control, so it keeps
-keyboard focus and a press does nothing; a held Enter is one press), and offers
-retry after a next-page failure without replacing loaded rows or counts. When there is no next page while
+keyboard focus and a press does nothing; it stays a pointer target, so a second click keeps the focus too;
+a held Enter is one press), and offers
+retry after a next-page failure without replacing loaded rows or counts. While the
+whole list is read again, or has to be after a failure, it stays in place as
+`unavailable`. When there is no next page while
 the button has focus, it stays `aria-disabled` under the same name; switching to
 another window is not leaving, because `document.activeElement` stays on the
 button. Once focus leaves, the button goes and its place stays empty until there is
@@ -264,8 +288,8 @@ a page to ask for again: a press elsewhere takes focus at pointer down, and a fo
 closing then would move the pressed control away. Without focus it leaves at once.
 It never says that everything is loaded: a replaced list that has not answered or
 that failed has no next page either. A list that wants focus on a newly loaded row moves it itself, as the public
-VOC list does (`specs/voc.md` §8.2). Copy reuses `HOME_INBOX_COPY`'s load-more,
-loading and retry strings. Ordinary Button keyboard focus remains
+VOC list does (`specs/voc.md` §8.2). Without `label`, copy reuses `HOME_INBOX_COPY`'s load-more;
+loading and retry strings are always its own. Ordinary Button keyboard focus remains
 available; permission-blocked and initial-error screens do not render the
 control.
 

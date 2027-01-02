@@ -44,8 +44,9 @@ function SlotContent() {
 }
 vi.mock('@ap/ui', async (original) => ({
   ...(await original<typeof import('@ap/ui')>()),
-  ListShell: ({ list, detailPanel }: { list: ReactNode; detailPanel?: ReactNode }) => (
+  ListShell: ({ list, notice, detailPanel }: { list: ReactNode; notice?: ReactNode; detailPanel?: ReactNode }) => (
     <div>
+      {notice}
       {list}
       {detailPanel}
       <SlotContent />
@@ -292,7 +293,7 @@ it.each(['success', 'failure'] as const)(
     await waitFor(() => expect(settle).toBeTypeOf('function'));
     expect(router.state.location.search.cursor).toBe('page-three');
     expect(screen.getByRole('button', { name: /월간 다운로드/ })).toBeVisible();
-    expect(screen.getByRole('button', { name: '더 보기' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '더 보기' })).toHaveAttribute('aria-disabled', 'true');
     await act(async () => {
       settle(
         outcome === 'failure'
@@ -882,11 +883,21 @@ it.each(
     const withheldRow = screen.queryByRole('button', {
       name: /원본 접근 권한 또는 승인 상태가 변경되어 내용을 표시할 수 없습니다/,
     });
-    if (state === 'withheld') expect(withheldRow).toBeVisible();
-    else expect(withheldRow).toBeNull();
+    // A list that came after the item's own answer still names it, so its row stays without the text, also where that answer was 403 or 404.
+    expect(withheldRow).toBeVisible();
 
     deferList = false;
-    if (restore === 'closed-refetch') {
+    if (restore === 'other-refetch') {
+      // The mark belongs to the item, so another filter does not bring the text back either.
+      await act(async () =>
+        router.navigate({ to: '/integration/evidence', search: { q: '다운로드' } }),
+      );
+      await screen.findByRole('button', { name: /다른 근거 메모/ });
+      await waitFor(() => expect(client.isFetching({ queryKey: ['evidence-inventory'] })).toBe(0));
+      expect(screen.queryByText(item.quote_or_summary as string)).toBeNull();
+      expect(screen.queryByText(/철회된 원본 제목/)).toBeNull();
+    }
+    if (restore !== 'history') {
       revoke = false;
       await act(async () =>
         router.navigate({
@@ -897,10 +908,6 @@ it.each(
       await screen.findByRole('link', { name: 'Finding 보기' });
       fireEvent.click(screen.getByRole('button', { name: '패널 닫기' }));
       await waitFor(() => expect(screen.queryByTestId('evidence-panel')).toBeNull());
-    } else if (restore === 'other-refetch') {
-      await act(async () =>
-        router.navigate({ to: '/integration/evidence', search: { q: '다운로드' } }),
-      );
     } else {
       await act(async () => {
         client.setQueryData(['me'], {
@@ -1371,7 +1378,7 @@ it('keeps the selected Evidence and its Finding link when manual refresh fails o
 
   failDetail = true;
   fireEvent.click(screen.getByRole('button', { name: '새로고침' }));
-  await screen.findByText('근거를 불러오지 못했습니다.');
+  await screen.findByText('최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.');
   expect(screen.getByRole('link', { name: 'Finding 보기' })).toBe(parentLink);
   expect(parentLink).toBeVisible();
 });
@@ -1388,7 +1395,7 @@ it.each([false, true])('refuses Evidence for a different id (reread: %s)', async
     wrong = true;
     await act(() => client.invalidateQueries({ predicate: (query) => query.queryKey.includes('detail') }));
   }
-  await screen.findByText('근거를 불러오지 못했습니다.');
+  await screen.findByText(reread ? '최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.' : '근거를 불러오지 못했습니다.');
   expect(screen.queryByText('Another evidence record')).toBeNull();
   expect(screen.queryByRole('link', { name: 'Finding 보기' }) !== null).toBe(reread);
 });
@@ -1413,4 +1420,122 @@ it('keeps the focused Evidence row when an automatic list refresh fails', async 
   await act(() => client.invalidateQueries({ queryKey: ['evidence-inventory'] }));
   await screen.findByRole('button', { name: '다시 시도' });
   expect(screen.queryByRole('button', { name: /월간 다운로드/ })).toBeNull();
+});
+
+it('keeps its list when the reader comes back during an outage, and never the text the item itself withdrew (#5016)', async () => {
+  const other = { ...item, id: PARENT, quote_or_summary: '다른 근거 메모' };
+  let down = false;
+  // The list answers late: it still holds the text after the item said it is gone.
+  installFetch(
+    () => down ? response({ code: 'internal.unexpected' }, 503) : response({ items: [item, other], page: { has_more: false } }),
+    () => response({ code: 'not_found.record' }, 404),
+  );
+  const client = createFeatureQueryClient();
+  const first = await mount('/integration/evidence', client);
+  const row = await screen.findByRole('button', { name: new RegExp(item.quote_or_summary as string) });
+  fireEvent.click(row);
+  await screen.findByText('선택한 근거를 찾을 수 없습니다.');
+  await waitFor(() => expect(screen.queryByText(item.quote_or_summary as string)).toBeNull());
+  first.unmount();
+  down = true;
+  await mount('/integration/evidence', client);
+  expect(await screen.findByText('최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /다른 근거 메모/ })).toBeInTheDocument();
+  expect(screen.queryByText(item.quote_or_summary as string)).toBeNull();
+  // Only a list answer from before the item's own holds it, so it has no row either.
+  expect(screen.queryByRole('button', { name: /원본 접근 권한/ })).toBeNull();
+  client.clear();
+});
+
+it.each([404, 403])('gives an item its own read answered with %s a row without the text once a later list names it, and its text when it opens (#5016)', async (status) => {
+  const text = item.quote_or_summary as string;
+  const other = { ...item, id: PARENT, quote_or_summary: '다른 근거 메모' };
+  let allowed = false;
+  installFetch(
+    () => response({ items: [item, other], page: { has_more: false } }),
+    () => allowed ? response(item) : response({ code: status === 404 ? 'not_found.record' : 'permission.denied', detail: { reason: 'not_reporter' } }, status),
+  );
+  const { client } = await mount();
+  const settled = () => waitFor(() => expect(client.isFetching({ queryKey: ['evidence-inventory'] })).toBe(0));
+  const refresh = async () => {
+    await act(() => client.invalidateQueries({ predicate: ({ queryKey }) => queryKey.includes('list') }));
+    await settled();
+  };
+  const withheld = () => screen.queryByRole('button', { name: /원본 접근 권한 또는 승인 상태가 변경되어/ });
+  fireEvent.click(await screen.findByRole('button', { name: new RegExp(text) }));
+  await screen.findByRole('button', { name: '패널 닫기' });
+  await settled();
+  fireEvent.click(screen.getByRole('button', { name: '패널 닫기' }));
+  await screen.findByRole('button', { name: /다른 근거 메모/ });
+  expect(withheld()).toBeNull();
+  expect(screen.queryByText(text)).toBeNull();
+
+  await refresh();
+  expect(withheld()).toBeVisible();
+  expect(screen.queryByText(text)).toBeNull();
+
+  allowed = true;
+  fireEvent.click(withheld() as HTMLElement);
+  await screen.findByRole('link', { name: 'Finding 보기' });
+  fireEvent.click(screen.getByRole('button', { name: '패널 닫기' }));
+  expect(await screen.findByRole('button', { name: new RegExp(text) })).toBeVisible();
+  expect(withheld()).toBeNull();
+  client.clear();
+});
+
+it('keeps an item that is gone away when a further page comes, which does not read the page that holds it again (#5016)', async () => {
+  const text = item.quote_or_summary as string;
+  const other = { ...item, id: PARENT, quote_or_summary: '다른 근거 메모' };
+  const further = { ...item, id: '99999999-9999-4999-8999-999999999999', quote_or_summary: '다음 쪽 근거 메모' };
+  installFetch(
+    (url) => response(url.searchParams.get('cursor') === 'next'
+      ? { items: [further], page: { has_more: false } }
+      : { items: [item, other], page: { has_more: true, cursor: 'next' } }),
+    () => response({ code: 'not_found.record', detail: {} }, 404),
+  );
+  const { client } = await mount();
+  fireEvent.click(await screen.findByRole('button', { name: new RegExp(text) }));
+  fireEvent.click(await screen.findByRole('button', { name: '패널 닫기' }));
+  await screen.findByRole('button', { name: /다른 근거 메모/ });
+  const withheld = () => screen.queryByRole('button', { name: /원본 접근 권한 또는 승인 상태가 변경되어/ });
+  expect(withheld()).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: /더 보기|더 불러오기/ }));
+  await screen.findByRole('button', { name: /다음 쪽 근거 메모/ });
+  expect(withheld()).toBeNull();
+  expect(screen.queryByText(text)).toBeNull();
+  client.clear();
+});
+
+it('keeps what the own read of an item withdrew under every filter, and takes it back under every filter (#5016)', async () => {
+  const { quote_or_summary: _quote, ...metadata } = item;
+  const withheld = getEvidenceInventoryResponseSchema.parse({ ...metadata, content_state: 'withheld' });
+  const other = { ...item, id: PARENT, quote_or_summary: '다른 근거 메모' };
+  let own: unknown = withheld;
+  // Every list answer lags behind: it still holds the text.
+  installFetch(() => response({ items: [item, other], page: { has_more: false } }), () => response(own));
+  const client = createFeatureQueryClient();
+  const open = async (url: string) => {
+    const view = await mount(url, client);
+    await screen.findByRole('button', { name: /다른 근거 메모/ });
+    return view;
+  };
+  const text = item.quote_or_summary as string;
+  const all = '/integration/evidence';
+  const filtered = `/integration/evidence?source=${item.source_type}`;
+
+  (await open(filtered)).unmount();
+  const withdrawing = await open(`${all}?selected=${ID}`);
+  await waitFor(() => expect(screen.queryByText(text)).toBeNull());
+  withdrawing.unmount();
+  const elsewhere = await open(filtered);
+  expect(screen.queryByText(text)).toBeNull();
+  elsewhere.unmount();
+
+  own = item;
+  const restoring = await open(`${filtered}&selected=${ID}`);
+  await waitFor(() => expect(screen.getAllByText(text).length).toBeGreaterThan(0));
+  restoring.unmount();
+  await open(all);
+  expect(screen.getAllByText(text).length).toBeGreaterThan(0);
+  client.clear();
 });

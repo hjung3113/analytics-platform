@@ -1,3 +1,4 @@
+import { ListFrame } from '../../../../components/ListFrame';
 import { surveyStatusLabel } from '../SurveyStatusBadge';
 import { CreateSurveyDialog } from '../create/CreateSurveyDialog';
 import { SurveyList } from './SurveyList';
@@ -7,10 +8,10 @@ import {
   useSurveyManageGate,
 } from '../../routes/SurveyPermissionGate';
 import { SURVEY_REPORT_FILTER_COPY as FILTER_COPY } from '../../../../lib/copy/surveys';
+import { listView } from '../../../../lib/query/list-view';
 import { useHostSeam } from '../../../../lib/host/host-seam';
 import { useAnalyticsAreaFilterLabel } from '../../../../lib/useAnalyticsAreaFilterLabel';
 import type { ListSurveysQuery } from '@ap/feature-shared';
-import { ListShell } from '@ap/ui';
 import * as React from 'react';
 
 const FILTER_KEYS = ['filter.analytics_area', 'status', 'follow_up'] as const;
@@ -97,6 +98,7 @@ export function SurveyListScreen({
 }) {
   const { managedSystemId, filters } = surveyListQueryArgs(context);
   const query = useSurveys(managedSystemId, filters);
+  const view = listView({ reads: [query], rows: query.data?.length ?? 0 });
   const areaLabel = useAnalyticsAreaFilterLabel(context.analyticsArea, managedSystemId);
   const scopeGate = useSurveyManageAnySystemGate();
   const gate = useSurveyManageGate();
@@ -121,34 +123,30 @@ export function SurveyListScreen({
 
   return (
     <>
-      <ListShell
-        {...(hostOwnsTitle ? {} : { toolbar: { title: '설문' } })}
-        list={
-          <SurveyList
-            surveys={query.data ?? []}
-            urlFilters={activeFilters}
-            onClearUrlFilters={() => onRemoveFilters(FILTER_KEYS)}
-            // #706 — isPending keeps the skeleton up through the whole
-            // no-data window (incl. the retry delay), so tabs never render
-            // unknown counts as 0.
-            isLoading={query.isPending}
-            error={query.error}
-            selectedId={selectedId}
-            setSurveyRow={setSurveyRow}
-            onSelect={onSelect}
-            canCreate={scopeGate.canManage}
-            {...(gate.permissionState !== undefined
-              ? { permissionState: gate.permissionState }
-              : {})}
-            managedSystemNamesById={managedSystemNamesById}
-            actorNamesById={actorNamesById}
-            requestManagedSystemId={managedSystemId}
-            onCreate={() => setCreateOpen(true)}
-            onRetry={() => void query.refetch()}
-          />
-        }
-        {...(detailPanel != null ? { detailPanel } : {})}
-      />
+      <SurveyList
+        surveys={query.data ?? []}
+        urlFilters={activeFilters}
+        onClearUrlFilters={() => onRemoveFilters(FILTER_KEYS)}
+        // #706: the skeleton stays up until there is an answer, so tabs never render unknown counts as 0.
+        isLoading={view.body === 'waiting'}
+        error={view.body === 'failed' ? query.error : null}
+        selectedId={selectedId}
+        setSurveyRow={setSurveyRow}
+        onSelect={onSelect}
+        canCreate={scopeGate.canManage}
+        {...(gate.permissionState !== undefined
+          ? { permissionState: gate.permissionState }
+          : {})}
+        managedSystemNamesById={managedSystemNamesById}
+        actorNamesById={actorNamesById}
+        requestManagedSystemId={managedSystemId}
+        onCreate={() => setCreateOpen(true)}
+        onRetry={view.retry}
+      >
+        {({ head, body }) => (
+          <ListFrame view={view} head={head} region={head ? { 'data-testid': 'survey-list' } : {}} {...(hostOwnsTitle ? {} : { toolbar: { title: '설문' } })} detailPanel={detailPanel}>{body}</ListFrame>
+        )}
+      </SurveyList>
       {createOpen && (
         <CreateSurveyDialog
           canManage={scopeGate.canManage}

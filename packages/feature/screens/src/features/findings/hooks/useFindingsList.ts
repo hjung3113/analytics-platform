@@ -48,19 +48,21 @@ export function useFindingsList(
 }
 
 const PAGE_SIZE = 50;
-export function useFindingsPages(
+type FindingsPagesArgs = [
   managedSystemId?: string,
   execution?: 'none',
   assignment?: 'assigned' | 'unassigned',
   analyticsAreaId?: string,
   status?: 'active',
   q?: string,
-) {
-  const queryKey = [
-    'findings',
-    'pages',
-    { managedSystemId, execution, assignment, analyticsAreaId, status, q },
-  ] as const;
+];
+export function findingsPagesKey(...[managedSystemId, execution, assignment, analyticsAreaId, status, q]: FindingsPagesArgs) {
+  return ['findings', 'pages', { managedSystemId, execution, assignment, analyticsAreaId, status, q }] as const;
+}
+
+export function useFindingsPages(...args: FindingsPagesArgs) {
+  const [managedSystemId, execution, assignment, analyticsAreaId, status, q] = args;
+  const queryKey = findingsPagesKey(...args);
   return useInfiniteQuery({
     queryKey,
     placeholderData: (previousData, previousQuery) =>
