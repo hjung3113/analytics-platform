@@ -101,6 +101,21 @@ describe('TriageQueueTable', () => {
     expect(screen.queryByTestId('triage-row-selected-bar') !== null).toBe(selected);
   });
 
+  it('keeps a team name it knows while the teams of a changed queue are read', async () => {
+    const [teamA, teamB] = ['00000000-0000-4000-8000-00000000000a', '00000000-0000-4000-8000-00000000000b'];
+    vi.stubGlobal('fetch', vi.fn((url: RequestInfo | URL) => new URL(String(url), 'http://localhost').searchParams.get('team_ids') === `${teamA},${teamB}`
+      ? new Promise<Response>(() => undefined)
+      : Promise.resolve(new Response(JSON.stringify({ actors: [], teams: [{ id: teamA, name: '가 팀' }] })))));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const first = { ...BASE_VOC, owner_team_id: teamA }, second = { ...BASE_VOC, id: AREA, title: 'Second', owner_team_id: teamB };
+    const tree = (vocs: VocListItem[]) => <QueryClientProvider client={client}><TriageQueueTable vocs={vocs} selectedId={null} showPostponed onSelect={vi.fn()} /></QueryClientProvider>;
+    const view = render(tree([first]));
+    expect(await within(row()).findByText(/가 팀$/)).toBeVisible();
+    view.rerender(tree([first, second]));
+    expect(within(row()).getByText(/가 팀$/)).toBeVisible();
+    expect(within(screen.getByRole('row', { name: /^Second/ })).queryByText(/가 팀$/)).toBeNull();
+  });
+
   it('opens the VOC of the pressed row', () => {
     const onSelect = vi.fn();
     renderRow({}, { onSelect });

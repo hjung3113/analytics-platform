@@ -194,6 +194,26 @@ it('puts the empty text in the place of the last row at once, and the row back o
   expect(screen.queryByText('이 탭에 해당하는 VOC가 없습니다')).toBeNull();
 });
 
+it('reads a tab that answered empty again in place: one line, no placeholder rows, the same width', async () => {
+  mount({ initialItems: [] });
+  await screen.findByText('이 탭에 해당하는 VOC가 없습니다');
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  const column = () => screen.getByRole('tabpanel').className;
+  const before = column();
+  const fetch = globalThis.fetch;
+  let answer!: () => void;
+  const held = new Promise<undefined>((done) => { answer = () => done(undefined); });
+  vi.stubGlobal('fetch', vi.fn(async (...args: Parameters<typeof fetch>) => { await held; return fetch(...args); }));
+  act(() => { void client.invalidateQueries({ queryKey: ['vocs', 'triage'] }); });
+  expect(await screen.findByText('불러오는 중…')).toBeVisible();
+  expect(screen.queryByText('이 탭에 해당하는 VOC가 없습니다')).toBeNull();
+  expect(screen.queryAllByRole('row')).toHaveLength(0);
+  expect(queueScroller().querySelector('table')).toBeNull();
+  expect(column()).toBe(before);
+  answer();
+  await screen.findByText('이 탭에 해당하는 VOC가 없습니다');
+});
+
 it('skips stale cached tab refresh motion, then preserves motion and scroll for settled-context removal', async () => {
   const { resolve } = mount();
   const fetch = globalThis.fetch;

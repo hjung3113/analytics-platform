@@ -26,6 +26,8 @@ export interface TriageQueueProps {
   onSelect: (id: string) => void;
   /** #922: true while the active tab's queue query loads; shows the pending state in place of rows. */
   queuePending?: boolean;
+  /** False while a tab that answered empty is read again: one line says so, and no placeholder rows come and go. */
+  queueFirstRead?: boolean;
   /** #935: true when the queue read failed with no rows to show; renders the list load-error state. */
   queueError?: boolean;
   /** #935: retry handler wired to the load-error state's button. */
@@ -44,6 +46,7 @@ export function TriageQueue({
   queueSettled = true,
   onSelect,
   queuePending,
+  queueFirstRead = true,
   queueError,
   onRetryQueue,
   queueTotal,
@@ -82,8 +85,8 @@ export function TriageQueue({
           // pending cue reaches assistive tech when the tab changes but rows
           // are still loading.
           <>
-            <output className="sr-only">불러오는 중…</output>
-            <TriageQueueLoading />
+            <output className={queueFirstRead ? 'sr-only' : 'flex h-full items-center justify-center text-sm text-text-muted'}>불러오는 중…</output>
+            {queueFirstRead && <TriageQueueLoading />}
           </>
         ) : queueError === true ? (
           // #935: a failed queue read with no rows must not pass for an empty

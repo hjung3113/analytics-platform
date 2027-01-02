@@ -54,10 +54,11 @@ export interface TriageQueueRead {
   failed: boolean;
 }
 
-/** Drawn rows stay through a re-read and its failure (#935). Without one, a running read is loading and a failed one is the load error, never an empty queue (#922). */
+/** Drawn rows stay through a re-read and its failure (#935). Without one, a running read is loading and a failed one is the load error, never an empty queue (#922). Only the first read expects rows: a tab that answered empty keeps its width while it is read again. */
 export function triageQueuePhase(read: TriageQueueRead | undefined, drawnRows: number) {
   return {
     queuePending: read !== undefined && (read.unanswered || (drawnRows === 0 && read.reading)),
+    queueFirstRead: read?.unanswered === true,
     queueError: read !== undefined && drawnRows === 0 && read.failed,
   };
 }
@@ -187,7 +188,7 @@ export function VocTriageScreen({
   const localOwnWrites = useTriageOwnWrites();
   const ownWrites = sharedOwnWrites ?? localOwnWrites;
   const queueRows = useMemo(() => liveQueue.map((voc) => shownRow(voc, ownWrites)), [liveQueue, ownWrites]);
-  const { queuePending, queueError } = triageQueuePhase(queueRead, queueRows.length);
+  const { queuePending, queueFirstRead, queueError } = triageQueuePhase(queueRead, queueRows.length);
   // The VOC whose panel is on screen: the selected one, or the first of the queue. If its row
   // leaves by a server answer of the queue while its own detail read is running, keep it on screen
   // until that read ends; if it holds a summary, keep the summary view until another selection, a
@@ -356,8 +357,8 @@ export function VocTriageScreen({
           // One width with a VOC beside it and while it loads. An empty or failed queue has nothing beside it and takes the whole width.
           className={cn(
             'min-w-0 overflow-y-auto',
-            isFullscreen ? 'hidden' : panelShown || queuePending ? 'w-90' : 'flex-1',
-            !panelShown && queuePending && 'border-r border-border-subtle',
+            isFullscreen ? 'hidden' : panelShown || queueFirstRead ? 'w-90' : 'flex-1',
+            !panelShown && queueFirstRead && 'border-r border-border-subtle',
           )}
           hidden={isFullscreen}
         >
@@ -370,6 +371,7 @@ export function VocTriageScreen({
             selectedId={selectedSummary !== null ? null : (panelVoc?.id ?? null)}
             onSelect={handleSelectVoc}
             queuePending={queuePending}
+            queueFirstRead={queueFirstRead}
             queueError={queueError}
             {...(onRetryQueue !== undefined ? { onRetryQueue } : {})}
             {...(queueTotal !== undefined ? { queueTotal } : {})}
