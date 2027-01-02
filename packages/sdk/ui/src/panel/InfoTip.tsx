@@ -26,7 +26,6 @@ export function InfoTip({ label, children, descriptionId, className, onKeyDown, 
   const generatedId = React.useId();
   const id = descriptionId ?? generatedId;
   const [open, setOpen] = React.useState(false);
-  const trigger = React.useRef<HTMLButtonElement>(null);
   const content = React.useRef<HTMLDivElement>(null);
   const scroll = (event: React.KeyboardEvent) => {
     const box = content.current;
@@ -41,14 +40,13 @@ export function InfoTip({ label, children, descriptionId, className, onKeyDown, 
       <Tooltip open={open} onOpenChange={setOpen}>
         {/* A tap has no hover, and a click must not take away what hover has just opened (#4560). */}
         <TooltipTrigger asChild onClickOpen={() => { setOpen(true); }}>
-          <button {...rest} ref={trigger} type="button" aria-describedby={id} aria-label={label} onKeyDown={event => { onKeyDown?.(event); scroll(event); }}
+          <button {...rest} type="button" aria-describedby={id} aria-label={label} onKeyDown={event => { onKeyDown?.(event); scroll(event); }}
             className={cn('inline-flex size-6 shrink-0 items-center justify-center rounded-xs text-text-muted hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring', className)}>
             <Info className="size-3.5" aria-hidden />
           </button>
         </TooltipTrigger>
         <TooltipContent ref={content} portal size="sm" data-fill-tip={id} data-scrolled-by-button=""
-          className="max-h-(--radix-tooltip-content-available-height) max-w-72 overflow-y-auto wrap-anywhere"
-          onPointerDownOutside={event => { if (trigger.current?.contains(event.target as Node)) event.preventDefault(); }}>{children}</TooltipContent>
+          className="max-h-(--radix-tooltip-content-available-height) max-w-72 overflow-y-auto wrap-anywhere">{children}</TooltipContent>
       </Tooltip>
     </TooltipProvider>
     {/* One persistent description; the portaled tooltip shows the same text. */}

@@ -24,34 +24,44 @@ export const TooltipProvider = TooltipPrimitive.Provider;
 const ScopedTooltip: React.FC<TooltipPrimitive.TooltipProps> = withScopedOverlay(TooltipPrimitive.Root, 'tooltip');
 /** True from a request whose notice was stopped until the content sends it, the tooltip closes or the pointer leaves. */
 const NoticeOwed = React.createContext<{ current: boolean }>({ current: false });
-/** True only between an `onClickOpen` trigger's pointerdown handler and the close that Radix asks for right after it, in the same call. */
-const OwnPressClose = React.createContext<{ current: boolean }>({ current: false });
+/** The trigger of an `onClickOpen` tooltip: a press on it is not a press outside the content. */
+const ClickOpenTrigger = React.createContext<{ current: HTMLElement | null }>({ current: null });
 export const Tooltip: React.FC<TooltipPrimitive.TooltipProps> = ({ onOpenChange, ...props }) => {
   const owed = React.useRef(false);
-  const ownPressClose = React.useRef(false);
+  const clickOpenTrigger = React.useRef<HTMLElement>(null);
   React.useLayoutEffect(installOpenEventGuard, []);
   return (
     <NoticeOwed.Provider value={owed}>
-      <OwnPressClose.Provider value={ownPressClose}>
-        <ScopedTooltip {...props} onOpenChange={open => {
-          if (ownPressClose.current) { ownPressClose.current = false; return; }
-          owed.current = open;
-          onOpenChange?.(open);
-        }} />
-      </OwnPressClose.Provider>
+      <ClickOpenTrigger.Provider value={clickOpenTrigger}>
+        <ScopedTooltip {...props} onOpenChange={open => { owed.current = open; onOpenChange?.(open); }} />
+      </ClickOpenTrigger.Provider>
     </NoticeOwed.Provider>
   );
 };
+type ClickOpenButtonProps = React.ComponentPropsWithoutRef<'button'> & { asChild: boolean; onPress?: React.PointerEventHandler<HTMLButtonElement> };
+/** The button of an `onClickOpen` trigger. Radix hands it a pointerdown handler that closes the open tooltip; the caller's own handler takes its place. */
+const ClickOpenButton = React.forwardRef<HTMLButtonElement, ClickOpenButtonProps>(({ asChild, onPress, ...props }, ref) => {
+  const Comp = asChild ? Slot : 'button';
+  return <Comp ref={ref} {...props} onPointerDown={onPress} />;
+});
+ClickOpenButton.displayName = 'ClickOpenButton';
+
 export const TooltipTrigger = React.forwardRef<
   React.ElementRef<typeof TooltipPrimitive.Trigger>,
   React.ComponentPropsWithoutRef<typeof TooltipPrimitive.Trigger> & {
     /** Open on a click, Enter or Space; a press does not close the open tooltip. The opened tooltip takes the place of another one, as with hover. */
     onClickOpen?: () => void;
   }
->(({ onBlur, onClick, onClickOpen, onFocus, onPointerDown, onPointerLeave, onPointerMove, ...props }, ref) => {
+>(({ asChild = false, children, onBlur, onClick, onClickOpen, onFocus, onPointerDown, onPointerLeave, onPointerMove, ...props }, ref) => {
   const flushDroppedClose = useTooltipDroppedClose();
   const owed = React.useContext(NoticeOwed);
-  const ownPressClose = React.useContext(OwnPressClose);
+  const clickOpenTrigger = React.useContext(ClickOpenTrigger);
+  const opensOnClick = onClickOpen !== undefined;
+  const setTrigger = React.useCallback((node: HTMLButtonElement | null) => {
+    clickOpenTrigger.current = opensOnClick ? node : null;
+    if (typeof ref === 'function') return ref(node);
+    if (ref) ref.current = node;
+  }, [clickOpenTrigger, opensOnClick, ref]);
   const withFlush = <E extends React.SyntheticEvent>(handler?: (event: E) => void) =>
     flushDroppedClose
       ? (event: E) => {
@@ -61,8 +71,9 @@ export const TooltipTrigger = React.forwardRef<
       : handler;
   return (
     <TooltipPrimitive.Trigger
-      ref={ref}
+      ref={setTrigger}
       {...props}
+      asChild={asChild || opensOnClick}
       onFocus={event => { installOpenEventGuard(); onFocus?.(event); }}
       onPointerMove={event => { installOpenEventGuard(); onPointerMove?.(event); }}
       onBlur={withFlush(onBlur)}
@@ -73,13 +84,11 @@ export const TooltipTrigger = React.forwardRef<
         owed.current = true;
         onClickOpen();
       }}
-      onPointerDown={event => {
-        onPointerDown?.(event);
-        // The same two conditions under which Radix closes: the press is not cancelled and its trigger is drawn open.
-        ownPressClose.current = onClickOpen !== undefined && !event.defaultPrevented && event.currentTarget.dataset.state !== 'closed';
-      }}
+      onPointerDown={opensOnClick ? undefined : onPointerDown}
       onPointerLeave={withFlush(event => { owed.current = false; onPointerLeave?.(event); })}
-    />
+    >
+      {opensOnClick ? <ClickOpenButton asChild={asChild} onPress={onPointerDown}>{children}</ClickOpenButton> : children}
+    </TooltipPrimitive.Trigger>
   );
 });
 TooltipTrigger.displayName = TooltipPrimitive.Trigger.displayName;
@@ -109,8 +118,9 @@ interface TooltipContentProps
 export const TooltipContent = React.forwardRef<
   React.ElementRef<typeof TooltipPrimitive.Content>,
   TooltipContentProps
->(({ className, size = 'default', sideOffset = 4, portal = false, collisionPadding = 8, asChild = false, children, ...props }, ref) => {
+>(({ className, size = 'default', sideOffset = 4, portal = false, collisionPadding = 8, asChild = false, children, onPointerDownOutside, ...props }, ref) => {
   const visible = useOverlayVisible('tooltip');
+  const clickOpenTrigger = React.useContext(ClickOpenTrigger);
   if (!visible) return null;
   const content = (
   <TooltipPrimitive.Content
@@ -124,6 +134,10 @@ export const TooltipContent = React.forwardRef<
       className,
     )}
     {...props}
+    onPointerDownOutside={event => {
+      onPointerDownOutside?.(event);
+      if (clickOpenTrigger.current?.contains(event.target as Node)) event.preventDefault();
+    }}
     asChild
   >
     <ShownContent asChild={asChild}><Slottable>{children}</Slottable></ShownContent>

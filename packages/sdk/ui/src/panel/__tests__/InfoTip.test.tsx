@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Dialog, DialogContent, DialogTitle } from '../../components/shadcn/dialog.js';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../../components/shadcn/tooltip.js';
 import { TransientOverlayScope } from '../../components/TransientOverlayScope.js';
 import { InfoTip } from '../InfoTip.js';
 
@@ -91,6 +92,34 @@ describe('InfoTip (#2300)', () => {
     expect(screen.getByRole('tooltip')).toBeInTheDocument();
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('tooltip')).toBeNull();
+  });
+
+  it('closes on the first Escape after its own press handler moved the focus to it (#4694)', async () => {
+    const user = userEvent.setup();
+    render(<InfoTip label="설명" onPointerDown={event => { const button = event.currentTarget; flushSync(() => { button.focus(); }); }}>조회 기준 설명</InfoTip>);
+    await user.pointer({ keys: '[MouseRight]', target: screen.getByRole('button', { name: '설명' }) });
+    expect(screen.getByRole('tooltip')).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('tooltip')).toBeNull();
+  });
+
+  it.each(['none', 'plain', 'held'] as const)('a press keeps a tooltip that keeps its own open state, and every close is told (scope %s) (#4694)', async scope => {
+    const user = userEvent.setup();
+    const changes: boolean[] = [];
+    const pressed = vi.fn();
+    const tip = <TooltipProvider><Tooltip defaultOpen onOpenChange={open => { changes.push(open); }}>
+      <TooltipTrigger onClickOpen={() => {}} onPointerDown={pressed}>설명</TooltipTrigger><TooltipContent>글</TooltipContent>
+    </Tooltip></TooltipProvider>;
+    render(scope === 'none' ? tip : <TransientOverlayScope active keepModals={scope === 'held'}>{tip}</TransientOverlayScope>);
+    const button = screen.getByRole('button', { name: '설명' });
+    await user.pointer({ keys: '[MouseLeft>]', target: button });
+    expect(pressed).toHaveBeenCalledOnce();
+    expect(screen.getByRole('tooltip')).toBeInTheDocument();
+    expect(changes).not.toContain(false);
+    await user.pointer({ keys: '[/MouseLeft]', target: button });
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    expect(changes.at(-1)).toBe(false);
   });
 
   it.each([false, true])('closes when an owner moves the focus or hides the scope inside the press itself (held scope %s) (#4694)', async keepModals => {
