@@ -83,7 +83,6 @@ import {
 import {
   type TaskCommentRow,
   type TaskRow,
-  countListRows,
   findTaskById,
   findTaskIdByDisplayId,
   insertTask,
@@ -1184,8 +1183,8 @@ export function createTasksService(deps: TasksServiceDeps) {
     };
     const empty = allowedSystemIds?.length === 0;
     const limit = args.query.limit ?? LIST_DEFAULT_LIMIT;
-    const rows = empty
-      ? []
+    const { rows, total } = empty
+      ? { rows: [], total: cursor === undefined ? 0 : undefined }
       : await listTasksByWorkspace(deps.db, {
           ...input,
           limit,
@@ -1205,9 +1204,7 @@ export function createTasksService(deps: TasksServiceDeps) {
               cursor: encodeListCursor({ timestamp: last.cursor_timestamp as string, id: last.id }),
             }
           : {}),
-        ...(args.query.cursor === undefined
-          ? { total: empty ? 0 : await countListRows(deps.db, input) }
-          : {}),
+        ...(total === undefined ? {} : { total }),
       },
     };
   }

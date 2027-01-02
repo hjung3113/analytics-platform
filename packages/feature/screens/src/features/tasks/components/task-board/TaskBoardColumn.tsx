@@ -24,6 +24,7 @@ export function TaskBoardColumn({
   names,
   unknownActorLabel,
   enabled,
+  isSaving,
 }: {
   id: string;
   label: string;
@@ -44,6 +45,7 @@ export function TaskBoardColumn({
   };
   unknownActorLabel?: string | undefined;
   enabled: boolean;
+  isSaving?: (id: string) => boolean;
 }) {
   const droppable = useDroppable({ id, disabled: groupBy !== 'status' });
   const { onFocus: watchRetryFocus, ...focusHome } = useFocusHome<HTMLElement>();
@@ -79,8 +81,9 @@ export function TaskBoardColumn({
                 key={task.id}
                 task={task}
                 selected={task.id === selectedId}
-                onSelect={() => selectTask(task.id)}
+                onSelect={selectTask}
                 enabled={enabled}
+                saving={isSaving?.(task.id) ?? false}
                 unknownActorLabel={unknownActorLabel}
                 managedSystemName={
                   names.systems.get(task.primary_managed_system_id) ?? '시스템'
