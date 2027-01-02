@@ -246,6 +246,7 @@ function renderHighlightWindow(
 }
 
 describe('MCC name picker (#4922)', () => {
+  const retryNotice = (text: string, kind: 'failed' | 'denied') => ({ kind, text, action: { label: '다시 읽기', run: vi.fn() } });
   it('keeps chosen highlights in sight below thousands of candidates at ordinary height', async () => {
     const manyVisits: MccWaferVisitRow[] = Array.from({ length: 6_835 }, (_, index) => ({
       visitId: `v${index}`,
@@ -507,6 +508,64 @@ describe('MCC name picker (#4922)', () => {
     act(() => { heard[0]!.callback([], {} as ResizeObserver); });
     expect(reveal).toHaveBeenCalledTimes(reveals);
     clientHeight.mockRestore();
+  });
+
+  it('leaves the messages where the person scrolled them while their button has the focus', () => {
+    const observed: ResizeObserverCallback[] = [];
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback: ResizeObserverCallback) { observed.push(callback); }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    });
+    let width = 320;
+    const clientWidth = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => width);
+    const resized = (to: number) => act(() => {
+      width = to;
+      observed.forEach(callback => callback([], {} as ResizeObserver));
+    });
+    const body = renderHighlightWindow(420, 4, undefined, {
+      draft: { text: 'NO_SUCH_A' }, notices: [retryNotice('links failed', 'failed')],
+    });
+    const retry = body.querySelector<HTMLElement>('[data-picker-messages] button')!;
+    const reveal = vi.fn();
+    retry.scrollIntoView = reveal;
+    act(() => { retry.focus(); });
+    act(() => {
+      retry.dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
+      body.querySelector('.mcc-highlight-messages')!.dispatchEvent(new Event('scroll'));
+    });
+    resized(300);
+    expect(reveal).not.toHaveBeenCalled();
+    key(retry, 'Shift');
+    resized(280);
+    expect(reveal).toHaveBeenCalledTimes(1);
+    clientWidth.mockRestore();
+  });
+
+  it('gives the keyboard back to the search box on a press on a name, so the added line is not scrolled away', async () => {
+    load(defaultQuery());
+    await wait(() => expect(drawn()).toBe(true));
+    act(() => { highlightTrigger()?.click(); });
+    const press = async (name: string) => {
+      await wait(() => expect(options().some(option => option.textContent?.includes(name))).toBe(true));
+      const option = options().find(element => element.textContent?.includes(name))!;
+      act(() => {
+        option.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true }));
+        option.click();
+      });
+    };
+    await press('PM1');
+    await wait(() => expect(ruleRows()).toHaveLength(1));
+    const control = ruleRows()[0]!.querySelector<HTMLElement>('button')!;
+    const reveal = vi.fn();
+    ruleRows()[0]!.scrollIntoView = reveal;
+    control.scrollIntoView = reveal;
+    act(() => { control.focus(); });
+    await press('VTM1');
+    await wait(() => expect(ruleRows()).toHaveLength(2));
+    expect(document.activeElement).toBe(searchInput());
+    expect(reveal).not.toHaveBeenCalled();
   });
 
   it('reveals the option the search box points at when the body shrinks', async () => {
@@ -911,7 +970,6 @@ describe('MCC name picker (#4922)', () => {
     expect(ruleRows()[0]?.getAttribute('aria-label')).toContain('꺼짐');
   });
 
-  const retryNotice = (text: string, kind: 'failed' | 'denied') => ({ kind, text, action: { label: '다시 읽기', run: vi.fn() } });
   it.each<[string, string, Partial<HighlightWindowProps>]>([
     ['a name that was not found', '찾을 수 없음: NO_SUCH_A, NO_SUCH_B', { draft: { text: 'NO_SUCH_A, NO_SUCH_B' } }],
     ['the line limit', '50', { onAddMany: () => ({ full: true }) as ReturnType<HighlightWindowProps['onAddMany']> }],

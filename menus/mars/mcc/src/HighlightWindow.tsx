@@ -196,8 +196,7 @@ export function HighlightWindow(props: HighlightWindowProps) {
     const readSize = () => boxes.map(box => `${box.clientWidth}x${box.clientHeight}`).join();
     let size = readSize();
     // Decided by who scrolled, not by what is in sight: the sticky controls over a row can change after the scroll that hid it.
-    const panes = [body, list, lines.parentElement];
-    let handOn: typeof panes = [];
+    let handOn: EventTarget[] = [];
     let scrolledByHand = false;
     const keyboardTarget = () => {
       const focused = body.ownerDocument.activeElement;
@@ -205,14 +204,19 @@ export function HighlightWindow(props: HighlightWindowProps) {
       return body.ownerDocument.getElementById(focused.getAttribute('aria-activedescendant') ?? '') ?? focused;
     };
     const onHand = (event: Event) => {
-      // A press counts on a scrollbar only, whose target is the pane itself.
-      const under = event.target as Node;
-      if (event.type !== 'pointerdown' || panes.some(pane => pane === under)) handOn = panes.filter(pane => pane?.contains(under));
+      if (event.type !== 'pointerdown') { handOn = event.composedPath(); return; }
+      // A press scrolls only on a scrollbar, whose target is the pane itself.
+      handOn = event.target ? [event.target] : [];
+      if (!(event.target instanceof Element) || !event.target.closest('[role="option"]')) return;
+      // A press on a candidate is work of the search box: the keyboard goes back there and the pressed place stays. Left on a chosen line,
+      // it would pull the chosen lines along and hide the line that the press adds at their top.
+      searchInputRef.current?.focus({ preventScroll: true });
+      scrolledByHand = true;
     };
     const onKeyboard = () => { handOn = []; scrolledByHand = false; };
     // The hand was on the pane that scrolled, and what the keyboard is on is in it. A new layout meanwhile changes nothing about that.
     const onScroll = (event: Event) => {
-      if (handOn.some(pane => pane === event.target && pane?.contains(keyboardTarget()))) scrolledByHand = true;
+      if (event.target instanceof Node && handOn.includes(event.target) && event.target.contains(keyboardTarget())) scrolledByHand = true;
     };
     const observer = new ResizeObserver(() => {
       const next = readSize();
