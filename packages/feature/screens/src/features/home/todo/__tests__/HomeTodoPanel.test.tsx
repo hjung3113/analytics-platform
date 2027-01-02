@@ -173,7 +173,7 @@ function installQueueFetch(data: {
   }) as typeof fetch;
 }
 
-function mountQueuePanel(access: { canAccessFeatures: boolean; canReviewPermissionRequests: boolean }, sibling?: React.ReactNode, visited?: QueryClient) {
+function mountQueuePanel(access: { canAccessFeatures: boolean; canReviewPermissionRequests: boolean; onState?: (state: string) => void }, sibling?: React.ReactNode, visited?: QueryClient) {
   const seam = {
     canLink: () => true,
     Link: ({ to, children }: HostLinkProps) => <a href={to}>{children}</a>,
@@ -1162,6 +1162,18 @@ describe('HomeTodoPanel joined rendering and closed-gate retry (#4694 C8, C10)',
     await settleQueries(client);
     expect(reported.at(-1)).toBe('shown');
     expect(screen.getByText('일부 할 일 목록을 볼 권한이 없습니다.')).toBeTruthy();
+  });
+
+  it('says nothing is waiting, not that something is refused, to a person the server gives no triage count (#4694)', async () => {
+    installQueueFetch({ navCounts: { counts: { 'voc.my': 0 } } });
+    const reported: string[] = [];
+    const { client, view } = mountQueuePanel(
+      { canAccessFeatures: true, canReviewPermissionRequests: false, onState: (state) => reported.push(state) },
+    );
+    await waitFor(() => expect(client.getQueryState([...NAV_COUNTS_QUERY_KEY, undefined])?.status).toBe('success'));
+    await settleQueries(client);
+    expect(reported.at(-1)).toBe('empty');
+    expect(view.container.textContent).not.toContain('권한이 없습니다');
   });
 
   it('does not report empty while a cached empty notifications read is re-reading (#4694 C2)', async () => {

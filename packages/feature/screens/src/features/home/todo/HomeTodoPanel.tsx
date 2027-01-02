@@ -278,7 +278,9 @@ export function HomeTodoPanel({
   });
 
   const triageCount = navCountsQuery.data?.counts['voc.tab.unassigned'];
-  const triageRefused = isPermissionDenied(navCountsQuery.error) || (navCountsQuery.isSuccess && triageCount === undefined);
+  // The server leaves the count out for a person who has no triage queue: nothing was refused, so nothing is said.
+  const hasNoTriageQueue = navCountsQuery.isSuccess && triageCount === undefined;
+  const triageRefused = isPermissionDenied(navCountsQuery.error);
   const triageFailed = navCountsQuery.isError && !triageRefused;
   const triageRetry = retryIfRecoverable(canLinkTriage && triageFailed, navCountsQuery.error, navCountsQuery.refetch);
   const triageSource = describeWorkSource<Row>({
@@ -296,7 +298,7 @@ export function HomeTodoPanel({
 
   const queueSources = [
     ...(canLinkPermissionReview ? [permissionReviewSource] : []),
-    ...(canLinkTriage ? [triageSource] : []),
+    ...(canLinkTriage && !hasNoTriageQueue ? [triageSource] : []),
   ];
   const groups = [useSurveyGroup(), useVocGroup(), usePermissionGroup()];
   const allSources = [...queueSources, ...groups.map((group) => group.source)];
