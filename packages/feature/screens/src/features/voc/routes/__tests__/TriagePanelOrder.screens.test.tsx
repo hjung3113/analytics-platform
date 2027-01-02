@@ -196,7 +196,7 @@ function installTransport(handlers: {
         return json({ scope: { kind: 'scoped', managed_system_ids: [MS_A] } });
       if (url.pathname === '/nav/counts') return json({ counts: { 'voc.triage': 2 } });
       if (url.pathname === '/vocs') {
-        if (handlers.triage) return handlers.triage(url, init);
+        if (handlers.triage) return (await handlers.triage(url, init)).clone();
         return json({
           items: [listRow(VOC_1, '첫 번째 VOC'), listRow(VOC_2, '두 번째 VOC')],
           page: { has_more: false },
@@ -362,56 +362,9 @@ describe('triage panel keeps the same result whichever answers first, queue or d
   });
 });
 
-describe('a VOC shown in place of the one the URL names', () => {
-  it.each(['queue-first', 'detail-first'] as const)('%s: its summary view stays after its row leaves', async (order) => {
-    const VOC_3 = '10000000-0000-4000-8000-000000000103';
-    const titles: Record<string, string> = { [VOC_1]: '첫 번째 VOC', [VOC_2]: '두 번째 VOC', [VOC_3]: '세 번째 VOC' };
-    const page = (...ids: string[]) => json({ items: ids.map((id) => listRow(id, titles[id] ?? '')), page: { has_more: false } });
-    let rows = [VOC_1, VOC_2, VOC_3];
-    let hold = false;
-    const list = deferred<Response>();
-    const detail = deferred<Response>();
-    installTransport({
-      triage: () => (hold ? list.promise : page(...rows)),
-      detail: (id) => (id === VOC_2 && hold ? detail.promise : json(detailEnvelope(id, titles[id] ?? ''))),
-    });
-    mountTriage({ view: 'triage', tab: 'untriaged', managedSystem: MS_A, selected: VOC_1 });
-    const queue = await screen.findByRole('tabpanel');
-    await screen.findByText('첫 번째 VOC 본문');
-    rows = [VOC_2, VOC_3];
-    await act(async () => {
-      await client.refetchQueries({ queryKey: ['vocs', 'triage'], type: 'active' });
-    });
-    await screen.findByText('두 번째 VOC 본문');
-    expect(currentSearch.selected).toBe(VOC_1);
-
-    hold = true;
-    const readsBefore = detailRequests(VOC_2).length;
-    act(() => {
-      void client.refetchQueries({ queryKey: ['vocs', 'triage'], type: 'active' });
-      void client.refetchQueries({ queryKey: ['voc', VOC_2], exact: true });
-    });
-    await waitFor(() => expect(detailRequests(VOC_2)).toHaveLength(readsBefore + 1));
-    const answers = {
-      queue: () => act(async () => list.resolve(page(VOC_3))),
-      detail: () => act(async () => detail.resolve(json(summaryEnvelope(VOC_2)))),
-    };
-    await answers[order === 'queue-first' ? 'queue' : 'detail']();
-    await waitFor(() => expect(within(queue).queryByText('두 번째 VOC')).toBeNull());
-    await answers[order === 'queue-first' ? 'detail' : 'queue']();
-
-    const panel = await screen.findByTestId('triage-panel-column');
-    expect(await within(panel).findByText('VOC-102')).toBeInTheDocument();
-    expect(within(panel).getByText(/권한 요청이 필요/)).toBeInTheDocument();
-    expect(screen.queryByText('두 번째 VOC 본문')).toBeNull();
-    expect(currentSearch.selected).toBe(VOC_1);
-    expect(detailRequests(VOC_3)).toHaveLength(0);
-  });
-});
-
-describe('queue first, then non-summary detail outcome moves on to the next VOC', () => {
+describe('queue first, then a non-summary detail outcome keeps the explicit selection', () => {
   it.each(['readable', '403', 'transient'] as const)(
-    'queue first, then %s moves to the next VOC and drops the former content',
+    'queue first, then %s shows that the selected row is missing',
     async (outcome) => {
       let hold = false;
       const list = deferred<Response>();
@@ -476,15 +429,15 @@ describe('queue first, then non-summary detail outcome moves on to the next VOC'
         });
       }
 
-      expect(await screen.findByText('두 번째 VOC 본문')).toBeInTheDocument();
+      expect(await screen.findByTestId('triage-deeplink-missing')).toBeInTheDocument();
       expect(screen.queryByText('첫 번째 VOC 본문')).toBeNull();
-      expect(detailRequests(VOC_2).length).toBeGreaterThanOrEqual(1);
+      expect(detailRequests(VOC_2)).toHaveLength(0);
     },
   );
 });
 
 describe('row leaves with no detail read running', () => {
-  it('moves to the next VOC at once without starting a detail read for the removed row', async () => {
+  it('shows a missing selection without starting a detail read for the removed row', async () => {
     let removed = false;
 
     installTransport({
@@ -506,10 +459,10 @@ describe('row leaves with no detail read running', () => {
       await client.refetchQueries({ queryKey: ['vocs', 'triage'], type: 'active' });
     });
 
-    expect(await screen.findByText('두 번째 VOC 본문')).toBeInTheDocument();
+    expect(await screen.findByTestId('triage-deeplink-missing')).toBeInTheDocument();
     expect(screen.queryByText('첫 번째 VOC 본문')).toBeNull();
     expect(detailRequests(VOC_1)).toHaveLength(voc1ReadsBefore);
-    expect(detailRequests(VOC_2).length).toBeGreaterThanOrEqual(1);
+    expect(detailRequests(VOC_2)).toHaveLength(0);
   });
 });
 
@@ -544,18 +497,14 @@ describe('what ends the wait besides the detail', () => {
     expect(screen.queryByTestId('triage-panel-column')).toBeNull();
     // Neither the detail nor the first page has answered yet.
     await act(async () => first.resolve(json({ items: rowsOf(VOC_2), page: { has_more: false } })));
-    expect(await screen.findByText('두 번째 VOC 본문')).toBeInTheDocument();
+    expect(await screen.findByTestId('triage-deeplink-missing')).toBeInTheDocument();
+    expect(detailRequests(VOC_2)).toHaveLength(0);
   });
 
-  it.each(['while its detail is read', 'after its summary'] as const)(
-    'the selected VOC takes the panel back from the one shown in its place, %s',
-    async (when) => {
+  it('reopens the selected VOC when it returns to the queue', async () => {
       let rows = rowsOf(VOC_1, VOC_2);
-      let detailHeld = false;
-      const detail = deferred<Response>();
       installTransport({
         triage: () => json({ items: rows, page: { has_more: false } }),
-        detail: (id) => (detailHeld && id === VOC_2 ? detail.promise : json(detailEnvelope(id, id === VOC_1 ? '첫 번째 VOC' : '두 번째 VOC'))),
       });
       const answerQueue = async (...ids: string[]) => {
         rows = rowsOf(...ids);
@@ -566,18 +515,8 @@ describe('what ends the wait besides the detail', () => {
       mountTriage({ view: 'triage', tab: 'untriaged', managedSystem: MS_A, selected: VOC_1 });
       await screen.findByText('첫 번째 VOC 본문');
       await answerQueue(VOC_2);
-      await screen.findByText('두 번째 VOC 본문');
-
-      detailHeld = true;
-      act(() => {
-        void client.refetchQueries({ queryKey: ['voc', VOC_2], exact: true });
-      });
-      await answerQueue();
-      expect(screen.getByText('두 번째 VOC 본문')).toBeInTheDocument();
-      if (when === 'after its summary') {
-        await act(async () => detail.resolve(json(summaryEnvelope(VOC_2))));
-        await screen.findByText('VOC-102');
-      }
+      await screen.findByTestId('triage-deeplink-missing');
+      expect(detailRequests(VOC_2)).toHaveLength(0);
 
       await answerQueue(VOC_1);
       expect(await screen.findByText('첫 번째 VOC 본문')).toBeInTheDocument();
@@ -585,8 +524,7 @@ describe('what ends the wait besides the detail', () => {
       expect(screen.queryByText('VOC-102')).toBeNull();
       expect(currentSearch.selected).toBe(VOC_1);
       expect(within(screen.getByRole('tabpanel')).getByRole('button', { name: /VOC-101/ })).toHaveAttribute('aria-selected', 'true');
-    },
-  );
+  });
 });
 
 describe('interruptions during the wait', () => {
@@ -732,13 +670,14 @@ describe('interruptions during the wait', () => {
     expect(currentSearch.selected).toBe(VOC_2);
     expect(requestedUrls.some((r) => r.method === 'PATCH' && r.url.pathname === `/vocs/${VOC_1}`)).toBe(true);
 
-    // A stale write selects the VOC again. Its row is still gone from the queue, so the next one keeps the panel.
+    // A stale write selects the VOC again. Its row is still gone from the queue.
     await act(async () => {
       patch.resolve(json({ code: 'conflict.stale_write', message: 'stale' }, 409));
     });
     await waitFor(() => expect(currentSearch.selected).toBe(VOC_1));
-    expect(await screen.findByText('두 번째 VOC 본문')).toBeInTheDocument();
+    expect(await screen.findByTestId('triage-deeplink-missing')).toBeInTheDocument();
     expect(screen.queryByText('첫 번째 VOC 본문')).toBeNull();
+    expect(screen.queryByText('두 번째 VOC 본문')).toBeNull();
   });
 });
 

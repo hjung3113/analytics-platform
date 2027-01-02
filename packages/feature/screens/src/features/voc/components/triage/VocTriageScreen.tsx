@@ -13,14 +13,16 @@ import { CreateFindingModal } from '../../../cross-system/create-finding/CreateF
 import { PublicUpdateComposer } from '../detail/PublicUpdateComposer';
 import { VocHeaderActions } from '../detail/DetailHeader';
 import { SummaryPermissionBody } from '../detail/SummaryPermissionView';
-import { VOC_TRIAGE_PUBLIC_UPDATE_COPY } from '../../../../lib/copy/voc';
+import { VOC_LIST_LOAD_ERROR_LABELS, VOC_TRIAGE_PUBLIC_UPDATE_COPY } from '../../../../lib/copy/voc';
 import { type VocDetailResult, useVocDetail } from '../../../../lib/cross-system/useVocDetail';
+import { withdrawsRecord } from '../../../../lib/query/refused-read';
 import { useQueryReadResult } from '../../../../lib/query/use-read';
+import type { ReadOutcome } from '../../../../lib/query/useReadOutcome';
 import { vocDetailQueryKey } from '../../../../lib/cross-system/vocQueryKeys';
 import type { MeResponse } from '../../../../lib/api/me';
 import { TRIAGE_STATE_LABELS } from '../../../../lib/copy/enum-labels';
 import { GLOSSARY } from '../../../../lib/copy/glossary';
-import { VOC_TRIAGE_QUEUE_TOTAL_LABELS, VOC_TRIAGE_TAB_LABELS } from '../../../../lib/copy/voc-views';
+import { VOC_TRIAGE_PAGING_COPY, VOC_TRIAGE_QUEUE_TOTAL_LABELS, VOC_TRIAGE_TAB_LABELS } from '../../../../lib/copy/voc-views';
 import { useHostSeam } from '../../../../lib/host/host-seam';
 import { useFullscreenPanel } from '../../../../lib/panel/useFullscreenPanel';
 import type { VocDetailEnvelope, VocListItem, VocSummaryEnvelope } from '@ap/feature-shared';
@@ -63,6 +65,7 @@ export interface VocTriageScreenProps {
   queueFooter?: React.ReactNode;
   hasMore?: boolean;
   selectedId: string | null;
+  selectionRead?: { outcome: ReadOutcome; busy: boolean; refetch: () => Promise<unknown> };
   activeTab: TriageTab;
   /** #922: true while the active tab's queue query is loading; keeps the tablist mounted. */
   queuePending?: boolean;
@@ -134,6 +137,7 @@ export function VocTriageScreen({
   queueFooter,
   hasMore,
   selectedId,
+  selectionRead,
   activeTab,
   queuePending,
   queueError,
@@ -277,7 +281,6 @@ export function VocTriageScreen({
   const {
     liveQueue,
     selectedVoc,
-    deepLinkTargetMissing,
     createFindingTarget,
     handleAct,
     handleOptimisticRemove,
@@ -318,12 +321,8 @@ export function VocTriageScreen({
   } | null>(null);
   const sameSelection = shown !== null && shown.selectedId === selectedId;
   const sameContext = shown !== null && shown.context === shownContext;
-  // A refused queue withdraws the row, which is not an answer without it. A VOC shown in place of the selected one gives way when that returns.
-  const keepsShown =
-    sameSelection &&
-    sameContext &&
-    queueAnswered &&
-    (selectedId === null || shown.id === selectedId || !liveQueue.some((voc) => voc.id === selectedId));
+  const selectionFailed = selectionRead?.outcome === 'failed' || selectionRead?.outcome === 'refused';
+  const keepsShown = sameSelection && sameContext && queueAnswered && selectionRead?.outcome !== 'refused';
   const waitingForDetail =
     keepsShown &&
     shown.voc !== null &&
@@ -331,18 +330,8 @@ export function VocTriageScreen({
     !holdsSummary(shown.id) &&
     isDetailFetching(shown.id);
   const keepsShownSummary = keepsShown && holdsSummary(shown.id);
-  const keepsSelectedSummary = selectedId !== null && holdsSummary(selectedId);
-  const shownId =
-    waitingForDetail || keepsShownSummary
-      ? shown.id
-      : keepsSelectedSummary
-        ? selectedId
-        : (selectedVoc?.id ?? null);
-  const nextShownVoc = waitingForDetail
-    ? shown.voc
-    : keepsShownSummary || keepsSelectedSummary
-      ? null
-      : selectedVoc;
+  const shownId = waitingForDetail || keepsShownSummary ? shown.id : (selectedVoc?.id ?? null);
+  const nextShownVoc = waitingForDetail ? shown.voc : keepsShownSummary ? null : selectedVoc;
   if (
     shownId !== (shown?.id ?? null) ||
     nextShownVoc !== (shown?.voc ?? null) ||
@@ -365,6 +354,9 @@ export function VocTriageScreen({
       ? shownDetailQuery.data
       : null;
   const panelVoc = selectedSummary !== null ? null : nextShownVoc;
+  const detailWithdrawn = selectedId !== null && withdrawsRecord(detailState(selectedId)?.error);
+  const selectionMissing = !queuePending && !selectionRead?.busy &&
+    (detailWithdrawn || selectionRead?.outcome === 'answered' || (selectionRead === undefined && queueSettled !== false));
 
   const { isFullscreen, toggle, close } = useFullscreenPanel();
   useEffect(() => {
@@ -627,30 +619,35 @@ export function VocTriageScreen({
           >{queueFooter}</TriageQueue>
         </div>
 
-        {/* Only a settled read can confirm that the queue cannot show the deep link (#383, #922). */}
-        {selectedSummary === null && deepLinkTargetMissing && queueSettled !== false && queuePending !== true && queueError !== true && (
-          <div className="w-detail-panel shrink-0 border-l border-border-subtle p-6">
-            <p
-              data-testid="triage-deeplink-missing"
-              className="text-sm font-medium text-text-primary"
-            >
-              요청한 VOC를 이 대기열에서 찾을 수 없습니다.
-            </p>
-            <p className="mt-2 text-sm text-text-muted">
-              다른 담당자가 이미 처리했거나, 현재 권한 범위 밖일 수 있습니다. 왼쪽 대기열에서 다른
-              VOC를 선택하세요.
-            </p>
-          </div>
-        )}
-
-        {/* Right: the detail panel, or the summary view when the VOC on screen answered with a summary. One frame for both, so that it can
-            take the focus when the control that had it goes away with the other content. */}
-        {(selectedSummary !== null || panelVoc !== null) && (
+        {(selectedId !== null || selectedSummary !== null || panelVoc !== null) && (
           <PanelFrame
             className={isFullscreen ? 'flex-1 min-w-0 bg-surface-detail' : 'w-detail-panel shrink-0'}
             tab={() => rootRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')}
           >
-            <DetailPanelFullscreenContext.Provider value={{ expanded: isFullscreen, toggle }}>
+            {selectedSummary === null && panelVoc === null ? (
+              <PanelContent key={selectionFailed ? 'failure' : 'status'}>
+                <div className="border-l border-border-subtle p-6">
+                  {selectionFailed ? (
+                    <div role="alert">
+                      <p>{selectionRead.outcome === 'refused' ? VOC_TRIAGE_PAGING_COPY.selectionRefused : VOC_LIST_LOAD_ERROR_LABELS.title}</p>
+                      <Button aria-disabled={selectionRead.busy} onClick={() => {
+                        if (!selectionRead.busy) void selectionRead.refetch();
+                      }}>{VOC_LIST_LOAD_ERROR_LABELS.retry}</Button>
+                    </div>
+                  ) : queueError ? <p>{VOC_TRIAGE_PAGING_COPY.error}</p> : selectionMissing ? (
+                    <>
+                      <p data-testid="triage-deeplink-missing" className="text-sm font-medium text-text-primary">
+                        요청한 VOC를 이 대기열에서 찾을 수 없습니다.
+                      </p>
+                      <p className="mt-2 text-sm text-text-muted">
+                        다른 담당자가 이미 처리했거나, 현재 권한 범위 밖일 수 있습니다. 왼쪽 대기열에서 다른
+                        VOC를 선택하세요.
+                      </p>
+                    </>
+                  ) : <output>{VOC_TRIAGE_PAGING_COPY.selectionLoading}</output>}
+                </div>
+              </PanelContent>
+            ) : <DetailPanelFullscreenContext.Provider value={{ expanded: isFullscreen, toggle }}>
               <DetailPanelReadingColumn data-testid="triage-panel-column">
                 {/* Two keys: the content that leaves has to unmount to hand the focus over. */}
                 {selectedSummary !== null ? (
@@ -687,7 +684,6 @@ export function VocTriageScreen({
                       }}
                       onOptimisticPostpone={(id) => {
                         setPendingFocus(null);
-                        setShown(null);
                         return handleOptimisticPostpone(id);
                       }}
                       onMutationFailure={handleSelectVoc}
@@ -703,7 +699,7 @@ export function VocTriageScreen({
                   </PanelContent>
                 ) : null}
               </DetailPanelReadingColumn>
-            </DetailPanelFullscreenContext.Provider>
+            </DetailPanelFullscreenContext.Provider>}
           </PanelFrame>
         )}
       </div>

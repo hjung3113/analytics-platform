@@ -78,7 +78,7 @@ describe('연동 tables', () => {
 
   it('pins the page keys of each table', () => {
     expect(sorted(integrationDashboardRoute.pageKeys)).toEqual(['category', 'cursor', 'focus', 'history', 'managedSystem', 'presentation']);
-    expect(sorted(evidenceRoute.pageKeys)).toEqual(['cursor', 'focus', 'managedSystem', 'q', 'source']);
+    expect(sorted(evidenceRoute.pageKeys)).toEqual(['cursor', 'focus', 'managedSystem', 'pagePosition', 'q', 'source']);
     expect(sorted(coverageRoute.pageKeys)).toEqual(['area', 'cursor', 'managedSystem', 'view']);
     expect(sorted(entityLinksRoute.pageKeys)).toEqual(['managedSystem', 'q', 'status', 'type']);
   });

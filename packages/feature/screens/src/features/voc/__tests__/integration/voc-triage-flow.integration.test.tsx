@@ -1355,15 +1355,14 @@ describe('분류 flow — integration (C6.3)', () => {
       const patches = installCommittedPatchFetch();
       const items = [UNDO_TARGET, ...others];
       const Wrapper = makeQueryWrapper();
+      function Queue() {
+        const [selectedId, select] = React.useState<string | null>(UNDO_TARGET.id);
+        return <VocTriageScreen items={items} selectedId={selectedId} activeTab="unassigned"
+          onSelectVoc={select} onAdvanceVoc={select} onTabChange={vi.fn()} />;
+      }
       const { baseElement, unmount } = render(
         <Wrapper>
-          <VocTriageScreen
-            items={items}
-            selectedId={UNDO_TARGET.id}
-            activeTab="unassigned"
-            onSelectVoc={vi.fn()}
-            onTabChange={vi.fn()}
-          />
+          <Queue />
         </Wrapper>,
       );
 

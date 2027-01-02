@@ -29,7 +29,7 @@ export const evidenceRoute = operatorRoute({
   screenPath: '/integration/evidence',
   screenFixed: {},
   menuId: 'evidence',
-  keys: { selected: 'focus', source: 'source', q: 'q', cursor: 'cursor', managedSystem: 'managedSystem' },
+  keys: { selected: 'focus', source: 'source', q: 'q', cursor: 'cursor', pagePosition: 'pagePosition', managedSystem: 'managedSystem' },
   screenAbsent: SCOPE_ALL,
 });
 

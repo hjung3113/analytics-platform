@@ -10,6 +10,7 @@ import { subscribeMotion } from './motionPreference.js';
  */
 function holdView(list: HTMLElement): () => void {
   if (!/auto|scroll/.test(getComputedStyle(list).overflowY)) return () => {};
+  const overflowAnchor = list.style.overflowAnchor;
   list.style.overflowAnchor = 'none';
   let at = 0;
   let seen: [row: HTMLElement, top: number][] = [];
@@ -52,6 +53,7 @@ function holdView(list: HTMLElement): () => void {
     changes.disconnect();
     sizes?.disconnect();
     list.removeEventListener('scroll', look);
+    list.style.overflowAnchor = overflowAnchor;
   };
 }
 

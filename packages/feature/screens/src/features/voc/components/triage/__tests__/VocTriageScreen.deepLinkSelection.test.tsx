@@ -80,7 +80,7 @@ describe('VocTriageScreen — deep-link selection (#383)', () => {
     expect(screen.queryByRole('button', { name: /분류 확정/ })).not.toBeInTheDocument();
   });
 
-  it('still auto-advances after the selected VOC is triaged away', () => {
+  it('reports that a previously drawn explicit selection is missing when the base drops it', () => {
     const NEXT = makeVoc('voc-next-002', 'VOC-Q-002', '다음 VOC');
 
     const { rerender } = render(
@@ -98,8 +98,7 @@ describe('VocTriageScreen — deep-link selection (#383)', () => {
     // Selected item is in the server result → panel shows it, no missing notice.
     expect(screen.queryByTestId('triage-deeplink-missing')).not.toBeInTheDocument();
 
-    // Server drops the triaged row on refetch; the selection id lingers in the
-    // URL. That is the auto-advance case, NOT a broken deep link.
+    // The base drops the row while the URL still selects it.
     rerender(
       <Wrapper>
         <VocTriageScreen
@@ -112,10 +111,8 @@ describe('VocTriageScreen — deep-link selection (#383)', () => {
       </Wrapper>,
     );
 
-    // The row was this screen's selection a moment ago, so this is the
-    // auto-advance case — NOT a broken deep link.
-    expect(screen.queryByTestId('triage-deeplink-missing')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /분류 확정/ })).toBeInTheDocument();
+    expect(screen.getByTestId('triage-deeplink-missing')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /분류 확정/ })).not.toBeInTheDocument();
   });
 
   it('falls back to the first queue item when no selection is requested', () => {

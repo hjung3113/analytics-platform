@@ -112,14 +112,16 @@ afterEach(() => {
 
 describe('triage list refusal (useTriagePages)', () => {
   async function overlap() {
-    onlineManager.setOnline(false);
+    const hidden = renderHook(({ enabled }) => useTriagePages({ view: 'triage', tab: 'a', enabled }), {
+      wrapper,
+      initialProps: { enabled: true },
+    });
     const hook = renderHook(({ tab }: { tab: string }) => useTriagePages({ view: 'triage', tab }), {
       wrapper,
-      initialProps: { tab: 'a' },
+      initialProps: { tab: 'b' },
     });
-    hook.rerender({ tab: 'b' });
-    act(() => onlineManager.setOnline(true));
     await waitFor(() => expect(calls.map((c) => c.tab).sort()).toEqual(['a', 'b']));
+    hidden.rerender({ enabled: false });
     const answerFirst = async (tab: string, response: Response) => {
       await act(async () => {
         calls.find((c) => c.tab === tab)?.resolve(response);

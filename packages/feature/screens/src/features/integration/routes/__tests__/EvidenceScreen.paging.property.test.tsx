@@ -428,3 +428,61 @@ it('refreshing after rotated cursor replacement issues exactly one detail GET', 
     client.clear();
   }
 });
+
+it('restores distinct history positions when refresh gives adjacent entries the same cursor', async () => {
+  reads = [];
+  writes = [];
+  history = [{ source: 'note' }];
+  index = 0;
+  client = createFeatureQueryClient();
+  const view = render(screenEl());
+  async function reply(cursor: string | null, rows: number[], next?: string) {
+    await waitFor(() => expect(pending().map((read) => read.cursor)).toEqual([cursor]));
+    const read = pending()[0];
+    if (!read) throw new Error('missing Evidence request');
+    await act(async () => {
+      answer(read, json(listEvidenceInventoryResponseSchema.parse({
+        items: rows.map(itemOf),
+        page: next === undefined ? { has_more: false } : { has_more: true, cursor: next },
+      })));
+    });
+  }
+  function traverse(delta: number) {
+    act(() => {
+      index += delta;
+      for (const listener of listeners) listener();
+    });
+  }
+  try {
+    // The server names the last row at each boundary. New rows shift boundary A from page one to page two.
+    await reply(null, [4, 5, 6], 'A');
+    await waitFor(() => expect(drawn()).toHaveLength(3));
+    expect(await click(/^더 보기$/)).toBe(true);
+    await reply('A', [7, 8, 9], 'B');
+    await waitFor(() => expect(drawn()).toHaveLength(6));
+    expect(await click(/^더 보기$/)).toBe(true);
+    await reply('B', [10, 11, 12]);
+    await waitFor(() => expect(drawn()).toHaveLength(9));
+
+    expect(await click(/^새로고침$/)).toBe(true);
+    await reply(null, [1, 2, 3], 'new');
+    await reply('new', [4, 5, 6], 'A');
+    await reply('A', [7, 8, 9], 'B');
+    await waitFor(() => expect(history.map((entry) => entry.cursor)).toEqual([undefined, 'A', 'A']));
+
+    traverse(-1);
+    await waitFor(() => expect(drawn()).toEqual([1, 2, 3, 4, 5, 6]));
+    expect(current().cursor).toBe('new');
+    traverse(1);
+    await waitFor(() => expect(drawn()).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]));
+    expect(current().cursor).toBe('A');
+
+    // An address copied into a fresh entry has only the visible cursor.
+    act(() => apply({ source: 'note', cursor: 'A' }, false));
+    await reply('A', [7, 8, 9], 'B');
+    await waitFor(() => expect(drawn()).toEqual([7, 8, 9]));
+  } finally {
+    view.unmount();
+    client.clear();
+  }
+});

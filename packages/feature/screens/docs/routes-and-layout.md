@@ -237,8 +237,8 @@ as the other surfaces.
   requested depth. Changing scope or receiving a refusal starts a new visit. A failed More
   retains loaded rows and offers Retry to the visit that requested the page. Selection keeps
   the visit's depth. Once the drawn pages settle, a selected VOC missing from them gets a
-  separate scoped list read and is drawn once at the top if confirmed by the server.
-- A selected ID absent from loaded pages resolves through its detail endpoint;
+  separate scoped list read and is drawn once at the top if confirmed by the server. Its failure or refusal stays in the selection panel. A base refusal clears the Triage family.
+- Outside Triage, a selected ID absent from loaded pages resolves through its detail endpoint;
   page membership does not prove deletion. Detail 404 or the screen's active
   scope/filter rule reconciles selection. VOC Cluster selections (`/voc-clusters?selected=` and
   `/voc-clusters/:clusterId`) follow this rule: a detail 404 keeps the URL and shows the not-found
@@ -689,9 +689,7 @@ ListShell detail-panel slot. Strict URL keys: `managedSystem` (UUID or `all`), `
 highlight UUID), `cursor` (opaque). Omit unfiltered defaults; drop invalid keys
 independently. Clients map scope/source to `managed_system_id`/`source_type`.
 
-Refresh/Back/Forward restores filters, page position and selected safe detail. A re-read
-preserves the requested position, clamped to the end of the list if it got shorter. If the
-cursor for that position changes, the address is replaced in place without a history step.
+The host stores the requested page depth and chain root on each history entry. Back and Forward restore that entry's position even when two entries have the same visible cursor. A re-read preserves the requested position and displays the last available page when the list gets shorter. It replaces the current entry's visible cursor when it changes. A pasted address starts its own chain at its cursor.
 A next page interrupted by a re-read is read again once the re-read has answered. A later-page URL
 opened without a cached first-page chain offers compact `처음부터 보기` above the rows;
 it pushes the same filters and selection without `cursor`. Scope/source/

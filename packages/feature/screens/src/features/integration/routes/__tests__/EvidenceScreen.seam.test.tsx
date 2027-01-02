@@ -241,7 +241,7 @@ it('pushes the page cursor for 더 보기 and drops it for 처음부터 보기',
   expect(navigate).toHaveBeenCalledTimes(1);
   expect(lastNavigation()).toEqual({
     path: '/integration/evidence',
-    record: { source: 'note', cursor: 'next-page' },
+    record: { source: 'note', cursor: 'next-page', pagePosition: '2:' },
     options: undefined,
   });
   navigate.mockClear();

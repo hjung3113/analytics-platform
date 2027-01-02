@@ -35,7 +35,7 @@ export const manifests: MenuEntry[] = [
     path: '/flow/evidence', icon: FileBarChart, permission: 'features:access', requiresScope: false, pageType: 'management',
     requiredCapability: FINDING_CAPABILITY,
     context: contextCapabilities(), features: NO_FEATURES,
-    pageKeys: ['focus', 'source', 'q', 'cursor', 'managedSystem', 'returnTo'], carrySet: FEATURES_CARRY_SET,
+    pageKeys: ['focus', 'source', 'q', 'cursor', 'pagePosition', 'managedSystem', 'returnTo'], hiddenPageKeys: ['pagePosition'], carrySet: FEATURES_CARRY_SET,
     component: screenModule(() => import('./pages/FeatureEvidence')),
   },
 ];

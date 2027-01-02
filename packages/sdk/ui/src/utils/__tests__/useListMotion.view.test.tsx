@@ -90,6 +90,14 @@ it('does not touch a list that another element scrolls', async () => {
   expect(await after(450, 'xyabcdefghij', undefined, false)).toBe(450);
 });
 
+it('releases the inline overflow anchor when the scroller detaches', () => {
+  const view = render(<List ids="ab" />);
+  const list = view.getByTestId('list');
+  expect(list.style.overflowAnchor).toBe('none');
+  view.unmount();
+  expect(list.style.overflowAnchor).toBe('');
+});
+
 it.each(['row', 'pane'])('holds the visible row when the %s resizes without a DOM mutation', async (target) => {
   const observed = new Map<Element, Set<() => void>>();
   vi.stubGlobal('ResizeObserver', class {

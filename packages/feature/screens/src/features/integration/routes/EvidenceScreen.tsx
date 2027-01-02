@@ -40,6 +40,7 @@ type Search = {
   source?: EvidenceFilters['source'] | undefined;
   q?: string | undefined;
   cursor?: string | undefined;
+  pagePosition?: string | undefined;
   selected?: string | undefined;
 };
 function matches(item: EvidenceInventoryItem, search: Search) {
@@ -118,12 +119,11 @@ function EvidenceSession({
 }) {
   const [draft, setDraft] = useState(search.q ?? '');
   const [manualRefresh, setManualRefresh] = useState(false);
-  const [paging, setPaging] = useState(() => ({
-    root: search.cursor,
-    cursor: search.cursor,
-    depth: 1,
-    depths: new Map<string | undefined, number>([[search.cursor, 1]]),
-  }));
+  // The host stores pagePosition on the entry as "depth:root cursor". A bare cursor opens a new chain.
+  const position = search.pagePosition;
+  const separator = position?.indexOf(':') ?? 0;
+  const root = position === undefined ? search.cursor : position.slice(separator + 1) || undefined;
+  const activeDepth = position === undefined ? 1 : Number(position.slice(0, separator));
   const [withdrawn, setWithdrawn] = useState(
     new Map<string, { item: EvidenceInventoryItem | 'gone'; updatedAt: number }>(),
   );
@@ -134,9 +134,9 @@ function EvidenceSession({
   const list = useInfiniteQuery({
     queryKey: [
       ...evidenceInventoryQueryKey(), viewer, 'list',
-      search.managedSystem, search.source, search.q, paging.root,
+      search.managedSystem, search.source, search.q, root,
     ],
-    initialPageParam: paging.root,
+    initialPageParam: root,
     getNextPageParam: (page: ListEvidenceInventoryResponse) => page.page.has_more ? page.page.cursor : undefined,
     queryFn: ({ pageParam, signal }): Promise<ListEvidenceInventoryResponse> =>
       fetchEvidenceInventory(
@@ -153,33 +153,6 @@ function EvidenceSession({
     staleTime: 0,
   });
   const loadedPages = list.data?.pages.length ?? 0;
-  const pageIndex = list.data?.pageParams.indexOf(search.cursor) ?? -1;
-  const nextCursor = list.data?.pages.at(-1)?.page.cursor;
-  if (paging.cursor !== search.cursor) {
-    const knownDepth = paging.depths.get(search.cursor);
-    if (search.cursor === undefined && paging.root === undefined) {
-      setPaging({ ...paging, cursor: undefined, depth: 1 });
-    } else if (knownDepth !== undefined) {
-      setPaging({ ...paging, cursor: search.cursor, depth: knownDepth });
-    } else if (pageIndex >= 0) {
-      const nextDepths = new Map(paging.depths);
-      nextDepths.set(search.cursor, pageIndex + 1);
-      setPaging({ ...paging, cursor: search.cursor, depth: pageIndex + 1, depths: nextDepths });
-    } else if (nextCursor !== undefined && search.cursor === nextCursor) {
-      const nextDepth = loadedPages + 1;
-      const nextDepths = new Map(paging.depths);
-      nextDepths.set(search.cursor, nextDepth);
-      setPaging({ ...paging, cursor: search.cursor, depth: nextDepth, depths: nextDepths });
-    } else {
-      setPaging({
-        root: search.cursor,
-        cursor: search.cursor,
-        depth: 1,
-        depths: new Map([[search.cursor, 1]]),
-      });
-    }
-  }
-  const activeDepth = paging.cursor === search.cursor ? paging.depth : (paging.depths.get(search.cursor) ?? (pageIndex >= 0 ? pageIndex + 1 : 1));
   const needsMore = loadedPages > 0 && loadedPages < activeDepth && list.hasNextPage;
   const listFailed = list.isError && (!list.isFetchNextPageError || needsMore);
   const visiblePages = list.data?.pages.slice(0, activeDepth) ?? [];
@@ -194,16 +167,9 @@ function EvidenceSession({
     }
     // After a re-read names pages by new cursors (or ends sooner), replace the address in place with this position's cursor.
     if (list.isSuccess && !list.isFetching && visiblePages.length > 0 && search.cursor !== targetCursor) {
-      const pos = visiblePages.length;
-      setPaging((prev) => {
-        if (prev.depths.get(targetCursor) === pos) return prev;
-        const nextDepths = new Map(prev.depths);
-        nextDepths.set(targetCursor, pos);
-        return { ...prev, depths: nextDepths };
-      });
-      write((previous) => ({ ...previous, cursor: targetCursor }), { replace: true });
+      write(() => ({ ...search, cursor: targetCursor }), { replace: true });
     }
-  }, [needsMore, list.isFetching, list.isError, list.isSuccess, visiblePages.length, search.cursor, targetCursor, fetchNextPage, write]);
+  }, [needsMore, list.isFetching, list.isError, list.isSuccess, visiblePages.length, search, targetCursor, fetchNextPage, write]);
   const detail = useQuery({
     queryKey: [
       ...evidenceInventoryQueryKey(),
@@ -245,7 +211,7 @@ function EvidenceSession({
     const fields = error instanceof ApiError ? error.detail?.fields : undefined;
     if (
       list.data === undefined &&
-      search.cursor !== undefined &&
+      root !== undefined &&
       error instanceof ApiError &&
       error.status === 422 &&
       Array.isArray(fields) &&
@@ -257,9 +223,9 @@ function EvidenceSession({
           field.path[0] === 'cursor',
       )
     ) {
-      write((previous) => ({ ...previous, cursor: undefined }), { replace: true });
+      write(() => ({ ...search, cursor: undefined, pagePosition: undefined }), { replace: true });
     }
-  }, [list.error, list.data, write, search.cursor]);
+  }, [list.error, list.data, write, root, search]);
   useEffect(() => {
     if (manualRefresh && !list.isPending && !list.isFetching && !detail.isFetching)
       setManualRefresh(false);
@@ -301,7 +267,7 @@ function EvidenceSession({
   };
   const filtered = Boolean(search.source || search.q);
   function changeFilter(next: Search) {
-    write(() => ({ ...next, cursor: undefined }));
+    write(() => ({ ...next, cursor: undefined, pagePosition: undefined }));
   }
   const close = useCallback(() => {
     pendingCloseFocus.current = true;
@@ -381,13 +347,13 @@ function EvidenceSession({
                 </p>
               </>
             )}
-            {!blocked && search.cursor && paging.root !== undefined && items.length > 0 && (
+            {!blocked && search.cursor && root !== undefined && items.length > 0 && (
               <div className="px-5 py-2">
                 <Button
                   variant="subtle"
                   size="sm"
                   spacing="compact"
-                  onClick={() => write((previous) => ({ ...previous, cursor: undefined }))}
+                  onClick={() => write((previous) => ({ ...previous, cursor: undefined, pagePosition: undefined }))}
                 >
                   {COPY.startOver}
                 </Button>
@@ -517,16 +483,11 @@ function EvidenceSession({
                   variant="subtle"
                   size="sm"
                   disabled={list.isFetching}
-                  onClick={() => {
-                    const nextDepth = visiblePages.length + 1;
-                    const nextCursorValue = lastPage?.cursor;
-                    setPaging((prev) => {
-                      const nextDepths = new Map(prev.depths);
-                      nextDepths.set(nextCursorValue, nextDepth);
-                      return { ...prev, depths: nextDepths };
-                    });
-                    write((previous) => ({ ...previous, cursor: nextCursorValue }));
-                  }}
+                  onClick={() => write((previous) => ({
+                    ...previous,
+                    cursor: lastPage.cursor,
+                    pagePosition: `${visiblePages.length + 1}:${root ?? ''}`,
+                  }))}
                 >
                   {COPY.more}
                 </Button>

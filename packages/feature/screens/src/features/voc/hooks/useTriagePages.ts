@@ -1,9 +1,9 @@
 import { CancelledError, hashKey, useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { useVocListRemovalRevision } from '../../../lib/cross-system/vocListRemoval';
-import { isListForbidden } from '../../../lib/cross-system/useListDenial';
 import { isFinalAnswer } from '../../../lib/query/refused-read';
-import { useCheckQuery } from '../../../lib/query/use-read';
+import { useCheckQuery, useReadStarts } from '../../../lib/query/use-read';
+import { useReadOutcome } from '../../../lib/query/useReadOutcome';
 import { vocListPagesKey } from '../lib/voc-list-pages-cache';
 import { type UseVocListParams, type VocListPage, fetchVocListPage } from './vocListTransport';
 import { VOC_PAGE_SIZE } from './useVocListPages';
@@ -28,25 +28,19 @@ export function useTriagePages({ managedSystemId, tab, filters, pinVocId, enable
   const depth = visit.key === visitKey ? visit.depth : 1;
   if (visit.key !== visitKey) setVisit({ key: visitKey, depth });
 
-  const read = (signal: AbortSignal, key: readonly unknown[], cursor?: string, pin?: string) =>
-    readVocList({ client, family: 'triage', queryKey: key, signal }, () => fetchVocListPage(
-      {
-        view: 'triage', ...scope, q: undefined, sort: undefined, pinVocId: pin,
-        limit: pin !== undefined ? 1 : cursor !== undefined ? VOC_PAGE_SIZE : undefined,
-      },
-      { signal, cursor },
-    ));
+  const params = { view: 'triage', ...scope, q: undefined, sort: undefined } as const;
   const list = useInfiniteQuery({
     queryKey,
     enabled,
     initialPageParam: undefined as string | undefined,
     queryFn: ({ signal, pageParam, queryKey: key }) => {
-      const query = client.getQueryCache().find({ queryKey: key, exact: true });
-      // A replay calls this again after each page. Any enabled reader can keep the chain going.
-      if ((pageParam !== undefined || query?.state.data !== undefined) && !query?.isActive()) {
+      if (!client.getQueryCache().find({ queryKey: key, exact: true })?.isActive()) {
         throw new CancelledError({ revert: true });
       }
-      return read(signal, key, pageParam);
+      return readVocList({ client, family: 'triage', queryKey: key, signal }, () => fetchVocListPage(
+        { ...params, pinVocId: undefined, limit: pageParam === undefined ? undefined : VOC_PAGE_SIZE },
+        { signal, cursor: pageParam },
+      ));
     },
     getNextPageParam: nextCursor,
     staleTime: STALE_TIME,
@@ -75,51 +69,40 @@ export function useTriagePages({ managedSystemId, tab, filters, pinVocId, enable
     ids.add(item.id);
     return true;
   }));
-  const pinKey = ['vocs', 'triage', 'selected', scope, pinVocId] as const;
-  const missing = pinVocId !== undefined && !ids.has(pinVocId);
-  const pinMissing = enabled && missing && last !== undefined;
-  const base = client.getQueryCache().find({ queryKey, exact: true });
-  const generation = base?.state.dataUpdateCount;
-  const pin = useCheckQuery<VocListPage, Error, VocListPage, typeof pinKey>({
-    queryKey: pinKey,
-    // Invalidation evaluates enabled before React can commit the base chain's new state.
-    enabled: pinMissing && !waiting && list.fetchStatus === 'idle' && !list.isRefetchError &&
-      (query => base?.state.fetchStatus === 'idle' && base.state.dataUpdateCount === generation &&
-        !base.state.isInvalidated && (!isListForbidden(query.state.error) || query.state.isInvalidated)),
-    queryFn: ({ signal, queryKey: key }) => {
-      if (!client.getQueryCache().find({ queryKey: key, exact: true })?.isActive()) {
-        throw new CancelledError({ revert: true });
-      }
-      return read(signal, key, undefined, key[4]);
-    },
+  const markedStale = client.getQueryState(queryKey)?.isInvalidated === true;
+  // Leaving this key lets TanStack abort when its last reader has moved on.
+  const id = enabled && last && pinVocId !== undefined && !ids.has(pinVocId) ? pinVocId : undefined;
+  const baseReadStart = useReadStarts(id !== undefined)({ queryKey, data: list.data });
+  const pin = useCheckQuery({
+    queryKey: ['vocs', 'triage', 'selected', scope, id] as const,
+    // An invalidation keeps the last server answer. A local removal edits it and cannot start a new selection read.
+    enabled: id !== undefined && (!markedStale || baseReadStart > 0),
+    queryFn: ({ signal }) => fetchVocListPage({ ...params, pinVocId: id, limit: 1 }, { signal, cursor: undefined }),
     retry: canRetry,
-    staleTime: (query) => query.state.data?.items.some((item) => item.id === pinVocId) ? STALE_TIME : 0,
+    staleTime: (query) => query.state.error === null && query.state.data?.items.some((item) => item.id === id) ? STALE_TIME : 0,
   });
-  const selected = pinMissing ? pin.shown?.items.find((item) => item.id === pinVocId) : undefined;
+  const outcome = useReadOutcome(
+    { data: pin.error === null ? pin.confirmed : undefined, isError: pin.error !== null, error: pin.error },
+    hashKey([scope, id]),
+  );
+  const baseEmpty = items.length === 0;
+  const selected = id !== undefined && outcome === 'answered' ? pin.shown?.items.find((item) => item.id === id) : undefined;
   if (selected) items.unshift(selected);
-  // A selected read can remain refused while the withdrawn base chain restarts.
-  const pinError = missing ? pin.error : null;
-  const listError = list.isFetchNextPageError && !extensionFailed ? null : list.error;
-  const error = listError ?? pinError;
-  const pinReading = pinMissing && pin.fetchStatus !== 'idle';
-  const refetch = () => {
-    if (!pinError || !pinMissing || listError) return list.refetch();
-    if (isListForbidden(pinError)) return client.resetQueries({ queryKey: pinKey, exact: true });
-    return pin.refetch();
-  };
+  const error = list.isFetchNextPageError && !extensionFailed ? null : list.error;
 
   return {
     ...list,
     data: last === undefined ? undefined : { ...last, items },
+    baseEmpty,
+    selectionRead: id === undefined ? undefined : { outcome, busy: pin.fetchStatus !== 'idle', refetch: pin.refetch },
     error,
     isError: error !== null,
-    isSuccess: last !== undefined && error === null && (!pinMissing || pin.confirmed !== undefined),
-    isFetching: list.isFetching || pinReading,
+    isSuccess: last !== undefined && error === null,
     hasMore: last !== undefined && nextCursor(last) !== undefined,
-    pageError: loaded > 0 && (extensionFailed || list.isRefetchError || pinError !== null),
+    pageError: loaded > 0 && (extensionFailed || list.isRefetchError),
     isFetchingNextPage: waiting && list.isFetching,
     // A removal updated the rows locally. Only a read can confirm them.
-    markedStale: client.getQueryCache().findAll({ queryKey: ['vocs', 'triage'], type: 'active' }).some((query) => query.state.isInvalidated),
+    markedStale,
     loadMore: () => {
       if (!enabled || list.fetchStatus !== 'idle' || depth > loaded || last === undefined || nextCursor(last) === undefined) return;
       setVisit({ key: visitKey, depth: depth + 1 });
@@ -129,8 +112,7 @@ export function useTriagePages({ managedSystemId, tab, filters, pinVocId, enable
     retryPage: () => {
       if (!enabled) return;
       if (extensionFailed) void fetchNextPage({ cancelRefetch: false });
-      else void refetch();
+      else void list.refetch();
     },
-    refetch,
   };
 }

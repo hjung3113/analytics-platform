@@ -435,7 +435,7 @@ it('selecting an already loaded row sends no request and keeps its natural posit
   }
 });
 
-it('a failed selected read keeps loaded rows and offers Retry', async () => {
+it('a failed selected read keeps the loaded pages in server order', async () => {
   server.generation = 1;
   server.rows = { untriaged: Array.from({ length: 12 }, (_, n) => id('untriaged', n + 1)), high: [] };
   reads = [];
@@ -457,14 +457,14 @@ it('a failed selected read keeps loaded rows and offers Retry', async () => {
     view.rerender(ui());
     await waitFor(() => expect(pending()).toHaveLength(1));
     expect(pending()[0]).toMatchObject({ cursor: null, pin: deepPin, limit: '1' });
-    // A transient 503 and its one retry keep the base rows and show Retry.
+    // A transient 503 and its one retry keep the base rows in order.
     answer(present(pending()[0]), json({ code: 'internal.unavailable', message: 'down' }, 503));
     await flush();
     if (pending().length > 0) {
       answer(present(pending()[0]), json({ code: 'internal.unavailable', message: 'down' }, 503));
       await flush();
     }
-    expect(within(present(region())).queryByRole('button', { name: '다시 시도' })).not.toBeNull();
+    expect(within(present(region())).queryByRole('button', { name: '다시 시도' })).toBeNull();
     expect(drawn()).toEqual(server.rows.untriaged.slice(0, 2 * PAGE));
   } finally {
     view.unmount();
@@ -594,27 +594,26 @@ it.each(visitSteps)('keeps request and row ownership through %s', (step) =>
           expect(rows()).toEqual([pin, ...full.slice(0, PAGE)]);
           second = mount({ tab });
           reread();
-          await waitFor(() => expect(pending()).toHaveLength(1));
-          await reply();
-          await waitFor(() => expect(pending().map((read) => read.pin)).toEqual([pin]));
-          answer(present(pending()[0]), json({ code: 'permission.denied', message: 'forbidden' }, 403));
-          await flush();
-          expect(rows()).toBeUndefined();
-          expect(rows(second)).toBeUndefined();
-          expect(walk()).toEqual([[tab, null, null], [tab, null, pin], [tab, null, null], [tab, null, pin], [tab, null, null]]);
-          expect(first.result.current.isError).toBe(true);
-          await reply();
+          await waitFor(() => expect(pending()).toHaveLength(2));
+          const baseRead = present(pending().find((read) => read.pin === null));
+          answer(present(pending().find((read) => read.pin === pin)), json({ code: 'permission.denied', message: 'forbidden' }, 403));
+          await waitFor(() => expect(first.result.current.selectionRead?.outcome).toBe('refused'));
           expect(rows()).toEqual(full.slice(0, PAGE));
           expect(rows(second)).toEqual(full.slice(0, PAGE));
-          expect(reads).toHaveLength(5);
+          expect(first.result.current.isError).toBe(false);
+          expect(reads).toHaveLength(4);
+          answerPage(baseRead);
+          await flush();
+          expect(reads).toHaveLength(4);
           reread();
-          await reply();
-          await waitFor(() => expect(pending().map((read) => read.pin)).toEqual([pin]));
-          await reply();
+          await waitFor(() => expect(pending()).toHaveLength(2));
+          for (const read of pending()) answerPage(read);
+          await flush();
           expect(rows()).toEqual([pin, ...full.slice(0, PAGE)]);
           expect(rows(second)).toEqual(full.slice(0, PAGE));
           expect(first.result.current.isError).toBe(false);
-          expect(walk().slice(5)).toEqual([[tab, null, null], [tab, null, pin]]);
+          expect(reads).toHaveLength(6);
+          expect(walk().slice(4)).toEqual(expect.arrayContaining([[tab, null, null], [tab, null, pin]]));
           break;
         }
       }
