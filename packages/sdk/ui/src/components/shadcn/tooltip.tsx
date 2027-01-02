@@ -24,17 +24,17 @@ export const TooltipProvider = TooltipPrimitive.Provider;
 const ScopedTooltip: React.FC<TooltipPrimitive.TooltipProps> = withScopedOverlay(TooltipPrimitive.Root, 'tooltip');
 /** True from a request whose notice was stopped until the content sends it, the tooltip closes or the pointer leaves. */
 const NoticeOwed = React.createContext<{ current: boolean }>({ current: false });
-/** The trigger of an `onClickOpen` tooltip: a press on it is not a press outside the content. */
-const ClickOpenTrigger = React.createContext<{ current: HTMLElement | null }>({ current: null });
+/** The last press on the trigger of an `onClickOpen` tooltip: that event is not a press outside the content, whatever its handlers draw. */
+const OwnPress = React.createContext<{ current: Event | null }>({ current: null });
 export const Tooltip: React.FC<TooltipPrimitive.TooltipProps> = ({ onOpenChange, ...props }) => {
   const owed = React.useRef(false);
-  const clickOpenTrigger = React.useRef<HTMLElement>(null);
+  const ownPress = React.useRef<Event>(null);
   React.useLayoutEffect(installOpenEventGuard, []);
   return (
     <NoticeOwed.Provider value={owed}>
-      <ClickOpenTrigger.Provider value={clickOpenTrigger}>
+      <OwnPress.Provider value={ownPress}>
         <ScopedTooltip {...props} onOpenChange={open => { owed.current = open; onOpenChange?.(open); }} />
-      </ClickOpenTrigger.Provider>
+      </OwnPress.Provider>
     </NoticeOwed.Provider>
   );
 };
@@ -52,16 +52,11 @@ export const TooltipTrigger = React.forwardRef<
     /** Open on a click, Enter or Space; a press does not close the open tooltip. The opened tooltip takes the place of another one, as with hover. */
     onClickOpen?: () => void;
   }
->(({ asChild = false, children, onBlur, onClick, onClickOpen, onFocus, onPointerDown, onPointerLeave, onPointerMove, ...props }, ref) => {
+>(({ asChild = false, children, onBlur, onClick, onClickOpen, onFocus, onPointerDown, onPointerDownCapture, onPointerLeave, onPointerMove, ...props }, ref) => {
   const flushDroppedClose = useTooltipDroppedClose();
   const owed = React.useContext(NoticeOwed);
-  const clickOpenTrigger = React.useContext(ClickOpenTrigger);
+  const ownPress = React.useContext(OwnPress);
   const opensOnClick = onClickOpen !== undefined;
-  const setTrigger = React.useCallback((node: HTMLButtonElement | null) => {
-    clickOpenTrigger.current = opensOnClick ? node : null;
-    if (typeof ref === 'function') return ref(node);
-    if (ref) ref.current = node;
-  }, [clickOpenTrigger, opensOnClick, ref]);
   const withFlush = <E extends React.SyntheticEvent>(handler?: (event: E) => void) =>
     flushDroppedClose
       ? (event: E) => {
@@ -71,7 +66,7 @@ export const TooltipTrigger = React.forwardRef<
       : handler;
   return (
     <TooltipPrimitive.Trigger
-      ref={setTrigger}
+      ref={ref}
       {...props}
       asChild
       onFocus={event => { installOpenEventGuard(); onFocus?.(event); }}
@@ -84,6 +79,7 @@ export const TooltipTrigger = React.forwardRef<
         owed.current = true;
         onClickOpen();
       }}
+      onPointerDownCapture={event => { if (opensOnClick) ownPress.current = event.nativeEvent; onPointerDownCapture?.(event); }}
       onPointerDown={opensOnClick ? undefined : onPointerDown}
       onPointerLeave={withFlush(event => { owed.current = false; onPointerLeave?.(event); })}
     >
@@ -120,7 +116,7 @@ export const TooltipContent = React.forwardRef<
   TooltipContentProps
 >(({ className, size = 'default', sideOffset = 4, portal = false, collisionPadding = 8, asChild = false, children, onPointerDownOutside, ...props }, ref) => {
   const visible = useOverlayVisible('tooltip');
-  const clickOpenTrigger = React.useContext(ClickOpenTrigger);
+  const ownPress = React.useContext(OwnPress);
   if (!visible) return null;
   const content = (
   <TooltipPrimitive.Content
@@ -135,7 +131,7 @@ export const TooltipContent = React.forwardRef<
     )}
     {...props}
     onPointerDownOutside={event => {
-      if (clickOpenTrigger.current?.contains(event.target as Node)) event.preventDefault();
+      if (event.detail.originalEvent === ownPress.current) event.preventDefault();
       else onPointerDownOutside?.(event);
     }}
     asChild

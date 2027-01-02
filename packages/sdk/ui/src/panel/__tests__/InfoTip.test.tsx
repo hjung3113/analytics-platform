@@ -122,17 +122,21 @@ describe('InfoTip (#2300)', () => {
     expect(changes.at(-1)).toBe(false);
   });
 
-  it('tells the owner of a tooltip about a press outside, not about a press on its own trigger (#4694)', async () => {
+  it.each(['nothing', 'the pressed label', 'the option'])('tells the owner of a tooltip about a press outside, not about a press on its own trigger that changes %s (#4694)', async changes => {
     const user = userEvent.setup();
     function Owner() {
       const [open, setOpen] = useState(true);
+      const [pressed, setPressed] = useState(false);
       return <><TooltipProvider><Tooltip open={open}>
-        <TooltipTrigger onClickOpen={() => { setOpen(true); }}>설명</TooltipTrigger>
+        <TooltipTrigger onClickOpen={pressed && changes === 'the option' ? undefined : () => { setOpen(true); }}
+          onPointerDown={() => { if (changes !== 'nothing') flushSync(() => { setPressed(true); }); }}>
+          <span key={changes === 'the pressed label' ? String(pressed) : ''}>설명</span>
+        </TooltipTrigger>
         <TooltipContent portal onPointerDownOutside={() => { setOpen(false); }}>글</TooltipContent>
       </Tooltip></TooltipProvider><p>밖</p></>;
     }
     render(<Owner />);
-    await user.pointer({ keys: '[MouseLeft>]', target: screen.getByRole('button', { name: '설명' }) });
+    await user.pointer({ keys: '[MouseLeft>]', target: screen.getByText('설명') });
     expect(screen.getByRole('tooltip')).toBeInTheDocument();
     await user.pointer({ keys: '[/MouseLeft]' });
     await user.click(screen.getByText('밖'));
