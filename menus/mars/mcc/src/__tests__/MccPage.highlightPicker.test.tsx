@@ -468,6 +468,8 @@ describe('MCC name picker (#4922)', () => {
   it.each([
     ['keeps the active option in sight when a message takes room from the list', 200, 1],
     ['leaves the list where the person scrolled it when a message takes room', 400, 0],
+    // The kind strip comes to stand over the option only after this scroll, so a look at the option would call it in sight.
+    ['leaves the list where one scroll put the option behind the kind strip', 54, 0],
   ])('%s', (_, optionTop, reveals) => {
     const observed: { target: Element; callback: ResizeObserverCallback }[] = [];
     vi.stubGlobal('ResizeObserver', class {
@@ -491,7 +493,10 @@ describe('MCC name picker (#4922)', () => {
     list.style.overflowY = 'auto'; // jsdom has no stylesheet.
     list.getBoundingClientRect = () => new DOMRect(0, 0, 320, listHeight);
     option.getBoundingClientRect = () => new DOMRect(0, optionTop, 320, 28);
-    act(() => { list.dispatchEvent(new Event('scroll')); });
+    act(() => {
+      if (reveals === 0) list.dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
+      list.dispatchEvent(new Event('scroll'));
+    });
     listHeight = 230;
     // The list changes size while the body keeps its own, so only the observers of the list hear of it.
     const ofBody = observed.filter(entry => entry.target === body).map(entry => entry.callback);
@@ -949,9 +954,11 @@ describe('MCC name picker (#4922)', () => {
   });
 
   it.each([
-    ['reveals the focused chosen row that a late link failure pushed out of a 160 px dock', false, 1],
-    ['leaves the focused chosen row where the person scrolled it away when a late link failure comes', true, 0],
-  ])('C18: %s', async (_, scrolledAway, reveals) => {
+    ['reveals the focused chosen row that a late link failure pushed out of a 160 px dock', 'none', 1],
+    ['leaves the focused chosen row where the person scrolled it away when a late link failure comes', 'pane', 0],
+    ['reveals the focused chosen row after the person scrolled only the candidates', 'candidates', 1],
+    ['reveals the focused chosen row after a scroll that no hand made', 'program', 1],
+  ])('C18: %s', async (_, scrolled, reveals) => {
     const observed: { target: Element; callback: ResizeObserverCallback }[] = [];
     vi.stubGlobal('ResizeObserver', class {
       constructor(private callback: ResizeObserverCallback) {}
@@ -998,7 +1005,12 @@ describe('MCC name picker (#4922)', () => {
     pane.getBoundingClientRect = () => new DOMRect(0, pickerHeight() + 8, 320, 33);
     row.getBoundingClientRect = () => new DOMRect(0, pickerHeight() + 8 - pane.scrollTop, 320, 32);
     act(() => { row.focus(); });
-    if (scrolledAway) act(() => { pane.scrollTop = 40; pane.dispatchEvent(new Event('scroll')); });
+    if (scrolled !== 'none') act(() => {
+      const scroller = scrolled === 'candidates' ? document.querySelector('.mcc-highlight-list')! : pane;
+      if (scrolled !== 'program') scroller.dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
+      if (scroller === pane) pane.scrollTop = 40;
+      scroller.dispatchEvent(new Event('scroll'));
+    });
 
     await act(async () => { failLinks?.(); });
     await wait(() => expect(document.querySelector('[data-picker-messages] button')).toBeTruthy());

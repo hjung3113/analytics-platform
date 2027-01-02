@@ -67,6 +67,11 @@ describe('what a scroll area shows of an element (#4694)', () => {
     expect(showsInScroll(row)).toBe(false);
     pane.scrollTop = 8;
     expect(showsInScroll(row)).toBe(true);
+    pane.style.scrollPaddingTop = 'calc(10% + 20px)'; // 23.3 px
+    pane.scrollTop = 9;
+    expect(showsInScroll(row)).toBe(false);
+    pane.scrollTop = 7;
+    expect(showsInScroll(row)).toBe(true);
   });
 
   it('reads a sliding row where it comes to rest', () => {

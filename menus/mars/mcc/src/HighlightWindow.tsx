@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { ArrowDownToLine, ArrowUpToLine, ChevronLeft, ChevronRight, Ellipsis, Eye, EyeOff, GripVertical, Undo2, X } from 'lucide-react';
 import {
-  FloatingWindow, fitsArea, revealInScroll, showsInScroll, useListReorder, useTimelineCanUndo,
+  FloatingWindow, fitsArea, revealInScroll, useListReorder, useTimelineCanUndo,
   type FloatingArea, type FloatingGeometry, type FloatingWindowLabels, type TimelineView,
 } from '@ap/components';
 import { formatNumber } from '@ap/contracts';
@@ -183,7 +183,7 @@ export function HighlightWindow(props: HighlightWindowProps) {
     onFocusedSearch?.();
   }, [focusSearch, focusSearchOnOpen, onFocusedSearch]);
 
-  // A layout change can clip what the keyboard is on without firing focus again: reveal it, unless the person had scrolled it away.
+  // A layout change can clip what the keyboard is on without firing focus again: reveal it, unless the person has scrolled its pane by hand since the last key or focus move.
   useEffect(() => {
     const body = bodyRef.current;
     const list = pickerListRef.current;
@@ -195,32 +195,39 @@ export function HighlightWindow(props: HighlightWindowProps) {
     const boxes = [body, picker, list, names, lines];
     const readSize = () => boxes.map(box => `${box.clientWidth}x${box.clientHeight}`).join();
     let size = readSize();
-    let scrolledAway: Element | null = null;
+    // Decided by who scrolled, not by what is in sight: the sticky controls over a row can change after the scroll that hid it.
+    let byHand = false;
+    let scrolledByHand = false;
     const keyboardTarget = () => {
       const focused = body.ownerDocument.activeElement;
       if (!focused || !body.contains(focused)) return null;
       return body.ownerDocument.getElementById(focused.getAttribute('aria-activedescendant') ?? '') ?? focused;
     };
-    // A scroll only records; one that comes while a new layout still waits for the observer says nothing about the person.
-    const onScroll = () => {
-      if (readSize() !== size) return;
-      const target = keyboardTarget();
-      scrolledAway = target && !showsInScroll(target) ? target : null;
+    const onHand = (event: Event) => {
+      // A press counts on a scrollbar only, whose target is the pane itself.
+      if (event.type !== 'pointerdown' || [body, list, lines.parentElement].some(pane => pane === event.target)) byHand = true;
+    };
+    const onKeyboard = () => { byHand = false; scrolledByHand = false; };
+    // A scroll that comes while a new layout still waits for the observer says nothing about the person.
+    const onScroll = (event: Event) => {
+      if (byHand && readSize() === size && event.target instanceof Node && event.target.contains(keyboardTarget())) scrolledByHand = true;
     };
     const observer = new ResizeObserver(() => {
       const next = readSize();
       if (next === size) return;
       size = next;
       const target = keyboardTarget();
-      if (!target) return;
-      if (target !== scrolledAway) revealInScroll(target);
-      else if (showsInScroll(target)) scrolledAway = null;
+      if (target && !scrolledByHand) revealInScroll(target);
     });
     boxes.forEach(box => observer.observe(box));
-    body.addEventListener('scroll', onScroll, { capture: true, passive: true });
+    const ended = new AbortController();
+    const quiet = { capture: true, passive: true, signal: ended.signal };
+    for (const type of ['wheel', 'touchmove', 'pointerdown']) body.addEventListener(type, onHand, quiet);
+    for (const type of ['keydown', 'focusin']) body.addEventListener(type, onKeyboard, quiet);
+    body.addEventListener('scroll', onScroll, quiet);
     return () => {
       observer.disconnect();
-      body.removeEventListener('scroll', onScroll, { capture: true });
+      ended.abort();
     };
   }, []);
 

@@ -25,10 +25,10 @@ function slideOffsetY(element: Element): number {
   return parseTranslateY(getComputedStyle(element).transform) - parseTranslateY(style.transform);
 }
 
-/** A computed `scroll-padding` or `scroll-margin` of a scrollport `height` px high; `auto`, and a browser that does not know the property, count as none. */
+/** A computed `scroll-padding` or `scroll-margin` of a scrollport `height` px high, also a `calc()` of both units; `auto` and an unknown property count as none. */
 function inset(length: string | undefined, height: number): number {
-  const value = parseFloat(length ?? '') || 0;
-  return length?.endsWith('%') ? (value / 100) * height : value;
+  return [...(length ?? '').matchAll(/(?:([-+]) )?(-?[\d.]+)(px|%)/g)].reduce((sum, [, sign, value, unit]) =>
+    sum + (sign === '-' ? -1 : 1) * Number(value) * (unit === '%' ? height / 100 : 1), 0);
 }
 
 /**
