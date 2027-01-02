@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { itemAt } from '../../itemAt';
 import { CHART_MARKS } from '../chartMarks';
+import { setChartTextMeasurer } from '../chartTextMeasure';
 import { HEADER_HEIGHT } from '../laneTimelineGeometry';
 import { Timeline, type TimelineProps } from '../Timeline';
 import { layoutTimeline } from '../timeline/timelineLayout';
@@ -27,6 +28,8 @@ let queue: Map<number, FrameRequestCallback>; let counter: number;
 function flush() { act(() => { for (let turn = 0; queue.size && turn < 5; turn++) { const tasks = [...queue.values()]; queue.clear(); tasks.forEach(run => { run(0); }); } }); }
 beforeEach(() => {
   logs.clear(); images.clear(); blits.clear(); samplePlot = false; counter = 0; queue = new Map();
+  // Every name is wider than its gutter, so the canvas title carries it whole.
+  setChartTextMeasurer(() => 400);
   vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => { queue.set(++counter, run); return counter; });
   vi.stubGlobal('cancelAnimationFrame', (id: number) => queue.delete(id));
   vi.stubGlobal('PointerEvent', class extends MouseEvent { pointerId: number; constructor(type: string, init: PointerEventInit = {}) { super(type, init); this.pointerId = init.pointerId ?? 0; } });
@@ -52,7 +55,7 @@ beforeEach(() => {
     }) as never;
   } as never);
 });
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); setChartTextMeasurer(undefined); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 // A second is a pixel: the plot is 424 px wide.
 const S = 1000, GUTTER = 176, chunk: TimelineChunk = {
@@ -73,6 +76,7 @@ const tableLines = () => within(screen.getByRole('table')).getAllByRole('row').s
 
 describe('without groups', () => {
   it('draws, names and lists as it always did, a row keeping its `group`', () => {
+    setChartTextMeasurer(undefined);
     shown({ data: { ...data, gaps: [{ from: 350 * S, to: 400 * S, rowIds: ['pm1'] }] }, selectedBarId: 'b' });
     fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
     fireEvent.pointerMove(canvas(), point(60, 1));

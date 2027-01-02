@@ -110,7 +110,7 @@ beforeEach(() => {
     }) as never;
   } as never);
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); setChartTextMeasurer(undefined); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 // The plot is 424 px wide (600 less the names) and the whole of it is 424 seconds, so a second is a pixel.
 const S = 1000, GUTTER = 176, chunk: TimelineChunk = {
@@ -151,10 +151,10 @@ describe('compared rows', () => {
     const first = record();
     logs.forEach(ops => { ops.length = 0; });
     act(() => { view.set({ time: [10 * S, 410 * S] }); }); flush();
-    // The full recorded draw calls, captured before the options were added.
+    // The full recorded draw calls, captured before the options were added. The first frame measures each row name where it once measured «国» for the height of a line.
     const digest = (ops: Op[][]) => createHash('sha256').update(JSON.stringify(ops)).digest('hex');
     expect([digest(first), digest(record())]).toEqual([
-      '9a7bf83dfc8ddfe851b21916a1b5f5868d62cd98156b0b296fe500cf482dd05e',
+      '0657f98c188785d8bb68c692c7c24648ff8f5087374e8f0ab6ec2cd6b416fa6a',
       '976a2bcc3f9bb2a696a224ce873f1000c6285472faab6eab22c31b1a146a6d63',
     ]);
   });
@@ -5735,6 +5735,8 @@ describe('live bar description in the first commit', () => {
 });
 
 it('clears an open gutter title and retired row text on the next frame', () => {
+  // The name is wider than its gutter.
+  setChartTextMeasurer(() => 400);
   const name = 'Wafer ' + 'long name '.repeat(35);
   const namedRows = { ...rows, rows: rows.rows.map((row, index) => index === 0 ? { ...row, label: name } : row) };
   const { rerender } = shown({ rows: namedRows });

@@ -10,6 +10,7 @@ import {
   Tooltip, TooltipContent, TooltipProvider, TooltipTrigger,
   TransientOverlayScope,
 } from '../../index';
+import { withScopedOverlay } from '../TransientOverlayScope';
 
 afterEach(cleanup);
 
@@ -604,4 +605,17 @@ it.each(['bare', 'alert'] as const)('forwards the Radix semantics and ref to the
   expect(content).toHaveAttribute('role', kind === 'alert' ? 'alertdialog' : 'dialog');
   expect(content).toHaveAccessibleName('Slotted dialog');
   expect(host.current).toBe(content);
+});
+
+it('leaves the overlays under it alone when only its parent renders again', () => {
+  let rendered = 0;
+  const Root = withScopedOverlay(() => { rendered += 1; return null; });
+  const overlay = <Root />;
+  const view = (active: boolean) => <TransientOverlayScope active={active}>{overlay}</TransientOverlayScope>;
+  const { rerender } = render(view(true));
+  const first = rendered;
+  rerender(view(true));
+  expect(rendered).toBe(first);
+  rerender(view(false));
+  expect(rendered).toBeGreaterThan(first);
 });

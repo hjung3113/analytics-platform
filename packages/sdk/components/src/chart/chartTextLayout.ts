@@ -656,7 +656,7 @@ function measureValues(values: readonly PlacedValue[], bars: ValueBar[], font: C
     widths.set(text, width);
     return width;
   };
-  const lineHeight = chartTextLineHeight(font, widthOf);
+  const lineHeight = chartTextLineHeight(font);
   const blockOf = (text: string): Block => {
     const lines = text.split('\n');
     return { width: Math.max(...lines.map(line => widthOf(line, font))), height: lines.length * lineHeight };

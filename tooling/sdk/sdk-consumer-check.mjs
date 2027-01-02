@@ -183,7 +183,7 @@ export function writeKitProject(root, apSpec, { withoutInHouseMenu = false } = {
   template.dependencies = { ...dependencies, ...external };
   writeFileSync(join(root, 'package.json'), `${JSON.stringify(template, null, 2)}\n`);
 
-  const patchEntries = [readAutoAnimatePatch(workspaceYaml), echartsPatch].map(({ id, path }) => {
+  const patchEntries = [readAutoAnimatePatch(workspaceYaml), echartsPatch, readRequiredPatch(workspaceYaml, 'zrender')].map(({ id, path }) => {
     const sourcePatch = join(repoRoot, path);
     const consumerPatch = join(root, path);
     if (!existsSync(sourcePatch)) fail(`patch file from pnpm-workspace.yaml not found: ${path}`);
