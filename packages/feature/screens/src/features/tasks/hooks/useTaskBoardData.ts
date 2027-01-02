@@ -5,7 +5,8 @@ import { placeholderDataForSearchOnly } from '../../../lib/query/placeholder-dat
 import type { ListTasksResponse, TaskDto, TaskStatus } from '@ap/feature-shared';
 import { type QueryKey, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
-import { projectOpenItems, projectStatusColumns, projectTaskDetail, type TaskBoardScope, type TaskBoardServerFilters } from './projectTaskBoard';
+import { movesWithoutRow, projectOpenItems, projectStatusColumns, projectTaskDetail, type TaskBoardScope, type TaskBoardServerFilters } from './projectTaskBoard';
+import { taskDetailQueryOptions } from '../../../lib/cross-system/taskDetailQueryOptions';
 import { readStart } from '../../../lib/query/use-read';
 import { useTaskStatusView } from './taskStatusAnswers';
 
@@ -129,7 +130,25 @@ export function useTaskBoardData({
   const statusView = useTaskStatusView();
   const client = useQueryClient();
   const readableDetail = detail && !statusView.refused(detail.id) ? detail : undefined;
-  const population = React.useMemo(() => ({ scope, filters, detail: readableDetail }), [scope, filters, readableDetail]);
+  const rawOpenItems = openSet.data?.items ?? NO_TASKS;
+  const moved = React.useMemo(
+    () => {
+      if (!statusGrouping && (!openSet.data || openSet.isPlaceholderData)) return NO_TASKS;
+      const rows = statusGrouping ? rawColumns.flatMap(({ query }) => query.data?.pages.flatMap((page) => page.items) ?? []) : rawOpenItems;
+      return movesWithoutRow(rows, statusView, scope, filters, !statusGrouping);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- fixed columns: the seven data dependencies are listed in order
+    [statusGrouping, openSet.data, openSet.isPlaceholderData, statusView, scope, filters, ...rawColumns.map(({ query }) => query.data)],
+  );
+  // The lists cannot say whether a Task they leave out is gone. A read of that Task, started after they did, can.
+  React.useEffect(() => {
+    for (const { id } of moved) {
+      const placement = statusView.placements.get(id);
+      if (!placement || placement.leftOut <= placement.confirmed) continue;
+      // A read that runs already is joined; the status view is new when it ends. The store keeps what it answers.
+      void client.fetchQuery({ ...taskDetailQueryOptions(id), staleTime: 0 }).catch(() => undefined);
+    }
+  }, [client, moved, statusView]);
   // The status view is new at every answer of a Task list, so these orders are never behind it.
   const starts = rawColumns.map(({ query, queryKey }) =>
     query.isPlaceholderData || query.data === undefined ? -1 : readStart(client, { queryKey, data: query.data })).join();
@@ -141,10 +160,11 @@ export function useTaskBoardData({
         at: Number(starts.split(',')[index]),
       })),
       statusView,
-      population,
+      moved,
+      scope.publicUpdate,
     ),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- fixed columns: the seven data dependencies are listed in order
-    [starts, statusView, population, ...rawColumns.map(({ query }) => query.data)],
+    [starts, statusView, moved, scope.publicUpdate, ...rawColumns.map(({ query }) => query.data)],
   );
 
   const withProjection = (column: typeof backlog, index: number) => ({
@@ -163,12 +183,9 @@ export function useTaskBoardData({
     withProjection(reopened, 6),
   ] as const;
 
-  const rawOpenItems = openSet.data?.items ?? NO_TASKS;
-  const openPopulation = openSet.data && !openSet.isPlaceholderData ? population : undefined;
-  const openAt = readStart(client, { queryKey: openKey, data: openSet.data });
   const openItems = React.useMemo(
-    () => projectOpenItems(rawOpenItems, statusView, openPopulation, openAt),
-    [rawOpenItems, statusView, openPopulation, openAt],
+    () => projectOpenItems(rawOpenItems, statusView, moved),
+    [rawOpenItems, statusView, moved],
   );
   // Every Task the board has loaded, whichever grouping shows it.
   const loaded = React.useMemo(

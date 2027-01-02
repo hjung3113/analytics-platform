@@ -1,14 +1,13 @@
 import { type ListTasksResponse, type TaskDto, type TaskStatus, splitTaskListTokens } from '@ap/feature-shared';
 import type { InfiniteData } from '@tanstack/react-query';
 
-import type { Move } from './taskStatusAnswers';
+import type { Placement } from './taskStatusAnswers';
 
 export type ColumnServerInput = {
   status: TaskStatus;
   data: InfiniteData<ListTasksResponse, unknown> | undefined;
   at: number;
 };
-type Population = { scope: TaskBoardScope; filters: TaskBoardServerFilters; detail?: TaskDto | undefined };
 
 export type TaskBoardScope = {
   managedSystem: string | undefined;
@@ -37,38 +36,28 @@ function taskMatchesBoardPopulation(task: TaskDto, scope: TaskBoardScope, filter
 }
 
 export type StatusView = {
-  /** Moves being saved, and saved ones no read carries yet. */
-  moves: ReadonlyMap<string, Move>;
+  placements: ReadonlyMap<string, Placement>;
   status: (task: TaskDto) => TaskStatus;
   refused: (id: string) => boolean;
 };
 
-/**
- * A moved Task stays on the board when no list holds it: the list it left can be read before the one it goes to.
- * A read of where it goes that started after the server's last word about the move, the receipt or a list that
- * left the Task out, and holds no Task either, means it is gone.
- */
-function movesWithoutRow(
-  view: StatusView,
-  population: Population | undefined,
-  hasRow: (id: string) => boolean,
-  readAt: (status: TaskStatus) => number,
+const isOpen = (status: TaskStatus) => status !== 'done' && status !== 'released';
+
+/** The pressed Tasks that belong on this board and that none of its lists holds. Only an exact read says that one is gone. */
+export function movesWithoutRow(
+  rows: readonly TaskDto[], view: StatusView, scope: TaskBoardScope, filters: TaskBoardServerFilters, openOnly: boolean,
 ): TaskDto[] {
-  if (!population) return [];
-  const { detail, scope, filters } = population;
-  return [...view.moves].flatMap(([id, { task, status, at, answered }]) => {
-    if (hasRow(id) || view.refused(id)) return [];
-    const leftOut = readAt(task.status);
-    if (readAt(status) > (answered ?? (leftOut > at ? leftOut : Infinity))) return [];
-    const known = detail?.id === id ? detail : task;
-    return taskMatchesBoardPopulation(known, scope, filters) ? [known] : [];
-  });
+  if (view.placements.size === 0) return [];
+  const listed = new Set(rows.map(({ id }) => id));
+  return [...view.placements.values()].map(({ task }) => task).filter((task) =>
+    !listed.has(task.id) && taskMatchesBoardPopulation(task, scope, filters) && (!openOnly || isOpen(view.status(task))));
 }
 
 export function projectStatusColumns(
   columns: readonly ColumnServerInput[],
   view: StatusView,
-  population?: Population,
+  moved: readonly TaskDto[] = [],
+  publicUpdate?: TaskBoardScope['publicUpdate'],
 ) {
   const answers = new Map(columns.map((column) => [column.status, {
     column,
@@ -76,32 +65,26 @@ export function projectStatusColumns(
     incoming: [] as TaskDto[],
     added: 0,
   }]));
-  const sources = new Map<string, { task: TaskDto; at: number; column?: TaskStatus; placement?: TaskStatus }>();
+  const sources = new Map<string, { task: TaskDto; at: number; column?: TaskStatus | undefined; placement?: TaskStatus }>();
   for (const { column, rows } of answers.values()) {
     for (const task of rows.values()) {
       const source = sources.get(task.id);
       if (!source || column.at > source.at) sources.set(task.id, { task, at: column.at, column: column.status });
     }
   }
-  const scope = population?.scope;
-  for (const task of movesWithoutRow(view, population, (id) => sources.has(id), (status) => answers.get(status)?.column.at ?? 0)) {
-    sources.set(task.id, { task, at: 0 });
-  }
+  for (const task of moved) sources.set(task.id, { task, at: 0, column: view.placements.get(task.id)?.from });
   for (const [id, source] of sources) {
     const status = view.refused(id) ? source.column : view.status(source.task);
-    if (status === undefined || (scope?.publicUpdate && status !== source.column && status !== 'released')) continue;
-    const target = answers.get(status);
-    // Without an answer for this search the column cannot draw the card, so it waits where it was read.
-    if (!target?.column.data || target.column.at < 0) {
-      if (source.column) source.placement = source.column;
-      continue;
-    }
-    source.placement = status;
+    if (status === undefined || (publicUpdate && status !== source.column && status !== 'released')) continue;
+    // Without an answer for this search the column cannot draw the card, so it waits where it was.
+    const target = [status, source.column].map((place) => place && answers.get(place))
+      .find((place) => place && (place.rows.has(id) || (place.column.data && place.column.at >= 0)));
+    if (!target) continue;
+    source.placement = target.column.status;
     if (target.rows.has(id)) continue;
-    target.incoming.push(projectTaskDetail(source.task, () => status));
-    const move = view.moves.get(id);
+    target.incoming.push(projectTaskDetail(source.task, () => target.column.status));
     // A partial answer that started after the press may already count the card in its unread pages.
-    if ((move && target.column.at <= move.at) || !target.column.data.pages.at(-1)?.page?.has_more) target.added++;
+    if (target.column.at <= (view.placements.get(id)?.at ?? -1) || !target.column.data?.pages.at(-1)?.page?.has_more) target.added++;
   }
 
   return [...answers.values()].map(({ column, rows, incoming: items, added }) => {
@@ -115,12 +98,9 @@ export function projectStatusColumns(
   });
 }
 
-export function projectOpenItems(
-  items: TaskDto[], view: StatusView, population: Population | undefined, at: number,
-) {
+export function projectOpenItems(items: TaskDto[], view: StatusView, moved: readonly TaskDto[]) {
   const seen = new Set<string>();
   let projected: TaskDto[] | undefined;
-  const isOpen = (status: TaskStatus) => status !== 'done' && status !== 'released';
   for (const [index, task] of items.entries()) {
     const status = view.refused(task.id) ? task.status : view.status(task);
     const duplicate = seen.has(task.id);
@@ -130,7 +110,6 @@ export function projectOpenItems(
       projected?.push(projectTaskDetail(task, () => status));
     }
   }
-  const moved = movesWithoutRow(view, population, (id) => seen.has(id), () => at).filter((task) => isOpen(view.status(task)));
   return moved.length > 0
     ? [...moved.map((task) => projectTaskDetail(task, view.status)), ...(projected ?? items)]
     : projected ?? items;

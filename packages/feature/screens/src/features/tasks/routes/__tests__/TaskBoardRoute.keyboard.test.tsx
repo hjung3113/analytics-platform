@@ -890,6 +890,8 @@ describe('TaskBoardRoute keyboard dragging', () => {
     (document.activeElement as HTMLElement).blur();
     // The server settles with the card in no column of this board's reads.
     server = [otherTask];
+    // Only the read of the Task itself can say that it is gone.
+    vi.mocked(getTask).mockRejectedValue(new ApiError(404, { code: 'not_found.record', message: 'missing' }));
     await act(async () => {
       resolveUpdate({ ...task, status: 'doing' });
     });

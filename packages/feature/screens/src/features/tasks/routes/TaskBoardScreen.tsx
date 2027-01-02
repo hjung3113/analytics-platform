@@ -653,7 +653,7 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
             actorsPending,
             managedSystemNamesById: systemNames,
             hasActionFooter: selected !== null && !data.statusView.refused(selected.id) &&
-              data.statusView.status(selected) !== 'released',
+              data.statusView.hasNext(selected),
             onMoveToNextStatus: moveToNextStatus,
             onClose: closePanel,
           })

@@ -18,6 +18,7 @@ const { listTasksMock, notifyErrorMock, updateTaskStatusMock } = vi.hoisted(() =
 
 vi.mock('../../../../lib/api/tasks', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../lib/api/tasks')>()),
+  getTask: () => detailRead(),
   listTasks: listTasksMock,
   updateTaskStatus: updateTaskStatusMock,
 }));
@@ -40,7 +41,8 @@ const writeError = new ApiError(500, {
 const backlogTask = { ...task, status: 'backlog' } as const;
 const boardScope = { managedSystem: undefined, q: undefined, publicUpdate: undefined };
 const filters = {};
-const detailRead = vi.fn(async (): Promise<TaskDto> => backlogTask);
+const readBacklogTask = async (): Promise<TaskDto> => backlogTask;
+const detailRead = vi.fn(readBacklogTask);
 
 async function setupBoard({
   holdReview = false,
@@ -102,10 +104,11 @@ describe('useTaskStatusTransition board reconciliation', () => {
   beforeEach(() => {
     listTasksMock.mockReset();
     updateTaskStatusMock.mockReset().mockResolvedValue(backlogTask);
+    detailRead.mockReset().mockImplementation(readBacklogTask);
   });
   afterEach(() => vi.useRealTimers());
 
-  it.each(['receipt', 'refusal'] as const)('keeps a moved card the source list already left out, until the %s', async (end) => {
+  it.each(['receipt', 'refusal'] as const)('keeps a moved card the source list already left out, until its exact read refuses after the %s', async (end) => {
     const { result } = await setupBoard({ client: createFeatureQueryClient() });
     let finish!: (value: TaskDto) => void;
     let refuse!: (error: unknown) => void;
@@ -117,7 +120,8 @@ describe('useTaskStatusTransition board reconciliation', () => {
     await waitFor(() => expect(result.current.board.columns[0].total).toBe(0));
     expect(result.current.board.columns[1].items.map(({ id }) => id)).toEqual([task.id]);
 
-    // The lists still leave the Task out, so what ends the card is the answer to the move.
+    // The lists still leave the Task out, so what ends the card is the read of the Task itself.
+    detailRead.mockRejectedValue(new ApiError(404, { code: 'not_found.record', message: 'gone' }));
     await act(async () => {
       if (end === 'refusal') refuse(new ApiError(403, { code: 'permission.denied', message: 'denied' }));
       else finish({ ...backlogTask, status: 'todo', updated_at: '2026-12-01T00:00:00.000Z' });
@@ -247,7 +251,7 @@ describe('useTaskStatusTransition board reconciliation', () => {
       expect(columns.map(({ items }) => items.length)).toEqual([0, 0, 1, 0, 0, 0, 0]);
       expect(columns[2].total).toBe(total);
       expect(statusView.saving(task.id)).toBe(false);
-      expect(statusView.moves.size).toBe(0);
+      expect(statusView.status(backlogTask)).toBe('doing');
     },
   );
 
@@ -354,8 +358,10 @@ describe('useTaskStatusTransition board reconciliation', () => {
     // No read answers any more, so what is seen next is what the end of the write left.
     listTasksMock.mockImplementation(() => new Promise(() => {}));
     await act(async () => { finish(end === 'rejected' ? writeError : undefined); await move; });
-    expect(result.current.board.columns[0].items).toEqual([stays]);
-    expect(result.current.board.columns[0].total).toBe(1);
+    // After a failure the card is back in the column it came from, until a read of the Task says otherwise.
+    const back = end === 'rejected' ? [task.id] : [];
+    expect(result.current.board.columns[0].items.map(({ id }) => id)).toEqual([...back, stays.id]);
+    expect(result.current.board.columns[0].total).toBe(1 + back.length);
   });
 
   it('keeps the same cards array over a render that changed nothing', async () => {

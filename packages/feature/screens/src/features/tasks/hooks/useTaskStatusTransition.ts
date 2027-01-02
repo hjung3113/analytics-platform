@@ -154,8 +154,8 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
     mutationKey: ['task-status-transition'],
     // Offline, a paused request would hold the Task and go out later as a replay.
     networkMode: 'always',
-    mutationFn: async ({ id, target, version }: {
-      id: string; target: TaskStatus; version: string; context: MoveContext;
+    mutationFn: async ({ known: { id, updated_at: version }, target }: {
+      known: TaskDto; target: TaskStatus; context: MoveContext;
     }) => {
       if (!isSessionCurrent()) throw new Error('Task status move ended before dispatch');
       const receipt = await updateTaskStatus(id, target, { ifMatch: version, idempotencyKey: mintIdempotencyKey() });
@@ -164,17 +164,17 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
       }
       return receipt;
     },
-    onError: (error, { id, context }) => {
+    onError: (error, { known, context }) => {
       pendingReads.current.delete(context);
       if (!isSessionCurrent()) return;
-      store.end(id);
+      store.end(known);
       queueReconciliation(context, caches.mode === 'detail' || mayHaveChanged(error));
       if (caches.mode !== 'detail' || !mounted.current) notifyError(mapUnknownError(error).message);
     },
-    onSuccess: ({ id, updated_at }, { context }) => {
+    onSuccess: ({ updated_at }, { known, context }) => {
       pendingReads.current.delete(context);
       if (!isSessionCurrent()) return;
-      store.end(id, updated_at);
+      store.end(known, updated_at);
       void invalidateRecovery(client);
       queueReconciliation(context, caches.mode === 'detail');
     },
@@ -190,7 +190,7 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
     if (caches.mode === 'status') readKeys.push(...[task.status, known.status, target].map(caches.columnKey));
     const context = { scopeKey, previousStatus: known.status, target, readKeys };
     pendingReads.current.add(context);
-    await mutation.mutateAsync({ id: task.id, target, version: known.version, context });
+    await mutation.mutateAsync({ known, target, context });
   }
 
   return {

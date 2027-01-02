@@ -604,8 +604,7 @@ export function useTaskDetailParts({
         </ReadContentRegion>
       </>
     ),
-    // Next stays through the save that ends its steps, so its focus does too.
-    ...(view === 'board' && (statusSaving ? taskQuery.shown : task).status !== 'released' && onMoveToNextStatus
+    ...(view === 'board' && statusView.hasNext(task) && onMoveToNextStatus
       ? {
           footer: (
             <div className="border-t border-border-subtle p-3">

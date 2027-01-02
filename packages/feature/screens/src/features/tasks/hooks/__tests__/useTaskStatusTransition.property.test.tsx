@@ -1,12 +1,13 @@
 import type { ListTasksResponse, TaskDetailDto, TaskDto, TaskStatus } from '@ap/feature-shared';
-import { QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { type InfiniteData, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { act, renderHook } from '@testing-library/react';
 import fc from 'fast-check';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { configureApiClient } from '../../../../lib/api/client';
-import type { listTasks, updateTaskStatus } from '../../../../lib/api/tasks';
+import type { getTask, listTasks, updateTaskStatus } from '../../../../lib/api/tasks';
 import { ApiError } from '../../../../lib/api/types';
+import { taskDetailQueryOptions } from '../../../../lib/cross-system/taskDetailQueryOptions';
 import { createFeatureQueryClient } from '../../../../lib/query/query-client';
 import {
   projectStatusColumns,
@@ -22,7 +23,8 @@ import {
 } from '../useTaskBoardData';
 import { useTaskStatusTransition } from '../useTaskStatusTransition';
 
-const { listTasksMock, notifyErrorMock, updateTaskStatusMock } = vi.hoisted(() => ({
+const { getTaskMock, listTasksMock, notifyErrorMock, updateTaskStatusMock } = vi.hoisted(() => ({
+  getTaskMock: vi.fn<typeof getTask>(),
   listTasksMock: vi.fn<typeof listTasks>(),
   notifyErrorMock: vi.fn(),
   updateTaskStatusMock: vi.fn<typeof updateTaskStatus>(),
@@ -30,6 +32,7 @@ const { listTasksMock, notifyErrorMock, updateTaskStatusMock } = vi.hoisted(() =
 
 vi.mock('../../../../lib/api/tasks', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../lib/api/tasks')>()),
+  getTask: getTaskMock,
   listTasks: listTasksMock,
   updateTaskStatus: updateTaskStatusMock,
 }));
@@ -67,9 +70,10 @@ function fixtureView(columns: ColumnServerInput[], intents: FixtureMove[]): Stat
       if (at > (answers.get(task.id)?.at ?? -1)) answers.set(task.id, { task, at });
     }
   }
-  const moves = new Map(intents.filter(({ id, savedAt }) => (answers.get(id)?.at ?? 0) <= savedAt)
-    .map(({ id, target, at, savedAt }) => [id, { task: makeTask(id, target), status: target, at, answered: savedAt }]));
-  return { moves, status: (task) => moves.get(task.id)?.status ?? answers.get(task.id)?.task.status ?? task.status,
+  const placements: StatusView['placements'] = new Map(intents.filter(({ id, savedAt }) => (answers.get(id)?.at ?? 0) <= savedAt)
+    .map(({ id, target, at, savedAt }) =>
+      [id, { task: makeTask(id, target), from: 'backlog', at, settled: savedAt, leftOut: 0, confirmed: 0 }]));
+  return { placements, status: (task) => placements.get(task.id)?.task.status ?? answers.get(task.id)?.task.status ?? task.status,
     refused: () => false };
 }
 
@@ -198,13 +202,16 @@ describe('projectStatusColumns pure invariants', () => {
   });
 });
 
+/** A held read answers late; the server saw its Tasks when it started, or only at the release. */
+type Hold = 'no' | 'answer' | 'question';
 const SURFACES = ['drag', 'next', 'select'] as const;
 type TaskId = 'c1' | 'c2';
 type ModelEvent =
   | { kind: 'press'; surface: (typeof SURFACES)[number]; id: TaskId; target: TaskStatus }
   | { kind: 'commit' | 'answer' | 'lost' | 'lost after commit' | 'denied' | 'colleague'; id: TaskId; target: TaskStatus }
-  | { kind: 'read'; column: number; tail: boolean; hold: boolean }
-  | { kind: 'release' | 'read detail' | 'refuse detail' | 'session end' };
+  | { kind: 'grant lost' | 'grant back'; id: TaskId; target: TaskStatus }
+  | { kind: 'read'; column: number; tail: boolean; hold: Hold }
+  | { kind: 'release' | 'hold exact reads' | 'read detail' | 'refuse detail' | 'session end' };
 
 const statusArb = fc.constantFrom<TaskStatus>('backlog', 'todo', 'doing');
 const idArb = fc.constantFrom<TaskId>('c1', 'c2');
@@ -218,9 +225,12 @@ const eventArb: fc.Arbitrary<ModelEvent> = fc.oneof(
     id: idArb, target: statusArb,
   }) },
   { weight: 4, arbitrary: fc.record({
-    kind: fc.constant('read' as const), column: fc.nat({ max: 2 }), tail: fc.boolean(), hold: fc.boolean(),
+    kind: fc.constant('read' as const), column: fc.nat({ max: 2 }), tail: fc.boolean(), hold: fc.constantFrom<Hold>('no', 'answer', 'question'),
   }) },
-  { weight: 3, arbitrary: fc.record({ kind: fc.constantFrom('release' as const, 'read detail' as const, 'refuse detail' as const) }) },
+  { weight: 2, arbitrary: fc.record({
+    kind: fc.constantFrom('grant lost' as const, 'grant lost' as const, 'grant back' as const), id: idArb, target: statusArb,
+  }) },
+  { weight: 3, arbitrary: fc.record({ kind: fc.constantFrom('release' as const, 'hold exact reads' as const, 'read detail' as const, 'refuse detail' as const) }) },
   { weight: 1, arbitrary: fc.record({ kind: fc.constant('session end' as const) }) },
 );
 
@@ -230,34 +240,87 @@ type Stamped = { seq: number };
 type Write = { status: TaskStatus; ifMatch: string; committed?: TaskDto | null; resolve: (value: TaskDetailDto) => void; reject: (error: unknown) => void };
 const HIDDEN = 50;
 
-async function mountModel() {
+async function mountModel({ holdFirst = false } = {}) {
   let currentSession = true;
   configureApiClient({ basePath: '', isSessionCurrent: () => currentSession });
   const client = createFeatureQueryClient();
   client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, retry: false } });
   let manualWrites = 0;
   const unsubscribe = client.getQueryCache().subscribe((event) => {
-    if (event.type === 'updated' && event.action.type === 'success' && event.action.manual) manualWrites += 1;
+    if (event.type !== 'updated') return;
+    const { query, action } = event;
+    if (action.type === 'success' && action.manual) manualWrites += 1;
+    const id = query.queryKey[1];
+    if (query.queryKey[0] === 'task' && typeof id === 'string') {
+      // Only the exact read says that a Task is gone.
+      const { error } = query.state;
+      if (error instanceof ApiError && refusals.get(id) !== error) {
+        refusals.set(id, error);
+        refusedAt.set(id, ++seq);
+        placements.delete(id);
+      }
+      const answer = query.state.data as TaskDetailDto | undefined;
+      const placement = placements.get(id);
+      if (answer && placement && answer.updated_at >= placement.task.updated_at) placement.task = answer;
+    }
+    if (id === 'board' && action.type === 'success') {
+      const { status } = query.queryKey[2] as { status: TaskStatus };
+      const page = (query.state.data as InfiniteData<ListTasksResponse & Stamped>).pages[0];
+      for (const [moved, placement] of placements) {
+        const row = page?.items.find((task) => task.id === moved);
+        if (row && page && page.seq > (placement.settled ?? Infinity)) placements.delete(moved);
+        else if (row && row.updated_at >= placement.task.updated_at) placement.task = row;
+        else if (!row && [placement.from, placement.task.status, (saving.get(moved) ?? saved.get(moved))?.target].includes(status)) {
+          placement.leftOut = ++seq;
+          leftOut.set(moved, (leftOut.get(moved) ?? 0) + 1);
+        }
+      }
+    }
   });
   let seq = 0;
   let day = 1;
   let refuseDetail = false;
+  let holdExact = false;
   const server: Record<TaskId, TaskDto> = { c1: makeTask('c1', 'backlog'), c2: makeTask('c2', 'todo') };
   const writes = new Map<string, Write[]>();
   const tails = new Set<TaskStatus>();
-  const held = new Set<TaskStatus>();
+  const held = new Map<TaskStatus, Hold>(holdFirst ? [['todo', 'answer']] : []);
+  const revoked = new Set<string>();
   let releases: (() => void)[] = [];
   // What the model knows of a Task beside the reads in the cache.
-  const saving = new Map<string, { from: TaskStatus; target: TaskStatus; seq: number; answered?: number }>();
-  const saved = new Map<string, { from: TaskStatus; target: TaskStatus; seq: number; version: string; answered: number }>();
+  const saving = new Map<string, { target: TaskStatus; seq: number }>();
+  const saved = new Map<string, { target: TaskStatus; seq: number; version: string }>();
   const refusedAt = new Map<string, number>();
+  const refusals = new Map<string, ApiError>();
+  /** A pressed Task keeps its place until an exact read refuses it, or a list read after the save holds it. */
+  const placements = new Map<string, { task: TaskDto; from: TaskStatus; seq: number; moved: boolean; settled?: number; leftOut?: number }>();
+  const leftOut = new Map<string, number>();
+  const exact = { calls: new Map<string, number>(), started: new Map<string, number>(), open: new Map<string, number>(), atOnce: 0 };
+  const wait = () => new Promise<void>((resolve) => { releases.push(resolve); });
 
   listTasksMock.mockImplementation(async ({ status } = {}) => {
-    const items = Object.values(server).filter((task) => task.status === status);
+    const started = ++seq;
+    const hold = status && held.get(status);
+    if (hold === 'question') await wait();
+    const items = Object.values(server).filter((task) => task.status === status && !revoked.has(task.id));
     // A long column counts its Tasks, and has them on a page that was not read.
     const tail = status !== undefined && tails.has(status);
-    const answer = { seq: ++seq, items: tail ? [] : items, page: { total: items.length + (tail ? HIDDEN : 0), has_more: tail, cursor: 'next' } };
-    if (status && held.has(status)) await new Promise<void>((resolve) => { releases.push(resolve); });
+    const answer = { seq: started, items: tail ? [] : items, page: { total: items.length + (tail ? HIDDEN : 0), has_more: tail, cursor: 'next' } };
+    if (hold === 'answer') await wait();
+    return answer;
+  });
+  getTaskMock.mockImplementation(async (id) => {
+    const answer = { ...server[id as TaskId], source: null, seq: ++seq };
+    const refuse = revoked.has(id) || (id === 'c1' && refuseDetail);
+    if (id === 'c1') refuseDetail = false;
+    exact.calls.set(id, (exact.calls.get(id) ?? 0) + 1);
+    exact.started.set(id, answer.seq);
+    exact.open.set(id, (exact.open.get(id) ?? 0) + 1);
+    // The drawer may restart its own read of c1. Nothing else asks twice at a time.
+    if (id === 'c2') exact.atOnce = Math.max(exact.atOnce, exact.open.get(id) ?? 0);
+    if (holdExact) await wait();
+    exact.open.set(id, (exact.open.get(id) ?? 0) - 1);
+    if (refuse) throw new ApiError(404, { code: 'not_found.record', message: 'missing' });
     return answer;
   });
   updateTaskStatusMock.mockImplementation((id, status, { ifMatch }) => new Promise((resolve, reject) => {
@@ -270,13 +333,7 @@ async function mountModel() {
     columnKey: (status: TaskStatus) => taskBoardColumnKey(scope, filters, status) };
   const detailKey = ['task', 'c1'] as const;
   const hook = renderHook(() => {
-    const detail = useQuery({ queryKey: detailKey, queryFn: async () => {
-      const answer = { ...server.c1, source: null, seq: ++seq };
-      if (!refuseDetail) return answer;
-      refuseDetail = false;
-      refusedAt.set('c1', ++seq);
-      throw new ApiError(403, { code: 'permission.denied', message: 'denied' });
-    } });
+    const detail = useQuery(taskDetailQueryOptions('c1'));
     const board = useTaskBoardData({ scope, filters, statusGrouping: true, detail: detail.data });
     return { board, moves: useTaskStatusTransition(caches), drawer: useTaskStatusTransition({ mode: 'detail', detailKey }) };
   }, { wrapper: ({ children }: { children: ReactNode }) => (
@@ -284,7 +341,7 @@ async function mountModel() {
   ) });
   // Query results reach React on a timer, and a reconciliation can start a read from a read.
   const settle = async () => {
-    for (let turn = 0; turn < 4; turn += 1) await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    for (let turn = 0; turn < 8; turn += 1) await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
   };
   await settle();
 
@@ -295,8 +352,8 @@ async function mountModel() {
       const answer = columnAnswer(status);
       return answer ? answer.items.map((task) => ({ task, seq: answer.seq })) : [];
     });
-    const detail = client.getQueryData<TaskDetailDto & Stamped>(detailKey);
-    return detail ? [...columns, { task: detail, seq: detail.seq }] : columns;
+    const details = ['c1', 'c2'].flatMap((id) => client.getQueryData<TaskDetailDto & Stamped>(['task', id]) ?? []);
+    return [...columns, ...details.map((task) => ({ task, seq: task.seq }))];
   }
   function newestRead(id: string) {
     return reads().filter((read) => read.task.id === id && read.seq > (refusedAt.get(id) ?? 0))
@@ -324,28 +381,33 @@ async function mountModel() {
       const save = saving.get(id);
       const move = save && save.seq > refusal ? save : saved.get(id);
       const read = newestRead(id);
-      if (rows.length === 0 && refusal > 0 && !read) continue;
-      // Without a row only a move puts a card on the board, and a later read of where it went decides.
+      const placement = placements.get(id);
       if (rows.length === 0) {
-        if (!move) continue;
-        const leftOut = columnAnswer(move.from)?.seq ?? 0;
-        if ((columnAnswer(move.target)?.seq ?? 0) > (move.answered ?? (leftOut > move.seq ? leftOut : Infinity))) continue;
+        if (!placement) continue;
+        // Nothing but a read of the Task that started after the lists left it out can settle the question.
+        if (placement.leftOut && client.isFetching({ queryKey: ['task', id] }) === 0) {
+          expect(exact.started.get(id) ?? 0).toBeGreaterThan(placement.leftOut);
+        }
       }
-      const source = rows.toSorted((a, b) => (columnAnswer(a)?.seq ?? 0) - (columnAnswer(b)?.seq ?? 0)).at(-1);
-      const drawn = refusal > 0 && !read ? source : move?.target ?? read?.task.status;
-      if (!drawn) throw new Error('A drawn card has a status');
+      const source = rows.toSorted((a, b) => (columnAnswer(a)?.seq ?? 0) - (columnAnswer(b)?.seq ?? 0)).at(-1) ?? placement?.from;
+      const wanted = refusal > 0 && !read ? source : move?.target ?? read?.task.status ?? placement?.task.status;
+      const drawn = [wanted, source].find((status) => status && columnAnswer(status));
       for (const status of rows) {
         const column = expected.get(status);
         if (column && status !== drawn) column.total = (column.total ?? 0) - 1;
       }
+      if (!drawn) continue;
       const destination = expected.get(drawn);
       const answer = columnAnswer(drawn);
-      if (!destination || !answer) throw new Error('Every column has an answer');
+      if (!destination || !answer) throw new Error('A drawn card has an answered column');
       destination.ids.push(id);
-      if (!rows.includes(drawn) && (!answer.page?.has_more || (move && answer.seq < move.seq))) {
+      if (!rows.includes(drawn) && (!answer.page?.has_more || (placement?.moved && answer.seq < placement.seq))) {
         destination.total = (destination.total ?? 0) + 1;
       }
     }
+    // A Task whose drawer is closed is read only after a list left it out.
+    expect(exact.atOnce).toBeLessThanOrEqual(1);
+    expect(exact.calls.get('c2') ?? 0).toBeLessThanOrEqual(leftOut.get('c2') ?? 0);
     expect(board.columns.map(({ status, items, total }) => ({ status, ids: items.map(({ id }) => id).sort(), total })))
       .toEqual([...expected].map(([status, { ids, total }]) => ({ status, ids, total })));
   }
@@ -357,7 +419,7 @@ async function mountModel() {
   };
   // The server handles a request once; its answer can come later.
   const handle = (id: TaskId, write: Write) =>
-    (write.committed ??= write.ifMatch === server[id].updated_at ? commit(id, write.status) : null);
+    (write.committed ??= !revoked.has(id) && write.ifMatch === server[id].updated_at ? commit(id, write.status) : null);
   const outcomes: { settled: boolean }[] = [];
 
   async function run(next: ModelEvent) {
@@ -374,7 +436,10 @@ async function mountModel() {
         const known = saved.get(id)?.target ?? newestRead(id)?.task.status;
         const sends = !saving.has(id) && known !== undefined && known !== target;
         const before = updateTaskStatusMock.mock.calls.length;
-        if (sends) saving.set(id, { from: known, target, seq: ++seq });
+        if (sends) {
+          saving.set(id, { target, seq: ++seq });
+          placements.set(id, { task: { ...newestRead(id)?.task ?? task, status: known }, from: known, seq, moved: true });
+        }
         const press = event.surface === 'select' ? drawer : moves;
         const outcome = { settled: false };
         outcomes.push(outcome);
@@ -405,8 +470,10 @@ async function mountModel() {
         saving.delete(event.id);
         const receipt = event.kind === 'answer' || event.kind === 'lost after commit' ? handle(event.id, write) : undefined;
         if (receipt && event.kind === 'answer' && move.seq > (refusedAt.get(event.id) ?? 0)) {
-          saved.set(event.id, { ...move, version: receipt.updated_at, answered: ++seq });
+          saved.set(event.id, { ...move, version: receipt.updated_at });
         }
+        const placement = placements.get(event.id);
+        if (placement) Object.assign(placement, { settled: ++seq, moved: Boolean(receipt) && event.kind === 'answer' });
         await act(async () => {
           if (event.kind === 'denied') write.reject(new ApiError(403, { code: 'permission.denied', message: 'denied' }));
           else if (event.kind !== 'answer') write.reject(new Error('connection lost'));
@@ -421,13 +488,21 @@ async function mountModel() {
       case 'read': {
         const column = board.columns[event.column as 0 | 1 | 2];
         tails[event.tail ? 'add' : 'delete'](column.status);
-        held[event.hold ? 'add' : 'delete'](column.status);
+        held.set(column.status, event.hold);
         await act(async () => { void column.query.refetch(); });
         break;
       }
+      case 'grant lost':
+      case 'grant back':
+        revoked[event.kind === 'grant lost' ? 'add' : 'delete'](event.id);
+        break;
+      case 'hold exact reads':
+        holdExact = true;
+        break;
       case 'release':
         await act(async () => {
           held.clear();
+          holdExact = false;
           for (const release of releases) release();
           releases = [];
         });
@@ -435,7 +510,7 @@ async function mountModel() {
       case 'refuse detail':
       case 'read detail':
         refuseDetail = event.kind === 'refuse detail';
-        await act(async () => { await client.refetchQueries({ queryKey: detailKey, exact: true }); });
+        await act(async () => { void client.refetchQueries({ queryKey: detailKey, exact: true }); });
         break;
       case 'session end':
         await act(async () => {
@@ -447,7 +522,7 @@ async function mountModel() {
   }
 
   return {
-    hook, server, saving, writes, outcomes, run, check, settle,
+    hook, server, revoked, saving, writes, outcomes, run, check, settle,
     readEverything: () => act(async () => { await client.refetchQueries({ queryKey: ['tasks', 'board'] }); }),
     openLists: () => { tails.clear(); held.clear(); },
     dispose: async () => {
@@ -464,8 +539,8 @@ describe('one status save per Task', () => {
   beforeEach(() => notifyErrorMock.mockReset());
 
   it('draws the newest known status and never holds a Task without an open request, in any order of events', async () => {
-    await fc.assert(fc.asyncProperty(fc.array(eventArb, { minLength: 3, maxLength: 14 }), async (events) => {
-      const model = await mountModel();
+    await fc.assert(fc.asyncProperty(fc.array(eventArb, { minLength: 3, maxLength: 16 }), fc.boolean(), async (events, holdFirst) => {
+      const model = await mountModel({ holdFirst });
       try {
         model.check();
         for (const event of events) {
@@ -475,7 +550,7 @@ describe('one status save per Task', () => {
             continue;
           }
           const { statusView } = model.hook.result.current.board;
-          expect(statusView.moves.size).toBe(0);
+          expect(statusView.placements.size).toBe(0);
           expect(['c1', 'c2'].some(statusView.saving)).toBe(false);
           return;
         }
@@ -489,13 +564,13 @@ describe('one status save per Task', () => {
         expect(model.outcomes.every(({ settled }) => settled)).toBe(true);
         expect(model.hook.result.current.board.columns.map(({ status, items, total }) => [status, items.map(({ id }) => id).sort(), total]))
           .toEqual(TASK_BOARD_STATUS_COLUMNS.map((status) => {
-            const ids = Object.values(model.server).filter((task) => task.status === status).map(({ id }) => id).sort();
+            const ids = Object.values(model.server).filter((task) => task.status === status && !model.revoked.has(task.id)).map(({ id }) => id).sort();
             return [status, ids, ids.length];
           }));
       } finally {
         await model.dispose();
       }
-    }), { seed: 5005, numRuns: 60 });
+    }), { seed: 5005, numRuns: 80 });
   }, 60_000);
 
   it('measures one projectStatusColumns call for 7 columns of 200 cards and 5 intents', () => {
