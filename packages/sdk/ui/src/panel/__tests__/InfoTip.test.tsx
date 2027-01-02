@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Dialog, DialogContent, DialogTitle } from '../../components/shadcn/dialog.js';
+import { TransientOverlayScope } from '../../components/TransientOverlayScope.js';
 import { InfoTip } from '../InfoTip.js';
 
 describe('InfoTip (#2300)', () => {
@@ -61,6 +62,47 @@ describe('InfoTip (#2300)', () => {
     await user.pointer({ keys: '[/MouseLeft]', target: button });
     expect(screen.getByRole('tooltip')).toHaveTextContent('조회 기준 설명');
     await user.click(screen.getByText('밖'));
+    expect(screen.queryByRole('tooltip')).toBeNull();
+  });
+
+  it('closes on Escape and gives way to Tab while its button is held (#4694)', async () => {
+    const user = userEvent.setup();
+    render(<><InfoTip label="설명">조회 기준 설명</InfoTip><InfoTip label="다른 설명">다른 글</InfoTip></>);
+    const button = screen.getByRole('button', { name: '설명' });
+    await user.tab();
+    await user.pointer({ keys: '[MouseLeft>]', target: button });
+    expect(screen.getByRole('tooltip')).toHaveTextContent('조회 기준 설명');
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    await user.pointer({ keys: '[/MouseLeft]', target: button });
+    expect(screen.getByRole('tooltip')).toHaveTextContent('조회 기준 설명');
+    await user.pointer({ keys: '[MouseLeft>]', target: button });
+    await user.tab();
+    expect(screen.getByRole('tooltip')).toHaveTextContent('다른 글');
+  });
+
+  it('takes the place of a tip open by hover when Enter opens it again, so one Escape leaves none (#4694)', async () => {
+    const user = userEvent.setup();
+    render(<><InfoTip label="설명">조회 기준 설명</InfoTip><InfoTip label="다른 설명">다른 글</InfoTip></>);
+    await user.tab();
+    await user.hover(screen.getByRole('button', { name: '다른 설명' }));
+    await waitFor(() => { expect(screen.getByRole('tooltip')).toHaveTextContent('다른 글'); });
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('tooltip')).toHaveTextContent('조회 기준 설명');
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    expect(screen.getByRole('button', { name: '설명' })).toHaveFocus();
+  });
+
+  it('stays closed after its scope hides it while its button is held (#4694)', async () => {
+    const user = userEvent.setup();
+    const ui = (visible: boolean) => <><TransientOverlayScope active={visible} keepModals><InfoTip label="설명">조회 기준 설명</InfoTip></TransientOverlayScope><button type="button">밖</button></>;
+    const view = render(ui(true));
+    await user.tab();
+    await user.pointer({ keys: '[MouseLeft>]', target: screen.getByRole('button', { name: '설명' }) });
+    view.rerender(ui(false));
+    act(() => { screen.getByRole('button', { name: '밖' }).focus(); });
+    view.rerender(ui(true));
     expect(screen.queryByRole('tooltip')).toBeNull();
   });
 

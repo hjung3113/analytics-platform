@@ -35,8 +35,11 @@ export const Tooltip: React.FC<TooltipPrimitive.TooltipProps> = ({ onOpenChange,
 };
 export const TooltipTrigger = React.forwardRef<
   React.ElementRef<typeof TooltipPrimitive.Trigger>,
-  React.ComponentPropsWithoutRef<typeof TooltipPrimitive.Trigger>
->(({ onBlur, onFocus, onPointerLeave, onPointerMove, ...props }, ref) => {
+  React.ComponentPropsWithoutRef<typeof TooltipPrimitive.Trigger> & {
+    /** Open on a click, Enter or Space instead of closing. The opened tooltip takes the place of another one, as with hover. */
+    onClickOpen?: () => void;
+  }
+>(({ onBlur, onClick, onClickOpen, onFocus, onPointerLeave, onPointerMove, ...props }, ref) => {
   const flushDroppedClose = useTooltipDroppedClose();
   const owed = React.useContext(NoticeOwed);
   const withFlush = <E extends React.SyntheticEvent>(handler?: (event: E) => void) =>
@@ -53,6 +56,13 @@ export const TooltipTrigger = React.forwardRef<
       onFocus={event => { installOpenEventGuard(); onFocus?.(event); }}
       onPointerMove={event => { installOpenEventGuard(); onPointerMove?.(event); }}
       onBlur={withFlush(onBlur)}
+      onClick={event => {
+        onClick?.(event);
+        if (!onClickOpen || event.defaultPrevented) return;
+        event.preventDefault();
+        owed.current = true;
+        onClickOpen();
+      }}
       onPointerLeave={withFlush(event => { owed.current = false; onPointerLeave?.(event); })}
     />
   );
