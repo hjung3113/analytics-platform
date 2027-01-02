@@ -415,6 +415,15 @@ describe('DashboardScreen assigned work (#2052 FEA-25)', () => {
     await settle(third.client);
     const myWorkAllowed = screen.getByTestId('home-my-work');
     expect(await within(myWorkAllowed).findByText('현재 내게 배정된 작업이 없습니다.')).toBeTruthy();
+
+    // Asked again, the earlier approval no longer vouches for «nothing» (C2).
+    checkMode = 'pending';
+    act(() => { void third.client.refetchQueries(); });
+    await waitFor(() => expect(third.client.isFetching()).toBe(1));
+    expect(myWorkAllowed.getAttribute('aria-busy')).toBe('true');
+    expect(within(myWorkAllowed).queryByText('현재 내게 배정된 작업이 없습니다.')).toBeNull();
+    resolveCheck?.(json({ state: 'request_access', decision: { allow: false } }));
+    expect(await within(myWorkAllowed).findByText(PERMISSION_BLOCKED_REASONS.taskList)).toBeTruthy();
   });
 
   it('waits for the second refusal before switching to reporter layout when one own-work source returns 403 first (#4694 C7)', async () => {
