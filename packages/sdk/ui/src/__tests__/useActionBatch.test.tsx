@@ -1,4 +1,5 @@
-import { act, renderHook } from '@testing-library/react';
+import { Activity } from 'react';
+import { act, render, renderHook, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { useActionBatch } from '../useActionBatch';
 
@@ -32,5 +33,27 @@ describe('useActionBatch (#4694)', () => {
     await act(async () => { result.current.buttonProps.onClick(); await new Promise(resolve => { setTimeout(resolve, 0); }); });
     await act(async () => { result.current.buttonProps.onClick(); });
     expect(action).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['while hidden', 'after it is shown'] as const)('keeps the press when its panel is hidden and shown again, and frees it when the action settles %s', async when => {
+    const read = held();
+    const Press = () => <button type="button" {...useActionBatch([read.action]).buttonProps}>다시</button>;
+    const panel = (mode: 'visible' | 'hidden') => <Activity mode={mode}><Press /></Activity>;
+    const view = render(panel('visible'));
+    const settle = () => act(async () => { read.end(); await new Promise(resolve => { setTimeout(resolve, 0); }); });
+    act(() => { screen.getByText('다시').click(); });
+    view.rerender(panel('hidden'));
+    if (when === 'while hidden') await settle();
+    view.rerender(panel('visible'));
+    const button = screen.getByText('다시');
+    if (when === 'after it is shown') {
+      expect(button.getAttribute('aria-disabled')).toBe('true');
+      act(() => { button.click(); });
+      expect(read.action).toHaveBeenCalledTimes(1);
+      await settle();
+    }
+    expect(button.getAttribute('aria-disabled')).toBeNull();
+    act(() => { button.click(); });
+    expect(read.action).toHaveBeenCalledTimes(2);
   });
 });

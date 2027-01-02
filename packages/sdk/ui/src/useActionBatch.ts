@@ -2,15 +2,11 @@ import { useLayoutEffect, useRef, useState } from 'react';
 
 /** An action owns the callbacks captured at the press. Each callback returns its pending work. */
 export function useActionBatch(actions: readonly (() => unknown)[]) {
-  const active = useRef<object | null | undefined>(undefined);
+  // The press that is not over yet. It belongs to the mounted button, so hiding and showing the panel does not free it.
+  const active = useRef<object | null>(null);
   const [running, setRunning] = useState(false);
   const [settled, setSettled] = useState<object | null>(null);
 
-  useLayoutEffect(() => {
-    active.current = null;
-    setRunning(false);
-    return () => { active.current = undefined; };
-  }, []);
   // The next press waits for the commit: until then the button on screen is the busy one, with the actions of the last press.
   useLayoutEffect(() => {
     if (settled !== null && active.current === settled) active.current = null;
@@ -23,7 +19,6 @@ export function useActionBatch(actions: readonly (() => unknown)[]) {
     setRunning(true);
     // Start every action synchronously. A throw in one action must not skip its siblings.
     void Promise.allSettled(actions.map(async action => action())).then(() => {
-      if (active.current !== batch) return;
       setSettled(batch);
       setRunning(false);
     });
