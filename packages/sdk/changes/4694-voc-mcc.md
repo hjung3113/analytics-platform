@@ -2,3 +2,4 @@
 | 다음 릴리스 (#4694) | `@ap/components` | `VirtualList`는 `scrollParentRef`를 받으면 상위 스크롤 영역을 공유합니다. `FloatingWindow`에서 이동·크기 조절 중 Escape를 누르면 끌기를 취소합니다. | 목록 앞뒤에 같은 영역에서 스크롤할 내용이 있으면 `scrollParentRef`에 상위 스크롤 요소의 ref를 넘깁니다. |
 | 다음 릴리스 (#4694) | `@ap/components` | `VirtualList`는 높이가 다른 행과 목록 안의 그룹을 지원합니다. | 높이가 다른 행은 `getRowHeight`로 지정하고, 현재 그려지는 행을 그룹으로 묶을 때는 `renderItems`를 사용합니다. |
 | 다음 릴리스 (#4694) | `@ap/components` | `useListReorder`는 순서가 바뀌면 보이던 초점 줄이 계속 보이게 스크롤합니다. 키와 단추로 옮긴 줄도 보이게 합니다. 사람이 스크롤해 벗어난 줄은 따라가지 않습니다. | 바꿀 것이 없습니다. |
+| 다음 릴리스 (#4694) | `@ap/components` | `showsInScroll(element)`은 요소가 둘러싼 스크롤 영역에서 보이는지 알려 줍니다. `revealInScroll(element)`은 필요한 만큼만 스크롤해 요소를 보이게 합니다. 둘 다 `useListReorder`의 움직임이 끝날 자리를 기준으로 잽니다. | 순서가 움직이는 목록에서 초점을 드러낼 때 `scrollIntoView` 대신 씁니다. |

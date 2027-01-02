@@ -9,7 +9,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { isFocusUnclaimed, readMotionTiming, subscribeMotion } from '@ap/ui';
-import { showsInScroll } from '../visibleArea';
+import { parseTranslateY, revealInScroll, showsInScroll } from '../visibleArea';
 import { clampReorderOffset, computeReorderOffsets, pickReorderSlot, type ReorderRowGeometry } from './reorderLayout';
 import { useHandleDrag } from './useHandleDrag';
 
@@ -83,18 +83,6 @@ function isPermutation(a: readonly string[], b: readonly string[]): boolean {
   if (a.length !== b.length || a.length < 2) return false;
   const set = new Set(a);
   return set.size === b.length && b.every(id => set.has(id));
-}
-
-function parseTranslateY(transform: string | undefined): number {
-  if (!transform || transform === 'none') return 0;
-  const m = /^matrix(3d)?\(([^)]+)\)$/.exec(transform);
-  if (m?.[2]) {
-    const ty = Number(m[2].split(',')[m[1] ? 13 : 5]);
-    return Number.isFinite(ty) ? ty : 0;
-  }
-  const t = /(?:translate3d\([^,]+,|translateY\()\s*([+-]?\d*\.?\d+)px/.exec(transform);
-  const ty = t?.[1] !== undefined ? Number(t[1]) : 0;
-  return Number.isFinite(ty) ? ty : 0;
 }
 
 const seenTransformY = (node: HTMLElement) =>
@@ -335,7 +323,7 @@ export function useListReorder({ ids, onMove, animate = false }: ListReorderOpti
     ? new Map([...rowNodes.current].map(([id, node]) => [id, node.offsetTop + seenTransformY(node)]))
     : null;
 
-  // The focused element in a row that the person sees now, before the new order is in the DOM. It only reads, as above.
+  // The focused element in a row that the person has in sight, before the new order is in the DOM. It only reads, as above.
   const seenFocus = sameIds(prevIdsRef.current, ids) ? null : focusedInRows(rowNodes.current.values());
   const keepInSight = seenFocus && showsInScroll(seenFocus) ? seenFocus : null;
 
@@ -349,11 +337,7 @@ export function useListReorder({ ids, onMove, animate = false }: ListReorderOpti
     // whoever changed the order, and so does what they move by key. Anything else they had scrolled away from, and it stays away.
     if (idsChanged) {
       const focused = focusedInRows(rowNodes.current.values());
-      if (focused && (focused === keepInSight || focusPlan.current?.held)) {
-        // Where the rows settle counts, not where a running slide shows them: `place` below starts each slide again from `seenTops`.
-        if (animate) for (const node of rowNodes.current.values()) { setStyle(node.style, 'transition', 'none'); setStyle(node.style, 'transform', ''); }
-        focused.scrollIntoView?.({ block: 'nearest' });
-      }
+      if (focused && (focused === keepInSight || focusPlan.current?.held)) revealInScroll(focused);
     }
 
     if (activeDragIds.current !== null && !sameIds(activeDragIds.current, ids)) {

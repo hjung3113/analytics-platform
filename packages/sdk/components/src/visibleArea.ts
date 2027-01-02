@@ -6,21 +6,63 @@ export function isScrollable(element: Element, readStyle = getComputedStyle): bo
   return /(auto|scroll|overlay)/.test(readStyle(element).overflowY);
 }
 
-/** Whether any part of `element` shows through every vertical scroll area around it and the window. Reads layout. */
+export function parseTranslateY(transform: string | undefined): number {
+  if (!transform || transform === 'none') return 0;
+  const m = /^matrix(3d)?\(([^)]+)\)$/.exec(transform);
+  if (m?.[2]) {
+    const ty = Number(m[2].split(',')[m[1] ? 13 : 5]);
+    return Number.isFinite(ty) ? ty : 0;
+  }
+  const t = /(?:translate3d\([^,]+,|translateY\()\s*([+-]?\d*\.?\d+)px/.exec(transform);
+  const ty = t?.[1] !== undefined ? Number(t[1]) : 0;
+  return Number.isFinite(ty) ? ty : 0;
+}
+
+/** How far a running slide (an inline transform transition, as `useListReorder` sets) still shows `element` from where it comes to rest. */
+function slideOffsetY(element: Element): number {
+  const { style } = element as HTMLElement;
+  if (!style?.transition.includes('transform')) return 0;
+  return parseTranslateY(getComputedStyle(element).transform) - parseTranslateY(style.transform);
+}
+
+/**
+ * Whether any part of `element` shows through every vertical scroll area around it and the window, once the slides that run now have come to rest:
+ * a row that slides past the edge has not left the sight of the person. Reads layout.
+ */
 export function showsInScroll(element: Element): boolean {
   const view = element.ownerDocument.defaultView;
   if (!view) return false;
   let { top, bottom } = element.getBoundingClientRect();
+  const { body, documentElement } = element.ownerDocument;
+  for (let node: Element | null = element; node && node !== body && node !== documentElement; node = node.parentElement) {
+    if (node !== element && isScrollable(node)) {
+      const paneTop = node.getBoundingClientRect().top + node.clientTop;
+      top = Math.max(top, paneTop);
+      bottom = Math.min(bottom, paneTop + node.clientHeight);
+    }
+    const slide = slideOffsetY(node);
+    top -= slide;
+    bottom -= slide;
+  }
   top = Math.max(top, 0);
   bottom = Math.min(bottom, view.innerHeight);
-  const { body, documentElement } = element.ownerDocument;
-  for (let node = element.parentElement; node && node !== body && node !== documentElement; node = node.parentElement) {
-    if (!isScrollable(node)) continue;
-    const paneTop = node.getBoundingClientRect().top + node.clientTop;
-    top = Math.max(top, paneTop);
-    bottom = Math.min(bottom, paneTop + node.clientHeight);
-  }
   return bottom - top > 1; // Rects are fractional, clientHeight is not.
+}
+
+/** Scrolls as little as it takes to show `element` where it comes to rest. A slide that runs now goes on from where it is seen. */
+export function revealInScroll(element: Element): void {
+  const slides: { style: CSSStyleDeclaration; transition: string; target: string; seen: string }[] = [];
+  for (let node: Element | null = element; node; node = node.parentElement) {
+    if (Math.abs(slideOffsetY(node)) <= 0.5) continue;
+    const { style } = node as HTMLElement;
+    slides.push({ style, transition: style.transition, target: style.transform, seen: getComputedStyle(node).transform });
+    style.transition = 'none';
+  }
+  element.scrollIntoView?.({ block: 'nearest' });
+  if (slides.length === 0) return;
+  for (const { style, seen } of slides) style.transform = seen;
+  element.getBoundingClientRect(); // The browser takes the seen place as the start of the slide.
+  for (const { style, transition, target } of slides) { style.transition = transition; style.transform = target; }
 }
 
 function stickyChrome(page: Element | null) {

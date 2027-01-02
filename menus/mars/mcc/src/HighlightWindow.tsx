@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { ArrowDownToLine, ArrowUpToLine, ChevronLeft, ChevronRight, Ellipsis, Eye, EyeOff, GripVertical, Undo2, X } from 'lucide-react';
 import {
-  FloatingWindow, fitsArea, useListReorder, useTimelineCanUndo,
+  FloatingWindow, fitsArea, revealInScroll, showsInScroll, useListReorder, useTimelineCanUndo,
   type FloatingArea, type FloatingGeometry, type FloatingWindowLabels, type TimelineView,
 } from '@ap/components';
 import { formatNumber } from '@ap/contracts';
@@ -33,19 +33,6 @@ const PICKER_GAP_PX = 8;
 const PICKER_BORDER_PX = 2;
 const PICKER_DROPDOWN_HEIGHT_PX = 212;
 const SCROLL_PANE = 'scrollbar-panel overflow-y-auto [overflow-anchor:none]';
-
-/** As much of the target shows as its scroll panes up to the body have room for. */
-function isInSight(target: Element, body: Element) {
-  let { top, bottom, height } = target.getBoundingClientRect();
-  for (let pane = target.parentElement; pane && body.contains(pane); pane = pane.parentElement) {
-    if (!pane.matches('.overflow-y-auto')) continue;
-    const paneTop = pane.getBoundingClientRect().top + pane.clientTop;
-    top = Math.max(top, paneTop);
-    bottom = Math.min(bottom, paneTop + pane.clientHeight);
-    height = Math.min(height, pane.clientHeight);
-  }
-  return bottom - top >= height - 1; // Rects are fractional, clientHeight is not.
-}
 
 function HighlightSwatch({ color, round = false, className }: { color: HighlightColor | 'remainder'; round?: boolean; className?: string }) {
   if (color === 'remainder') {
@@ -218,7 +205,7 @@ export function HighlightWindow(props: HighlightWindowProps) {
     const onScroll = () => {
       if (readSize() !== size) return;
       const target = keyboardTarget();
-      scrolledAway = target && !isInSight(target, body) ? target : null;
+      scrolledAway = target && !showsInScroll(target) ? target : null;
     };
     const observer = new ResizeObserver(() => {
       const next = readSize();
@@ -226,8 +213,8 @@ export function HighlightWindow(props: HighlightWindowProps) {
       size = next;
       const target = keyboardTarget();
       if (!target) return;
-      if (target !== scrolledAway) target.scrollIntoView?.({ block: 'nearest' });
-      else if (isInSight(target, body)) scrolledAway = null;
+      if (target !== scrolledAway) revealInScroll(target);
+      else if (showsInScroll(target)) scrolledAway = null;
     });
     boxes.forEach(box => observer.observe(box));
     body.addEventListener('scroll', onScroll, { capture: true, passive: true });

@@ -488,6 +488,7 @@ describe('MCC name picker (#4922)', () => {
     const option = document.getElementById(search.getAttribute('aria-activedescendant')!)!;
     const reveal = vi.fn();
     option.scrollIntoView = reveal;
+    list.style.overflowY = 'auto'; // jsdom has no stylesheet.
     list.getBoundingClientRect = () => new DOMRect(0, 0, 320, listHeight);
     option.getBoundingClientRect = () => new DOMRect(0, optionTop, 320, 28);
     act(() => { list.dispatchEvent(new Event('scroll')); });
@@ -993,6 +994,7 @@ describe('MCC name picker (#4922)', () => {
     const pane = row.closest<HTMLElement>('.overflow-y-auto')!;
     const reveal = vi.fn();
     row.scrollIntoView = reveal;
+    pane.style.overflowY = 'auto'; // jsdom has no stylesheet.
     pane.getBoundingClientRect = () => new DOMRect(0, pickerHeight() + 8, 320, 33);
     row.getBoundingClientRect = () => new DOMRect(0, pickerHeight() + 8 - pane.scrollTop, 320, 32);
     act(() => { row.focus(); });
