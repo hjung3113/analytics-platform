@@ -136,7 +136,7 @@ export function HighlightWindow(props: HighlightWindowProps) {
   const titleId = useId();
   const bodyRef = useRef<HTMLElement>(null);
   const pickerFocusHome = useFocusHome<HTMLDivElement>();
-  const pickerSurfaceRef = pickerFocusHome.ref;
+  const pickerListRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const ime = useImeEnterGuard();
@@ -185,18 +185,31 @@ export function HighlightWindow(props: HighlightWindowProps) {
 
   useEffect(() => {
     const body = bodyRef.current;
-    if (!body) return;
+    const list = pickerListRef.current;
+    if (!body || !list) return;
     let { clientWidth, clientHeight } = body;
+    let listHeight = list.clientHeight;
     // A smaller viewport can clip what the keyboard is on without firing focus again: the focused control, or the option the search box points at.
     const observer = new ResizeObserver(() => {
-      if (body.clientWidth === clientWidth && body.clientHeight === clientHeight) return;
+      const bodyResized = body.clientWidth !== clientWidth || body.clientHeight !== clientHeight;
+      const previousListHeight = listHeight;
       ({ clientWidth, clientHeight } = body);
+      listHeight = list.clientHeight;
+      if (!bodyResized && listHeight >= previousListHeight) return;
       const focused = body.ownerDocument.activeElement;
       if (!focused || !body.contains(focused)) return;
       const option = body.ownerDocument.getElementById(focused.getAttribute('aria-activedescendant') ?? '');
-      (option ?? focused).scrollIntoView?.({ block: 'nearest' });
+      const target = option ?? focused;
+      if (!bodyResized) {
+        // A message took room from the list: keep in sight what was in sight, and leave a list the person scrolled away from it alone.
+        const top = list.getBoundingClientRect().top;
+        const rect = target.getBoundingClientRect();
+        if (!list.contains(target) || rect.top < top || rect.bottom > top + previousListHeight) return;
+      }
+      target.scrollIntoView?.({ block: 'nearest' });
     });
     observer.observe(body);
+    observer.observe(list);
     return () => observer.disconnect();
   }, []);
 
@@ -359,29 +372,34 @@ export function HighlightWindow(props: HighlightWindowProps) {
     item.label ?? m('highlightHiddenRow', { field: item.field, position: formatNumber(index + 1, lang) });
   const quiet = 'opacity-0 group-hover/line:opacity-100 has-[[data-state=open]]:opacity-100 group-has-[:focus-visible]/line:opacity-100 group-focus-visible/line:opacity-100';
 
-  const pickerFooter = hasPickerMessages || notices.length > 0 ? (
-    <div data-picker-messages={hasPickerMessages ? '' : undefined} className="grid shrink-0 gap-1 border-t border-border-subtle bg-surface-sunken px-2.5 py-1.5">
-      {browser.limitAlert && (
-        <p role="alert" className="text-xs text-text-danger-label">
-          {m('highlightLimitReached', { max: formatNumber(MAX_HIGHLIGHT_LINES, lang) })}
-        </p>
-      )}
-      {browser.unmatchedNames.length > 0 && !namesKnown && (
-        <p role="status" title={browser.unmatchedNames.join(', ')} className="truncate text-xs text-text-secondary">
-          {m('highlightNotChecked', { names: browser.unmatchedNames.join(', ') })}
-        </p>
-      )}
-      {browser.unmatchedNames.length > 0 && namesKnown && (
-        <p role="alert" data-missing title={browser.unmatchedNames.join(', ')} className="truncate text-xs text-text-danger-label">
-          {m('highlightNotFound', { names: browser.unmatchedNames.join(', ') })}
-        </p>
-      )}
-      {notices.map(({ kind, text, action }) => (
-        <div key={kind} className="flex items-center justify-between gap-2 text-xs text-text-secondary">
-          <span role={kind === 'reading' ? 'status' : undefined} className="min-w-0 break-words">{text}</span>
-          {action && <Button type="button" size="toolbar" variant="outline" className="shrink-0" onClick={action.run}>{action.label}</Button>}
+  const pickerMessages = hasPickerMessages || notices.length > 0 ? (
+    // The same gutter and width as the list above, so that the two boxes line up.
+    <div className={cn('mcc-highlight-messages shrink-0 overflow-x-hidden [scrollbar-gutter:stable]', SCROLL_PANE)}>
+      <div className="w-[min(100cqi,calc(100%+8px))] px-3">
+        <div data-picker-messages={hasPickerMessages ? '' : undefined} className="grid gap-1 rounded-b-md border border-t-0 border-border-subtle bg-surface-sunken px-2.5 py-1">
+          {browser.limitAlert && (
+            <p role="alert" className="text-xs text-text-danger-label">
+              {m('highlightLimitReached', { max: formatNumber(MAX_HIGHLIGHT_LINES, lang) })}
+            </p>
+          )}
+          {browser.unmatchedNames.length > 0 && !namesKnown && (
+            <p role="status" title={browser.unmatchedNames.join(', ')} className="truncate text-xs text-text-secondary">
+              {m('highlightNotChecked', { names: browser.unmatchedNames.join(', ') })}
+            </p>
+          )}
+          {browser.unmatchedNames.length > 0 && namesKnown && (
+            <p role="alert" data-missing title={browser.unmatchedNames.join(', ')} className="truncate text-xs text-text-danger-label">
+              {m('highlightNotFound', { names: browser.unmatchedNames.join(', ') })}
+            </p>
+          )}
+          {notices.map(({ kind, text, action }) => (
+            <div key={kind} className="flex items-center justify-between gap-2 text-xs text-text-secondary">
+              <span role={kind === 'reading' ? 'status' : undefined} className="min-w-0 break-words">{text}</span>
+              {action && <Button type="button" size="toolbar" variant="outline" className="shrink-0" onClick={action.run}>{action.label}</Button>}
+            </div>
+          ))}
         </div>
-      ))}
+      </div>
     </div>
   ) : null;
 
@@ -592,9 +610,10 @@ export function HighlightWindow(props: HighlightWindowProps) {
         <section ref={bodyRef} aria-label={m('highlightPanelLabel')}
           className={cn('mcc-highlight-body flex min-h-0 flex-1 flex-col', SCROLL_PANE)}>
           <div
-            ref={pickerSurfaceRef}
+            ref={pickerFocusHome.ref}
+            data-picker-dropdown=""
             tabIndex={pickerFocusHome.tabIndex}
-            className={cn('mcc-highlight-picker mb-2 shrink-0 overflow-x-hidden scroll-pt-11 outline-none [scrollbar-gutter:stable]', SCROLL_PANE)}
+            className="mcc-highlight-picker mb-2 flex shrink-0 flex-col outline-none"
             style={{ '--mcc-picker-opening': `${pickerOpeningCap}px` } as CSSProperties}
             data-untouched={draft.text.length === 0 ? 'true' : 'false'}
             onFocus={event => {
@@ -626,7 +645,10 @@ export function HighlightWindow(props: HighlightWindowProps) {
               changeSearch(`${draft.text.slice(0, start)}${joined}${draft.text.slice(end)}`);
             }}
           >
-            <HighlightCandidateBrowser model={browser} surfaceRef={pickerSurfaceRef} footer={pickerFooter} search={search} />
+            <div ref={pickerListRef} className={cn('mcc-highlight-list min-h-0 overflow-x-hidden scroll-pt-11 [scrollbar-gutter:stable]', SCROLL_PANE)}>
+              <HighlightCandidateBrowser model={browser} surfaceRef={pickerListRef} search={search} />
+            </div>
+            {pickerMessages}
           </div>
           <div className={cn('min-h-[33px] flex-1 border-t border-border-subtle', SCROLL_PANE)}>
             {selectedHighlights}

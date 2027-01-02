@@ -341,12 +341,11 @@ export function useCandidateBrowser({
 export type CandidateBrowserModel = ReturnType<typeof useCandidateBrowser>;
 
 export function HighlightCandidateBrowser({
-  model, surfaceRef, search, footer,
+  model, surfaceRef, search,
 }: {
   model: CandidateBrowserModel;
   surfaceRef: RefObject<HTMLElement | null>;
   search: ReactNode;
-  footer?: ReactNode;
 }) {
   const m = useMessages(MCC_MESSAGES);
   const { lang } = useI18n();
@@ -499,7 +498,7 @@ export function HighlightCandidateBrowser({
       </div>
     )}
     <div className="min-w-0 pt-11 [grid-area:1/1]">
-      <div data-picker-dropdown="" className="mx-3 rounded-md border border-border-subtle border-b-transparent bg-surface-card">
+      <div className="mx-3 rounded-md border border-border-subtle border-b-transparent bg-surface-card">
         <div id={model.listId} role="listbox" aria-multiselectable="true" aria-label={m('highlightCandidates')}>
           <VirtualList
             count={model.totalNavRows + 1} getKey={getKey} rowHeight={PICKER_ROW_HEIGHT} getRowHeight={getRowHeight}
@@ -523,9 +522,8 @@ export function HighlightCandidateBrowser({
           />
           {model.displayed.length === 0 && emptyListText && <p className="px-2 py-3 text-xs text-text-muted">{emptyListText}</p>}
         </div>
-        {footer}
       </div>
-      <div aria-hidden className="pointer-events-none sticky bottom-0 z-10 mx-3 -mt-px h-px rounded-b-md border-b border-border-subtle" />
+      <div aria-hidden className="mcc-highlight-list-end pointer-events-none sticky bottom-0 z-10 mx-3 -mt-px h-px rounded-b-md border-b border-border-subtle" />
     </div>
   </div>;
 }

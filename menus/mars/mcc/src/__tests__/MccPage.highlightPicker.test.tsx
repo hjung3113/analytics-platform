@@ -219,7 +219,9 @@ function defaultQuery(visits: readonly MccWaferVisitRow[] = defaultVisits): Plat
   };
 }
 
-function renderHighlightWindow(height: number, chosenCount: number, onGeometryChange = vi.fn()) {
+function renderHighlightWindow(
+  height: number, chosenCount: number, onGeometryChange = vi.fn(), over: Partial<HighlightWindowProps> = {},
+) {
   const candidate = (field: 'Module' | 'Motion', name: string) => ({
     target: { field, value: name, name }, searchName: name, searchFull: name, searchDetail: '',
   });
@@ -237,7 +239,7 @@ function renderHighlightWindow(height: number, chosenCount: number, onGeometryCh
       candidates={[candidate('Module', 'Fixture Module'), candidate('Motion', 'Fixture Motion')]}
       namesKnown waferDenied={false} waferVisitsStatus="ready" chosenBar={chosenBar} notices={[]}
       onAddMany={vi.fn()} onAddChosenBarTarget={vi.fn()} onMove={vi.fn()} onRecolor={vi.fn()} onSetOff={vi.fn()}
-      onRemove={vi.fn()} onRemoveMany={vi.fn()} onSetGrey={vi.fn()} onStep={vi.fn()} />;
+      onRemove={vi.fn()} onRemoveMany={vi.fn()} onSetGrey={vi.fn()} onStep={vi.fn()} {...over} />;
   }
   act(() => root.render(<I18nProvider><WindowFixture /></I18nProvider>));
   return floatingWindow()!.querySelector<HTMLElement>('section[aria-label="강조 줄"]')!;
@@ -272,9 +274,10 @@ describe('MCC name picker (#4922)', () => {
     const chosenPane = ruleRows()[0]!.closest<HTMLElement>('.overflow-y-auto')!;
     // A chosen row that shares the candidates' viewport is thousands of rows below its visible area.
     expect(pickerPane.contains(ruleRows()[0]!)).toBe(false);
-    expect(pickerPane.parentElement === chosenPane.parentElement).toBe(true);
-    expect(pickerPane.nextElementSibling === chosenPane).toBe(true);
-    expect(pickerPane.classList.contains('mb-2')).toBe(true);
+    const picker = pickerPane.closest('[data-picker-dropdown]')!;
+    expect(picker.parentElement === chosenPane.parentElement).toBe(true);
+    expect(picker.nextElementSibling === chosenPane).toBe(true);
+    expect(picker.classList.contains('mb-2')).toBe(true);
     expect(chosenPane.classList.contains('border-t')).toBe(true);
     expect(document.getElementById(activeId)?.classList.contains('outline-focus-ring')).toBe(true);
   });
@@ -301,15 +304,15 @@ describe('MCC name picker (#4922)', () => {
     const search = searchInput()!;
     expect(handle.classList.contains('z-30')).toBe(true);
     expect(frame.style.getPropertyValue('--fw-height')).toBe('420px');
-    expect(picker.style.getPropertyValue('--mcc-picker-opening')).toBe('256px');
+    expect(picker.parentElement!.style.getPropertyValue('--mcc-picker-opening')).toBe('256px');
 
     pointer(handle, 'pointerdown', 50, 418);
     pointer(handle, 'pointermove', 50, 222);
     expect(frame.style.getPropertyValue('--fw-height')).toBe('224px');
     expect(commit).not.toHaveBeenCalled();
     // jsdom can read the frame's live geometry, but cannot resolve the CSS pane cap.
-    expect(picker.style.maxHeight).toBe('');
-    expect(picker.style.getPropertyValue('--mcc-picker-opening')).toBe('256px');
+    expect(picker.parentElement!.style.maxHeight).toBe('');
+    expect(picker.parentElement!.style.getPropertyValue('--mcc-picker-opening')).toBe('256px');
     expect(listbox()!.closest('.overflow-y-auto') === picker).toBe(true);
     expect(body.querySelector('ul')!.closest('.overflow-y-auto') === chosen).toBe(true);
     expect(document.activeElement === search).toBe(true);
@@ -460,6 +463,41 @@ describe('MCC name picker (#4922)', () => {
     expect(reveal).toHaveBeenCalledExactlyOnceWith({ block: 'nearest' });
     notifyResize();
     expect(reveal).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['keeps the active option in sight when a message takes room from the list', 200, 1],
+    ['leaves the list where the person scrolled it when a message takes room', 400, 0],
+  ])('%s', (_, optionTop, reveals) => {
+    const observed: { target: Element; callback: ResizeObserverCallback }[] = [];
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private callback: ResizeObserverCallback) {}
+      observe(target: Element) { observed.push({ target, callback: this.callback }); }
+      unobserve() {}
+      disconnect() {}
+    });
+    let listHeight = 256;
+    const clientHeight = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains('mcc-highlight-list') ? listHeight : 346;
+    });
+    const body = renderHighlightWindow(420, 4);
+    const search = searchInput()!;
+    act(() => search.focus());
+    key(search, 'ArrowDown');
+    const list = listbox()!.closest<HTMLElement>('.overflow-y-auto')!;
+    const option = document.getElementById(search.getAttribute('aria-activedescendant')!)!;
+    const reveal = vi.fn();
+    option.scrollIntoView = reveal;
+    list.getBoundingClientRect = () => new DOMRect(0, 0, 320, listHeight);
+    option.getBoundingClientRect = () => new DOMRect(0, optionTop, 320, 28);
+    listHeight = 230;
+    // The list changes size while the body keeps its own, so only the observers of the list hear of it.
+    const ofBody = observed.filter(entry => entry.target === body).map(entry => entry.callback);
+    const heard = observed.filter(entry => entry.target === list && ofBody.includes(entry.callback));
+    expect(heard).toHaveLength(1);
+    act(() => { heard[0]!.callback([], {} as ResizeObserver); });
+    expect(reveal).toHaveBeenCalledTimes(reveals);
+    clientHeight.mockRestore();
   });
 
   it('reveals the option the search box points at when the body shrinks', async () => {
@@ -864,19 +902,23 @@ describe('MCC name picker (#4922)', () => {
     expect(ruleRows()[0]?.getAttribute('aria-label')).toContain('꺼짐');
   });
 
-  it('C3: missing-name and limit messages stand inside the picker surface alongside the listbox', async () => {
-    load(defaultQuery());
-    await wait(() => expect(drawn()).toBe(true));
-    act(() => { highlightTrigger()?.click(); });
-    await wait(() => expect(listbox()).toBeTruthy());
-
-    setInputValue(searchInput()!, 'VTM1, NO_SUCH_NAME');
-    await wait(() => expect(floatingWindow()?.querySelector('[role="alert"][data-missing]')).toBeTruthy());
-    const alertEl = floatingWindow()!.querySelector<HTMLElement>('[role="alert"][data-missing]')!;
-    const surface = document.querySelector<HTMLElement>('[data-picker-dropdown]');
-    expect(surface).toBeTruthy();
-    expect(surface?.contains(listbox())).toBe(true);
-    expect(surface?.contains(alertEl)).toBe(true);
+  const retryNotice = (text: string, kind: 'failed' | 'denied') => ({ kind, text, action: { label: '다시 읽기', run: vi.fn() } });
+  it.each<[string, string, Partial<HighlightWindowProps>]>([
+    ['a name that was not found', '찾을 수 없음: NO_SUCH_A, NO_SUCH_B', { draft: { text: 'NO_SUCH_A, NO_SUCH_B' } }],
+    ['the line limit', '50', { onAddMany: () => ({ full: true }) as ReturnType<HighlightWindowProps['onAddMany']> }],
+    ['a failed read', 'links failed', { notices: [retryNotice('links failed', 'failed')] }],
+    ['a refused read', 'wafer refused', { waferDenied: true, notices: [retryNotice('wafer refused', 'denied')] }],
+  ])('C3: %s is said in the picker, outside what scrolls with the list', (_, text, over) => {
+    const body = renderHighlightWindow(420, 4, undefined, over);
+    if (over.onAddMany) act(() => { options().find(option => option.textContent?.includes('Fixture Module'))!.click(); });
+    const message = body.querySelector<HTMLElement>('[data-picker-messages]')!;
+    expect(message.textContent).toContain(text);
+    expect(Boolean(message.querySelector('button'))).toBe(Boolean(over.notices));
+    const picker = message.closest('[data-picker-dropdown]')!;
+    expect(picker.contains(listbox())).toBe(true);
+    // A message inside the list's scroller leaves the view with the list.
+    expect(listbox()!.closest('.overflow-y-auto')!.contains(message)).toBe(false);
+    expect(picker.contains(body.querySelector('ul'))).toBe(false);
   });
 
   it('C4: IME gets Escape first, then Escape clears search and closes the window', async () => {
@@ -1224,7 +1266,7 @@ describe('MCC name picker (#4922)', () => {
 
     const dropdown = document.querySelector<HTMLElement>('[data-picker-dropdown]')!;
     const body = dropdown.closest<HTMLElement>('section[aria-label="강조 줄"]')!;
-    const pickerPane = dropdown.closest('.overflow-y-auto');
+    const pickerPane = listbox()!.closest('.overflow-y-auto');
     expect(pickerPane === body).toBe(false);
 
     // Shrink the window and move it to the bottom of the plot.
@@ -1234,8 +1276,8 @@ describe('MCC name picker (#4922)', () => {
     for (let i = 0; i < 8; i++) key(titleBar, 'ArrowDown', { shiftKey: true });
     await wait(() => expect(document.querySelector('[data-picker-dropdown]')).toBeTruthy());
 
-    expect(dropdown.closest('.overflow-y-auto') === pickerPane).toBe(true);
-    expect(pickerPane?.parentElement === body).toBe(true);
+    expect(listbox()!.closest('.overflow-y-auto') === pickerPane).toBe(true);
+    expect(pickerPane?.parentElement === dropdown && dropdown.parentElement === body).toBe(true);
   });
 
   it('keeps a candidate and link recovery reachable in the picker after the dock shrinks to 160 px', async () => {
@@ -1277,7 +1319,7 @@ describe('MCC name picker (#4922)', () => {
     expect(candidate.closest('.overflow-y-auto') === pickerPane).toBe(true);
     const retry = picker.querySelector<HTMLButtonElement>('[data-picker-messages] button')!;
     expect(retry.textContent).toContain('다시 읽기');
-    expect(retry.closest('.overflow-y-auto') === pickerPane).toBe(true);
+    expect(pickerPane!.contains(retry)).toBe(false);
     act(() => { candidate.click(); });
     await wait(() => expect(ruleRows()).toHaveLength(1));
     const chosenPane = ruleRows()[0]?.closest('.overflow-y-auto');

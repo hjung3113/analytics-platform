@@ -12,10 +12,26 @@
   container: mcc-highlight-body / size;
 }
 
-/* Keep search, kinds, and one result above the gap and a chosen row. */
+/* Keep search, kinds, and one result above the gap and a chosen row.
+   Messages stand below the list, outside what scrolls: the list gives them its room, and the picker grows only when the list is at its minimum. */
 .mcc-highlight-picker {
-  min-height: 114px;
+  --mcc-list-min: 114px;
+  --mcc-messages-min: 0px;
+  min-height: calc(var(--mcc-list-min) + var(--mcc-messages-min));
   max-height: min(var(--mcc-picker-opening), calc(100% - 41px));
+}
+
+/* One message with its button is 41px. Longer messages scroll in their own place once the list is at its minimum. */
+.mcc-highlight-picker:has(> .mcc-highlight-messages) {
+  --mcc-messages-min: 41px;
+}
+
+.mcc-highlight-messages {
+  max-height: clamp(41px, 100cqh - 41px - var(--mcc-list-min), 142px);
+}
+
+.mcc-highlight-list:has(+ .mcc-highlight-messages) .mcc-highlight-list-end {
+  border-radius: 0;
 }
 
 /* The sticky strip moves up once the list has scrolled past its first page, so it stays reachable deep within the chosen names. */
@@ -26,7 +42,10 @@
 /* Too short for these minimums: search and kinds scroll with their list, so the picker needs only the search box and a chosen row stays in sight. */
 @container mcc-highlight-body (height < 155px) {
   .mcc-highlight-picker {
-    min-height: 47px;
+    --mcc-list-min: 47px;
+  }
+
+  .mcc-highlight-list {
     scroll-padding-top: 0;
   }
 

@@ -719,7 +719,7 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     const pickerPane = searchInput()!.closest('.overflow-y-auto');
     const chosenList = bodySection.querySelector('ul')!;
     const chosenPane = chosenList.closest('.overflow-y-auto');
-    expect(pickerPane?.parentElement === bodySection && chosenPane?.parentElement === bodySection).toBe(true);
+    expect(pickerPane?.parentElement?.parentElement === bodySection && chosenPane?.parentElement === bodySection).toBe(true);
 
     // Shrink panel below HIGHLIGHT_WINDOW_MIN (288x224) -> must switch to fill mode
     reportResize(260, 200);
