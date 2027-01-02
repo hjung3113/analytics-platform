@@ -49,6 +49,11 @@
     scroll-padding-top: 0;
   }
 
+  /* No control sticks over an option here, so it declares no room for one. */
+  .mcc-highlight-list [role='option'] {
+    scroll-margin-top: 0;
+  }
+
   /* The strip scrolls with the list and stays in the place kept for it between the two groups. */
   .mcc-highlight-kinds-place {
     padding-top: var(--mcc-kinds-slot);

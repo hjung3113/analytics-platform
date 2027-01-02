@@ -25,13 +25,17 @@ function slideOffsetY(element: Element): number {
   return parseTranslateY(getComputedStyle(element).transform) - parseTranslateY(style.transform);
 }
 
-/** A computed length; `auto`, and a browser that does not know the property, count as none. */
-const px = (length: string | undefined) => (length?.endsWith('px') ? parseFloat(length) : 0);
+/** A computed `scroll-padding` or `scroll-margin` of a scrollport `height` px high; `auto`, and a browser that does not know the property, count as none. */
+function inset(length: string | undefined, height: number): number {
+  const value = parseFloat(length ?? '') || 0;
+  return length?.endsWith('%') ? (value / 100) * height : value;
+}
 
 /**
  * Whether any part of `element` shows through every vertical scroll area around it and the window, once the slides that run now have come to rest:
- * a row that slides past the edge has not left the sight of the person. What a scroll area keeps clear with `scroll-padding` lies under its sticky
- * controls: it shows those, and no other element. `revealInScroll` scrolls to the same area. Reads layout.
+ * a row that slides past the edge has not left the sight of the person. The area is the one the browser brings an element into, as `revealInScroll`
+ * does: without the `scroll-padding` of the scroll area and the `scroll-margin` of the element, which declare the sticky controls that lie over it.
+ * Those controls themselves show there. Reads layout.
  */
 export function showsInScroll(element: Element): boolean {
   const view = element.ownerDocument.defaultView;
@@ -39,13 +43,18 @@ export function showsInScroll(element: Element): boolean {
   let { top, bottom } = element.getBoundingClientRect();
   const { body, documentElement } = element.ownerDocument;
   let sticky = false;
+  let margin: CSSStyleDeclaration | null = getComputedStyle(element); // It counts in the nearest scroll area.
   for (let node: Element | null = element; node && node !== body && node !== documentElement; node = node.parentElement) {
     const style = getComputedStyle(node);
     if (node !== element && isScrollable(node)) {
+      const height = node.clientHeight;
       const paneTop = node.getBoundingClientRect().top + node.clientTop;
-      top = Math.max(top, paneTop + (sticky ? 0 : px(style.scrollPaddingTop)));
-      bottom = Math.min(bottom, paneTop + node.clientHeight - (sticky ? 0 : px(style.scrollPaddingBottom)));
+      const covered = (side: 'Top' | 'Bottom') =>
+        sticky ? 0 : inset(style[`scrollPadding${side}`], height) + inset(margin?.[`scrollMargin${side}`], height);
+      top = Math.max(top, paneTop + covered('Top'));
+      bottom = Math.min(bottom, paneTop + height - covered('Bottom'));
       sticky = false;
+      margin = null;
     }
     if (style.position === 'sticky') sticky = true;
     const slide = slideOffsetY(node);
