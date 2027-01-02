@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
+import { useLayoutEffect, useState, useSyncExternalStore } from 'react';
 import { HeaderOverflowItem } from '@ap/components';
 import { useI18n } from '@ap/kernel';
 import { createScreenModule, useMainTab, useScreenModule } from '@ap/kernel/host';
@@ -30,12 +30,13 @@ export function ApplyConditionsItem({ pane, pick }: { pane: string; pick: (actio
   const code = useScreenModule(conditionsModule);
   const judged = useSyncExternalStore(conditionSources?.subscribe ?? noSubscribe, conditionSources?.version ?? noVersion);
   const committed = useSyncExternalStore(conditionsCommit?.subscribe ?? noSubscribe, conditionsCommit?.version ?? noVersion);
-  // Plan again only on the planner owner's commit signal and the source verdict signal.
-  const [result, setResult] = useState<{ committed: number; judged: number; owner: string; tab: string; pane: string; code: typeof code; preview: ConditionsPreview | undefined }>();
-  useEffect(() => {
-    setResult({ committed, judged, owner, tab, pane, code, preview: code.status === 'ready' ? previewConditions?.({ owner, tab, pane }, code.value) : undefined });
+  // Plan again only on the planner owner's commit signal and the source verdict signal, and before paint: the last answer stands in the row until the next
+  // one replaces it, so a commit that changes nothing never turns the row off.
+  const [result, setResult] = useState<{ owner: string; tab: string; pane: string; code: typeof code; preview: ConditionsPreview | undefined }>();
+  useLayoutEffect(() => {
+    setResult({ owner, tab, pane, code, preview: code.status === 'ready' ? previewConditions?.({ owner, tab, pane }, code.value) : undefined });
   }, [committed, judged, owner, tab, pane, code, previewConditions]);
-  const current = result?.committed === committed && result.judged === judged && result.owner === owner && result.tab === tab && result.pane === pane && result.code === code;
+  const current = result?.owner === owner && result.tab === tab && result.pane === pane && result.code === code;
   const preview = current ? result.preview : undefined;
   const reason = code.status === 'failed' ? text.loadFailed : preview ? preview.reason : text.checking;
   return <HeaderOverflowItem label={text.apply} allowed={reason === undefined} reason={reason} detail={preview?.period}

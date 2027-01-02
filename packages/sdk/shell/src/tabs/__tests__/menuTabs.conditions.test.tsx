@@ -379,6 +379,26 @@ describe('apply conditions across tab panes with real PlatformProvider (#4523)',
     resolveScope({ status: 'valid', grantedRooms: [] });
   });
 
+  it('never turns a ready row off for a commit that leaves its answer as it was', async () => {
+    await startAt(`/mars/a?v=1&${T1}`);
+    await openSide('b', `?v=1&${T2}`);
+    await waitFor(() => { expect(offOf(MAIN_PANE)).toBeNull(); });
+    await act(async () => { fireEvent.click(within(screen.getByRole('main')).getByRole('button', { name: '더보기' })); });
+    const row = await screen.findByRole('button', { name: '이 조건을 모든 칸에 적용' });
+    await waitFor(() => { expect(row).toHaveTextContent('09-01 → 09-01'); });
+    // What is committed to the DOM and taken back within one act is seen only as mutations.
+    const records: MutationRecord[] = [];
+    const seen = new MutationObserver(list => { records.push(...list); });
+    seen.observe(row, { attributes: true, attributeFilter: ['aria-disabled'], childList: true, characterData: true, subtree: true });
+    const before = pickHandle.conditionsCommit!.version();
+    await act(async () => { main.setSide({ menuId: 'b', params: {}, query: `?v=1&${T2}&part=other` }, { replace: true }); });
+    expect(pickHandle.conditionsCommit!.version()).toBeGreaterThan(before);
+    await settle();
+    seen.disconnect();
+    expect(records.map(one => one.attributeName ?? one.target.textContent)).toEqual([]);
+    expect(row).toHaveTextContent('09-01 → 09-01');
+  });
+
   it('keeps an open preview equal to a fresh plan across seeded mixed changes and applies exact dates (#4694 C17)', async () => {
     const PERIODS = [
       { from: '2026-07-01T00:00:00', to: '2026-07-02T00:00:00' },
@@ -466,22 +486,54 @@ describe('apply conditions across tab panes with real PlatformProvider (#4523)',
           openPane = pane;
         };
         const assertMatchesFresh = async () => {
-          if (openPane === null || !activeRow || !activeRow.isConnected) return;
+          if (openPane === null) return;
           const pane = openPane;
-          const row = activeRow;
+          const row = activeRow!;
           await waitFor(() => {
-            const fresh = pickHandle.previewConditions!({ owner, tab: main.tab, pane }, code);
-            if (!fresh) return;
+            expect(row.isConnected).toBe(true);
+            const fresh = pickHandle.previewConditions!({ owner, tab: main.tab, pane }, code)!;
+            expect(fresh).toBeDefined();
             if (fresh.reason !== undefined) {
               expect(row).toHaveAttribute('aria-disabled', 'true');
               expect(row).toHaveAccessibleDescription(fresh.reason);
             } else {
               expect(row).not.toHaveAttribute('aria-disabled', 'true');
-              if (fresh.period) expect(row).toHaveTextContent(fresh.period.label);
+              if (fresh.period) {
+                expect(row).toHaveTextContent(fresh.period.label);
+                expect(row).toHaveAccessibleDescription(fresh.period.full);
+              }
               else expect(row).not.toHaveTextContent('→');
             }
           });
         };
+
+        // Each signal alone moves the same open row once in every seed, so neither can stand in for the other.
+        const versions = () => ({ commits: pickHandle.conditionsCommit!.version(), sources: pickHandle.conditionSources!.version() });
+        const sidePeriod = steps.length % PERIODS.length;
+        const ofMain = pendingScopes.length;
+        await act(async () => { main.setSide({ menuId: 'b', params: {}, query: `${queryOf(PERIODS[sidePeriod]!)}&scopeId=MEM` }, { replace: true }); });
+        await settle();
+        const ofSide = pendingScopes.splice(ofMain);
+        await openMenu('side');
+        expect(openPane).toBe(readSideId());
+        await waitFor(() => { expect(activeRow).toHaveAccessibleDescription('이 칸의 조건이 확인되지 않았습니다'); });
+        const pending = versions();
+        await act(async () => { for (const resolve of ofSide) resolve({ status: 'valid', grantedRooms: [] }); });
+        await settle();
+        expect(versions()).toEqual({ commits: pending.commits, sources: expect.any(Number) });
+        expect(versions().sources).toBeGreaterThan(pending.sources);
+        expect(activeRow).not.toHaveAttribute('aria-disabled', 'true');
+        await assertMatchesFresh();
+        for (const idx of [sidePeriod, (sidePeriod + 1) % PERIODS.length]) {
+          const before = versions();
+          const shownBefore = activeRow!.textContent;
+          await act(async () => { host.setGlobal({ from: PERIODS[idx]!.from, to: PERIODS[idx]!.to }); });
+          await settle();
+          expect(versions().sources).toBe(before.sources);
+          expect(versions().commits).toBeGreaterThan(before.commits);
+          if (idx !== sidePeriod) expect(activeRow!.textContent).not.toBe(shownBefore);
+          await assertMatchesFresh();
+        }
 
         for (const step of steps) {
           const prevFresh = openPane !== null ? pickHandle.previewConditions!({ owner, tab: main.tab, pane: openPane }, code) : undefined;
@@ -490,11 +542,13 @@ describe('apply conditions across tab panes with real PlatformProvider (#4523)',
           if (step.kind === 'primaryPeriod') {
             const p = PERIODS[step.idx]!;
             await act(async () => { host.setGlobal({ from: p.from, to: p.to }); });
+            expect(parseQuery(host.appliedUrl.split('?')[1] ?? '', []).global).toMatchObject({ from: p.from, to: p.to });
           } else if (step.kind === 'sidePeriod') {
             const sid = readSideId();
             if (sid) {
               const p = PERIODS[step.idx]!;
               await act(async () => { main.setSide({ menuId: main.sides[0]!.screen.menuId, params: {}, query: queryOf(p) }, { replace: true }); });
+              expect(parseQuery(main.sides[0]!.screen.query, []).global).toMatchObject({ from: p.from, to: p.to });
             }
           } else if (step.kind === 'sideMenu') {
             const sid = readSideId();
@@ -502,6 +556,7 @@ describe('apply conditions across tab panes with real PlatformProvider (#4523)',
               const q = main.sides[0]!.screen.query;
               if (openPane !== null && openPane !== MAIN_PANE) await closeMenu();
               await act(async () => { main.setSide({ menuId: step.menuId, params: {}, query: q }, { replace: true }); });
+              expect(main.sides[0]!.screen.menuId).toBe(step.menuId);
             }
           } else if (step.kind === 'toggleSide') {
             const sid = readSideId();
@@ -510,6 +565,7 @@ describe('apply conditions across tab panes with real PlatformProvider (#4523)',
             } else if (!step.open && sid) {
               if (openPane !== null && openPane !== MAIN_PANE) await closeMenu();
               await act(async () => { main.closeSide(sid); });
+              expect(main.sides).toEqual([]);
             }
           } else if (step.kind === 'scopeVerdict') {
             const waiters = pendingScopes;
