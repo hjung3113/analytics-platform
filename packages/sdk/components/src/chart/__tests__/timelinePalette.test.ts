@@ -4,7 +4,7 @@ import { timelineLineLost, timelinePaletteRgb, type TimelineColor } from '../tim
 const WHITE = 'rgb(255, 255, 255)', PALE = 'rgb(250,250,250)', LINE = 'rgb(20,40,160)';
 const colors = (fill: string): TimelineColor => (token, variable) =>
   variable || token === 'chart-no-data' ? fill : token === 'text-primary' ? 'rgb(20, 20, 20)' : WHITE;
-const token = { colorToken: 'chart-no-data', label: 'Own' } as const;
+const token = { colorToken: 'chart-no-data', label: 'Own', emphasis: false } as const;
 const entries = [['a token', token], ['a consumer variable', { ...token, colorVariable: '--own' }]] as const;
 
 // A theme answers for its tokens: a quiet one, such as no data, stays quiet. Only a colour someone picked is changed.
