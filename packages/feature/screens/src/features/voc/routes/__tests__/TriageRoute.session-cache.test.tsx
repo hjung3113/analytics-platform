@@ -86,17 +86,13 @@ function json(body: unknown, status = 200) {
   });
 }
 
+/** The triage chain's key: one per scope and pin. */
 const triageKey = (tab: string, pin?: string) => [
   'vocs',
   'triage',
-  undefined,
-  tab,
-  undefined,
-  undefined,
-  undefined,
-  undefined,
-  pin,
-];
+  'pages',
+  { managedSystemId: undefined, tab, filters: undefined, pinVocId: pin },
+] as const;
 
 function mountRoute(qc: QueryClient) {
   const node = () => (
@@ -240,7 +236,7 @@ describe('TriageRoute — FIX1 session and cache regressions', () => {
   it('refetches a cached waiting tab after a successful postpone', async () => {
     const server = serveQueue();
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    qc.setQueryData(triageKey('waiting'), { items: [] });
+    qc.setQueryData(triageKey('waiting'), { pages: [{ items: [], page: { has_more: false } }], pageParams: [undefined] });
     const navigate = mountRoute(qc);
     await screen.findByRole('button', { name: /VOC-101/ });
     fireEvent.click(screen.getByRole('button', { name: '보류' }));

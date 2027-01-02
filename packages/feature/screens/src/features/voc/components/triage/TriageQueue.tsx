@@ -7,6 +7,7 @@
 
 import { GLOSSARY } from '../../../../lib/copy/glossary';
 import { VOC_LIST_LOAD_ERROR_LABELS } from '../../../../lib/copy/voc';
+import { VOC_TRIAGE_PAGING_COPY } from '../../../../lib/copy/voc-views';
 import type { VocListItem } from '@ap/feature-shared';
 import { Button, EmptyState, useListMotion } from '@ap/ui';
 import type * as React from 'react';
@@ -64,11 +65,7 @@ export function TriageQueue({
     ? 'pending'
     : queueError
       ? 'error'
-      : vocs.length === 0
-        ? 'empty'
-        : settledOnce
-          ? 'rows'
-          : 'cached';
+      : settledOnce ? 'rows' : 'cached';
   const tabScopedEmpty = queueTotal !== 0;
   return (
     <section
@@ -128,7 +125,12 @@ export function TriageQueue({
             />
           ))
         )}
-        {children}
+        {children && phase !== 'pending' && phase !== 'error' && (
+          <div className="p-3 text-xs text-text-muted">
+            {hasMore && <p>{VOC_TRIAGE_PAGING_COPY.partial(vocs.length)}</p>}
+            {children}
+          </div>
+        )}
       </div>
     </section>
   );

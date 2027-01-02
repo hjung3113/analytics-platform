@@ -60,6 +60,13 @@ function deferred() {
   });
   return { promise, resolve };
 }
+/** The triage chain's key: one per scope (pin never splits the cache, Rule 2). */
+const triageKey = (managedSystemId: string | undefined, tab: string | undefined, _pin?: string) => [
+  'vocs',
+  'triage',
+  'pages',
+  { managedSystemId, tab, filters: undefined },
+] as const;
 const clients: QueryClient[] = [];
 afterEach(() => {
   for (const client of clients.splice(0)) client.clear();
@@ -238,7 +245,7 @@ it('settled undo restores the server row without changing selection, history or 
     ),
   );
   await waitFor(() => expect(client.isFetching({ queryKey: ['vocs', 'triage'] })).toBe(0));
-  expect(postCompensationPin).toBe(third.id);
+  expect(postCompensationPin).toBeNull();
   expect(screen.getByRole('button', { name: /VOC-2/ })).toBeInTheDocument();
   expect(router.state.location.search.selected).toBe(third.id);
   expect(history.location.href).toBe(location);
@@ -580,29 +587,19 @@ it('counts a successful response arriving while the screen is unmounted by the p
 });
 
 it.each(['row click', 'action advance'])(
-  'keeps rows and the selected panel after the final failed uncached pin read: %s',
+  'keeps rows and the selected panel when selecting a loaded row sends nothing (or fails on refresh): %s',
   async (action) => {
     const { router } = mount();
     await screen.findByRole('heading', { name: second.title });
     const client = clients[clients.length - 1] as QueryClient;
-    const initialKey = [
-      'vocs',
-      'triage',
-      undefined,
-      'untriaged',
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      second.id,
-    ];
-    await waitFor(() => expect(client.getQueryState(initialKey)?.fetchStatus).toBe('idle'));
-    const destinationKey = [...initialKey.slice(0, -1), third.id];
-    expect(client.getQueryState(destinationKey)).toBeUndefined();
+    const scopeKey = triageKey(undefined, 'untriaged');
+    await waitFor(() => expect(client.getQueryState(scopeKey)?.fetchStatus).toBe('idle'));
     const successfulFetch = fetch;
+    let triageFails = 0;
     vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), 'http://localhost');
       if (url.pathname === '/vocs' && url.searchParams.get('view') === 'triage') {
+        triageFails += 1;
         return Promise.reject(new Error('Queue read failed'));
       }
       return successfulFetch(input, init);
@@ -610,13 +607,16 @@ it.each(['row click', 'action advance'])(
     if (action === 'row click') fireEvent.click(screen.getByRole('button', { name: /VOC-3/ }));
     else await confirm();
     await waitFor(() => expect(router.state.location.search.selected).toBe(third.id));
-    await waitFor(
-      () => {
-        expect(client.getQueryState(destinationKey)?.status).toBe('error');
-        expect(client.getQueryState(destinationKey)?.fetchStatus).toBe('idle');
-      },
-      { timeout: 5000 },
-    );
+    // Selecting an already-loaded row sends no extra list GET; action advance invalidates after PATCH.
+    expect(triageFails).toBe(action === 'row click' ? 0 : 1);
+    if (action === 'action advance') {
+      await waitFor(() => {
+        expect(client.getQueryState(scopeKey)?.status).toBe('error');
+        expect(client.getQueryState(scopeKey)?.fetchStatus).toBe('idle');
+      }, { timeout: 5000 });
+      expect(triageFails).toBe(2);
+      expect(within(screen.getByRole('region', { name: '분류 대기열' })).getByRole('button', { name: '다시 시도' })).toBeInTheDocument();
+    }
     expect(screen.getByRole('button', { name: /VOC-1/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /VOC-3/ })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('heading', { name: third.title })).toBeInTheDocument();
@@ -624,7 +624,7 @@ it.each(['row click', 'action advance'])(
     if (action === 'action advance')
       expect(screen.queryByRole('button', { name: /VOC-2/ })).toBeNull();
     fireEvent.mouseDown(screen.getByRole('tab', { name: /높음/ }));
-    const tabKey = [...initialKey.slice(0, 3), 'high', ...initialKey.slice(4, -1), undefined];
+    const tabKey = triageKey(undefined, 'high');
     await waitFor(
       () => {
         expect(client.getQueryState(tabKey)?.status).toBe('error');
@@ -646,11 +646,11 @@ it.each(['row click', 'action advance'])(
         }),
       });
     });
-    const scopeKey = [...initialKey.slice(0, 2), 'bbbbbbbb-0000-4000-8000-00000000000b', ...destinationKey.slice(3)];
+    const msKey = triageKey('bbbbbbbb-0000-4000-8000-00000000000b', 'untriaged');
     await waitFor(
       () => {
-        expect(client.getQueryState(scopeKey)?.status).toBe('error');
-        expect(client.getQueryState(scopeKey)?.fetchStatus).toBe('idle');
+        expect(client.getQueryState(msKey)?.status).toBe('error');
+        expect(client.getQueryState(msKey)?.fetchStatus).toBe('idle');
       },
       { timeout: 5000 },
     );
@@ -673,35 +673,18 @@ it('clears populated retained rows on a failed 시스템 change in the same tab'
     }
     return successfulFetch(input, init);
   });
-  // First prove this mount has a retained page over a failed pin-only read.
-  fireEvent.click(screen.getByRole('button', { name: /VOC-3/ }));
-  const pinKey = [
-    'vocs',
-    'triage',
-    undefined,
-    'untriaged',
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    third.id,
-  ];
-  await waitFor(
-    () => {
-      expect(client.getQueryState(pinKey)?.status).toBe('error');
-      expect(client.getQueryState(pinKey)?.fetchStatus).toBe('idle');
-    },
-    { timeout: 5000 },
-  );
+  // First prove this mount has retained rows over a failed background re-read.
+  await act(async () => {
+    await client.refetchQueries({ queryKey: triageKey(undefined, 'untriaged') });
+  });
   expect(screen.getByRole('button', { name: /VOC-1/ })).toBeInTheDocument();
-  expect(screen.getByRole('heading', { name: third.title })).toBeInTheDocument();
   await act(async () => {
     await router.navigate({
       to: '/vocs',
       search: (prev: Record<string, unknown>) => ({ ...prev, managedSystem: 'bbbbbbbb-0000-4000-8000-00000000000b' }),
     });
   });
-  const scopeKey = [...pinKey.slice(0, 2), 'bbbbbbbb-0000-4000-8000-00000000000b', ...pinKey.slice(3)];
+  const scopeKey = triageKey('bbbbbbbb-0000-4000-8000-00000000000b', 'untriaged', third.id);
   await waitFor(
     () => {
       expect(client.getQueryState(scopeKey)?.status).toBe('error');

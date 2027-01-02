@@ -644,10 +644,10 @@ export function buildScene(layout: LayoutDocument, options: SceneOptions): Scene
     }
   }
 
-  const buildGroup = (component: Component): SvgNode => {
+  const buildGroup = (component: Component): SvgNode[] => {
     const row = placed.get(component.id);
     if (!row) throw new Error(`unplaced ${component.id}`);
-    const kids = (childrenOf.get(component.id) ?? []).map(buildGroup);
+    const kids = (childrenOf.get(component.id) ?? []).flatMap(buildGroup);
     const attrs: Record<string, string> = {
       'data-component-id': component.id,
       'data-level-id': component.levelId,
@@ -656,7 +656,7 @@ export function buildScene(layout: LayoutDocument, options: SceneOptions): Scene
     if (row.unknownAsset) attrs['data-asset-unknown'] = 'true';
     if (row.hidden) {
       attrs['data-hidden'] = 'true';
-      return el('g', attrs, kids);
+      return [el('g', attrs, kids)];
     }
     if (interactive) {
       attrs.style = 'outline:none';
@@ -666,11 +666,15 @@ export function buildScene(layout: LayoutDocument, options: SceneOptions): Scene
       attrs['aria-label'] = `${component.label}, ${CLASS_KO[row.cls]}${row.unknownAsset ? ', 알 수 없는 도형' : ''}`;
     }
     const plan = plans.get(component.id);
-    return el('g', attrs, [
+    const body = el('g', attrs, [
       el('title', {}, [`${component.label} · ${component.id}${row.unknownAsset ? ` · 알 수 없는 도형 (${component.assetRef})` : ''}`]),
       ...symbolNodes(row, plan, showLabel, k / row.S),
-      ...kids,
+      ...(interactive ? [] : kids),
     ]);
+    // Descendants share the coordinate frame, but each component is its own button.
+    return interactive && kids.length
+      ? [body, el('g', { transform: attrs.transform!, 'data-component-children': component.id }, kids)]
+      : [body];
   };
 
   const labelNodes: SvgNode[] = [];
@@ -886,7 +890,7 @@ export function buildScene(layout: LayoutDocument, options: SceneOptions): Scene
       height: formatExact(viewBox.height),
       fill: PAINT.board,
     }),
-    ...roots.map(buildGroup),
+    ...roots.flatMap(buildGroup),
     layer('interfaces', interfaceNodes),
     layer('capabilities', capabilityNodes),
     layer('labels', labelNodes),

@@ -131,7 +131,7 @@ describe('confirmed list + right drawer (#1473, synthetic)', () => {
     const basket = await screen.findByRole('button', { name: '근거 위치 바구니 · 0' });
     expect(screen.getByRole('combobox', { name: '샘플 목록' }).classList.contains('h-8')).toBe(true);
     expect(await screen.findByText('합성 데이터')).toBeTruthy();
-    expect(screen.getByText('1파일 · 파일 순서 → 줄 번호 · Top View 미연결')).toBeTruthy();
+    expect(screen.getByText('1파일 · 파일 순서 → 줄 번호 · Top View 미연결').closest('[data-platform-page-content]')).toBeTruthy();
     const tools = basket.parentElement!;
     expect(tools.parentElement?.firstElementChild).toBe(tools);
     expect(tools.classList.contains('flex-nowrap')).toBe(true);
@@ -149,6 +149,17 @@ describe('confirmed list + right drawer (#1473, synthetic)', () => {
     expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull();
     fireEvent.click(screen.getAllByRole('button', { name: '조사 만들기' }).at(-1)!);
     expect(await screen.findByRole('dialog', { name: '조사 만들기' })).toBeTruthy();
+  });
+  it('connects both view tabs to their panels and labels the active result', async () => {
+    mount();
+    await screen.findByRole('table', { name: '원본 이벤트 목록' });
+    for (const name of ['원본', '시퀀스']) {
+      const tab = screen.getByRole('tab', { name });
+      const panel = document.getElementById(tab.getAttribute('aria-controls') ?? '');
+      expect(panel?.getAttribute('role')).toBe('tabpanel');
+      expect(panel?.getAttribute('aria-labelledby')).toBe(tab.id);
+    }
+    expect(screen.getByRole('tabpanel', { name: '원본' }).contains(screen.getByRole('table', { name: '원본 이벤트 목록' }))).toBe(true);
   });
   it('keeps selection across raw/sequence tabs and renders source text without executing HTML', async () => {
     mount();

@@ -16,7 +16,8 @@ export * from './components/shadcn/select';
 export * from './components/shadcn/skeleton';
 export { Tabs, TabsContent } from './components/shadcn/tabs';
 export { TabsList, TabsTrigger } from './components/PlatformTabs';
-export * from './components/shadcn/tooltip';
+// ClickTooltipTrigger stays internal: InfoTip is the tooltip that opens on a click.
+export { FocusTooltip, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, type FocusTooltipProps } from './components/shadcn/tooltip';
 export { cn } from './utils/cn';
 // First consumer: EChartImpl forces echarts canvas animation off under the OS preference (#297, 06 §26).
 export { applyMotionPreference, parseMotionPreference, prefersReducedMotion, readBrowserMotionPreference, setBrowserMotionPreference, subscribeMotion, useMotionPreference, type MotionPreference } from './utils/motionPreference';
@@ -32,6 +33,8 @@ export { SurfacePauseScope, useSurfacePaused } from './SurfacePauseScope';
 export { useMovableHost } from './useMovableHost';
 export { canTakeFocus, isFocusUnclaimed, listenForFocusClaim, notifyFocusLayoutSettled, setLastFocusHolder } from './focusHome';
 export { useFocusHome } from './useFocusHome';
+export { useActionBatch } from './useActionBatch';
+export { formatRetryAfterSeconds, rateLimitedMessage, RATE_LIMIT_TITLE } from './rate-limit-copy';
 export { useRowRemoval } from './useRowRemoval';
 
 // Layout shells (ADR-0020 — exactly three shells), panel, toolbar, forms, feedback: moved from FeedbackOps (#442, ADR-0046).

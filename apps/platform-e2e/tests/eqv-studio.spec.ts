@@ -2,6 +2,7 @@ import { type Page } from '@playwright/test';
 import { expect, test } from './origin-guard';
 import { evidence } from './support';
 import { chooseSystem } from './contract-helpers';
+import { expectNoAxeViolations } from './axe';
 
 /**
  * EV Studio Layouts (#1654, #1607 step 6): the `도구 › Top View 작성 › 레이아웃` menu on the mock server. Black-box: the engineer holds all three
@@ -24,6 +25,7 @@ test.describe('eqv studio layouts (06 §5·§17·§19)', () => {
     await expect(heading(page)).toContainText('sample-layout');
     await expect(page.locator('[data-component-id]').first()).toBeVisible({ timeout: 15_000 });
     await expect(page.getByText('개략도 · 실측 아님 · 제조사 도면 아님', { exact: true })).toBeVisible();
+    await expectNoAxeViolations(page, 'nested-interactive');
 
     // Edit: select a Component on the drawing and rename it.
     await page.locator('[data-component-id="proc-a"]').first().click();

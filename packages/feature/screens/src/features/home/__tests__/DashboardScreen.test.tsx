@@ -9,6 +9,7 @@ import { type HostLinkProps, type HostSeam, HostSeamProvider } from '../../../li
 import { dashboardSummarySchema } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DashboardScreen, HOME_COVERAGE_HREF, refreshDashboard } from '../DashboardScreen';
 
@@ -64,8 +65,9 @@ function installFetch(overrides: Record<string, unknown> = {}) {
   }) as typeof fetch;
 }
 
-function mount(canLink: HostSeam['canLink'] = () => true, managedSystemId?: string) {
+function mount(canLink: HostSeam['canLink'] = () => true, managedSystemId?: string, lang: 'ko' | 'en' = 'ko') {
   const seam = {
+    lang,
     canLink,
     Link: ({ to, children, className }: HostLinkProps) =>
       canLink(to) ? (
@@ -107,6 +109,34 @@ afterEach(() => {
 });
 
 describe('DashboardScreen', () => {
+  it('uses English labels for the queue and its description', async () => {
+    mount(undefined, undefined, 'en');
+    const queue = within(await screen.findByRole('region', { name: 'Items to review' }));
+    expect(queue.getByRole('link', { name: /Findings without an execution plan/ })).toBeTruthy();
+    expect(queue.getByRole('button', { name: 'About Findings without an execution plan' }))
+      .toHaveAccessibleDescription('Active Findings without a linked Task request or Task.');
+  });
+
+  it('puts the queue count and name in one link with separate keyboard details', async () => {
+    mount();
+    const row = await screen.findByTestId('home-queue-actionable-finding-no-execution');
+    const copy = HOME_QUEUE_COPY['actionable-finding-no-execution'];
+    const link = within(row).getByRole('link', { name: new RegExp(copy.title) });
+    expect(within(link).getByTestId('home-queue-count-actionable-finding-no-execution')).toBeTruthy();
+    const details = within(row).getByRole('button', { name: `${copy.title} 집계 기준` });
+    expect(link.contains(details)).toBe(false);
+    expect(details).toHaveAccessibleDescription(copy.detail);
+    const user = userEvent.setup();
+    link.focus();
+    await user.tab();
+    expect(details).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(copy.detail);
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    expect(details).toHaveFocus();
+  });
+
   it('D1 renders the queue, work, coverage and open-request sections without the standalone head, tabs or recovery queue', async () => {
     mount();
     expect(await screen.findByTestId('home-action-queues')).toBeTruthy();
@@ -138,12 +168,12 @@ describe('DashboardScreen', () => {
     expect(row.closest('[class*="min-h-row-default"]')?.querySelector('svg')).toBeNull();
     expect(screen.getByText(HOME_COPY.viewCoverage).querySelector('svg')).toBeNull();
     // F3: an unavailable destination is inert text, not a primary-button-shaped span with hover.
-    expect(queue.querySelector('[class*="bg-accent-primary"], [class*="hover:"]')).toBeNull();
+    expect(queue).not.toHaveClass('hover:bg-surface-row-hover');
     expect(
-      within(queue).getByText(HOME_QUEUE_COPY['actionable-finding-no-execution'].primaryAction),
+      within(queue).getByText(HOME_QUEUE_COPY['actionable-finding-no-execution'].title),
     ).toBeTruthy();
     expect(
-      within(await screen.findByTestId('home-zero-queues'))
+      within(await screen.findByTestId('home-queue-unassigned-voc'))
         .getByRole('link')
         .getAttribute('href'),
     ).toBe('/vocs?view=triage');
@@ -289,6 +319,24 @@ describe('DashboardScreen assigned work (#2052 FEA-25)', () => {
     expect(await within(screen.getByTestId('home-my-work')).findByText('현재 내게 배정된 작업이 없습니다.')).toBeTruthy();
   });
 
+  it('does not say that nothing is assigned while an empty answer is read again (#4694 C2)', async () => {
+    const served = globalThis.fetch;
+    const { client } = mount();
+    await settle(client);
+    const none = '현재 내게 배정된 작업이 없습니다.';
+    expect(within(screen.getByTestId('home-my-work')).getByText(none)).toBeTruthy();
+    let answer: ((value: Response) => void) | undefined;
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
+      new URL(String(input), 'http://x').pathname === '/api/features/tasks'
+        ? new Promise<Response>((resolve) => { answer = resolve; })
+        : served(input, init)) as typeof fetch;
+    act(() => { void client.refetchQueries({ queryKey: ['home-my-tasks'] }); });
+    await waitFor(() => expect(answer).toBeDefined());
+    await waitFor(() => expect(within(screen.getByTestId('home-my-work')).queryByText(none)).toBeNull());
+    answer?.(json({ items: [], page: { has_more: false } }));
+    expect(await within(screen.getByTestId('home-my-work')).findByText(none)).toBeTruthy();
+  });
+
   it('shows failure with retry instead of spinning forever when /me fails, and retry loads assigned work (#4694 C7)', async () => {
     let meShouldFail = true;
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
@@ -367,6 +415,15 @@ describe('DashboardScreen assigned work (#2052 FEA-25)', () => {
     await settle(third.client);
     const myWorkAllowed = screen.getByTestId('home-my-work');
     expect(await within(myWorkAllowed).findByText('현재 내게 배정된 작업이 없습니다.')).toBeTruthy();
+
+    // Asked again, the earlier approval no longer vouches for «nothing» (C2).
+    checkMode = 'pending';
+    act(() => { void third.client.refetchQueries(); });
+    await waitFor(() => expect(third.client.isFetching()).toBe(1));
+    expect(myWorkAllowed.getAttribute('aria-busy')).toBe('true');
+    expect(within(myWorkAllowed).queryByText('현재 내게 배정된 작업이 없습니다.')).toBeNull();
+    resolveCheck?.(json({ state: 'request_access', decision: { allow: false } }));
+    expect(await within(myWorkAllowed).findByText(PERMISSION_BLOCKED_REASONS.taskList)).toBeTruthy();
   });
 
   it('waits for the second refusal before switching to reporter layout when one own-work source returns 403 first (#4694 C7)', async () => {
@@ -728,5 +785,29 @@ describe('refreshDashboard', () => {
     refreshDashboard(client, 'ms-1');
     expect(spy).toHaveBeenCalledWith({ queryKey: ['dashboard-summary', 'ms-1'] });
     expect(spy).toHaveBeenCalledWith({ queryKey: ME_QUERY_KEY });
+  });
+});
+
+describe('DashboardScreen queue row geometry and copy (#4694 C5, C7)', () => {
+  it('keeps the queue title font weight constant across zero and positive counts (#4694 C5)', async () => {
+    mount();
+    const zeroLink = within(await screen.findByTestId('home-queue-unassigned-voc')).getByRole('link');
+    const positiveLink = within(screen.getByTestId('home-queue-actionable-finding-no-execution')).getByRole('link');
+    expect(zeroLink.classList.contains('font-medium')).toBe(true);
+    expect(positiveLink.classList.contains('font-medium')).toBe(true);
+    expect(zeroLink.classList.contains('row-meta')).toBe(true);
+    expect(positiveLink.classList.contains('text-text-primary')).toBe(true);
+  });
+
+  it('keeps secondaryAction only for queues whose server response can emit one (#4694 C7)', () => {
+    expect(HOME_QUEUE_COPY['unassigned-voc'].secondaryAction).toBeTruthy();
+    for (const id of [
+      'high-severity-unlinked',
+      'actionable-finding-no-execution',
+      'released-task-unresolved-voc',
+      'bad-outcome-no-followup',
+    ] as const) {
+      expect(HOME_QUEUE_COPY[id].secondaryAction).toBeUndefined();
+    }
   });
 });

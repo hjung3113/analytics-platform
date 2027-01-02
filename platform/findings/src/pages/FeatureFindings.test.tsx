@@ -1,10 +1,12 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { memoryStorage, ToastProbe } from '@ap/kernel/testing';
+import { addressStateId, type AddressStateStore } from '@ap/contracts';
 import { setFeatureApi } from '@ap/feature-bridge/feature-api';
 import { LAZY_MOUNT_WAIT } from '@ap/feature-bridge/testing';
 import type { ReactNode } from 'react';
 import { useHostSeam } from '@/lib/host/host-seam';
+import { searchHref } from '@/lib/host/search';
 import { mountAt, warmPages } from '../test-support';
 
 /** The three feature entries are doubles that record how the page drives them; the value check (the feature screens' real findings-search schema) is not mocked. */
@@ -21,7 +23,10 @@ vi.mock('@ap/feature-screens/operator-screens/evidence', () => ({
     screenMock.evidence.push(props);
     const seam = useHostSeam();
     const selected = seam.useSearch!().selected;
+    const navigate = seam.useNavigate!();
     return <div data-testid="evidence" data-selected={selected ?? ''} data-here={seam.useHere!()}>
+      <button type="button" onClick={() => navigate(searchHref('/integration/evidence', { cursor: 'A', pagePosition: '2:' }))}>Test page two</button>
+      <button type="button" onClick={() => navigate(searchHref('/integration/evidence', { cursor: 'A', pagePosition: '3:' }))}>Test page three</button>
       {selected !== undefined && props.renderDetail({ title: `근거 ${selected}`, body: <p>근거 본문 {selected}</p>, requestClose: screenMock.requestClose })}
     </div>;
   },
@@ -180,6 +185,60 @@ describe('근거 without a feature API (mock preview)', () => {
 
 describe('근거 through the feature bridge', () => {
   beforeEach(() => { setFeatureApi({ basePath: '/api/features', onSessionLost: vi.fn() }); });
+
+  it('writes and restores Evidence positions on history entries with the same address', async () => {
+    mountAt(EVIDENCE_PATH);
+    await screen.findByTestId('evidence');
+    const position = () => new URL(screen.getByTestId('evidence').getAttribute('data-here')!, 'http://x').searchParams.get('pagePosition');
+    fireEvent.click(screen.getByRole('button', { name: 'Test page two' }));
+    await waitFor(() => expect(position()).toBe('2:'));
+    const address = window.location.search;
+    expect(Object.fromEntries(new URLSearchParams(address))).toEqual({ v: '1', cursor: 'A' });
+    fireEvent.click(screen.getByRole('button', { name: 'Test page three' }));
+    await waitFor(() => expect(position()).toBe('3:'));
+    expect(window.location.search).toBe(address);
+    act(() => window.history.back());
+    await waitFor(() => expect(position()).toBe('2:'));
+    expect(window.location.search).toBe(address);
+    act(() => window.history.forward());
+    await waitFor(() => expect(position()).toBe('3:'));
+    expect(window.location.search).toBe(address);
+  });
+
+  it('restores the same Evidence chain root and depth from a copied state address', async () => {
+    const saved = new Map<string, string>();
+    const open = vi.fn<AddressStateStore['open']>(async (id) => {
+      const href = saved.get(id);
+      return href === undefined ? { ok: false, reason: 'unavailable' } : { ok: true, value: { href } };
+    });
+    const addressStates: AddressStateStore = {
+      put: async (href) => {
+        const id = addressStateId(href);
+        saved.set(id, href);
+        return { ok: true, value: { id } };
+      },
+      open,
+    };
+    const readPaging = () => {
+      const here = screen.getByTestId('evidence').getAttribute('data-here');
+      if (here === null) throw new Error('Evidence has no address');
+      return Object.fromEntries(new URL(here, 'http://x').searchParams);
+    };
+    const sender = mountAt(EVIDENCE_PATH, { addressStates });
+    fireEvent.click(await screen.findByRole('button', { name: 'Test page three' }));
+    const paging = { cursor: 'A', pagePosition: '3:' };
+    await waitFor(() => expect(readPaging()).toEqual(paging));
+    const copied = window.location.pathname + window.location.search;
+    const id = new URLSearchParams(window.location.search).get('s');
+    if (id === null) throw new Error('Evidence has no short address');
+    await waitFor(() => expect(saved.has(id)).toBe(true));
+    sender.unmount();
+    vi.stubGlobal('localStorage', memoryStorage());
+    mountAt(copied, { addressStates });
+    await screen.findByTestId('evidence');
+    expect(open.mock.calls.map(([id]) => id)).toEqual([id]);
+    expect(readPaging()).toEqual(paging);
+  });
 
   it('mounts the screen reading the page as the screen /integration/evidence path', async () => {
     mountAt(`${EVIDENCE_PATH}?source=voc&q=pump&managedSystem=${SYSTEM}`);

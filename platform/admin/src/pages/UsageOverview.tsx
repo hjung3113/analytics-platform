@@ -43,7 +43,7 @@ export default function UsageOverview() {
       cell: row => formatLastUsed(row.lastUsedAt, lang),
     },
   ], [m, lang, q.response]);
-  return <PlatformPage description={m('usageOverviewMenuEntryAndDwellEventAggregatesIdentity')}>
+  return <PlatformPage contextNotes={[<p key="identity" className="text-xs text-text-muted">{m('usageOverviewMenuEntryAndDwellEventAggregatesIdentity')}</p>]}>
     {tableInvalid ? <TableUrlWarning sentences={invalidTableSentences} />
       : <QueryView widgetName={m('usageOverviewMenuUsage')} query={q}>{data => {
         const rows = joinUsageRows(registry, data.menus);

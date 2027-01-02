@@ -138,7 +138,7 @@ describe('sidebar of the current section (15 §3.2)', () => {
     expect(within(nav).queryByRole('link', { name: '설비 목록' })).toBeNull();
     expect(within(nav).queryByRole('link', { name: '사이클 상세' })).toBeNull();
     expect(within(nav).getByRole('group', { name: '사이클' }).querySelector('p')).toBeNull();
-    expect(screen.getByRole('region', { name: '즐겨찾기' })).toBeTruthy();
+    expect(screen.queryByRole('region', { name: '즐겨찾기' })).toBeNull();
     expect(screen.getByRole('region', { name: '최근 방문' })).toBeTruthy();
     // The analytics Scope selector is the page title-row chip, not a sidebar row (#2727).
     expect(screen.queryByRole('button', { name: /^Scope/ })).toBeNull();

@@ -1,6 +1,7 @@
 import { type Locator, type Page } from '@playwright/test';
 import { expect, test } from './origin-guard';
 import { savedSheet, seedSavedSheets, sheetScreen } from './saved-sheet-helpers';
+import { expectNoAxeViolations } from './axe';
 import { queryEditor, shareQueryConditions, evidence, expectScopeValid, expandQueryBar, forceEndpointOutcome, query, queryBar, signInAs, waitForFiniteAnimations } from './support';
 
 const SCREEN = '/mars/hw-time?v=1&scopeId=MEM';
@@ -619,9 +620,14 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
       await expect.poll(() => query(page).get('moduleType')).toBe('PM');
       await expect(panel(page, 'previous')).toBeVisible();
       await expect(panel(page, 'current').getByRole('group', { name: '범례', exact: true })).toBeVisible();
+      if (viewport.width === 1440) await expectNoAxeViolations(page, 'target-size');
       await drill(page, 'PM/Pump');
       await expect.poll(() => query(page).get('drillMotion')).toBe('Pump');
       await expect(panel(page, 'current').getByRole('group', { name: '범례', exact: true })).toHaveCount(0);
+      if (viewport.width === 1440) {
+        await expect(panel(page, 'current').getByRole('img')).toBeVisible();
+        await expectNoAxeViolations(page, 'target-size');
+      }
       await drill(page, 'PM/Pump/PM2');
       await expect.poll(() => query(page).get('drillModule')).toBe('PM2');
       await showSplit(page);
@@ -630,6 +636,7 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
       await expect(panel(page, 'current')).toContainText('PM2');
       await expect(panel(page, 'current')).toContainText('Pump');
       await expect(panel(page, 'current').getByRole('group', { name: '그룹', exact: true })).toHaveCount(0);
+      if (viewport.width === 1440) await expectNoAxeViolations(page, 'target-size');
       await evidence(page, testInfo, `hw-stepped-${viewport.width}`);
       await page.reload();
       await expect(node(page, 'PM/Pump/PM2')).toHaveAttribute('aria-current', 'true');

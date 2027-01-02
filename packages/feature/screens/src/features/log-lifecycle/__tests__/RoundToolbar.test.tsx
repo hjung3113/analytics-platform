@@ -94,10 +94,9 @@ it('keeps required unchecked warning visible beside inline metadata', () => {
   expect(screen.getByLabelText('선택 시도 서버 판정').closest('dl')).toBeTruthy();
 });
 
-it('places the Round sample ordering and Top View note in page info on the source tab', () => {
+it('renders the Round sample ordering and Top View note in the source view', () => {
   setup({ view: 'source' }, true);
-  const received = page.mock.calls.at(-1)?.[0];
-  expect(received ? Reflect.get(received, 'description') : undefined).toBe('0파일 · 파일 순서 → 줄 번호 · Top View 미연결');
+  expect(within(screen.getByTestId('page')).getByText('0파일 · 파일 순서 → 줄 번호 · Top View 미연결')).toBeVisible();
 });
 it.each(['verify', 'source'] as const)('uses a stable fill page layout for the Round %s view', view => {
   setup({ view }, view === 'source');

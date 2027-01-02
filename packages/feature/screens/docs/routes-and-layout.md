@@ -172,9 +172,7 @@ assigned to the current reviewer (`reviewer=me`). It displays at most four rows,
 with review requests first and Tasks filling the remaining rows. Done and Released
 Tasks are excluded by the Task-owned open-status predicate.
 
-Frontend Home renders only backend-provided queue groups. It may choose layout,
-empty states, and ordering affordances, but it must not infer hidden queues from
-role labels alone.
+The work Dashboard lists only queues returned by the server. The row opens its primary destination and a separate info button exposes the queue description. Secondary destinations with the same address share the row link.
 
 `/home?tab=inbox` (tab label `수신함`) is the Actor's notification inbox
 (`packages/feature/screens/src/features/home/InboxPanel.tsx`; contract
@@ -230,10 +228,15 @@ as the other surfaces.
   grouping).
   VOC Inbox and 내 VOC append pages under the rows with the same control and never put the
   cursor in the URL. VOC Triage also appends cursor pages of 50 through its queue's
-  load-more control; a partial-list notice states the loaded count. Later-page failures retain
-  the loaded rows and offer retry. Tab, Managed System or Analytics Area changes start a new
-  page chain. Pin-only reads retain the first-page behavior; overlapping pins are deduplicated.
-- A selected ID absent from loaded pages resolves through its detail endpoint;
+  load-more control; a partial-list notice states the loaded count. Its queue is one page
+  chain of server pages per Managed System, tab and filters. A visit starts at one page and
+  draws up to its requested depth. A re-read replays cached pages, checking for an eligible
+  reader before each send. If the server list grows again, reading continues to the visit's
+  requested depth. Changing scope or receiving a refusal starts a new visit. A failed More
+  retains loaded rows and offers Retry to the visit that requested the page. Selection keeps
+  the visit's depth. Once the drawn pages settle, a selected VOC missing from them gets a
+  separate scoped list read and is drawn once at the top if confirmed by the server. A transient failure of it, or an answer without the VOC, stays in the selection panel. A 403 from either list read clears the Triage family.
+- Outside Triage, a selected ID absent from loaded pages resolves through its detail endpoint;
   page membership does not prove deletion. Detail 404 or the screen's active
   scope/filter rule reconciles selection. VOC Cluster selections (`/voc-clusters?selected=` and
   `/voc-clusters/:clusterId`) follow this rule: a detail 404 keeps the URL and shows the not-found
@@ -684,9 +687,10 @@ ListShell detail-panel slot. Strict URL keys: `managedSystem` (UUID or `all`), `
 highlight UUID), `cursor` (opaque). Omit unfiltered defaults; drop invalid keys
 independently. Clients map scope/source to `managed_system_id`/`source_type`.
 
-Refresh/Back/Forward restores filters, page and selected safe detail. A later-page URL
-opened without a cached first-page chain offers compact `처음부터 보기` above the rows;
-it pushes the same filters and selection without `cursor`. Scope/source/
+The host stores the requested page depth and chain root in `pagePosition`. Back and Forward restore each entry's position. A re-read preserves the requested position, displays the last available page when the list gets shorter, and replaces the current entry's cursor when it changes. A copied state address includes `pagePosition`, so pasting it restores the sender's chain root and requested depth. In v1, `pagePosition` stays in history state, so a pasted v1 address starts a new chain at its cursor.
+A next page interrupted by a re-read is read again once the re-read has answered. A chain that
+starts at a later cursor offers compact `처음부터 보기` above the rows. The action
+pushes the same filters and selection with the paging position cleared. Scope/source/
 search changes clear cursor and reconcile selection against safe detail/current
 filters. Resolve explicit selection directly via `GET /evidence-highlights/:id`;
 page absence alone never clears it. Missing/unreadable selection shows not-found

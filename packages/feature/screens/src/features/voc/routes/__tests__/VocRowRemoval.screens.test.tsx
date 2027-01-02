@@ -420,8 +420,8 @@ describe('triage optimistic exclusion survives row removal while command is pend
     // Start a triage confirm command on VOC_1; it removes VOC_1 optimistically while PATCH is pending.
     fireEvent.click(screen.getByRole('button', { name: /확정/ }));
     await waitFor(() => expect(within(queue).queryByText('첫 번째 VOC')).toBeNull());
-    // Wait for the post-advance queue read (pin_voc_id=VOC_2) to settle so queueSettled is true before refusal.
-    await waitFor(() => expect(listReadCount).toBe(2));
+    // Selecting VOC_2 (already loaded) sends no extra queue read (Rule 2).
+    expect(listReadCount).toBe(1);
     await screen.findByText('두 번째 VOC 본문');
 
     // While PATCH is still pending, VOC_1 detail returns 403 (taking the row out).
@@ -430,7 +430,7 @@ describe('triage optimistic exclusion survives row removal while command is pend
       await client.refetchQueries({ queryKey: ['voc', VOC_1], type: 'all', exact: true });
     });
 
-    expect(listReadCount).toBe(2);
+    expect(listReadCount).toBe(1);
 
     // An ordinary re-read settles while PATCH is still uncommitted, so the server still includes VOC_1.
     await act(async () => {
@@ -625,7 +625,8 @@ describe('loading and next-page controls after removing the only loaded row', ()
     let detailRefused = false;
 
     installTransport({
-      triage: () => {
+      triage: (url) => {
+        if (url.searchParams.has('pin_voc_id')) return json({ items: [], page: { has_more: false } });
         triageCalls += 1;
         if (triageCalls === 1) {
           return json({ items: [listRow(VOC_1, '첫 번째 VOC')], page: { has_more: true, cursor: 'c2' } });
@@ -804,20 +805,20 @@ const twoRows = (hasMore = false) =>
   json({ items: [listRow(VOC_1, '첫 번째 VOC'), listRow(VOC_2, '두 번째 VOC')], page: hasMore ? { has_more: true, cursor: 'c2' } : { has_more: false } });
 const VOC_3 = '10000000-0000-4000-8000-000000000103';
 
-describe('a page the cache has let go does not draw the removed row again', () => {
-  it('triage keeps the row out after the pin read failed and the older list left the cache', async () => {
+describe('a detail refusal after a selected read fails', () => {
+  it('removes the retained row from the visible triage queue', async () => {
     let refused = false;
     installTransport({
       triage: (url) =>
-        url.searchParams.get('pin_voc_id') === VOC_2 ? json({ code: 'internal.unavailable', message: 'busy' }, 503) : twoRows(),
+        url.searchParams.get('pin_voc_id') === VOC_3 ? json({ code: 'internal.unavailable', message: 'busy' }, 503) : twoRows(),
       detail: (id) =>
         refused ? json({ code: 'permission.denied', message: 'forbidden' }, 403) : json(detailEnvelope(id, id === VOC_1 ? '첫 번째 VOC' : '두 번째 VOC')),
     });
     mountScreen(<TriageScreen />, { view: 'triage', tab: 'untriaged', managedSystem: MS_A, selected: VOC_1 });
     const queue = await screen.findByRole('tabpanel');
     await within(queue).findByText('두 번째 VOC');
-    act(() => setSearch({ view: 'triage', tab: 'untriaged', managedSystem: MS_A, selected: VOC_2 }));
-    await screen.findByText('두 번째 VOC 본문');
+    // Select VOC_3 (not in loaded rows) so a pin read is issued and fails transiently, keeping VOC_2 visible.
+    act(() => setSearch({ view: 'triage', tab: 'untriaged', managedSystem: MS_A, selected: VOC_3 }));
     await waitFor(() =>
       expect(client.getQueryCache().findAll({ queryKey: ['vocs', 'triage'] }).some((query) => query.state.status === 'error')).toBe(true),
     );
@@ -828,6 +829,8 @@ describe('a page the cache has let go does not draw the removed row again', () =
       }
     });
 
+    act(() => setSearch({ view: 'triage', tab: 'untriaged', managedSystem: MS_A, selected: VOC_2 }));
+    await screen.findByText('두 번째 VOC 본문');
     refused = true;
     await rereadDetail(VOC_2);
     await waitFor(() => expect(screen.queryByText('두 번째 VOC')).toBeNull());
@@ -1042,7 +1045,7 @@ it('a later triage page that waits for the network counts as unanswered', async 
   try {
     act(() => {
       onlineManager.setOnline(false);
-      void client.refetchQueries({ queryKey: ['vocs', 'triage', 'more'] });
+      void client.refetchQueries({ queryKey: ['vocs', 'triage', 'pages'] });
     });
     await waitFor(() => expect(result.current.fetchStatus).toBe('paused'));
   } finally {

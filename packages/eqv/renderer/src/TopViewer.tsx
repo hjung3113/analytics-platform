@@ -145,6 +145,10 @@ function staticParts(scene: Scene): {
       tree.push(withKey(renderNode(child), child.attrs['data-component-id']));
       continue;
     }
+    if (child.attrs['data-component-children']) {
+      tree.push(withKey(renderNode(child), `children:${child.attrs['data-component-children']}`));
+      continue;
+    }
     board = renderNode(child);
   }
   return {

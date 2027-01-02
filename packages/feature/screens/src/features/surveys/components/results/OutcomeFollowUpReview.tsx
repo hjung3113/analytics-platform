@@ -28,7 +28,7 @@ import {
   Textarea,
   useFormSurface,
 } from '@ap/ui';
-import { useQueryClient } from '@tanstack/react-query';
+import { useIsMutating, useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import {
   type OutcomeSurveyReadPayload,
@@ -37,6 +37,7 @@ import {
   useReopenOutcomeFollowUp,
 } from '../../hooks/useOutcomeFollowUp';
 import { surveyKeys } from '../../hooks/useSurveys';
+import { followUpFindingMutationKey } from '../../hooks/useCreateFindingFromSurveyResponse';
 import type { SurveyRead } from '../../policy/resultsReadDenial';
 import type { Survey } from '../../types';
 import {
@@ -240,6 +241,8 @@ function renderStandaloneAside(parts: ClosableDetailParts): ReactNode {
 
 function OutcomeFollowUpDetail({
   item,
+  responseId,
+  actorId,
   survey,
   results,
   readFailure,
@@ -255,6 +258,8 @@ function OutcomeFollowUpDetail({
   writePending,
 }: {
   item: OutcomeFollowUpItem | undefined;
+  responseId: string;
+  actorId: string | undefined;
   survey: Survey;
   results: SurveyResultDto | null;
   readFailure: ReactNode;
@@ -270,6 +275,8 @@ function OutcomeFollowUpDetail({
   writePending: boolean;
 }) {
   const { notify } = useHostNotice();
+  const findingKeyForResponse = followUpFindingMutationKey(survey.id, responseId, actorId);
+  const findingPending = useIsMutating({ mutationKey: findingKeyForResponse, exact: true }) > 0;
   const here = useHostHere();
   const [editor, setEditor] = useState<'finding' | DecisionAction | null>(null);
   const [decisionDirty, setDecisionDirty] = useState(false);
@@ -394,7 +401,7 @@ function OutcomeFollowUpDetail({
               return (
                 <div className="space-y-1" key={action.id}>
                   <Button
-                    disabled={excerptsUnavailable || writePending}
+                    disabled={excerptsUnavailable || writePending || findingPending}
                     onClick={() => openEditor('finding')}
                     type="button"
                     variant="primary"
@@ -451,8 +458,10 @@ function OutcomeFollowUpDetail({
               closeDetail();
             }}
             onError={setWriteNotice}
-            readUnavailable={!item || excerptsUnavailable}
-            scopedResponseId={item?.response_id}
+            followUpMutationKey={findingKeyForResponse}
+            readUnavailable={!item || excerptsUnavailable || !actionAllowed}
+            responsePending={findingPending}
+            scopedResponseId={responseId}
             surveyId={survey.id}
           />
         </div>
@@ -640,6 +649,7 @@ export function SurveyFollowUpUnavailable({ survey }: { survey: Survey }) {
 
 export function OutcomeFollowUpReview({
   survey,
+  actorId,
   followUpRead,
   results,
   readFailure,
@@ -647,6 +657,7 @@ export function OutcomeFollowUpReview({
   renderDetail,
 }: {
   survey: Survey;
+  actorId?: string | undefined;
   followUpRead: OutcomeFollowUpReadDto | null;
   results: SurveyResultDto | null;
   readFailure?: ReactNode;
@@ -767,6 +778,7 @@ export function OutcomeFollowUpReview({
   const detail = (frame: (parts: ClosableDetailParts) => ReactNode) =>
     detailId ? (
       <OutcomeFollowUpDetail
+        actorId={actorId}
         writeNotice={writeNotice}
         startWrite={startWrite}
         item={selectedItem}
@@ -785,6 +797,7 @@ export function OutcomeFollowUpReview({
         isActionRefused={(action) => Boolean(activeRefusedWrites[refusalKey(detailId, action)])}
         readFailure={followUpRead ? null : readFailure}
         renderDetail={frame}
+        responseId={detailId}
         setWriteNotice={(message) => setNotice(message === null ? null : { responseId: detailId, message })}
         results={results}
         survey={survey}

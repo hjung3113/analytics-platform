@@ -5,7 +5,6 @@
 ```text
 Page
 ├─ title
-├─ description
 ├─ primaryAction
 ├─ secondaryActions
 ├─ notice (조회 바 위에 그리는 페이지 수준 안내, 선택)
@@ -16,6 +15,8 @@ Page
 ├─ dataTrustSummary
 └─ detail (셸 소유 오른쪽 고정 슬롯, §13)
 ```
+
+메뉴 설명의 표시 위치는 [메뉴 검색](../kernel/10-command-palette.md)이다. 제목 옆의 읽기 전용 표식은 `PlatformPage`의 `readOnly`로 선언한다. 호환용 `description`은 받기만 하고 그리지 않는다.
 
 `contextNotes`(`ReactNode[]`, 요소 하나가 안내 하나; `null`·`false` 요소는 세지도 그리지도 않는다)는 `contextExtension` 위에 그리는 설명 안내 슬롯이다. 페이지가 필터 컨트롤(`contextExtension`)과 설명 문장을 한 덩어리로 섞어 넘기면 접힌 줄이 안내 개수를 알 수 없고 안내만 따로 위·아래로 둘 수도 없다 — 그래서 별도 슬롯으로 둔다([ADR-0075](../../adr/0075-page-head-one-line-fold-thin-outcome-strip.md)). 머리 영역은 `(contextNotes가 비어 있지 않음 || contextExtension) && 게이트 없음`일 때 그린다. flow 페이지는 안내를 확장 위에 항상 그리고(접기 없음), fill 페이지는 §12.8의 머리 접기를 쓴다.
 
@@ -77,10 +78,12 @@ Kernel 세션이 바뀌거나 `vocCompose` 슬롯이 사라지면 고정 Context
 `Compose`는 `{ context, onSubmitted, onCancel, onDirtyChange }`를 받고 `context`는 지우지 않은 칩 `items`와 그 칩으로 다시 만든 절대 주소 `href`(메뉴가 없는 주소이거나 `menu` 칩을 지우면 null)와 기본값 전용 `spaceId`·`menuId`다.
 슬롯인 이유: 셸은 메뉴를 import하지 않고([ADR-0071](../../adr/0071-feedbackops-screen-bridge-and-api-fo-edge-prefix.md) 결정 6) 폼은 메뉴 패키지가 가진다.
 넘기지 않으면 레일 버튼도 없다, [ADR-0070](../../adr/0070-global-features-platform-menu-and-voc-drawer.md) 결정 5).
-`homeTodo`(`{ Todo }` — 홈 `내 할 일` 구역.
+`homeTodo`(`{ sources: readonly { id: string; Todo: ComponentType<{ onState: (state: HomeTodoState) => void }> }[] }` — 홈 `내 할 일` 구역.
 홈 메뉴가 `usePlatform().homeTodo`로만 읽고(`MenuPlatform`으로 올린 필드, [ADR-0076](../../adr/0076-kernel-host-entry-narrow-menu-platform.md)) 셸은 읽지 않는다.
 메뉴끼리 import하지 않으려는 슬롯이다.
-`Todo`는 보일 것이 없으면 아무것도 그리지 않고, 넘기지 않으면 구역이 없다, [ADR-0070](../../adr/0070-global-features-platform-menu-and-voc-drawer.md) 결정 8).
+읽는 공급자가 행·불러오는 중·실패·거절·다시 시도를 자기 프로바이더와 세션 안에서 직접 그리고, 홈에는 한 단어(`HomeTodoState`: `'reading' | 'none' | 'empty' | 'shown'`)만 알린다. «다시 시도»는 누를 때 실패한 조회를 한 번씩 시작하고, 오프라인 대기를 포함해 마지막 조회가 끝날 때까지 같은 버튼을 비활성 상태로 유지한다. 사라지는 행과 버튼의 포커스는 홈의 패널이 받는다.
+첫 보고 전과 그릴 내용 없이 재조회 중(오프라인 대기 포함)에는 `'reading'`, 권한·API가 없으면 `'none'`, 모두 확정되고 그릴 것이 없으면 `'empty'`, 행·실패·거절·다시 시도 버튼을 그리면 `'shown'`이다. 공급자 `id`는 안정적이고 유일해야 한다. 홈은 현재 마운트의 보고만 받고 언마운트하면 그 보고를 거둔다. 같은 `id`를 다시 마운트하거나 새 세션이 시작되면 첫 보고 전까지 `'reading'`이다.
+홈은 하나의 `내 할 일` 패널에 공급자를 순서대로 두고, 모든 공급자가 `'empty'` 또는 `'none'`이며 하나 이상이 `'empty'`일 때만 «할 일이 없습니다»를 보인다. 모두 `'none'`이면 공급자를 마운트한 채 구역을 숨긴다. 스켈레톤은 첫 전체 응답 전 `'shown'`이 없을 때만 그리고, 이후 빈 목록 재조회는 같은 줄에서 로딩 문구를 유지한다. 상태 안내(`role="status"`)는 `aria-busy` 영역 밖에 둔다([홈 배치](../../design/multi-workspace-ui.md#31-셸-배치-decided-2026-10-09)). 슬롯을 넘기지 않으면 구역이 없다([ADR-0070](../../adr/0070-global-features-platform-menu-and-voc-drawer.md) 결정 8).
 앱이 `features`를 넘기지 않으면 블록과 전체 링크가 없고, `overall`이 `null`이면 사용자 메뉴의 전체 링크만 없다.
 `plannedSpaces`는 아직 들어갈 수 없는 업무 시스템을 알리는 표시용이라 Registry에 넣지 않는다(공간·메뉴·권한이 없고 이동하지 않는다).
 앱이 넘기지 않으면 전환기는 `준비 중` 영역을 그리지 않는다([ADR-0042](../../adr/0042-system-switcher-and-system-owned-rail.md), 15 §3.2).

@@ -6,6 +6,18 @@ export const SURVEY_RESULTS_COPY = {
   retry: '다시 시도',
   permissionCheckFailed: '설문 결과 권한을 확인하지 못했습니다.',
   writeKeyExpired: '요청 키가 만료되었습니다. 다시 시도해 주세요.',
+  followUpFindingHandled: {
+    ko: '이미 처리된 응답입니다.',
+    en: 'This response has already been handled.',
+  },
+  followUpFindingUnavailable: {
+    ko: '이 응답은 더 이상 후속 조치 대상이 아닙니다.',
+    en: 'This response no longer needs follow-up.',
+  },
+  followUpFindingUnknown: {
+    ko: 'Finding이 생성되었는지 확인하지 못했습니다. 목록의 처리 상태를 확인해 주세요.',
+    en: 'We could not confirm whether a Finding was created. Check its status in the list.',
+  },
   unprotectedEmpty: {
     open: '응답이 들어오면 결과가 표시됩니다.',
     closed: CLOSED_WITHOUT_RESPONSES,

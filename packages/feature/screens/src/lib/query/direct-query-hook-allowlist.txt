@@ -74,7 +74,6 @@ src/features/voc/hooks/usePublicUpdateReviewCandidates.ts 1
 src/features/voc/hooks/useTriageGate.ts 1
 src/features/voc/hooks/useTriagePages.ts 1
 src/features/voc/hooks/useVocConversation.ts 1
-src/features/voc/hooks/useVocList.ts 1
 src/features/voc/hooks/useVocListPages.ts 2
 src/features/voc/hooks/useVocRecommendations.ts 1
 src/lib/api/declared-capabilities.ts 1

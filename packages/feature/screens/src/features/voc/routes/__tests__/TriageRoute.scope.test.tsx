@@ -103,6 +103,7 @@ function client() {
 function permission(state: 'approved' | 'request_access') {
   vi.mocked(usePermissionCheck).mockReturnValue({
     isPending: false,
+    fetchStatus: 'idle',
     isError: false,
     data: { state, decision: { allow: state === 'approved' } },
   } as unknown as ReturnType<typeof usePermissionCheck>);

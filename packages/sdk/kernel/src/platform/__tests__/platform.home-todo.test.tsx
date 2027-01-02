@@ -33,7 +33,7 @@ afterEach(() => { cleanup(); seen = undefined; });
 
 describe('MenuPlatform.homeTodo (ADR-0070 decision 8, ADR-0076)', () => {
   it('is the slot the app gave', () => {
-    const slot: HomeTodoSlot = { Todo: () => null };
+    const slot: HomeTodoSlot = { sources: [{ id: 'test', Todo: () => null }] };
     mount({ homeTodo: slot });
     expect(seen).toBe(slot);
   });

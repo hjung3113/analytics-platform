@@ -221,13 +221,10 @@ test.describe('Grant selection toolbar geometry (#4037)', () => {
 });
 
 test.describe('Grant action with sidebar and docked detail (#4037)', () => {
-  const cases = [
-    { copy: locales[0], width: 1024, scrolls: false },
-    { copy: locales[1], width: 1024, scrolls: true },
-    { copy: locales[1], width: 1280, scrolls: false },
-  ];
-  for (const { copy, width, scrolls } of cases) {
-    test(`${copy.lang}: ${scrolls ? 'reveals the grant action on Tab' : 'fits the grant action without scrolling'} at ${width}px`, async ({ page }, testInfo) => {
+  // The widest language fits at the narrowest desktop width, so nothing there depends on scrolling the header.
+  const width = 1024;
+  for (const copy of locales) {
+    test(`${copy.lang}: fits the grant action without scrolling at ${width}px`, async ({ page }, testInfo) => {
       await page.setViewportSize({ width, height: 900 });
       await signInAs(page, 'admin');
       await page.addInitScript(({ language, sidebarKey }) => {
@@ -250,18 +247,7 @@ test.describe('Grant action with sidebar and docked detail (#4037)', () => {
       const action = header.getByRole('button', { name: actionName, exact: true });
       await expect(action).toBeVisible();
       const headerScroll = () => header.evaluate(el => ({ overflow: el.scrollWidth - el.clientWidth, scrollLeft: el.scrollLeft }));
-      if (scrolls) {
-        await expect.poll(async () => (await headerScroll()).overflow).toBeGreaterThan(0);
-        await testInfo.attach('header-overflow-px', { body: JSON.stringify(await headerScroll()), contentType: 'application/json' });
-        await header.getByRole('heading', { level: 1 }).focus();
-        const tabLimit = 300;
-        for (let i = 0; i < tabLimit && !await action.evaluate(el => el === document.activeElement); i++) {
-          await page.keyboard.press('Tab');
-        }
-        await expect(action).toBeFocused();
-      } else {
-        await expect.poll(headerScroll).toEqual({ overflow: 0, scrollLeft: 0 });
-      }
+      await expect.poll(headerScroll).toEqual({ overflow: 0, scrollLeft: 0 });
 
       await expect.poll(async () => {
         const sidebarBox = await box(sidebar);
@@ -274,10 +260,7 @@ test.describe('Grant action with sidebar and docked detail (#4037)', () => {
       }).toBe(true);
       const controls = [action];
       if (copy.lang === 'ko') {
-        controls.push(
-          header.getByRole('button', { name: /즐겨찾기/ }),
-          header.getByRole('button', { name: '활성 권한·명시적 거부 조회 · 권한 회수·거부 해제', exact: true }),
-        );
+        controls.push(header.getByRole('button', { name: /즐겨찾기/ }));
       }
       await expect.poll(async () => {
         const hits = await Promise.all(controls.map(control => control.evaluate(el => {
@@ -288,8 +271,7 @@ test.describe('Grant action with sidebar and docked detail (#4037)', () => {
         return hits.every(Boolean);
       }).toBe(true);
       await evidence(page, testInfo, `${copy.lang}-${width}-grant-action`);
-      if (scrolls) await page.keyboard.press('Enter');
-      else await action.click();
+      await action.click();
       await expect(page.getByRole('dialog', { name: actionName })).toBeVisible();
     });
   }

@@ -1,4 +1,5 @@
 import { ME_QUERY_KEY } from '../../../../lib/auth/useMe';
+import { permissionCheckQueryKey } from '../../../../lib/cross-system/usePermissionCheckBridge';
 import { TriageRoute } from '../../../../test/screen-host/features/voc/routes/TriageRoute';
 import type { VocListItem } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -33,8 +34,13 @@ const rows: VocListItem[] = [1, 2, 3, 4].map((n) => ({
   attachment_count: 0,
 }));
 
-function json(body: unknown) {
-  return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
+function json(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+}
+function deferred() {
+  let resolve!: (value: Response) => void;
+  const promise = new Promise<Response>((done) => { resolve = done; });
+  return { promise, resolve };
 }
 let environment: ReturnType<typeof installListMotionEnvironment>;
 let client: QueryClient;
@@ -44,7 +50,9 @@ afterEach(() => {
   environment.restore();
 });
 
-function mount() {
+function mount({ pin, initialItems = rows, partial, patch }: {
+  pin?: () => Response | Promise<Response>; initialItems?: VocListItem[]; partial?: boolean; patch?: Promise<Response>;
+} = {}) {
   environment = installListMotionEnvironment();
   let resolve!: (response: Response) => void;
   const pending = new Promise<Response>((done) => {
@@ -59,15 +67,19 @@ function mount() {
         return json({ state: 'approved', decision: { allow: true } });
       if (init?.method === 'PATCH') {
         processed.add(url.pathname.split('/')[2] as string);
-        return json({ updated_at: '2026-01-02T00:00:00.000Z' });
+        return patch ?? json({ updated_at: '2026-01-02T00:00:00.000Z' });
       }
       if (url.pathname === '/vocs') {
+        if (url.searchParams.has('pin_voc_id')) return pin?.() ?? json({ items: [] });
         if (
-          url.searchParams.get('tab') === 'high' ||
+          url.searchParams.get('tab') === 'high' || url.searchParams.has('filter.analytics_area') ||
           url.searchParams.get('managed_system_id') === 'bbbbbbbb-0000-4000-8000-00000000000b'
         )
           return pending;
-        return json({ items: rows.filter((row) => !processed.has(row.id)) });
+        return json({
+          items: initialItems.filter((row) => !processed.has(row.id)),
+          ...(partial ? { page: { has_more: true, cursor: 'next' } } : {}),
+        });
       }
       if (url.pathname === '/nav/counts') return json({ counts: { 'voc.triage': rows.length } });
       const detailRow = rows.find((row) => url.pathname === `/vocs/${row.id}`);
@@ -176,8 +188,8 @@ it('skips stale cached tab refresh motion, then preserves motion and scroll for 
   await screen.findByRole('heading', { name: 'Queue item 2' });
   await waitFor(() => expect(client.isFetching()).toBe(0));
   client.setQueryData(
-    ['vocs', 'triage', undefined, 'high', undefined, undefined, undefined, undefined, undefined],
-    { items: rows },
+    ['vocs', 'triage', 'pages', { managedSystemId: undefined, tab: 'high', filters: undefined }],
+    { pages: [{ items: rows, page: { has_more: false } }], pageParams: [undefined] },
     { updatedAt: Date.now() - 60_000 },
   );
   environment.animate.mockClear();
@@ -209,4 +221,96 @@ it('skips stale cached tab refresh motion, then preserves motion and scroll for 
   await waitFor(() => expect(client.isFetching()).toBe(0));
   expect(screen.getByRole('button', { name: /VOC-3/ }).parentElement).toBe(container);
   expect(container.scrollTop).toBe(123);
+});
+
+it.each([true, false])('keeps the focused base row when the cold selected read settles (present: %s)', async (present) => {
+  const pin = deferred();
+  mount({ pin: () => pin.promise, initialItems: rows.filter((row) => row.id !== rows[1]?.id) });
+  const base = await screen.findByRole('button', { name: /VOC-1/ });
+  await waitFor(() => expect(client.isFetching({ queryKey: ['vocs', 'triage', 'selected'] })).toBe(1));
+  const scroller = base.parentElement;
+  if (!scroller) throw new Error('missing scroller');
+  base.focus();
+  scroller.scrollTop = 123;
+  await act(async () => { pin.resolve(json({ items: present ? rows.slice(1, 2) : [] })); });
+  await waitFor(() => expect(client.isFetching({ queryKey: ['vocs', 'triage'] })).toBe(0));
+  if (present) await screen.findByRole('heading', { name: 'Queue item 2' });
+  else await screen.findByTestId('triage-deeplink-missing');
+  expect(screen.getByRole('button', { name: /VOC-1/ }) === base).toBe(true);
+  expect(base.parentElement === scroller).toBe(true);
+  expect(base).toHaveFocus();
+  expect(scroller.scrollTop).toBe(123);
+});
+
+it.each(['area', 'system'] as const)('keeps the explicit panel identity through a %s change', async (scope) => {
+  const pin = deferred();
+  const { router, resolve } = mount({ pin: () => pin.promise });
+  await screen.findByRole('heading', { name: 'Queue item 2' });
+  if (scope === 'system') {
+    client.setQueryData(permissionCheckQueryKey({
+      capability: 'voc.triage', managedSystemId: 'bbbbbbbb-0000-4000-8000-00000000000b',
+    }), { state: 'approved', decision: { allow: true } });
+  }
+  await act(async () => {
+    await router.navigate({
+      to: '/vocs',
+      search: (prev: Record<string, unknown>) => ({
+        ...prev,
+        ...(scope === 'area'
+          ? { 'filter.analytics_area': 'aaaaaaaa-0000-4000-8000-00000000000a' }
+          : { managedSystem: 'bbbbbbbb-0000-4000-8000-00000000000b' }),
+      }),
+    });
+  });
+  await act(async () => { resolve(json({ items: rows.slice(2) })); });
+  await screen.findByRole('button', { name: /VOC-3/ });
+  await waitFor(() => expect(client.isFetching({ queryKey: ['vocs', 'triage', 'selected'] })).toBe(1));
+  expect(screen.queryByRole('button', { name: /분류 확정/ }) === null).toBe(true);
+  expect(screen.queryByRole('heading', { name: 'Queue item 3' }) === null).toBe(true);
+  await act(async () => { pin.resolve(json({ items: scope === 'area' ? rows.slice(1, 2) : [] })); });
+  if (scope === 'area') await screen.findByRole('heading', { name: 'Queue item 2' });
+  else {
+    await screen.findByTestId('triage-deeplink-missing');
+    expect(screen.queryByRole('button', { name: /분류 확정/ }) === null).toBe(true);
+  }
+});
+
+it('counts the visible rows in the partial footer after a pending action hides one', async () => {
+  const patch = deferred();
+  mount({ partial: true, patch: patch.promise });
+  await screen.findByRole('heading', { name: 'Queue item 2' });
+  expect(screen.getByText('4건 표시 중 · 더 있습니다.')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '낮음' }));
+  fireEvent.click(screen.getByRole('button', { name: /분류 확정/ }));
+  await screen.findByRole('heading', { name: 'Queue item 3' });
+  expect(screen.getByText('3건 표시 중 · 더 있습니다.')).toBeInTheDocument();
+  await act(async () => { patch.resolve(json({ updated_at: '2026-01-02T00:00:00.000Z' })); });
+});
+
+it.each([true, false])('retries only the selection after HTTP 503 (found: %s)', async (found) => {
+  const recovery = deferred();
+  let recover = false;
+  mount({
+    initialItems: rows.filter((row) => row.id !== rows[1]?.id),
+    pin: () => recover ? recovery.promise : json({ code: 'service.unavailable', message: 'failed' }, 503),
+  });
+  const row = await screen.findByRole('button', { name: /VOC-1/ });
+  const retry = await screen.findByRole('button', { name: '다시 시도' });
+  const frame = retry.closest('[tabindex="-1"]');
+  expect(screen.queryByRole('button', { name: /분류 확정/ }) === null).toBe(true);
+  const listRequests = () => vi.mocked(globalThis.fetch).mock.calls.map(([input]) =>
+    new URL(String(input), 'http://localhost')).filter((url) => url.pathname === '/vocs');
+  const before = listRequests().length;
+  recover = true;
+  retry.focus();
+  fireEvent.click(retry);
+  await waitFor(() => expect(listRequests()).toHaveLength(before + 1));
+  expect(listRequests().at(-1)?.searchParams.get('pin_voc_id')).toBe(rows[1]?.id);
+  expect(listRequests().filter((url) => !url.searchParams.has('pin_voc_id'))).toHaveLength(1);
+  expect(screen.getByRole('button', { name: /VOC-1/ }) === row).toBe(true);
+  expect(retry).toHaveFocus();
+  await act(async () => { recovery.resolve(json({ items: found ? rows.slice(1, 2) : [] })); });
+  if (found) await screen.findByRole('heading', { name: 'Queue item 2' });
+  else await screen.findByTestId('triage-deeplink-missing');
+  expect(document.activeElement === frame).toBe(true);
 });

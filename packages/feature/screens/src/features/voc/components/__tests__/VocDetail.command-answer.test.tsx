@@ -36,7 +36,7 @@ import {
 import { type HostSeam, HostSeamProvider } from '../../../../lib/host/host-seam';
 import { NAV_COUNTS_QUERY_KEY } from '../../../../lib/query/navCounts';
 import { tanstackHost } from '../../../../test/host-adapters/lib/host/tanstack-host';
-import { useVocList } from '../../hooks/useVocList';
+import { useTriagePages } from '../../hooks/useTriagePages';
 import { useVocListPages } from '../../hooks/useVocListPages';
 import { isVocRecordDeciding, VOC_REFUSAL_DECISION_LIMIT_MS } from '../../hooks/withdrawVocRecord';
 import { useVocDetailParts } from '../detail/useVocDetailParts';
@@ -226,7 +226,7 @@ function OperatorDetail({ vocId, onClose = () => undefined }: { vocId: string; o
 
 function ListsAndOperatorDetail({ vocId, onClose = () => undefined }: { vocId: string; onClose?: () => void }) {
   const inbox = useVocListPages({ view: 'inbox' });
-  const triage = useVocList({ view: 'triage' });
+  const triage = useTriagePages({ view: 'triage' });
   const my = useVocListPages({ view: 'my' });
   const inboxItems = inbox.data?.pages.flatMap((p) => p.items) ?? [];
   const triageItems = triage.data?.items ?? [];

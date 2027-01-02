@@ -106,7 +106,7 @@ export default function EquipmentMaster() {
     />
   ), [m, columns, filterKey, focus, tableUrlState, loadPage, onPageReadyChange, search, rowAction, bulkSelectionActions, bulkActions, exportOptions, clearButton]);
 
-  return <PlatformPage description={m('equipmentMasterEquipmentAttributesValidityChangeHistoryReadOnly')}>
+  return <PlatformPage readOnly>
     <ManagementLayout
       drawer={focus && <EquipmentMasterDrawer key={focus} focus={focus} q={q} conditions={conditions} tableInvalid={tableInvalid}
         listReady={readyListQuery === listQuery} list={list} />}

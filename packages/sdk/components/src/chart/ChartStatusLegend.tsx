@@ -4,8 +4,10 @@ import { CHART_MARKS } from './chartMarks';
 import type { ChartStatus } from './chartStatus';
 import { statusColor, statusGlyph, statusKey } from './chartStatus';
 
-/** The space between the entries of every chart legend: 12px along a line, 4px between lines. */
-export const CHART_LEGEND_GAPS = 'gap-x-3 gap-y-1';
+/** The vertical space between the lines of every chart legend: 8px (with 16px text, 24px pitch). */
+export const CHART_LEGEND_LINE_GAP = 'gap-y-2';
+/** The space between the entries of every chart legend: 12px along a line, 8px between lines. */
+export const CHART_LEGEND_GAPS = `gap-x-3 ${CHART_LEGEND_LINE_GAP}`;
 /** A legend row, which wraps between its entries. */
 export const CHART_LEGEND_ROW = `flex flex-wrap items-center ${CHART_LEGEND_GAPS}`;
 /** One entry of a legend: its mark, 4px, its text. A checkbox stands in the entry as a mark does. */

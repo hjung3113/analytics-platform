@@ -797,13 +797,32 @@ describe.skipIf(!runIntegration)('POST /survey-responses/:id/create-finding (#18
     });
   });
 
-  it('returns byte-identical 404 bodies for missing, cross-workspace, no-read, and no-personal probes with zero side effects', async () => {
+  it('refuses a guarded create for a response outside the poor outcome classifier', async () => {
+    const source = await seed();
+    const creator = await actor();
+    for (const permission of ['survey.read', 'survey.read_personal_responses', 'finding.manage'])
+      await grant(creator.id, permission, source.msId);
+    const before = await counts(source.responseId);
+    const key = randomUUID();
+    const result = await post(creator.cookie, source.responseId, {
+      severity: 'medium', approved_excerpt_ids: [], only_if_open: true,
+    }, key);
+    expect(result.statusCode).toBe(409);
+    expect(result.json()).toMatchObject({
+      code: 'conflict.stale_write', detail: { failure_code: 'action_no_longer_available' },
+    });
+    expect(await counts(source.responseId)).toEqual(before);
+    const receipt = await migrateHandle.pool.query('select key from core.idempotency_keys where key=$1', [key]);
+    expect(receipt.rows).toEqual([]);
+  });
+
+  it.each([{}, { only_if_open: true }])('returns byte-identical 404 bodies for missing, cross-workspace, no-read, and no-personal probes with zero side effects (%j)', async (condition) => {
     const source = await seed();
     const noRead = await actor();
     const noPersonal = await actor();
     const foreign = await seedForeignResponse();
     await grant(noPersonal.id, 'survey.read', source.msId);
-    const body = { severity: 'medium', approved_excerpt_ids: [] };
+    const body = { severity: 'medium', approved_excerpt_ids: [], ...condition };
     const responses = await Promise.all([
       post(adminCookie, randomUUID(), body),
       post(adminCookie, foreign, body),

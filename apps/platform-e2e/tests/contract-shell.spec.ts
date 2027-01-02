@@ -110,18 +110,15 @@ test.describe('셸 sticky 계약 (06 §7)', () => {
     // The star's accessible name flips between 화면을 즐겨찾기에 추가/화면을 즐겨찾기에서 제거 with aria-pressed.
     const star = header.getByRole('button', { name: /즐겨찾기/ });
     const trust = header.getByRole('button', { name: '데이터 신뢰' });
-    const description = header.getByRole('button', { name: /물리 점유율/ });
+    await expect(header.getByRole('button', { name: /물리 점유율/ })).toHaveCount(0);
     const noOverlap = (a: { x: number; y: number; width: number; height: number }, b: { x: number; y: number; width: number; height: number }) =>
       a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y;
     await waitForFiniteAnimations(page.getByRole('dialog', { name: /설비 요약/ }));
     const starBox = await star.boundingBox();
     const trustBox = await trust.boundingBox();
-    const descriptionBox = await description.boundingBox();
     expect(starBox).not.toBeNull();
     expect(trustBox).not.toBeNull();
-    expect(descriptionBox).not.toBeNull();
     expect(noOverlap(starBox!, trustBox!)).toBe(true);
-    expect(noOverlap(descriptionBox!, trustBox!)).toBe(true);
     await expect.poll(() => star.evaluate(el => {
       const rect = el.getBoundingClientRect();
       const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
@@ -870,35 +867,32 @@ test.describe('플랫폼 홈 · 전역 화면 (ADR-0028, ADR-0070)', () => {
     await evidence(page, testInfo, 'viewer-home-global');
   });
 
-  test('mock 홈에서 내 담당 아래에 즐겨찾기를, 오른쪽에 최근 방문을 표시한다 (#4380)', async ({ page }) => {
+  test('mock 홈에서 확인된 할 일 없음과 최근 방문·즐겨찾기 배치를 표시한다 (#4694)', async ({ page }) => {
     await signInAs(page, 'viewer');
     await page.goto('/home');
     await expect(page.getByRole('heading', { name: '플랫폼 홈' })).toBeVisible();
-    await expect(page.getByRole('heading', { name: '즐겨찾기' })).toBeVisible();
-    await expect(page.getByRole('region', { name: '내 할 일' })).toHaveCount(0);
+    const todo = page.getByRole('region', { name: '내 할 일' });
+    await expect(todo.getByText('할 일이 없습니다')).toBeVisible();
+    await expect(todo.getByRole('link')).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: '즐겨찾기' })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: '최근 방문' })).toHaveCount(0);
     await expect(page.getByText('실서버 필요')).toHaveCount(0);
-    // Recent visits stays beside assignments with its empty message, so the first row has no blank half.
-    const emptyRecent = page.getByRole('heading', { name: '최근 방문' }).locator('xpath=ancestor::section[1]');
-    await expect(emptyRecent.getByText('최근 방문한 화면이 없습니다.')).toBeVisible();
-    const assignments = page.getByRole('region', { name: '내 담당 개선 아이템' });
-    await expect(assignments.getByText('담당 건수 없음')).toBeVisible();
-    await expect(assignments.getByRole('link', { name: '내 담당 목록 열기 · 내 담당 개선 아이템 0건' })).toHaveAttribute('href', /view=mine/);
 
     await page.evaluate(() => {
       localStorage.setItem('platform:recent:viewer', JSON.stringify([{ menuId: 'metric-catalog', url: '/bravo/metric-catalog', at: Date.now() }]));
+      localStorage.setItem('platform:favorites:viewer', JSON.stringify(['metric-catalog']));
     });
     await page.reload();
-    await expect(page.getByRole('heading', { name: '플랫폼 홈' })).toBeVisible();
+    await expect(todo.getByText('할 일이 없습니다')).toBeVisible();
     const systems = await page.getByRole('region', { name: '업무 시스템' }).boundingBox();
-    const assigned = await page.getByRole('region', { name: '내 담당 개선 아이템' }).boundingBox();
+    const assigned = await todo.boundingBox();
     const recent = await page.getByRole('heading', { name: '최근 방문' }).locator('xpath=ancestor::section[1]').boundingBox();
     const favorites = await page.getByRole('heading', { name: '즐겨찾기' }).locator('xpath=ancestor::section[1]').boundingBox();
     expect(Math.abs(assigned!.y - recent!.y)).toBeLessThan(2);
     expect(assigned!.x + assigned!.width).toBeLessThanOrEqual(recent!.x);
-    expect(assigned!.y + assigned!.height).toBeLessThanOrEqual(favorites!.y);
-    expect(Math.abs(assigned!.x - favorites!.x)).toBeLessThan(2);
-    expect(favorites!.x + favorites!.width).toBeLessThanOrEqual(recent!.x);
-    expect(Math.max(favorites!.y + favorites!.height, recent!.y + recent!.height)).toBeLessThanOrEqual(systems!.y);
+    expect(recent!.y + recent!.height).toBeLessThanOrEqual(favorites!.y);
+    expect(Math.abs(recent!.x - favorites!.x)).toBeLessThan(2);
+    expect(Math.max(favorites!.y + favorites!.height, assigned!.y + assigned!.height)).toBeLessThanOrEqual(systems!.y);
   });
 
   test('홈의 도구 진입은 설비 Top View라는 이름의 목록 링크다 (#1998)', async ({ page }) => {

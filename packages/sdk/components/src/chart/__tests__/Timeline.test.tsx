@@ -2434,6 +2434,27 @@ it.each([
   }
 });
 
+it('scrolls a long timeline help with the keys of its button and leaves the plot where it is', async () => {
+  const view = new TimelineViewStore({ time: [20 * S, 300 * S] }); shown({ view });
+  const before = view.get();
+  const scrollSpy = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(400);
+  const clientSpy = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(120);
+  try {
+    const trigger = zoomTool('조작 방법');
+    act(() => trigger.focus());
+    await screen.findByRole('tooltip');
+    fireEvent.keyDown(trigger, { key: 'End' });
+    expect(document.querySelector('[data-scrolled-by-button]')!.scrollTop).toBe(280);
+    expect(trigger).toHaveFocus();
+    expect(view.get()).toEqual(before);
+    fireEvent.keyDown(trigger, { key: 'Escape' });
+    expect(screen.queryByRole('tooltip')).toBeNull();
+  } finally {
+    scrollSpy.mockRestore();
+    clientSpy.mockRestore();
+  }
+});
+
 it.each(['plot', 'axis', 'names'])('makes one view step when releasing a drag on %s', part => {
   const view = new TimelineViewStore({ time: [20 * S, 300 * S] }); shown({ view });
   const before = view.get();

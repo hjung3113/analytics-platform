@@ -100,13 +100,11 @@ it.each([
   expect(Object.fromEntries(triage)).toMatchObject({ focus: ROW.id, area: AREA, managedSystem: SYSTEM });
   expect(await screen.findByText('심각도 결정', undefined, LAZY_MOUNT_WAIT)).toBeTruthy();
   expect(screen.getByRole('heading', { name: ROW.title })).toBeTruthy();
+  // The list is read once, without the selected record. That record has one read of its own, in the same scope.
+  const scope = { view: 'triage', tab: requestTab, managed_system_id: SYSTEM, 'filter.analytics_area': AREA };
   expect(triageQueries.map(query => Object.fromEntries(query))).toEqual([
-    expect.objectContaining({
-      tab: requestTab,
-      managed_system_id: SYSTEM,
-      'filter.analytics_area': AREA,
-      pin_voc_id: ROW.id,
-    }),
+    scope,
+    { ...scope, limit: '1', pin_voc_id: ROW.id },
   ]);
 
   window.history.back();

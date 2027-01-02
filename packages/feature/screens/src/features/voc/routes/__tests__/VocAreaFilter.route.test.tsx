@@ -452,7 +452,7 @@ it('undo across Area restores only the original VOC and preserves the remaining 
     ),
   );
   await screen.findByRole('button', { name: /VOC-A01/ });
-  await waitFor(() => expect(listQuery()?.pin_voc_id).toBe(NEXT_ID));
+  expect(listQuery()?.pin_voc_id).toBeUndefined();
   expect(screen.getByRole('button', { name: /VOC-A02/ })).toHaveAttribute('aria-selected', 'true');
   expect(mounted?.router.state.location.search.selected).toBe(NEXT_ID);
   expect(urlArea()).toBeUndefined();

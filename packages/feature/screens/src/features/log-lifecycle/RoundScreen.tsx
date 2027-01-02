@@ -297,11 +297,12 @@ function StandaloneRoundFrame(frame: RoundFrameReadProps & { gate: ReturnType<ty
     hasReadAnswer(project) ? project.value.model?.code ?? tx(projectText.unknownModel) : tx(projectText.unknownModel),
     exactRound.value?.seq));
   return props.ui.page({
-    title, description: view === 'source' && active?.round ? tx(roundText.sourceInfo(active.round.sampleSet.files.length)) : undefined,
+    title,
     crumbs: [{ projectId: props.projectId }],
     primaryAction: props.canGate === true && !!active && !hold.holding ? { label: tx(roundText.gateDecision), onSelect: openGate } : undefined,
     actionReturnFocusRef: returnFocusRef, layout: 'fill', trust: { reasons: [], completedAt: active ? round.completedAt : null },
     children: <RoundWriteHold.Provider value={hold.writes}>
+      {view === 'source' && active && <p className="shrink-0 text-xs text-text-secondary">{tx(roundText.sourceInfo(active.round.sampleSet.files.length))}</p>}
       {pageBody || <HeldRegion ui={region} subject={exactRound} outcome={outcome}>{() => null}</HeldRegion>}
     </RoundWriteHold.Provider>,
   });

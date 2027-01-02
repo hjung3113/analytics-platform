@@ -3,7 +3,7 @@ import { cn } from '@ap/ui';
 import { useMessages } from '@ap/kernel';
 import { ChartOverflowPopover } from '../analysisChartFrameParts';
 import { elementTextFont, measureChartText, useChartFontGeneration } from '../chartTextMeasure';
-import { CHART_LEGEND_ITEM } from '../ChartStatusLegend';
+import { CHART_LEGEND_ITEM, CHART_LEGEND_LINE_GAP } from '../ChartStatusLegend';
 import { CHART_MESSAGES } from '../messages';
 
 export type TimelineLegendEntry = {
@@ -164,7 +164,7 @@ export function TimelineLegend({
                 </button>
               }
             >
-              <div className="flex flex-col items-start gap-1.5 t-caption text-text-secondary">
+              <div className={cn('flex flex-col items-start t-caption text-text-secondary', CHART_LEGEND_LINE_GAP)}>
                 {hidden.map(entry => (
                   <span key={entry.key} className={CHART_LEGEND_ITEM}>
                     {entry.sample}
