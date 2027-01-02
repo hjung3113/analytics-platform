@@ -196,7 +196,8 @@ export function HighlightWindow(props: HighlightWindowProps) {
     const readSize = () => boxes.map(box => `${box.clientWidth}x${box.clientHeight}`).join();
     let size = readSize();
     // Decided by who scrolled, not by what is in sight: the sticky controls over a row can change after the scroll that hid it.
-    let byHand = false;
+    const panes = [body, list, lines.parentElement];
+    let handOn: typeof panes = [];
     let scrolledByHand = false;
     const keyboardTarget = () => {
       const focused = body.ownerDocument.activeElement;
@@ -205,12 +206,13 @@ export function HighlightWindow(props: HighlightWindowProps) {
     };
     const onHand = (event: Event) => {
       // A press counts on a scrollbar only, whose target is the pane itself.
-      if (event.type !== 'pointerdown' || [body, list, lines.parentElement].some(pane => pane === event.target)) byHand = true;
+      const under = event.target as Node;
+      if (event.type !== 'pointerdown' || panes.some(pane => pane === under)) handOn = panes.filter(pane => pane?.contains(under));
     };
-    const onKeyboard = () => { byHand = false; scrolledByHand = false; };
-    // A scroll that comes while a new layout still waits for the observer says nothing about the person.
+    const onKeyboard = () => { handOn = []; scrolledByHand = false; };
+    // The hand was on the pane that scrolled, and what the keyboard is on is in it. A new layout meanwhile changes nothing about that.
     const onScroll = (event: Event) => {
-      if (byHand && readSize() === size && event.target instanceof Node && event.target.contains(keyboardTarget())) scrolledByHand = true;
+      if (handOn.some(pane => pane === event.target && pane?.contains(keyboardTarget()))) scrolledByHand = true;
     };
     const observer = new ResizeObserver(() => {
       const next = readSize();

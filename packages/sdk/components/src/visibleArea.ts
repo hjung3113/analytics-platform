@@ -50,7 +50,7 @@ export function showsInScroll(element: Element): boolean {
       const height = node.clientHeight;
       const paneTop = node.getBoundingClientRect().top + node.clientTop;
       const covered = (side: 'Top' | 'Bottom') =>
-        sticky ? 0 : inset(style[`scrollPadding${side}`], height) + inset(margin?.[`scrollMargin${side}`], height);
+        sticky ? 0 : Math.max(0, inset(style[`scrollPadding${side}`], height)) + inset(margin?.[`scrollMargin${side}`], height);
       top = Math.max(top, paneTop + covered('Top'));
       bottom = Math.min(bottom, paneTop + height - covered('Bottom'));
       sticky = false;

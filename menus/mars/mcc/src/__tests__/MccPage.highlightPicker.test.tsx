@@ -470,7 +470,8 @@ describe('MCC name picker (#4922)', () => {
     ['leaves the list where the person scrolled it when a message takes room', 400, 0],
     // The kind strip comes to stand over the option only after this scroll, so a look at the option would call it in sight.
     ['leaves the list where one scroll put the option behind the kind strip', 54, 0],
-  ])('%s', (_, optionTop, reveals) => {
+    ['leaves the list where the person scrolled it while the message already took room', 400, 0, 'late'],
+  ])('%s', (_, optionTop, reveals, delivery = 'before') => {
     const observed: { target: Element; callback: ResizeObserverCallback }[] = [];
     vi.stubGlobal('ResizeObserver', class {
       constructor(private callback: ResizeObserverCallback) {}
@@ -495,6 +496,7 @@ describe('MCC name picker (#4922)', () => {
     option.getBoundingClientRect = () => new DOMRect(0, optionTop, 320, 28);
     act(() => {
       if (reveals === 0) list.dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
+      if (delivery === 'late') listHeight = 230;
       list.dispatchEvent(new Event('scroll'));
     });
     listHeight = 230;
