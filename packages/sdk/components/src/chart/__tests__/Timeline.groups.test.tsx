@@ -1241,32 +1241,60 @@ describe('moving windows without bar names', () => {
     act(() => { view.set({ time: [0, 321 * S] }); });
     flush();
     expect(plans.mock.results.at(-1)?.value.kind).toBe('windows');
-    const strokes = (target: Element | null) => {
-      let color: unknown;
-      return ops(target).flatMap(([op, value]) => { if (op === '=strokeStyle') color = value; return op === 'strokeRect' ? [color] : []; });
-    };
-    return { draws, owners: updates.mock.calls.some(call => call[5]), edges: strokes(canvas()), outlines: strokes(region().querySelector('canvas.pointer-events-none')) };
+    return { draws, owners: updates.mock.calls.some(call => call[5]), strokes: strokes(canvas()), outlines: strokes(region().querySelector('canvas.pointer-events-none')) };
+  }
+  /** The colour of each stroked box. */
+  function strokes(target: Element | null) {
+    let color: unknown;
+    return ops(target).flatMap(([op, value]) => { if (op === '=strokeStyle') color = value; return op === 'strokeRect' ? [color] : []; });
   }
   const filled = (...fills: `#${string}`[]): TimelinePaint => ({ ...sampledPaint, palette: fills.map((colorHex, i) => ({ colorToken: 'chart-remainder', colorHex, label: `Color ${i}`, emphasis: i > 0 })) });
-
-  it('keeps the edge of a fill like the surface, read from the shown pixels alone', () => {
-    const { draws, owners, edges } = move(filled('#ffffff', '#ffffff'));
-    expect(edges.length).toBeGreaterThan(0);
-    expect(owners).toBe(false);
-    expect(draws).not.toHaveBeenCalled();
-  });
+  const outline = 'rgb(20,40,160)', card = 'rgb(255,255,255)';
 
   it.each([
-    ['#1428a0', '#00b4ff', 'rgb(255,255,255)'],
-    ['#00b4ff', '#1428a0', 'rgb(20,40,160)'],
-  ] as const)('outlines a covered bar against the %s fill that covers it, not its own %s', (cover, own, color) => {
+    ['#ffffff', '#ffffff', [outline]],
+    ['#9cc9fa', '#00b4ff', [outline]],
+    ['#1428a0', '#00b4ff', [outline, card]],
+    ['#00b4ff', '#1428a0', [outline, card]],
+  ] as const)('reads nothing more for %s under %s, and strokes only the outline of the chosen bar', (own, cover, expected) => {
     const both = { ...chunk, start: Float64Array.of(10 * S, 10 * S), end: Float64Array.of(200 * S, 200 * S), barId: (i: number) => itemAt(['under', 'over'], i) };
-    const { draws, outlines } = move({ ...filled(own, cover), colorOf: new Map([['k', Uint8Array.of(0, 1)]]) }, {
+    const moved = move({ ...filled(own, cover), colorOf: new Map([['k', Uint8Array.of(0, 1)]]) }, {
       data: { ...data, chunks: [both] }, rows: { rows: plain.rows, placements: new Map([['k', { row: Uint32Array.of(0, 0) }]]) },
       selectedBarId: 'under',
     }, new TimelineViewStore({ rowHeight: 7 }));
-    expect(outlines).toEqual([color]);
-    expect(draws).not.toHaveBeenCalled();
+    expect(moved.strokes).toEqual([]);
+    expect(moved.outlines).toEqual(expected);
+    expect(moved.owners).toBe(false);
+    expect(moved.draws).not.toHaveBeenCalled();
+  });
+
+  it.each([[[0, 424 * S], 'exact'], [[0, 320 * S], 'windows']] as const)('shows at every pixel the fill of the bar the pointer finds there (view %j, %s)', (time, kind) => {
+    const create = moving.createTimelineMoving, plans = vi.fn<ReturnType<typeof create>['plan']>();
+    vi.spyOn(moving, 'createTimelineMoving').mockImplementation(() => {
+      const planner = create(1);
+      return { ...planner, plan: plans.mockImplementation(planner.plan) };
+    });
+    const render = vi.spyOn(renderers, 'createTimelineRenderer'), view = new TimelineViewStore({ rowHeight: 20 });
+    // A white bar stands just before two emphasised bars that overlap, all within the two columns of a shortest bar.
+    const near = { ...chunk, start: Float64Array.of(10 * S, 10.1 * S, 10.15 * S), end: Float64Array.of(10.1 * S, 10.3 * S, 10.4 * S) };
+    samplePlot = true;
+    shown({ view, height: 78, paint: { ...filled('#ffffff', '#00b4ff'), colorOf: new Map([['k', Uint8Array.of(0, 1, 1)]]) },
+      data: { ...data, chunks: [near] }, rows: { rows: plain.rows, placements: new Map([['k', { row: Uint32Array.of(0, 0, 0) }]]) } });
+    const on = canvas() as HTMLCanvasElement;
+    if (kind === 'windows') {
+      blits.delete(on);
+      act(() => { view.set({ time }); }); flush();
+      expect(plans.mock.results.at(-1)?.value.kind).toBe('windows');
+    }
+    const renderer = render.mock.results.at(-1)?.value, image = drawnPixels(on), found = new Set<number>();
+    for (let y = 0; y < 20; y++) for (let x = GUTTER; x < GUTTER + 40; x++) {
+      const owner = renderer.barAtPoint(x + 0.5, y + 0.5);
+      // Red bytes: the card, the white bar as it is painted, the emphasised bars.
+      expect(image[y * on.width + x], `${x},${y}`).toBe(owner ? itemAt([205, 0, 0], owner.bar) : 255);
+      if (owner) found.add(owner.bar);
+    }
+    expect([...found]).toEqual(expect.arrayContaining([1, 2]));
+    expect(strokes(on)).toEqual([]);
   });
 });
 

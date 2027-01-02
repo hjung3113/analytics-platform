@@ -5,7 +5,7 @@ import { reportChartUnavailable } from '../ChartUnavailable';
 import { CHART_MESSAGES } from '../messages';
 import type { TimelineData, TimelinePaint, TimelineRows } from '../timelineTypes';
 import { countOverview, overviewDeviceRow, paintOverview, type OverviewInk, type OverviewScratch } from './timelineOverviewPixels';
-import { backgroundUnder, timelineOverviewAlphaFloors } from './timelinePalette';
+import { timelineOverviewAlphaFloors } from './timelinePalette';
 import type { OverviewEnvironment } from './timelineRenderer';
 import type { EmptyTime } from './timelineTimes';
 
@@ -68,17 +68,20 @@ export const TimelineOverviewPicture = memo(function TimelineOverviewPicture({ d
     const tokens = basis.paint.palette;
     if (palette.current?.tokens !== tokens || palette.current.environment !== environment) {
       try {
-        const { pixelColor, edgePixel } = environment;
-        const pixel = ({ colorToken, colorVariable, colorHex }: (typeof tokens)[number], soft = false) =>
-          colorHex ? pixelColor(colorToken, soft, colorVariable, colorHex)
+        const { pixelColor } = environment;
+        const resolved = new Map<string, number>();
+        const pixel = ({ colorToken, colorVariable, colorHex }: Omit<(typeof tokens)[number], 'label' | 'emphasis'>, soft = false) => {
+          const key = `${colorHex}:${colorVariable}:${colorToken}:${soft}`;
+          const color = resolved.get(key) ?? (colorHex ? pixelColor(colorToken, soft, colorVariable, colorHex)
             : colorVariable ? pixelColor(colorToken, soft, colorVariable)
-            : soft ? pixelColor(colorToken, true) : pixelColor(colorToken);
-        const surface = backgroundUnder(element);
+            : soft ? pixelColor(colorToken, true) : pixelColor(colorToken));
+          resolved.set(key, color);
+          return color;
+        };
         const solid = tokens.map(entry => pixel(entry));
         palette.current = {
-          tokens, environment, alphaFloors: timelineOverviewAlphaFloors(tokens, solid),
-          colors: tokens.length ? tokens.map((entry, i) => entry.soft ? pixel(entry, true) : itemAt(solid, i)) : [pixelColor('chart-remainder')],
-          edges: tokens.map(entry => edgePixel?.(entry, surface)),
+          tokens, environment, fallback: pixel({ colorToken: 'chart-remainder' }), alphaFloors: timelineOverviewAlphaFloors(tokens, solid),
+          colors: tokens.map((entry, i) => entry.soft ? pixel(entry, true) : itemAt(solid, i)),
         };
       } catch (cause) {
         reportChartUnavailable(cause);

@@ -1,7 +1,7 @@
 import { itemAt } from '../../itemAt';
 import type { TimelineChunk, TimelinePaint } from '../timelineTypes';
 import type { TimelineLayout } from './timelineLayout';
-import { edgeColumns, bandsOf, barLineBox, barSpan, drawStrip, lineBox, rowBars, rankedPixel, rowBox, rowClass, rowWeight, stripWeight, visibleRows, type BarPlace, type Strip, type StripFills, type StripFrame, type Columns } from './timelineStrip';
+import { edgeColumns, bandsOf, barLineBox, barSpan, drawStrip, lineBox, rowBars, rowBox, rowClass, rowWeight, stripWeight, visibleRows, type BarPlace, type Strip, type StripFrame, type Columns } from './timelineStrip';
 import { atRestingScale, createWindows, edgeOf, levelFor, originOf, RESTING_LEVEL, restingOf, stepOf, WINDOW_EDGE, WINDOW_STEPS, windowsIn, windowTime, type WindowGrid, type WindowPlace } from './timelineWindows';
 
 const LIMIT = 40_000;
@@ -19,10 +19,6 @@ type Exact = { kind: 'exact'; weighed: number };
 export type WindowPicture = {
   kind: 'windows'; level: number; weighed: number; windows: MovingWindow[]; row: (row: number) => Strip;
   nameRows: () => Iterable<Strip>;
-  /** The shown pixels of each row, without the bars that own them. */
-  fillRows: () => Iterable<StripFills>;
-  /** The palette number shown in a column of a row at a CSS y, or -1. */
-  fillAt: (row: number, column: number, y: number) => number;
   boxes: (place: BarPlace) => { x: number; y: number; width: number; height: number }[];
   /** The shown columns that sample `edgeColumns` of the windows. */
   edgeColumns: (place: BarPlace, edge: 'start' | 'end') => Columns[];
@@ -229,24 +225,12 @@ export function createTimelineMoving(limit = LIMIT) {
     return {
       kind: 'windows', level, windows: shown, weighed,
       row(row: number) {
-        if (kept?.lines[0]?.row !== row) kept = sampleRow(layout, hits, frame, shown, row);
+        if (kept?.lines[0]?.row !== row) kept = sampleRow(layout, hits, frame, shown, row, keepOwners);
         return kept;
       },
       *nameRows() {
         if (!keepOwners) return;
-        for (let row = visible.first; row < visible.last; row++) yield sampleRow(layout, hits, frame, shown, row);
-      },
-      *fillRows() {
-        for (let row = visible.first; row < visible.last; row++) yield sampleRow(layout, hits, frame, shown, row, false);
-      },
-      fillAt(row, column, y) {
-        const window = shown.find(({ left, right }) => column >= left && column < right), record = window?.records.get(row);
-        if (!window || !record) return -1;
-        const at = y * frame.dpr;
-        const band = bandsOf(record.lines.map(({ line, count }) => ({ row, line, count, ...lineBox(frame, row, line, count) })))
-          .find(({ top, height }) => at >= top && at < top + height);
-        if (!band) return -1;
-        return (record.pixels[rankedPixel(record.pixels, record.scores ?? NO_SCORES, WINDOW_STEPS + 2 * window.edge, band.lines, sourceAt(window, column))] ?? 0) - 1;
+        for (let row = visible.first; row < visible.last; row++) yield sampleRow(layout, hits, frame, shown, row, true);
       },
       boxes: place => windowBoxes(layout, frame, shown, place),
       edgeColumns: (place, edge) => windowEdge(frame.columns, shown, place, edge),
@@ -274,19 +258,13 @@ export function createTimelineMoving(limit = LIMIT) {
   };
 }
 
-// A record of one line has nothing to rank.
-const NO_SCORES = new Int32Array();
-/** The source column of a window that a shown column samples. */
-const sourceAt = ({ left, right, edge }: MovingWindow, x: number) => edge + Math.floor((x + 0.5 - left) * WINDOW_STEPS / (right - left));
-
-/** A row as it is shown. Without kept owners the windows are painted again for it, unless only its fills are asked for. */
-function sampleRow(layout: TimelineLayout, paint: TimelinePaint, frame: StripFrame, windows: readonly ShownWindow[], row: number, owned = true): Strip {
+function sampleRow(layout: TimelineLayout, paint: TimelinePaint, frame: StripFrame, windows: readonly ShownWindow[], row: number, keepOwners: boolean): Strip {
   const { columns: width } = frame;
   const lines: Strip['lines'] = [], offsets = new Map<number, number>();
   const parts = windows.map(window => {
-    const record = window.records.get(row);
-    const strip = record && (record.owners || !owned) ? {
-      ...record, width: WINDOW_STEPS + 2 * window.edge,
+    const record = keepOwners ? window.records.get(row) : undefined;
+    const strip = record?.owners ? {
+      ...record, width: WINDOW_STEPS + 2 * window.edge, owners: record.owners,
     } : drawStrip(layout, paint, window.frame, undefined, undefined, row);
     const slots = strip.lines.map(({ line, count }) => {
       const key = count * 256 + line;
@@ -300,19 +278,23 @@ function sampleRow(layout: TimelineLayout, paint: TimelinePaint, frame: StripFra
     });
     return { window, strip, slots };
   });
-  const pixels = new Uint8Array(lines.length * width), scores = new Int32Array(pixels.length), owners = new Uint32Array(owned ? pixels.length : 0);
-  for (const { window, strip, slots } of parts) for (const [line, dest] of slots.entries()) {
-    const source = line * strip.width;
-    for (let x = Math.max(0, window.left), end = Math.min(width, window.right); x < end; x++) {
-      const at = source + sourceAt(window, x);
+  const pixels = new Uint8Array(lines.length * width), scores = new Int32Array(pixels.length), owners = new Uint32Array(pixels.length);
+  for (const { window: { left, right, edge }, strip, slots } of parts) for (const [line, dest] of slots.entries()) {
+    const source = line * strip.width + edge;
+    for (let x = Math.max(0, left), end = Math.min(width, right); x < end; x++) {
+      const at = source + Math.floor((x + 0.5 - left) * WINDOW_STEPS / (right - left));
       pixels[dest + x] = itemAt(strip.pixels, at);
       scores[dest + x] = strip.scores?.[at] ?? 0;
-      if (owned) owners[dest + x] = strip.owners?.[at] ?? 0;
+      owners[dest + x] = itemAt(strip.owners, at);
     }
   }
   const sample = (px: number) => {
-    const window = windows.find(({ left, right }) => px >= left && px < right);
-    return window ? { frame: window.frame, px: sourceAt(window, px) } : null;
+    for (const { left, right, edge, frame: windowFrame } of windows) {
+      if (px >= left && px < right) {
+        return { frame: windowFrame, px: edge + Math.floor((px + 0.5 - left) * WINDOW_STEPS / (right - left)) };
+      }
+    }
+    return null;
   };
   return { layout, paint, frame, width, lines, pixels, scores, owners, bands: bandsOf(lines), whole: true, sample, spare: null, spareScores: null, spareOwners: null };
 }

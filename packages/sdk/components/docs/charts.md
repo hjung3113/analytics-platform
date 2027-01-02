@@ -174,7 +174,7 @@ const view = useTimelineView({ initial: { time: [from, to] }, tabKey: 'motions' 
 - `useTimelineView({ initial: { rowHeight: 40 }, timeOf: view })`는 `view`와 시간과 되돌리기 기록을 공유하고 각 보기의 행은 따로 유지한다. 처음 시간은 공유하는 원래 보기에 지정한다.
 - `barActions`에 `label`, `title`, `items`를 주면 우클릭, Shift+F10, 선택 요약 단추(`summaryButton: false`로 숨길 수 있음)로 같은 메뉴를 연다. `onOpen`은 막대 위치를 받고, `onClose`에서 메뉴가 쓰던 읽기를 놓을 수 있다. 동작의 `revision`이 바뀌면 메뉴를 닫는다. `selectionActions`에는 선택 요약의 추가 제어를, `toolbarStart`에는 제목 바로 뒤의 선택 제어를 둔다.
 - `view.recordUndo?.(undo, signal, id)`의 `id`는 선택 값이다. 주어진 `symbol`로 `view.undoRecorded?.(id)`를 호출하면 그 걸음만 되돌리고, 걸음이 없으면 `false`를 돌려준다. `view.undo?.()`는 가장 최근의 소비자 동작이나 보기 이동을 한 걸음 되돌린다. [기록의 순서와 수명](../../../../docs/contract/chart/16-08-bar-actions.md)을 따른다. 막대를 탐색할 때는 기본 `view.revealBar(id)`로 기록 없이 이동한다.
-- 사람이 고른 팔레트 색은 `colorHex`로 넘긴다. `colorVariable`은 공백으로 나눈 0~255 정수 세 개를 담는다. [막대 동작 계약](../../../../docs/contract/chart/16-08-bar-actions.md)의 우선순위와 연한 색을 적용한 RGB 값은 `timelinePaletteRgb`로 읽는다.
+- 사람이 고른 팔레트 색은 `colorHex`로 넘긴다. `colorVariable`은 공백으로 나눈 0~255 정수 세 개를 담는다. [막대 동작 계약](../../../../docs/contract/chart/16-08-bar-actions.md)의 우선순위, 연한 색, 고른 색과 바탕의 구별을 적용한 RGB 값은 `timelinePaletteRgb`로 읽는다.
 - `tabKey`는 화면의 시간선마다 다른 이름이다. 주 탭을 바꿔도 그 탭이 살아 있는 동안 보기와 되돌리기 기록을 보존한다. 생략하면 훅을 부른 컴포넌트와 함께 끝난다.
 - 따라가는 패널은 `view.subscribe(listener, { when: 'settled' })`를, 이동 기록은 `view.onMove(({ phase, by, state }) => …)`를 쓴다. 변경이 끝난 뒤 받는 알림에서 `view.set`을 호출하는 방법은 [보기 알림](../../../../docs/contract/chart/16-08-timeline-view-and-hits.md#보기-알림)을 따른다.
 - 시간 축 산점도(`TimeScatterSpec`)는 `timeView: view`를 넘기면 React 렌더링 없이 멈춘 뒤의 기간을 따른다. 전체 기간 띠의 창을 끌 때는 움직이는 기간을 따른다. 휠을 한 눈금만 돌리면 밝기를 유지한다. 옛 기간을 그리는 상태가 이어지면 투명도가 0.4로 낮아진다. 동작 줄이기를 켜면 전환 효과 없이 밝기가 바뀐다.

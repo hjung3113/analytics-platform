@@ -503,11 +503,17 @@ export function Timeline(props: TimelineProps) {
     }
   }, [data.chunks, selectedId, chosen]);
   const chosenBar = chosen ?? unplacedBar;
+  /** The painted colours the page's tokens cannot say. Most palettes have none, and then nothing renders again. */
   const [paletteColors, setPaletteColors] = useState<readonly (string | undefined)[]>([]);
+  const published = useRef(paletteColors);
   const state: TimelineState = {
     data, layout, paint, nameOf, selectedId, range: brush.range, rangeSnap: props.rangeSnap, snapLabels: { start: m('chartStart'), end: m('chartEnd') }, altFreesSnap: altFreesSnap(keymap),
     overlays, rowStretches, height: props.fill ? fittedHeight : props.height, leastSpan: props.leastSpan,
-    onPaletteColors: paint.palette.some(entry => entry.colorVariable) ? setPaletteColors : undefined,
+    onPaletteColors: next => {
+      if (next.every((color, i) => color === published.current[i])) return;
+      published.current = next;
+      setPaletteColors(next);
+    },
     barLabels: props.barLabels, barLabelFont, keepSelectedRowOnResize: props.keepSelectedRowOnResize,
     onPlotWidth: props.overview || props.rowHeader ? setPlotSize : undefined,
     onMarkFrame: props.timeMark ? paintMark : undefined,
@@ -710,7 +716,7 @@ export function Timeline(props: TimelineProps) {
 
   function paintSample(entry: TimelinePaint['palette'][number], index: number) {
     return <ChartLegendSample kind="rect" rx={CHART_MARKS.legendSwatchRadius}
-      fill={timelinePaletteCss(entry, entry.colorVariable ? paletteColors[index] : undefined)} stroke={entry.emphasis ? 'rgb(var(--border-control))' : undefined} fixed />;
+      fill={paletteColors[index] ?? timelinePaletteCss(entry)} stroke={entry.emphasis ? 'rgb(var(--border-control))' : undefined} fixed />;
   }
 
   function barPaintSample({ chunk, bar }: TimelineBarPlace) {

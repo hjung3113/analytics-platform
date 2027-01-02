@@ -37,9 +37,6 @@ export type Strip = {
   whole: boolean;
 };
 
-/** The part of a strip that says what is painted, not by which bar. */
-export type StripFills = Pick<Strip, 'width' | 'lines' | 'pixels' | 'frame'>;
-
 /** Quantises real cover to 22 bits; covers within one step (under a millionth of a pixel) count as equal. */
 const COVER_MAX = 0x3FFFFF;
 const FULL_COVER = COVER_MAX << 8;

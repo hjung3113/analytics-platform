@@ -6173,7 +6173,7 @@ it.each([
   expect(samples).toContainEqual([...ink.slice(4, -1).split(',').map(Number), 255]);
 });
 
-describe('an edge that cannot be told from what it lies on', () => {
+describe('a fill that cannot be told from its surfaces', () => {
   const themed = (tokens: Record<string, string>) => {
     const getStyle = window.getComputedStyle.bind(window);
     vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) => {
@@ -6182,6 +6182,7 @@ describe('an edge that cannot be told from what it lies on', () => {
       return style;
     });
   };
+  const dark = { '--surface-card': '24 28 36', '--surface-sunken': '16 19 25', '--text-primary': '232 238 246' };
   const filled = (colorHex: `#${string}`): TimelinePaint => ({
     ...paint, palette: [{ label: 'Own', colorToken: 'chart-remainder', colorHex, emphasis: true }, ...paint.palette.slice(1)],
   });
@@ -6191,98 +6192,87 @@ describe('an edge that cannot be told from what it lies on', () => {
     return (logs.get(target) ?? []).flatMap(([op, ...args]) => {
       if (op === '=strokeStyle') color = args[0];
       if (op === '=lineWidth') width = args[0];
-      return op === 'strokeRect' ? [{ color, width, box: args }] : [];
+      return op === 'strokeRect' ? [{ color, width, box: args.map(Number) }] : [];
     });
   };
   const plot = () => canvas() as HTMLCanvasElement;
   const overlay = () => plot().nextElementSibling as HTMLCanvasElement;
   const ink = (token: 'text-primary' | 'chart-selection-outline') => readColorToken(token, region());
   const sample = (label: string) => screen.getByText(label, { exact: true }).querySelector<HTMLElement>('[data-legend-sample]');
+  const rgb = (channels: readonly number[]) => `rgb(${channels.join(', ')})`;
 
-  it.each(['#ffffff', '#f4f4f4'] as const)('draws a 1 px inner edge on a %s fill in the plot and overview', fill => {
+  it.each([
+    ['light', '#ffffff', [205, 206, 210]],
+    // Shows on the card, but not on the darker overview track.
+    ['light', '#d2d2d2', [206, 206, 207]],
+    ['light', '#9cc9fa', [156, 201, 250]],
+    ['light', '#000000', [0, 0, 0]],
+    ['dark', '#500060', [95, 24, 111]],
+    ['dark', '#1d336c', [35, 57, 112]],
+    ['dark', '#000000', [58, 60, 62]],
+    ['dark', '#ffffff', [255, 255, 255]],
+  ] as const)('on %s surfaces paints %s as %j in the plot, the overview and the legend, without an edge', (theme, fill, painted) => {
+    if (theme === 'dark') themed(dark);
+    const seen: number[][] = [];
+    plotUpload = image => seen.push([...image.data.subarray(11 * 4, 11 * 4 + 3)], [...image.data.subarray(150 * 4, 150 * 4 + 3)]);
     shown({ paint: filled(fill), overview: true });
-    // Bar a stands in row 0, seconds 10 to 40, and bar c in row 1, seconds 200 to 300. Each ends 1 px early for the next.
-    expect(strokes(plot())).toEqual([
-      { color: ink('text-primary'), width: 1, box: [GUTTER + 10.5, expect.any(Number), 28, expect.any(Number)] },
-      { color: ink('text-primary'), width: 1, box: [GUTTER + 200.5, expect.any(Number), 98, expect.any(Number)] },
-    ]);
-    const strip = screen.getByRole('slider').querySelector('canvas')!;
-    const [r, g, b] = ink('text-primary').slice(4, -1).split(',').map(Number);
-    const pixels = picturePixels(strip);
-    expect(pixels.at(20, 0).slice(0, 3)).toEqual([r, g, b]);
-    expect(pixels.at(10, 2).slice(0, 3)).toEqual([r, g, b]);
-    expect(pixels.at(20, 2).slice(0, 3)).toEqual([1, 3, 5].map(at => Number.parseInt(fill.slice(at, at + 2), 16)));
-  });
-
-  it('keeps the edge on every frame while the time moves and with bar names', () => {
-    const view = new TimelineViewStore({ rowHeight: 40 });
-    shown({ view, paint: filled('#ffffff'), barLabels: ['A'] });
-    logs.forEach(ops => { ops.length = 0; });
-    act(() => { view.set({ time: [0, 212 * S] }); }); flush();
-    expect(strokes(plot()).map(({ box }) => box[0])).toEqual([GUTTER + 20.5, GUTTER + 400.5]);
-  });
-
-  it('draws no edge on a fill that stands out from the surface', () => {
-    shown({ paint: filled('#9cc9fa'), overview: true });
+    // Bar a, and the ground beside it, which keeps the colour of the card.
+    expect(seen).toEqual([[...painted], theme === 'dark' ? [24, 28, 36] : [255, 255, 255]]);
+    expect(picturePixels(screen.getByRole('slider').querySelector('canvas')!).at(20, 0).slice(0, 3)).toEqual(painted);
+    expect(sample('Own')?.style.backgroundColor).toBe(rgb(painted));
     expect(strokes(plot())).toEqual([]);
   });
 
-  /** The track as the page paints it, apart from the card the plot stands on. */
-  const track = (color: string) => <style>{`[data-timeline-track] { background-color: ${color}; }`}</style>;
-  it.each([
-    ['#d2d2d2', 'rgb(246, 248, 250)', 0, 'edge'],
-    ['#ffffff', 'rgb(0, 0, 0)', 2, 'fill'],
-    ['#000000', 'rgb(0, 0, 0)', 0, 'edge'],
-  ] as const)('compares a %s fill in the overview with its own %s track', (fill, surface, plotEdges, shows) => {
-    render(<>{track(surface)}{tree({ paint: filled(fill), overview: true })}</>); flush();
-    expect(strokes(plot())).toHaveLength(plotEdges);
-    const corner = picturePixels(screen.getByRole('slider').querySelector('canvas')!).at(20, 0).slice(0, 3);
-    const own = [1, 3, 5].map(at => Number.parseInt(fill.slice(at, at + 2), 16));
-    if (shows === 'fill') expect(corner).toEqual(own);
-    else expect(chartColorContrast(`rgb(${corner.join(',')})`, surface)).toBeGreaterThan(3);
+  it('mixes again when the theme changes, and gives the fill back where it shows', async () => {
+    shown({ paint: filled('#ffffff') });
+    expect(sample('Own')?.style.backgroundColor).toBe('rgb(205, 206, 210)');
+    await act(async () => { for (const [name, value] of Object.entries(dark)) region().style.setProperty(name, value); }); flush();
+    expect(sample('Own')?.style.backgroundColor).toBe('rgb(255, 255, 255)');
   });
 
-  it('keeps the overview edge at full strength where the time is sparse', () => {
-    const instant = { ...chunk, start: Float64Array.of(10 * S), end: Float64Array.of(10 * S) };
-    shown({ overview: true, paint: { ...filled('#ffffff'), colorOf: new Map() }, data: { ...data, chunks: [instant] },
-      rows: { rows: rows.rows.slice(0, 1), placements: new Map([['k', { row: Uint32Array.of(0) }]]) } });
-    const edge = ink('text-primary').slice(4, -1).split(',').map(Number);
-    expect(picturePixels(screen.getByRole('slider').querySelector('canvas')!).at(10, 0)).toEqual([...edge, 255]);
-  });
-
-  it('draws the edge on a dark fill when the surface is dark', () => {
-    themed({ '--surface-card': '24 28 36', '--text-primary': '232 238 246' });
-    shown({ paint: filled('#500060') });
-    expect(strokes(plot()).map(({ color }) => color)).toEqual(['rgb(232,238,246)', 'rgb(232,238,246)']);
-  });
-
-  it.each(['#ffffff', '#500060'] as const)('puts the standard border on every sample of an emphasised %s fill', async fill => {
+  it.each(['#ffffff', '#500060'] as const)('puts the painted colour and the standard border on every sample of an emphasised %s fill', async fill => {
     const both = { ...chunk, start: Float64Array.of(10 * S, 10 * S), end: Float64Array.of(40 * S, 40 * S), barId: (i: number) => itemAt(['a', 'b'], i) };
     shown({ paint: { ...filled(fill), colorOf: new Map([['k', Uint8Array.of(0, 0)]]) }, data: { ...data, chunks: [both] },
       rows: { rows: rows.rows, placements: new Map([['k', { row: Uint32Array.of(0, 0) }]]) }, view: new TimelineViewStore({ rowHeight: 4 }) });
-    const border = 'rgb(var(--border-control))';
-    expect(sample('Own')?.style.borderColor).toBe(border);
+    const look = (mark?: HTMLElement | null) => [mark?.style.backgroundColor, mark?.style.borderColor];
+    const own = [fill === '#ffffff' ? 'rgb(205, 206, 210)' : 'rgb(80, 0, 96)', 'rgb(var(--border-control))'];
+    expect(look(sample('Own'))).toEqual(own);
     expect(sample('Late')?.style.borderColor).toBe('');
     fireEvent.pointerMove(canvas(), { clientX: GUTTER + 20, clientY: 1 });
-    expect(document.querySelector<HTMLElement>('[role="tooltip"] [data-legend-sample]')?.style.borderColor).toBe(border);
+    expect(look(document.querySelector<HTMLElement>('[role="tooltip"] [data-legend-sample]'))).toEqual(own);
     fireEvent.pointerDown(canvas(), { clientX: GUTTER + 20, clientY: 1, pointerId: 1, button: 0 });
     fireEvent.pointerUp(canvas(), { clientX: GUTTER + 20, clientY: 1, pointerId: 1, button: 0 });
     const list = await screen.findByRole('menu');
-    expect([...list.querySelectorAll<HTMLElement>('[data-legend-sample]')].map(mark => mark.style.borderColor)).toEqual([border, border]);
+    expect([...list.querySelectorAll<HTMLElement>('[data-legend-sample]')].map(look)).toEqual([own, own]);
   });
 
   it.each([
-    ['#1428a0', 'rgb(255,255,255)'],
-    ['#9cc9fa', undefined],
-  ] as const)('outlines the chosen bar on a %s fill in a colour that shows', (fill, color) => {
+    ['#1428a0', true],
+    ['#9cc9fa', false],
+  ] as const)('outlines the chosen bar with a %s fill in the palette, a card line along its inside: %s', (fill, line) => {
     shown({ paint: filled(fill), selectedBarId: 'a' });
-    expect(strokes(overlay()).map(stroke => stroke.color)).toEqual([color ?? ink('chart-selection-outline')]);
+    const [outline, inside, ...more] = strokes(overlay());
+    expect(outline).toMatchObject({ color: ink('chart-selection-outline'), width: 2 });
+    expect(more).toEqual([]);
+    if (!line) { expect(inside).toBeUndefined(); return; }
+    expect(inside).toMatchObject({ color: 'rgb(255,255,255)', width: 1 });
+    // The 2 px outline is centred 1 px in, so the 1 px line beside it is centred 2.5 px in.
+    const [x = 0, y = 0, width = 0, height = 0] = outline?.box ?? [];
+    expect(inside?.box).toEqual([x + 1.5, y + 1.5, width - 3, height - 3]);
+  });
+
+  it('leaves room for the card line inside the outline of the lowest bar', () => {
+    shown({ paint: filled('#1428a0'), selectedBarId: 'a', view: new TimelineViewStore({ rowHeight: 4 }) });
+    const [outline, inside] = strokes(overlay());
+    const edges = (stroke = outline) => { const [, y = 0, , height = 0] = stroke?.box ?? [], half = Number(stroke?.width) / 2; return [y - half, y + half, y + height - half, y + height + half]; };
+    const [, top = 0, bottom = 0] = edges(), [first = 0, , , last = 0] = edges(inside);
+    expect([first, last]).toEqual([top, bottom]);
   });
 
   it.each([
-    ['#1428a0', '#00b4ff', 'rgb(255,255,255)'],
-    ['#00b4ff', '#1428a0', undefined],
-  ] as const)('outlines a covered bar against the %s fill that covers it, not its own %s', async (cover, own, color) => {
+    ['#1428a0', '#00b4ff'],
+    ['#00b4ff', '#1428a0'],
+  ] as const)('keeps the outline of a covered bar apart from a %s cover over its own %s', async (cover, own) => {
     const both = { ...chunk, start: Float64Array.of(10 * S, 10 * S), end: Float64Array.of(40 * S, 40 * S), barId: (i: number) => itemAt(['under', 'over'], i) };
     shown({ paint: { palette: [{ label: 'Under', colorToken: 'chart-remainder', colorHex: own, emphasis: false }, { label: 'Over', colorToken: 'chart-remainder', colorHex: cover, emphasis: true }],
       colorOf: new Map([['k', Uint8Array.of(0, 1)]]) }, data: { ...data, chunks: [both] }, describeBar: id => id, describeBarAsName: true,
@@ -6290,10 +6280,10 @@ describe('an edge that cannot be told from what it lies on', () => {
     fireEvent.pointerDown(canvas(), { clientX: GUTTER + 20, clientY: 3, pointerId: 1, button: 0 });
     fireEvent.pointerUp(canvas(), { clientX: GUTTER + 20, clientY: 3, pointerId: 1, button: 0 });
     fireEvent.click(await screen.findByRole('menuitem', { name: /under/ })); flush();
-    expect(strokes(overlay()).at(-1)?.color).toBe(color ?? ink('chart-selection-outline'));
+    expect(strokes(overlay()).slice(-2).map(({ color }) => color)).toEqual([ink('chart-selection-outline'), 'rgb(255,255,255)']);
   });
 
-  it('keeps the selection colour where its outline lies outside the bar', () => {
+  it('leaves the comparison outline whole where the selection outline lies outside the bar', () => {
     shown({ paint: filled('#1428a0'), selectedBarId: 'a', view: new TimelineViewStore({ rowHeight: 16 }),
       overlays: [{ kind: 'segments', id: 'match', segmentIds: ['a'], style: 'outline' }] });
     expect(strokes(overlay()).at(-1)?.color).toBe(ink('chart-selection-outline'));
