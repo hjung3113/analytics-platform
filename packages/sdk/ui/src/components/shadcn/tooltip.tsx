@@ -24,24 +24,34 @@ export const TooltipProvider = TooltipPrimitive.Provider;
 const ScopedTooltip: React.FC<TooltipPrimitive.TooltipProps> = withScopedOverlay(TooltipPrimitive.Root, 'tooltip');
 /** True from a request whose notice was stopped until the content sends it, the tooltip closes or the pointer leaves. */
 const NoticeOwed = React.createContext<{ current: boolean }>({ current: false });
+/** True only between an `onClickOpen` trigger's pointerdown handler and the close that Radix asks for right after it, in the same call. */
+const OwnPressClose = React.createContext<{ current: boolean }>({ current: false });
 export const Tooltip: React.FC<TooltipPrimitive.TooltipProps> = ({ onOpenChange, ...props }) => {
   const owed = React.useRef(false);
+  const ownPressClose = React.useRef(false);
   React.useLayoutEffect(installOpenEventGuard, []);
   return (
     <NoticeOwed.Provider value={owed}>
-      <ScopedTooltip {...props} onOpenChange={open => { owed.current = open; onOpenChange?.(open); }} />
+      <OwnPressClose.Provider value={ownPressClose}>
+        <ScopedTooltip {...props} onOpenChange={open => {
+          if (ownPressClose.current) { ownPressClose.current = false; return; }
+          owed.current = open;
+          onOpenChange?.(open);
+        }} />
+      </OwnPressClose.Provider>
     </NoticeOwed.Provider>
   );
 };
 export const TooltipTrigger = React.forwardRef<
   React.ElementRef<typeof TooltipPrimitive.Trigger>,
   React.ComponentPropsWithoutRef<typeof TooltipPrimitive.Trigger> & {
-    /** Open on a click, Enter or Space instead of closing. The opened tooltip takes the place of another one, as with hover. */
+    /** Open on a click, Enter or Space; a press does not close the open tooltip. The opened tooltip takes the place of another one, as with hover. */
     onClickOpen?: () => void;
   }
->(({ onBlur, onClick, onClickOpen, onFocus, onPointerLeave, onPointerMove, ...props }, ref) => {
+>(({ onBlur, onClick, onClickOpen, onFocus, onPointerDown, onPointerLeave, onPointerMove, ...props }, ref) => {
   const flushDroppedClose = useTooltipDroppedClose();
   const owed = React.useContext(NoticeOwed);
+  const ownPressClose = React.useContext(OwnPressClose);
   const withFlush = <E extends React.SyntheticEvent>(handler?: (event: E) => void) =>
     flushDroppedClose
       ? (event: E) => {
@@ -62,6 +72,11 @@ export const TooltipTrigger = React.forwardRef<
         event.preventDefault();
         owed.current = true;
         onClickOpen();
+      }}
+      onPointerDown={event => {
+        onPointerDown?.(event);
+        // The same two conditions under which Radix closes: the press is not cancelled and its trigger is drawn open.
+        ownPressClose.current = onClickOpen !== undefined && !event.defaultPrevented && event.currentTarget.dataset.state !== 'closed';
       }}
       onPointerLeave={withFlush(event => { owed.current = false; onPointerLeave?.(event); })}
     />

@@ -1,4 +1,6 @@
 /// <reference types="@testing-library/jest-dom" />
+import { useState } from 'react';
+import { flushSync } from 'react-dom';
 import userEvent from '@testing-library/user-event';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -88,6 +90,44 @@ describe('InfoTip (#2300)', () => {
     await user.pointer({ keys: '[MouseRight]', target: screen.getByRole('button', { name: '설명' }) });
     expect(screen.getByRole('tooltip')).toBeInTheDocument();
     await user.keyboard('{Escape}');
+    expect(screen.queryByRole('tooltip')).toBeNull();
+  });
+
+  it.each([false, true])('closes when an owner moves the focus or hides the scope inside the press itself (held scope %s) (#4694)', async keepModals => {
+    const user = userEvent.setup();
+    let during = () => {};
+    function Owner() {
+      const [active, setActive] = useState(true);
+      return <div onPointerDown={() => { during(); }}>
+        <TransientOverlayScope active={active} keepModals={keepModals}><InfoTip label="설명">조회 기준 설명</InfoTip></TransientOverlayScope>
+        <button type="button" onFocus={() => { setActive(true); }} onBlur={() => { setActive(false); }}>밖</button>
+      </div>;
+    }
+    render(<Owner />);
+    const press = { keys: '[MouseRight]', target: screen.getByRole('button', { name: '설명' }) };
+    await user.tab();
+    expect(screen.getByRole('tooltip')).toBeInTheDocument();
+    during = () => { screen.getByRole('button', { name: '밖' }).focus(); };
+    screen.getByRole('button', { name: '설명' }).addEventListener('mousedown', event => { event.preventDefault(); });
+    await user.pointer(press);
+    expect(screen.getByRole('button', { name: '밖' })).toHaveFocus();
+    expect(screen.queryByRole('tooltip')).toBeNull();
+  });
+
+  it('stays closed when its scope is hidden and shown again inside the press itself (#4694)', async () => {
+    const user = userEvent.setup();
+    let show = (_: boolean) => {};
+    function Owner() {
+      const [active, setActive] = useState(true);
+      show = setActive;
+      return <div onPointerDown={() => { flushSync(() => { setActive(false); }); }}>
+        <TransientOverlayScope active={active} keepModals><InfoTip label="설명">조회 기준 설명</InfoTip></TransientOverlayScope>
+      </div>;
+    }
+    render(<Owner />);
+    await user.tab();
+    await user.pointer({ keys: '[MouseRight]', target: screen.getByRole('button', { name: '설명' }) });
+    act(() => { show(true); });
     expect(screen.queryByRole('tooltip')).toBeNull();
   });
 

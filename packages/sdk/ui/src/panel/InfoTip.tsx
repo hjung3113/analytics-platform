@@ -36,15 +36,11 @@ export function InfoTip({ label, children, descriptionId, className, onKeyDown, 
     event.stopPropagation();
     box.scrollTop = Math.min(box.scrollHeight - box.clientHeight, Math.max(0, box.scrollTop + by));
   };
-  // Radix closes an open tooltip on a press of its trigger, but a tap has no hover and a click must not take away what hover has just opened (#4560).
-  // Only a close asked for while that pointerdown is being dispatched is refused; `eventPhase` is 0 once it is over.
-  const ownPress = React.useRef<Event>(null);
   return <>
     <TooltipProvider delayDuration={200}>
-      <Tooltip open={open} onOpenChange={next => { if (next || !ownPress.current?.eventPhase) setOpen(next); }}>
-        <TooltipTrigger asChild
-          onPointerDown={event => { ownPress.current = event.nativeEvent; }}
-          onClickOpen={() => { setOpen(true); }}>
+      <Tooltip open={open} onOpenChange={setOpen}>
+        {/* A tap has no hover, and a click must not take away what hover has just opened (#4560). */}
+        <TooltipTrigger asChild onClickOpen={() => { setOpen(true); }}>
           <button {...rest} ref={trigger} type="button" aria-describedby={id} aria-label={label} onKeyDown={event => { onKeyDown?.(event); scroll(event); }}
             className={cn('inline-flex size-6 shrink-0 items-center justify-center rounded-xs text-text-muted hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring', className)}>
             <Info className="size-3.5" aria-hidden />
