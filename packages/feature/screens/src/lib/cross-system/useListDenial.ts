@@ -6,7 +6,7 @@ import { isFocusUnclaimed } from '@ap/ui';
 import { isRequestablePermissionState } from '../api/permission-request-progress';
 import type { PermissionCheckResponse } from '../api/permission-reads';
 import { ApiError, isPermissionDenied } from '../api/types';
-import { noteListDecision } from '../query/read-retention';
+import { noteListDenial } from '../query/read-retention';
 import { permissionCheckStatus } from './permission-check-status';
 import { focusListDenialCard, useDenialFocusReturn } from './useDenialFocusReturn';
 import { permissionCheckQueryKey, usePermissionCheckBridge } from './usePermissionCheckBridge';
@@ -74,11 +74,10 @@ export function useScopedEmptyListPermission({
         : true,
   });
   const client = useQueryClient();
-  const settled = enabled && !check.isPending;
-  const allowed = settled && !check.isError ? check.data?.decision.allow : undefined;
+  const refused = enabled && check.isSuccess && !check.data.decision.allow;
   useLayoutEffect(() => {
-    if (settled) noteListDecision(client, permissionCheckQueryKey({ capability, managedSystemId: systemId }), allowed);
-  }, [allowed, capability, client, settled, systemId]);
+    if (refused) noteListDenial(client, permissionCheckQueryKey({ capability, managedSystemId: systemId }));
+  }, [capability, client, refused, systemId]);
   if (!empty || systemId === undefined) return { state: 'unchecked' };
   const block: ScopedListBlock | undefined = check.data?.decision.allow === false
     ? { state: 'blocked', ...classifyPermissionBlock(check.data, capability, systemId) }

@@ -490,6 +490,7 @@ describe('later-page non-403 failures keep loaded rows and paging retry', () => 
         const url = new URL(String(input), 'http://localhost');
         requestedUrls.push(url);
         if (url.pathname === '/me') return json(SESSION);
+        if (url.pathname === '/me/permissions/scope') return json({ scope: { kind: 'all' } });
         if (url.pathname === '/nav/counts') return json({ counts: {} });
         if (url.pathname === '/vocs') {
           if (url.searchParams.has('cursor')) return errorBody(status);
@@ -521,6 +522,7 @@ describe('later-page non-403 failures keep loaded rows and paging retry', () => 
         const url = new URL(String(input), 'http://localhost');
         requestedUrls.push(url);
         if (url.pathname === '/me') return json(SESSION);
+        if (url.pathname === '/me/permissions/scope') return json({ scope: { kind: 'all' } });
         if (url.pathname === '/nav/counts') return json({ counts: {} });
         if (url.pathname === '/vocs') {
           if (url.searchParams.has('cursor')) return errorBody(status);

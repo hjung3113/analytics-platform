@@ -378,11 +378,12 @@ const SCREENS: ScreenCase[] = [
     rowText: '보존할 Task 제목',
     emptyText: /^Task는 Task 요청에서 전환됩니다/, // also in the head: the body's own stands in its `status`
     errorText: /Task 보드를 불러오지 못했습니다/,
-    hasPaging: false,
+    hasPaging: true,
     isTaskBoard: true,
+    alsoReads: ['/milestones'],
     makeBody: (mode) => ({
       items: mode === 'empty' ? [] : [TASK_1],
-      page: { total: mode === 'empty' ? 0 : 1, has_more: false },
+      page: { total: mode === 'empty' ? 0 : mode === 'more' ? 2 : 1, has_more: mode === 'more', ...(mode === 'more' ? { cursor: 'c1' } : {}) },
     }),
     render: (seam) => (
       <HostSeamProvider value={seam}>
@@ -459,6 +460,7 @@ const SCREENS: ScreenCase[] = [
   {
     name: 'InboxScreen',
     listPath: '/vocs',
+    alsoReads: ['/analytics-areas', '/managed-systems', '/me/permissions/scope'],
     queryKeyPrefix: ['vocs'],
     rowText: '보존할 VOC 제목',
     emptyText: /큐가 비었습니다/,
@@ -486,7 +488,7 @@ const SCREENS: ScreenCase[] = [
     listRegion: GLOSSARY.triageQueue,
     moreText: VOC_TRIAGE_PAGING_COPY.more,
     listPath: '/vocs',
-    alsoReads: ['/nav/counts'],
+    alsoReads: ['/nav/counts', '/analytics-areas', '/managed-systems', '/me/permissions/scope'],
     queryKeyPrefix: ['vocs'],
     rowText: '보존할 VOC 제목',
     emptyText: VOC_TRIAGE_TAB_EMPTY_LABEL,
@@ -583,6 +585,7 @@ const SCREENS: ScreenCase[] = [
   },
   {
     name: 'PermissionRequestsScreen',
+    pageScrolls: true,
     listPath: '/permission-requests/mine',
     queryKeyPrefix: ['permission-requests-mine'],
     rowText: '보존할 권한 요청 사유',
@@ -605,6 +608,7 @@ const SCREENS: ScreenCase[] = [
   },
   {
     name: 'PermissionGroupCatalog',
+    pageScrolls: true,
     listPath: '/permission-groups',
     queryKeyPrefix: ['permission-groups'],
     rowText: /^보존할 권한 그룹/,
@@ -616,6 +620,7 @@ const SCREENS: ScreenCase[] = [
   },
   {
     name: 'AnswerableSurveysSection',
+    pageScrolls: true,
     listPath: '/me/answerable-surveys',
     queryKeyPrefix: ['surveys'],
     rowText: '보존할 응답 설문',
@@ -627,6 +632,7 @@ const SCREENS: ScreenCase[] = [
   },
   {
     name: 'SurveyParticipationScreen',
+    pageScrolls: true,
     listPath: '/me/answerable-surveys',
     alsoReads: ['/me/survey-responses'],
     queryKeyPrefix: ['surveys'],
@@ -639,6 +645,7 @@ const SCREENS: ScreenCase[] = [
   },
   {
     name: 'InboxPanel',
+    pageScrolls: true,
     listPath: '/notifications',
     queryKeyPrefix: ['notifications'],
     rowText: /보존할 알림 요약/,
@@ -681,6 +688,8 @@ function installServer(spec: ScreenCase) {
         ? { state: 'approved', decision: { allow: true, via: 'role', requestable: null } }
         : { state: 'request_access', decision: { allow: false, reason: 'missing_grant', requestable: ['x'] } });
     }
+    if (url.pathname === '/milestones' && spec.listPath !== url.pathname) return json({ items: [MILESTONE_1] });
+    if (url.pathname === '/me/permissions/scope') return json({ scope: { kind: 'all' } });
     if (url.pathname === '/managed-systems' && spec.listPath !== '/managed-systems') {
       return json({ items: [{ id: MS_ID, name: 'Billing Ops', archived_at: null }], page: { has_more: false } });
     }
@@ -698,6 +707,9 @@ function installServer(spec: ScreenCase) {
     if (url.pathname === spec.listPath) {
       asked.push(url.searchParams);
       const mode = rule(url.searchParams);
+      // Only the column of the one Task has rows, and only it has a further page.
+      const status = url.searchParams.get('status');
+      if (spec.isTaskBoard && status && status !== 'todo' && ['ok', 'more', 'more-503'].includes(mode)) return json(spec.makeBody('empty'));
       if (mode === 'more') return json(spec.makeBody('more'));
       if (mode === 'more-503') {
         return url.searchParams.has('cursor') ? unavailable() : json(spec.makeBody('more'));
@@ -707,12 +719,6 @@ function installServer(spec: ScreenCase) {
       if (mode === 'offline') throw new TypeError('Failed to fetch');
       if (mode === '403') return forbidden();
       if (mode === 'empty') return json(spec.makeBody('empty'));
-      if (spec.isTaskBoard) {
-        const status = url.searchParams.get('status');
-        if (status && status !== 'todo') {
-          return json({ items: [], page: { total: 0, has_more: false } });
-        }
-      }
       return json(spec.makeBody('ok'));
     }
     return json({ items: [], page: { total: 0, has_more: false } });
@@ -853,6 +859,7 @@ describe.each(SCREENS)('$name keeps what it was told (#5016)', (spec) => {
     await userEvent.click(retry[0] as HTMLElement);
     await findRow(spec);
     expect(reason).not.toBeInTheDocument();
+    expect(document.body, 'the focus of the retry went nowhere').not.toHaveFocus();
   });
 
   it('rows or a failure, then 403, then 503 or a paused client: gone for good', async () => {
@@ -906,8 +913,11 @@ describe.each(SCREENS)('$name keeps what it was told (#5016)', (spec) => {
     await reread(client, spec);
     await waitFor(() => expect(notices()).toHaveLength(1));
     const notice = notices()[0] as HTMLElement;
-    const frame = spec.pageScrolls ? null : outerScroller(row);
-    if (frame !== null) expect(frame.contains(notice), 'inside the scroll box of the rows').toBe(false);
+    if (!spec.pageScrolls) {
+      const frame = outerScroller(row);
+      expect(frame !== null, 'the rows have a scroll box').toBe(true);
+      expect(frame?.contains(notice), 'inside the scroll box of the rows').toBe(false);
+    }
     const follows = (first: Element, second: Element) =>
       (first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
     expect(follows(notice, row), 'the rows come after it').toBe(true);
@@ -922,17 +932,21 @@ describe.each(SCREENS)('$name keeps what it was told (#5016)', (spec) => {
     await findRow(spec);
     await waitFor(() => expect(client.isFetching()).toBe(0));
     const shown = [...new Set(server.requests)]
-      .filter((request) => [spec.listPath, ...(spec.alsoReads ?? [])].includes(new URL(request, 'http://localhost').pathname));
+      .filter((request) => [spec.listPath, ...(spec.alsoReads ?? [])].includes(request.split('?')[0] ?? '') && !/^\/managed-systems\?include_archived/.test(request));
     for (const path of [spec.listPath, ...(spec.alsoReads ?? [])]) expect(shown.some((request) => request.startsWith(path)), path).toBe(true);
     for (const request of shown) {
       server.fail(request);
+      const failedBefore = new Set(client.getQueryCache().getAll().filter((query) => query.state.status === 'error'));
       await act(() => client.invalidateQueries());
       await waitFor(() => expect(notices(), request).toHaveLength(1));
+      // Two reads can ask for the same path, each under its own key. A press asks each of them once.
+      const failed = client.getQueryCache().getAll()
+        .filter((query) => query.state.status === 'error' && !failedBefore.has(query)).map(() => request);
       server.fail(null);
       server.requests.length = 0;
       await userEvent.click(screen.getByRole('button', { name: '다시 시도' }));
       await waitFor(() => expect(notices(), request).toHaveLength(0));
-      expect([...new Set(server.requests)]).toEqual([request]);
+      expect(server.requests).toEqual(failed);
       await waitFor(() => expect(client.isFetching()).toBe(0));
     }
   });
@@ -966,6 +980,12 @@ describe.each(SCREENS)('$name keeps what it was told (#5016)', (spec) => {
       await reread(client, spec);
       await waitFor(() => expect(queryRow(spec)).toBeNull());
       await waitFor(() => expect(client.isFetching()).toBe(0));
+      if (spec.isTaskBoard) {
+        // The columns go with their last row, and the board itself takes the focus.
+        expect(more.isConnected).toBe(false);
+        expect(screen.getByRole('region', { name: 'Task 보드' })).toHaveFocus();
+        return;
+      }
       expect(more.isConnected && document.activeElement === more).toBe(true);
       expect(more).toHaveAttribute('aria-disabled', 'true');
     });
@@ -1113,6 +1133,22 @@ it('Task board: an empty column that could not be read again raises the one noti
   await userEvent.click(within(notices()[0]?.closest('[role="alert"]') as HTMLElement).getByRole('button', { name: '다시 시도' }));
   await waitFor(() => expect(notices()).toHaveLength(0));
   expect(server.asked.some((query) => query.get('status') === 'doing' && query.get('limit') !== '1')).toBe(false);
+});
+
+it('Task board: columns that go do not take a focus the user has moved', async () => {
+  const spec = named('TaskBoardScreen');
+  const server = installServer(spec);
+  server.setMode('more');
+  const { client } = renderScreen(spec);
+  await findRow(spec);
+  const more = await screen.findByRole('button', { name: '더 불러오기' });
+  act(() => more.focus());
+  const search = screen.getByRole('searchbox');
+  act(() => search.focus());
+  server.setMode('empty');
+  await reread(client, spec);
+  await waitFor(() => expect(screen.queryByLabelText('진행 중 열')).toBeNull());
+  expect(search).toHaveFocus();
 });
 
 it('Triage panel: the analytics area options stay, and a first failure can be asked again', async () => {

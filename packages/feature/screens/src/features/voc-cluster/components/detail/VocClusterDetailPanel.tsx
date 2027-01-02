@@ -247,7 +247,7 @@ export function useClusterDetailParts({
           className={cn('min-h-0 flex-1 overflow-y-auto py-6', !embedded && 'px-6')}
         >
           {failure && !addVocOpen && !createFindingOpen && !linkFindingOpen &&
-            <RereadFailedNotice failure={failure} detailRef={sectionScrollRef} surface="canvas" />}
+            <RereadFailedNotice failure={failure} detailRef={sectionScrollRef} surface={embedded ? 'card' : 'canvas'} />}
           <div className="flex flex-col gap-6">
             <section data-anchor="overview" className="flex flex-col gap-3">
               <div>

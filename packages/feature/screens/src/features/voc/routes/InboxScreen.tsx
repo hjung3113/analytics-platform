@@ -69,6 +69,7 @@ export function InboxScreen({ view, renderDetail }: InboxScreenProps): React.Rea
     items,
     outOfScopeSummary,
     listed,
+    areaChoices,
     permissionError,
     requestable,
     request,
@@ -193,7 +194,7 @@ export function InboxScreen({ view, renderDetail }: InboxScreenProps): React.Rea
               />
               <VocAreaFilterSelect
                 value={area}
-                managedSystemId={search.managedSystem}
+                choices={areaChoices}
                 onChange={handleAreaChange}
               />
               <ListFilterButton

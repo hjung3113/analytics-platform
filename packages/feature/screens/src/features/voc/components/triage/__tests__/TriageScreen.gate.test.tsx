@@ -274,6 +274,30 @@ it('keeps the workbench the scope admitted while a failed point check is read ag
   expect(screen.getByTestId('editor')).toBe(editor);
 });
 
+describe('a right that is gone', () => {
+  const ELSEWHERE = ['tasks', 'list'];
+  it.each([
+    ['the check of the chosen System', { managedSystem: SYSTEM }, checkKey(SYSTEM), () => { answers.check = NOT_APPROVED; }],
+    ['the scope without a chosen System', {}, SCOPE_KEY, () => { answers.scope = ok({ scope: { kind: 'scoped', managed_system_ids: [] } }); }],
+  ] as [string, Record<string, string>, readonly unknown[], () => void][])('starts the cache again when %s says so (#5016)', async (_name, initial, key, take) => {
+    mount(initial);
+    await workbench();
+    client.setQueryData(ELSEWHERE, { items: [{ id: VOC }] });
+    take();
+    await reread(key);
+    expect(await screen.findByRole('heading', { name: '분류', level: 2 })).toBeInTheDocument();
+    expect(client.getQueryData(ELSEWHERE)).toBeUndefined();
+  });
+
+  it('starts the cache again when the very first scope names no System (#5016)', async () => {
+    client.setQueryData(ELSEWHERE, { items: [{ id: VOC }] });
+    answers.scope = ok({ scope: { kind: 'scoped', managed_system_ids: [] } });
+    mount();
+    expect(await screen.findByRole('heading', { name: '분류', level: 2 })).toBeInTheDocument();
+    await waitFor(() => expect(client.getQueryData(ELSEWHERE)).toBeUndefined());
+  });
+});
+
 describe('another target', () => {
   it('does not carry the answer of one Managed System to the next', async () => {
     answers.check = (system) => (system === SYSTEM ? APPROVED() : failWith(503)());

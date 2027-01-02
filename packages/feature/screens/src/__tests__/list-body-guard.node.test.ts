@@ -39,7 +39,6 @@ const NOT_THE_LIST: Record<string, Record<string, string>> = {
   },
   'features/surveys/components/participation/SurveyParticipationScreens.tsx': { form: 'answer form', submit: 'write' },
   'features/tasks/components/TaskDetailParts.tsx': { statusTransition: 'write' },
-  'features/tasks/routes/TaskBoardScreen.tsx': { milestoneChoices: 'filter options' },
   'features/tasks/routes/TaskListScreen.tsx': { tasksQuery: 'the panel selects no row of the previous question' },
   'features/tasks/routes/task-requests/useTaskRequestsQueue.ts': {
     selectedDetail: 'record', taskRequestsQuery: 'the next selection waits for the answer of this question',

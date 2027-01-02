@@ -42,6 +42,7 @@ import { PanelContent } from './PanelContent';
 import { TriagePanel } from './TriagePanel';
 import { TriageQueue } from './TriageQueue';
 import { useVocTriageScreenController } from './useVocTriageScreenController';
+import { useVocAreaChoices } from '../../hooks/useVocAreaChoices';
 import { type TriageOwnWrites, shownRow, useTriageOwnWrites } from '../../hooks/useTriageOwnWrites';
 import type { TriagePanelDrafts } from '../../hooks/useTriagePanelState';
 import type { TriageInput } from '../../lib/triage-types';
@@ -52,11 +53,11 @@ export type TriageTab = 'unassigned' | 'untriaged' | 'high' | 'waiting';
  * What the queue column shows: `heldRows` were answered, `drawnRows` are left after the writes of this screen. Only the first read
  * expects rows (`queueFirstRead`): a tab that answered empty keeps its width and says in one line that it is read again.
  */
-export function triageQueuePhase(read: ListRead | undefined, drawnRows: number, heldRows = drawnRows, countsRead?: ListRead) {
+export function triageQueuePhase(read: ListRead | undefined, drawnRows: number, heldRows = drawnRows, beside: readonly ListRead[] = []) {
   if (!read) return { queuePending: false, queueFirstRead: false, queueError: false, reread: null };
   // Rows taken out here do not make the queue an empty answer while it is read again.
   const emptiedHere = drawnRows === 0 && heldRows > 0 && (read.isFetching || read.error !== null);
-  const view = listView({ reads: [emptiedHere ? { ...read, isPlaceholderData: true } : read], beside: countsRead ? [countsRead] : [], rows: drawnRows });
+  const view = listView({ reads: [emptiedHere ? { ...read, isPlaceholderData: true } : read], beside, rows: drawnRows });
   const queuePending = view.body === 'waiting' || (view.body === 'empty' && read.isFetching);
   return {
     queuePending,
@@ -192,7 +193,8 @@ export function VocTriageScreen({
   const localOwnWrites = useTriageOwnWrites();
   const ownWrites = sharedOwnWrites ?? localOwnWrites;
   const queueRows = useMemo(() => liveQueue.map((voc) => shownRow(voc, ownWrites)), [liveQueue, ownWrites]);
-  const queuePhase = triageQueuePhase(queueRead, queueRows.length, items.length, countsRead);
+  const areaChoices = useVocAreaChoices(managedSystemId, onAreaChange !== undefined);
+  const queuePhase = triageQueuePhase(queueRead, queueRows.length, items.length, [...(countsRead ? [countsRead] : []), ...areaChoices.reads]);
   const { queuePending, queueFirstRead, queueError } = queuePhase;
   // The VOC whose panel is on screen: the selected one, or the first of the queue. If its row
   // leaves by a server answer of the queue while its own detail read is running, keep it on screen
@@ -340,7 +342,7 @@ export function VocTriageScreen({
               {onAreaChange !== undefined && (
                 <VocAreaFilterSelect
                   value={areaFilter}
-                  managedSystemId={managedSystemId}
+                  choices={areaChoices}
                   onChange={(next) => {
                     setPendingFocus(null);
                     onAreaChange(next);

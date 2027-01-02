@@ -1,4 +1,5 @@
 import { ListSection } from '../../../components/ListFrame';
+import { useFocusHandOver } from '../../../components/useFocusHandOver';
 import { actorLabelsById } from '../../../lib/cross-system/actor-labels';
 import { personFallbackLabel } from '@ap/ui';
 import { readErrorMessage } from '../../../lib/copy/rate-limit';
@@ -518,19 +519,16 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
     scopedPermission.state === 'unchecked' || scopedPermission.state === 'allowed';
   const milestoneOptions = React.useMemo(() => {
     if (milestoneChoicesEmpty && !secondaryVerified) return [];
-    const fetched = milestoneChoices.isError
-      ? []
-      : (milestoneChoices.data?.items ?? []).map((milestone) => ({
-          value: milestone.id,
-          label: `${milestone.display_id} ${milestone.title}`,
-        }));
+    const fetched = (milestoneChoices.data?.items ?? []).map((milestone) => ({
+      value: milestone.id,
+      label: `${milestone.display_id} ${milestone.title}`,
+    }));
     return [
       { value: '__any', label: TASK_MILESTONE_COPY.present },
       { value: '__none', label: TASK_MILESTONE_COPY.none },
-      // A settled read error hides retained choices.
       ...fetched,
     ];
-  }, [milestoneChoices.data, milestoneChoices.isError, milestoneChoicesEmpty, secondaryVerified]);
+  }, [milestoneChoices.data, milestoneChoicesEmpty, secondaryVerified]);
   const filterCategories = React.useMemo(
     () => [
       {
@@ -666,9 +664,9 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
           view={{
             ...board,
             body: alike ? board.body : 'rows',
-            notice: boardLoading || boardError ? null : sharedNotice(statusGrouping ? columnViews : [board], summary.reads),
+            notice: boardLoading || boardError ? null : sharedNotice(statusGrouping ? columnViews : [board], [...summary.reads, milestoneChoices]),
           }}
-          region={{ className: 'flex min-h-0 flex-1 flex-col' }}
+          region={{ 'aria-label': 'Task 보드', className: 'flex min-h-0 flex-1 flex-col' }}
           scroll={{ className: 'flex min-h-0 flex-1 flex-col' }}
           head={boardLoading || boardError ? null : (
             <>
@@ -772,7 +770,7 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
                 setActiveTask(null);
               }}
             >
-              <div ref={boardScroller} className="flex min-h-0 flex-1 gap-3 overflow-x-auto p-4">
+              <BoardColumns scroller={boardScroller}>
                 {columns.map((column, index) => {
                   const source = statusGrouping ? data.columns[index] : undefined;
                   const query = source?.query;
@@ -808,7 +806,7 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
                     />
                   );
                 })}
-              </div>
+              </BoardColumns>
               {/* Fixed overlay: render at the body, since the shell's board-window area (`contain: paint`) is the containing block of fixed descendants and would offset the preview from the pointer (#1366). */}
               {createPortal(
                 <DragOverlay dropAnimation={dropAnimation} transition={overlayTransition}>
@@ -838,6 +836,12 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
       </div>
     </WorkbenchShell>
   );
+}
+
+/** The columns go when the whole board is empty. A focus in them then goes to the board. */
+function BoardColumns({ scroller, children }: { scroller: React.RefObject<HTMLDivElement | null>; children: React.ReactNode }) {
+  useFocusHandOver(scroller);
+  return <div ref={scroller} className="flex min-h-0 flex-1 gap-3 overflow-x-auto p-4">{children}</div>;
 }
 
 function StatBlock({

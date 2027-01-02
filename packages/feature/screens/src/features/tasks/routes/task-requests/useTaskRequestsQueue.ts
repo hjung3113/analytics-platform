@@ -237,7 +237,7 @@ export function useTaskRequestsQueue({
     retry: false,
   });
   const confirmedDetail = useQueryReadResult(selectedDetail, { queryKey: detailKey }).confirmed;
-  const recoveredItem = readState?.denied === false ? readState.latest.item : undefined;
+  const recoveredItem = readState?.denied === false ? readState.latest?.item : undefined;
   const detailItem = selectedDetail.data ?? null;
   const availableItem = detailOnly ? detailItem : listedItem ?? detailItem;
   // Either read can acknowledge the receipt for display. Only the point read arms writes during the handoff.

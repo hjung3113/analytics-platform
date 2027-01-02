@@ -16,7 +16,7 @@ import {
   listSurveysResponseSchema,
   surveyEvidenceCandidatesResponseSchema,
 } from '@ap/feature-shared';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -576,6 +576,24 @@ describe('AddEvidenceModal approved 설문 attachment', () => {
       sentiment: null,
       importance: null,
     });
+  });
+
+  it('keeps the next page waiting while the whole read waits for the network (#5016)', async () => {
+    const context = setup({ paged: true });
+    await chooseSurvey();
+    await chooseExcerpt();
+    const more = screen.getByRole('button', { name: COPY.more });
+    expect(more).not.toHaveAttribute('aria-disabled', 'true');
+    onlineManager.setOnline(false);
+    try {
+      act(() => { void context.client.invalidateQueries(); });
+      await waitFor(() => expect(more).toHaveAttribute('aria-disabled', 'true'));
+      fireEvent.click(more);
+    } finally {
+      await act(async () => { onlineManager.setOnline(true); });
+    }
+    await waitFor(() => expect(context.client.isFetching()).toBe(0));
+    expect(context.fetchMock.mock.calls.some(([url]) => String(url).includes('cursor='))).toBe(false);
   });
 
   it('pages safe candidates and resets selection when 설문 or source changes', async () => {

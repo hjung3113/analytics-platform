@@ -4,6 +4,7 @@ import { SURVEY_EVIDENCE_PICKER_COPY as COPY } from '../../../../lib/copy/survey
 import { useManagedSystemNames } from '../../../../lib/cross-system/useManagedSystemNames';
 import { Button, Combobox, FieldLabel, RadioGroup, RadioGroupItem } from '@ap/ui';
 import { useEffect } from 'react';
+import { listView } from '../../../../lib/query/list-view';
 import {
   type useSurveyEvidenceCandidates,
   useSurveyEvidenceCatalog,
@@ -48,7 +49,8 @@ export function SurveyEvidencePicker({
   }, [value, unavailable, candidates.isSuccess, eligible, onChange]);
 
   // A refusal of the next page took the list with it: then the first page is asked again, above.
-  const pageFailed = candidates.isFetchNextPageError && candidates.hasNextPage;
+  const { more } = listView({ reads: [candidates], rows: items.length });
+  const pageFailed = more.failed && more.hasMore;
   const error = candidates.error;
   const errorCopy =
     error instanceof ApiError && (error.status === 404 || error.status === 403)
@@ -166,10 +168,8 @@ export function SurveyEvidencePicker({
           <ListLoadMore
             label={COPY.more}
             divider={false}
-            hasMore={candidates.hasNextPage}
-            loadingMore={candidates.isFetchingNextPage}
-            failed={pageFailed}
-            unavailable={disabled || candidates.isFetching}
+            {...more}
+            unavailable={disabled || more.unavailable}
             onLoadMore={() => void candidates.fetchNextPage()}
           />
         </>

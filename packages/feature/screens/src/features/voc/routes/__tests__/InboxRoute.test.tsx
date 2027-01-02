@@ -158,6 +158,7 @@ function pagesResult(
 
 // The Area control has its own route-level suite (InboxRoute.paging-area.test.tsx);
 // this file's react-query stub returns an items-shaped object for every useQuery.
+vi.mock('../../hooks/useVocAreaChoices', () => ({ useVocAreaChoices: () => ({ offered: [], systemNames: new Map(), reads: [] }) }));
 vi.mock('../../components/VocAreaFilterSelect', () => ({ VocAreaFilterSelect: () => null }));
 
 // ── The host's detail stub ───────────────────────────────────────────────────

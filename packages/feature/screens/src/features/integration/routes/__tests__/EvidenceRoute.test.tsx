@@ -1415,3 +1415,26 @@ it('keeps the focused Evidence row when an automatic list refresh fails', async 
   await screen.findByRole('button', { name: '다시 시도' });
   expect(screen.queryByRole('button', { name: /월간 다운로드/ })).toBeNull();
 });
+
+it('keeps its list when the reader comes back during an outage, and never the text the item itself withdrew (#5016)', async () => {
+  const other = { ...item, id: PARENT, quote_or_summary: '다른 근거 메모' };
+  let down = false;
+  // The list answers late: it still holds the text after the item said it is gone.
+  installFetch(
+    () => down ? response({ code: 'internal.unexpected' }, 503) : response({ items: [item, other], page: { has_more: false } }),
+    () => response({ code: 'not_found.record' }, 404),
+  );
+  const client = createFeatureQueryClient();
+  const first = await mount('/integration/evidence', client);
+  const row = await screen.findByRole('button', { name: new RegExp(item.quote_or_summary as string) });
+  fireEvent.click(row);
+  await screen.findByText('선택한 근거를 찾을 수 없습니다.');
+  await waitFor(() => expect(screen.queryByText(item.quote_or_summary as string)).toBeNull());
+  first.unmount();
+  down = true;
+  await mount('/integration/evidence', client);
+  expect(await screen.findByText('최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /다른 근거 메모/ })).toBeInTheDocument();
+  expect(screen.queryByText(item.quote_or_summary as string)).toBeNull();
+  client.clear();
+});

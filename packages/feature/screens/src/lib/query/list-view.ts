@@ -1,6 +1,8 @@
-import { rereadFailure, type RereadFailure } from '../../components/RereadFailedNotice';
+import type { RefetchOptions } from '@tanstack/react-query';
+
+import { readAgain, rereadFailure, type RereadFailure } from '../../components/RereadFailedNotice';
 import { isNextPageError, withdrawsPages, withdrawsRecord } from './read-retention';
-import type { ReadResult } from './use-read';
+import type { PagedRead, ReadResult } from './use-read';
 
 /** One read of a list, as TanStack Query gives it. The paging fields belong to an infinite query. */
 export interface ListRead {
@@ -11,16 +13,24 @@ export interface ListRead {
   isFetching: boolean;
   fetchStatus?: 'fetching' | 'paused' | 'idle';
   errorUpdateCount: number;
-  refetch: () => Promise<unknown>;
+  refetch: (options?: RefetchOptions) => Promise<unknown>;
   hasNextPage?: boolean;
   isFetchingNextPage?: boolean;
   isFetchNextPageError?: boolean;
   fetchNextPage?: () => Promise<unknown>;
 }
 
-/** A confirming read (`useCheckQuery`), as a list takes it. */
-export const asListRead = ({ shown, failed, rereadFailed, error, isFetching, fetchStatus, errorUpdateCount, refetch }: ReadResult<unknown>): ListRead =>
-  ({ data: shown, isError: failed || rereadFailed, error, isFetching, fetchStatus, errorUpdateCount, refetch });
+/** A confirming read (`useCheckQuery`, `useCheckInfiniteQuery`), as a list takes it. */
+export const asListRead = (read: ReadResult<unknown> & Partial<PagedRead<unknown>>): ListRead => {
+  const { shown, failed, rereadFailed, error, isFetching, fetchStatus, errorUpdateCount, refetch } = read;
+  return {
+    data: shown, isError: failed || rereadFailed, error, isFetching, fetchStatus, errorUpdateCount, refetch,
+    ...(read.fetchNextPage && {
+      hasNextPage: read.hasNextPage === true, isFetchingNextPage: read.isFetchingNextPage === true,
+      isFetchNextPageError: read.isFetchNextPageError === true, fetchNextPage: read.fetchNextPage,
+    }),
+  };
+};
 
 /** The permission check behind a list, `ScopedEmptyListPermission` of `useListDenial`. */
 export interface ListGate {
@@ -96,9 +106,8 @@ export function listView({ reads, companions = [], beside = [], rows, gate = { s
     error: unanswered[0]?.error ?? (emptyPageFailed ? paged.error : null),
     retry: () => {
       if (gate.state === 'error') gate.retry?.();
-      else if (unanswered.length > 0) for (const read of unanswered) void read.refetch();
-      else if (emptyPageFailed) void paged.fetchNextPage?.();
-      for (const read of besideFailed) void read.refetch();
+      else if (unanswered.length === 0 && emptyPageFailed) void paged.fetchNextPage?.();
+      readAgain([...(gate.state === 'error' ? [] : unanswered), ...besideFailed]);
     },
     paused: body === 'waiting' && all.some((read) => !answered(read) && read.fetchStatus === 'paused'),
     notice: drawn ? rereadFailure(...failed.filter((read) => answered(read) || companions.includes(read)), ...besideFailed) : null,

@@ -4,6 +4,7 @@
 
 import { listForbiddenRequest, useListDenial } from '../../../lib/cross-system/useListDenial';
 import { listView } from '../../../lib/query/list-view';
+import { useVocAreaChoices } from '../hooks/useVocAreaChoices';
 import { useHostSearchWriter } from '../../../lib/host/useHostSearchWriter';
 import { useAnalyticsAreaFilterLabel } from '../../../lib/useAnalyticsAreaFilterLabel';
 import { useCommittedSearchDraft } from '../../../lib/useCommittedSearchDraft';
@@ -176,7 +177,8 @@ export function useInboxState(view: 'inbox' | 'my') {
     ? listForbiddenRequest(requestable, vocList.requestSystemId)
     : undefined;
   const inboxPermissionBlocked = view === 'inbox' && denied;
-  const listed = listView({ reads: [vocList], rows: items.length, denied: permissionError !== null });
+  const areaChoices = useVocAreaChoices(search.managedSystem, permissionError === null);
+  const listed = listView({ reads: [vocList], beside: areaChoices.reads, rows: items.length, denied: permissionError !== null });
 
   // ── Handlers ──────────────────────────────────────────────────────────────
 
@@ -195,6 +197,7 @@ export function useInboxState(view: 'inbox' | 'my') {
     items,
     outOfScopeSummary: vocList.data?.pages[0]?.out_of_scope_summary,
     listed,
+    areaChoices,
     permissionError,
     requestable,
     request,

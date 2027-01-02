@@ -435,7 +435,7 @@ describe('non-403 failures and my view stay isolated', () => {
     expect(calls.filter((c) => c.managedSystemId === MS_B)).toHaveLength(bBefore);
   });
 
-  it('403 on view=my touches no other my list or inbox list', async () => {
+  it('403 on view=my asks the other my list once more', async () => {
     const hMyA = renderHook(() => useVocListPages({ view: 'my', managedSystemId: MS_A }), { wrapper });
     const hMyB = renderHook(() => useVocListPages({ view: 'my', managedSystemId: MS_B }), { wrapper });
     await waitFor(() => expect(calls).toHaveLength(2));
@@ -444,8 +444,11 @@ describe('non-403 failures and my view stay isolated', () => {
 
     await respond(calls.find((c) => c.managedSystemId === MS_A), forbidden(MS_A), 30);
     expect(hMyA.result.current.isError).toBe(true);
+    expect(hMyB.result.current.isError).toBe(false);
+    const again = calls.filter((c) => c.managedSystemId === MS_B);
+    expect(again).toHaveLength(2);
+    await respond(again[1], pageOf(['my-b'], { ms: MS_B }), 40);
     expect(hMyB.result.current.data?.pages.flatMap((p) => p.items).map((i) => i.id)).toEqual(['my-b']);
-    expect(calls.filter((c) => c.managedSystemId === MS_B)).toHaveLength(1);
   });
 });
 

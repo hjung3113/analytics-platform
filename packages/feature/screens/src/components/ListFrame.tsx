@@ -5,6 +5,7 @@ import type { ListView } from '../lib/query/list-view';
 import { ListNotice } from '../lib/query/ReadContent';
 import { ListLoadMore } from '../ui/components/ListLoadMore';
 import { ListStateMessage } from './ListStateMessage';
+import { useFocusHandOver } from './useFocusHandOver';
 import { RereadFailedNotice, type RereadNoticeCopy } from './RereadFailedNotice';
 
 export interface ListParts {
@@ -32,6 +33,13 @@ export interface ListParts {
   region?: HTMLAttributes<HTMLElement> & Record<`data-${string}`, string>;
 }
 
+/** A piece of the caller's own: the focus on its retry goes to the frame around the list when it leaves, as `ListStateMessage` does by itself. */
+function FailedPiece({ children }: { children: ReactNode }): ReactNode {
+  const ref = useRef<HTMLDivElement>(null);
+  useFocusHandOver(ref);
+  return <div ref={ref} className="contents">{children}</div>;
+}
+
 /** `ListLoadMore` is always drawn, last: it alone knows when it may go, because it may hold the focus. Only a refusal replaces the whole list with its card, which takes the focus. */
 function ListBody({ view, waiting = null, failed, refused, empty, children, more, footer }: ListParts): ReactNode {
   const { error, ...own } = more ?? {};
@@ -40,7 +48,7 @@ function ListBody({ view, waiting = null, failed, refused, empty, children, more
     waiting: typeof waiting === 'string' ? <div className="p-4 text-sm text-text-muted">{waiting}</div> : waiting ?? children,
     failed: typeof failed === 'string'
       ? <ListStateMessage variant="error" title={failed} body="잠시 후 다시 시도하세요." action={{ label: '다시 시도', onClick: view.retry }} />
-      : failed ?? children,
+      : failed === undefined ? children : <FailedPiece>{failed}</FailedPiece>,
     refused: refused ?? children,
     empty: empty ?? children,
     rows: children,

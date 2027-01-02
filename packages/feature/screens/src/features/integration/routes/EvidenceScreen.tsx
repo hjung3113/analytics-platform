@@ -15,6 +15,7 @@ import { PERMISSION_BLOCKED_REASONS } from '../../../lib/copy/permission-reasons
 import type { ClosableDetailParts } from '../../../lib/host/detail-parts';
 import { useHostSearchWriter } from '../../../lib/host/useHostSearchWriter';
 import { withdrawsRecord } from '../../../lib/query/refused-read';
+import { useCheckQuery } from '../../../lib/query/use-read';
 import type { EvidenceInventoryItem, ListEvidenceInventoryResponse } from '@ap/feature-shared';
 import {
   Button,
@@ -23,7 +24,7 @@ import {
   SearchInput,
   Skeleton,
 } from '@ap/ui';
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { type QueryClient, type QueryKey, skipToken, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ListDenialFocus } from '../../../components/ListAccessRequestPanel';
@@ -65,6 +66,18 @@ function matches(item: EvidenceInventoryItem, search: Search) {
 }
 function denied(error: unknown) {
   return error instanceof ApiError && error.status === 403;
+}
+
+type Withdrawn = Record<string, EvidenceInventoryItem | 'gone' | undefined>;
+/**
+ * What the own read of an item last said, where that took its text away. The kept list of the same filters and its later answers can still
+ * hold the old text, so this lives beside it in the cache, outlives the screen, and only the item's own read takes it back (#5016). Kept
+ * lists of other filters go: they are read anew.
+ */
+function noteOwnAnswer(client: QueryClient, viewer: string, queryKey: QueryKey, id: string, answer: EvidenceInventoryItem | 'gone'): void {
+  const withdrawn = answer === 'gone' || answer.content_state === 'withheld' ? answer : undefined;
+  client.setQueryData<Withdrawn>(queryKey, (known) => known || withdrawn ? { ...known, [id]: withdrawn } : undefined);
+  if (withdrawn) client.removeQueries({ queryKey: [...evidenceInventoryQueryKey(), viewer, 'list'], type: 'inactive' });
 }
 
 export type EvidenceScreenProps = {
@@ -126,9 +139,9 @@ function EvidenceSession({
   const separator = position?.indexOf(':') ?? 0;
   const root = position === undefined ? search.cursor : position.slice(separator + 1) || undefined;
   const activeDepth = position === undefined ? 1 : Number(position.slice(0, separator));
-  const [withdrawn, setWithdrawn] = useState(
-    new Map<string, { item: EvidenceInventoryItem | 'gone'; updatedAt: number }>(),
-  );
+  const queryClient = useQueryClient();
+  const withdrawnKey = [...evidenceInventoryQueryKey(), viewer, 'withdrawn', search.managedSystem, search.source, search.q];
+  const { shown: withdrawn } = useCheckQuery<Withdrawn>({ queryKey: withdrawnKey, queryFn: skipToken, gcTime: Infinity });
   const rows = useRef(new Map<string, HTMLDivElement>());
   const origin = useRef<string | null>(null);
   const pendingCloseFocus = useRef(false);
@@ -151,7 +164,6 @@ function EvidenceSession({
         signal,
       ),
     retry: false,
-    gcTime: 0,
     staleTime: 0,
   });
   const loadedPages = list.data?.pages.length ?? 0;
@@ -181,32 +193,22 @@ function EvidenceSession({
       search.q,
       search.selected,
     ],
-    queryFn: ({ signal }) => fetchEvidenceDetail(search.selected as string, signal),
+    queryFn: async ({ signal }) => {
+      const id = search.selected as string;
+      try {
+        const item = await fetchEvidenceDetail(id, signal);
+        if (!signal.aborted) noteOwnAnswer(queryClient, viewer, withdrawnKey, id, item);
+        return item;
+      } catch (error) {
+        if (!signal.aborted && error instanceof ApiError && [403, 404].includes(error.status)) noteOwnAnswer(queryClient, viewer, withdrawnKey, id, 'gone');
+        throw error;
+      }
+    },
     enabled: Boolean(search.selected),
     retry: false,
     gcTime: 0,
     staleTime: 0,
   });
-  // Withdrawal outlives selection and page responses, but resets with this keyed
-  // session/scope. Only a newer successful detail read may restore available text.
-  if (search.selected && !detail.isFetching) {
-    const previous = withdrawn.get(search.selected);
-    const unreadable =
-      denied(detail.error) || (detail.error instanceof ApiError && detail.error.status === 404);
-    const updatedAt = detail.isError ? detail.errorUpdatedAt : detail.dataUpdatedAt;
-    if (updatedAt > (previous?.updatedAt ?? 0)) {
-      const item = unreadable ? 'gone' : detail.isSuccess ? detail.data : undefined;
-      if (item === 'gone' || item?.content_state === 'withheld') {
-        const entries = new Map(withdrawn);
-        entries.set(search.selected, { item, updatedAt });
-        setWithdrawn(entries);
-      } else if (previous && item?.content_state === 'available') {
-        const entries = new Map(withdrawn);
-        entries.delete(search.selected);
-        setWithdrawn(entries);
-      }
-    }
-  }
   useEffect(() => {
     const error = list.error;
     const fields = error instanceof ApiError ? error.detail?.fields : undefined;
@@ -258,8 +260,8 @@ function EvidenceSession({
   const lastPage = visiblePages.at(-1)?.page;
   const items = blocked ? [] : [
     ...new Map(visiblePages.flatMap(page => page.items.flatMap(item => {
-      const replacement = withdrawn.get(item.id)?.item;
-      return replacement === 'gone' ? [] : [replacement ?? item];
+      const answer = withdrawn?.[item.id] ?? item;
+      return answer === 'gone' ? [] : [answer];
     })).map(item => [item.id, item])).values(),
   ];
   const view = listView({ reads: [list], rows: items.length, gate: scopedPermission, denied: blocked });
@@ -463,16 +465,7 @@ function EvidenceSession({
           },
         }}
       >
-        {items
-          .filter(
-            (item) =>
-              !(
-                item.id === search.selected &&
-                detail.error instanceof ApiError &&
-                detail.error.status === 404
-              ),
-          )
-          .map((item) => (
+        {items.map((item) => (
             <EvidenceRow
               key={item.id}
               item={item.id === search.selected && safeDetail ? safeDetail : item}
@@ -491,7 +484,7 @@ function EvidenceSession({
                 write((previous) => ({ ...previous, selected: item.id }));
               }}
             />
-          ))}
+        ))}
       </ListFrame>
       {search.selected && !listBlocked
         ? renderDetail(

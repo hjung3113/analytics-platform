@@ -722,7 +722,7 @@ describe('overlapping searches paused offline and resumed around a 403', () => {
     expect(listRequests().filter((p) => p.includes('q=first'))).toHaveLength(firstCallsBefore + 1);
   });
 
-  it('403 last: an answer that came after the refused read was asked is newer, and stays', async () => {
+  it('403 last: whatever order the answers came in, the search on the screen is asked once more', async () => {
     const first = deferred<Response>();
     const second = deferred<Response>();
     let firstStarted = false;
@@ -772,9 +772,9 @@ describe('overlapping searches paused offline and resumed around a 403', () => {
       await first.promise;
     });
 
-    expect(screen.getByRole('button', { name: /두 번째 VOC/ })).toBeInTheDocument();
-    expect(document.querySelector('[aria-busy="true"]')).toBeNull();
-    expect(listRequests().filter((p) => p.includes('q=second'))).toHaveLength(1);
+    expect(await screen.findByRole('button', { name: /네 번째 VOC/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /두 번째 VOC/ })).toBeNull();
+    expect(listRequests().filter((p) => p.includes('q=second'))).toHaveLength(2);
   });
 
   it('403 on inactive search while visible search is still in-flight: the visible one is asked again, and its older 200 never shows', async () => {

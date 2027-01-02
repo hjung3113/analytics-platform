@@ -1,11 +1,14 @@
-import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useLayoutEffect, useState } from 'react';
 
 import { type MeResponse, useMeBridge } from '../../../lib/api/me';
 import { type CapabilityScope, fetchCapabilityScopeViaClient } from '../../../lib/api/permission-reads';
 import { usePermissionCheckBridge } from '../../../lib/cross-system/usePermissionCheckBridge';
+import { noteListDenial } from '../../../lib/query/read-retention';
 import { type OutcomeRead, useReadOutcome } from '../../../lib/query/useReadOutcome';
 import { readFailure } from './usePublicUpdateAccess';
+
+const scopeKey = ['permission-scope', 'voc.triage'] as const;
 
 const admits = (scope: CapabilityScope | undefined): boolean =>
   scope?.kind === 'all' || (scope?.kind === 'scoped' && scope.managed_system_ids.length > 0);
@@ -39,6 +42,7 @@ export interface TriageGateFailure {
  * replaces the workbench and withdraws its rows. A point check that is itself refused does not wait for the scope.
  */
 export function useTriageGate(managedSystemId: string | undefined) {
+  const client = useQueryClient();
   const target = managedSystemId ?? '';
   const me = useMeBridge(true);
   const check = usePermissionCheckBridge({
@@ -50,7 +54,7 @@ export function useTriageGate(managedSystemId: string | undefined) {
   const checkAllows = check.data?.state === 'approved';
   const needsScope = managedSystemId === undefined && checked !== 'waiting' && !checkAllows;
   const scope = useQuery({
-    queryKey: ['permission-scope', 'voc.triage'],
+    queryKey: scopeKey,
     queryFn: ({ signal }) => fetchCapabilityScopeViaClient('voc.triage', { signal }),
     enabled: needsScope,
     retry: false,
@@ -75,6 +79,11 @@ export function useTriageGate(managedSystemId: string | undefined) {
   else if (!allowed && verdict !== 'failed') state = 'blocked';
   else if (verdict === 'failed' || !sessionReady) state = 'failed';
   else state = 'open';
+  // The point check of the whole workspace and the scope tell it only together.
+  const scopeDenies = needsScope && state === 'blocked';
+  useLayoutEffect(() => {
+    if (scopeDenies) noteListDenial(client, scopeKey);
+  }, [client, scopeDenies]);
   const nextOpenTarget = state === 'open' ? target : null;
   if (openTarget !== nextOpenTarget) setOpenTarget(nextOpenTarget);
 

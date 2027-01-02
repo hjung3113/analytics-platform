@@ -256,6 +256,12 @@ scroll box of its own when it gets `scroll`. Both draw the same order: toolbar, 
 the body and `ListLoadMore` last. The notice stays outside the scroll box. The next page control stays mounted
 in every state but a refusal, so it can keep its focus when the rows are gone. A board column, a field of a form
 and a record feed place their parts themselves; `list-body-guard.node.test.ts` names each with its reason.
+They still take `more` from `listView`. Filter choices and counts go in as `beside` reads: the same notice tells
+their failure, and one press asks each failed key once.
+
+A part that leaves with the focus in it hands the focus to the nearest named frame around it through
+`useFocusHandOver`: a failed first read, and the board columns when every one of them is empty. A focus the
+user has moved elsewhere stays there.
 
 ### ListLoadMore (application list composition)
 

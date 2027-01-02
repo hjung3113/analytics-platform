@@ -117,7 +117,7 @@ vi.mock('../../../../ui/index', async () => {
 const KEPT = '최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.';
 function boardNotice() {
   const notice = screen.getByText(KEPT).closest<HTMLElement>('[role="alert"]');
-  expect(notice?.closest('section')).toBeFalsy();
+  expect(notice?.closest('[aria-label$=" 열"]')).toBeFalsy();
   return within(notice as HTMLElement);
 }
 

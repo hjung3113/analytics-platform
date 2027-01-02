@@ -7,13 +7,13 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError } from '../../api/types';
 import { useScopedEmptyListPermission } from '../../cross-system/useListDenial';
 import { createFeatureQueryClient } from '../query-client';
-import { RECORD_DECISION_LIMIT_MS } from '../read-retention';
+import { usePermissionCheckBridge } from '../../cross-system/usePermissionCheckBridge';
 
 /*
- * The one rule (#5016): a refusal of the reader makes everything known before it out of date, whatever its key.
+ * The one rule (#5016): when the reader is newly refused, the cache starts again. What it holds after that was asked for after that.
  *
  * Reads 0 and 1 answer one value, read 2 answers pages, read 3 is an open record, and read 4 is the permission check that explains an
- * empty list. An open record may wait in place, because a form lives in it, but only on the screen and only while it is being asked.
+ * empty list. An open record may stay in place for as long as it is open, because a form lives in it.
  * The oracle knows no query fields: it notes when each answer was asked for and when it came.
  */
 const READS = [0, 1, 2, 3] as const;
@@ -104,9 +104,8 @@ async function play(events: readonly Event[]) {
     // The cache, not only the screen: what is kept there is shown at the next mount.
     for (const read of READS) for (const given of answers(read)) {
       for (const refused of refusals) {
-        const waits = read === RECORD && stops.has(RECORD) && client.getQueryState(['record'])?.fetchStatus === 'fetching';
-        expect(waits || given.came > refused.asked, `read ${read} keeps an answer from before a refusal`).toBe(true);
-        expect(given.asked < refused.came && given.came > refused.came, `read ${read} takes a late answer from before a refusal`).toBe(false);
+        const stays = read === RECORD && stops.has(RECORD) && given.came < refused.came;
+        expect(stays || given.asked > refused.came, `read ${read} holds an answer asked for before a refusal`).toBe(true);
       }
     }
   };
@@ -163,6 +162,14 @@ it.each<[string, Event[]]>([
   ['a late answer of a read under way', [
     { do: 'mount', read: 0 }, { do: 'mount', read: 1 }, { do: 'refuse', read: 1 }, { do: 'answer', read: 0 },
   ]],
+  ['an answer whose second page came while the refused read was under way', [
+    { do: 'mount', read: 2 }, { do: 'answer', read: 2 }, { do: 'next page', read: 0 }, { do: 'answer', read: 2 },
+    { do: 'start', read: 2 }, { do: 'answer', read: 2 }, { do: 'mount', read: 1 }, { do: 'answer', read: 2 }, { do: 'refuse', read: 1 },
+  ]],
+  ['what is left of pages when the refusal comes between two of them', [
+    { do: 'mount', read: 2 }, { do: 'answer', read: 2 }, { do: 'next page', read: 0 }, { do: 'answer', read: 2 },
+    { do: 'start', read: 2 }, { do: 'answer', read: 2 }, { do: 'mount', read: 1 }, { do: 'refuse', read: 1 }, { do: 'answer', read: 2 },
+  ]],
   ['a cached answer behind a scoped decision', [
     { do: 'mount', read: 0 }, { do: 'answer', read: 0 }, { do: 'leave', read: 0 }, { do: 'mount', read: CHECK }, { do: 'refuse', read: CHECK },
   ]],
@@ -199,35 +206,119 @@ it.each([
   client.clear();
 });
 
-it('lets an open record wait for its own answer no longer than the limit, counted from the latest refusal', async () => {
-  vi.useFakeTimers();
+const noGrant = () => new ApiError(403, { code: 'permission.denied', message: 'no', detail: { reason: 'no_grant' } });
+const turn = () => act(async () => { for (let step = 0; step < 6; step++) await new Promise((done) => setTimeout(done, 0)); });
+
+it('comes to rest when two lists are refused together', async () => {
   const client = createFeatureQueryClient();
-  const asked: ((record: unknown) => void)[] = [];
-  const record = new QueryObserver(client, { queryKey: ['record'], queryFn: () => new Promise((resolve) => { asked.push(resolve); }) });
+  const asked = { first: 0, second: 0, other: 0 };
+  let allowed = true;
+  const list = (name: keyof typeof asked, refusable: boolean) => new QueryObserver(client, {
+    queryKey: [name], retry: false,
+    queryFn: async () => { asked[name]++; if (refusable && !allowed) throw noGrant(); return { items: [name] }; },
+  });
+  const lists = [list('first', true), list('second', true), list('other', false)];
+  const stops = lists.map((each) => each.subscribe(() => {}));
+  await turn();
+  allowed = false;
+  void lists[0]?.refetch();
+  void lists[1]?.refetch();
+  await turn();
+  const rest = { ...asked };
+  expect(rest.first).toBeLessThanOrEqual(3);
+  expect(rest.second).toBeLessThanOrEqual(3);
+  await turn();
+  expect(asked).toEqual(rest);
+  expect(lists.map((each) => each.getCurrentResult().status)).toEqual(['error', 'error', 'success']);
+  for (const stop of stops) stop();
+  client.clear();
+});
+
+it.each([
+  ['left while it is asked again', false],
+  ['cancelled and then left', true],
+])('does not bring back a record that was %s, when it is opened again during an outage', async (_name, cancel) => {
+  const client = createFeatureQueryClient();
+  let answer: 'record' | 'nothing yet' | 'outage' = 'record';
+  const options = {
+    queryKey: ['record'], retry: false,
+    queryFn: ({ signal }: { signal: AbortSignal }) => new Promise((resolve, reject) => {
+      signal.addEventListener('abort', () => { reject(new DOMException('aborted', 'AbortError')); });
+      if (answer === 'record') resolve({ id: 'record' });
+      if (answer === 'outage') reject(outage());
+    }),
+  };
+  const open = new QueryObserver(client, options);
+  const leave = open.subscribe(() => {});
+  await turn();
+  answer = 'nothing yet';
+  await client.fetchQuery({ queryKey: ['refused'], queryFn: () => Promise.reject(noGrant()) }).catch(() => undefined);
+  await turn();
+  expect(open.getCurrentResult().data).toEqual({ id: 'record' });
+  if (cancel) await client.cancelQueries({ queryKey: ['record'] });
+  leave();
+  await turn();
+  answer = 'outage';
+  const again = new QueryObserver(client, options);
+  const stop = again.subscribe(() => {});
+  await turn();
+  expect(again.getCurrentResult()).toMatchObject({ data: undefined, status: 'error' });
+  stop();
+  client.clear();
+});
+
+it('keeps an open record with the notice when its own read fails after a refusal, and takes it when that read is refused', async () => {
+  const client = createFeatureQueryClient();
+  let fails: (() => Error) | undefined;
+  const record = new QueryObserver(client, {
+    queryKey: ['record'], retry: false, queryFn: async () => { if (fails) throw fails(); return { id: 'record' }; },
+  });
   const stop = record.subscribe(() => {});
-  const refuse = (reason: string) => client.fetchQuery({
-    queryKey: ['refused'], queryFn: () => Promise.reject(new ApiError(403, { code: 'permission.denied', message: 'no', detail: { reason } })),
-  }).catch(() => undefined);
-  try {
-    asked[0]?.({ id: 'record' });
-    await vi.advanceTimersByTimeAsync(0);
-    await refuse('no_grant');
-    await vi.advanceTimersByTimeAsync(RECORD_DECISION_LIMIT_MS - 100);
-    expect(asked).toHaveLength(2);
-    expect(record.getCurrentResult().data).toEqual({ id: 'record' });
-    asked[1]?.({ id: 'record', again: true });
-    await vi.advanceTimersByTimeAsync(0);
-    await refuse('grant_expired');
-    await vi.advanceTimersByTimeAsync(RECORD_DECISION_LIMIT_MS - 1);
-    expect(record.getCurrentResult().data).toEqual({ id: 'record', again: true });
-    await vi.advanceTimersByTimeAsync(1);
-    expect(record.getCurrentResult().data).toBeUndefined();
-    asked[2]?.({ id: 'record' });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(record.getCurrentResult().data).toEqual({ id: 'record' });
-  } finally {
-    stop();
-    client.clear();
-    vi.useRealTimers();
-  }
+  await turn();
+  fails = outage;
+  await client.fetchQuery({ queryKey: ['refused'], queryFn: () => Promise.reject(noGrant()) }).catch(() => undefined);
+  await turn();
+  expect(record.getCurrentResult()).toMatchObject({ data: { id: 'record' }, isRefetchError: true });
+  fails = noGrant;
+  await record.refetch();
+  expect(record.getCurrentResult().data).toBeUndefined();
+  stop();
+  client.clear();
+});
+
+it.each([
+  ['takes a right away', true, undefined],
+  ['names a right the reader never had', false, 'kept'],
+])('a check that no list asked for and that %s', async (_name, hadIt, kept) => {
+  const client = createFeatureQueryClient();
+  let allow = hadIt;
+  vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ state: allow ? 'approved' : 'request_access', decision: { allow } }), {
+    status: 200, headers: { 'content-type': 'application/json' },
+  }));
+  const check = renderHook(() => usePermissionCheckBridge({ capability: 'voc.triage', managedSystemId: SYSTEM }), {
+    wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+  await turn();
+  client.setQueryData(['queue'], 'kept');
+  allow = false;
+  await act(() => check.result.current.refetch());
+  await turn();
+  expect(client.getQueryData(['permission-check', 'voc.triage', SYSTEM])).toMatchObject({ decision: { allow: false } });
+  expect(client.getQueryData(['queue'])).toBe(kept);
+  check.unmount();
+  client.clear();
+});
+
+it('a scope that no longer names a system starts the cache again, and one that grows does not', async () => {
+  const client = createFeatureQueryClient();
+  const scope = (ids: string[]) => client.fetchQuery({
+    queryKey: ['permission-scope', 'voc.triage'], queryFn: () => ({ scope: { kind: 'scoped', managed_system_ids: ids } }),
+  });
+  await scope(['a']);
+  client.setQueryData(['queue'], 'kept');
+  await scope(['a', 'b']);
+  expect(client.getQueryData(['queue'])).toBe('kept');
+  await scope(['b']);
+  expect(client.getQueryData(['queue'])).toBeUndefined();
+  client.clear();
 });

@@ -19,16 +19,16 @@ Feature-folder guides under `src/features/` describe semantic screen intents. Ru
 - Public screen/core entries are libraries mounted by the platform bridge (#597, ADR-0097); there is no standalone runtime, generated route tree, login or app layout.
 - `package.json` `exports` is the one list of bridge entries (exact keys, no wildcard: a new folder must not become public by existing). The boundary lint (`featureBridgeMenuPreset`), its fixtures and `feature-entry-graph.node.test.ts` read it, so adding an entry means adding one `exports` key; an entry that departs from the default graph assertions is listed in that test's `ENTRY_ALLOWANCES`.
 - Test-local memory-router hosts live under `src/test`; legacy components on TanStack keep it.
-- Build every API path that carries a value with `apiPath` from `src/lib/api/path.ts`. Ids from the URL and from responses alike. A detail read checks the response `id` against the requested one (`withRequestedId`). A success response with `Content-Disposition: attachment` is refused by the client (#2049).
+- Build every API path that carries a value, from the URL or a response, with `apiPath` (`src/lib/api/path.ts`). A detail read checks the response `id` against the requested one (`withRequestedId`). The client refuses a success response with `Content-Disposition: attachment` (#2049).
 - Route ownership per feature: `docs/agents/feature-implementation.md` → Implementation Boundaries (canonical list, includes `voc-cluster`); Finding and Integration details in `features/findings/AGENTS.md` and `features/integration/AGENTS.md`.
 
 ## Lint
 
 - When an override or hard-coded value repeats, add a shared token, variant or component.
 - The root Radix rule (`@radix-ui/*` only in `@ap/ui`) is enforced here by `pnpm --filter @ap/platform-api-ops check:boundaries`.
-- The query cache listener owns retention. A refusal of the reader withdraws every earlier server answer, whatever its key. Name an entry that no read filled in `OWN_ENTRIES`. A confirmed /me role change starts a new bridge session generation and ends the previous cache, reads and screen copies. Passing failures keep current data and identity. Only a fetch confirms data.
+- The query cache listener owns retention. A reader's new refusal restarts the cache, whatever key or time. Shown reads are asked again, open records in place, the rest goes. A later own-write answer may stay. `OWN_ENTRIES` names browser-written entries, never server items. A /me role change ends the bridge session, its cache and screen copies. Passing failures keep data and identity; only a fetch confirms.
 - `apiRequest` checks the ID of parsed GET answers for UUID paths. Readers with opaque IDs check them in their parser.
-- Lists hand `listView` and their parts to `ListFrame`/`ListSection`, which alone place them. Pass every read a list shows, tab counts included, to `listView`. Records draw `shown` in `ReadContentRegion`. Preserve links, independent reads, selection, address, focus and drafts. Keep hooks outside drawing callbacks.
+- Lists hand `listView` and their parts to `ListFrame`/`ListSection`, which place them. Pass it every shown read, counts and filter choices too. Records draw `shown` in `ReadContentRegion`. Preserve links, independent reads, selection, address, focus and drafts. Keep hooks outside drawing callbacks.
 - Controls and handlers share one armed action from confirmed reads and permissions. Undo uses the user's own write snapshot. Test writes during failed re-reads.
 
 ## Design rules

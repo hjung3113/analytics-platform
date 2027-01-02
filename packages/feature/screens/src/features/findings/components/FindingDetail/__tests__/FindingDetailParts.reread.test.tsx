@@ -423,10 +423,10 @@ describe('FindingDetailParts reread contract (#5016)', () => {
   });
 
   it('action gates stay raw ("what is allowed stays the same")', async () => {
+    // Each check that loses its right asks the record again, so the outage lasts for more than one read.
     findingQueue = [
       { status: 200, body: FINDING_DTO },
-      { status: 503, body: { code: 'internal.unexpected', message: 'Temporary outage' } },
-      { status: 503, body: { code: 'internal.unexpected', message: 'Retry 1' } },
+      ...Array.from({ length: 12 }, () => ({ status: 503, body: { code: 'internal.unexpected', message: 'Temporary outage' } })),
     ];
 
     const { client } = renderFinding();
@@ -455,8 +455,9 @@ describe('FindingDetailParts reread contract (#5016)', () => {
     expect(screen.getByTestId('link-evidence-btn')).toBeDisabled();
     expect(screen.getByTestId('mark-not-actionable-btn')).toBeDisabled();
     expect(screen.getByText('쿼리 플랜 개선 필요')).toBeInTheDocument();
+    // The lost right asks the record once more, so the notice waits for that read.
     expect(
-      screen.getAllByText('최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.'),
+      await screen.findAllByText('최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.'),
     ).toHaveLength(1);
   });
 
