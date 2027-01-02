@@ -147,7 +147,15 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   const sideChartKeys = useRef(new Map<string, ChartKeysReader>());
   const tabs = useMemo<MainTabs | null>(() => {
     if (!mainTabs) return null;
-    const port: MainTabPort = { isCurrentGeneration, mainAddress, screenKey, commit, mainState, sideChartKeys };
+    const chartKeysFor = (key: string) => (place: Place): ChartKeysReader | undefined =>
+      place === 'main'
+        ? () => {
+            const screen = mainState.current?.().screen;
+            const channels = screen?.analysisSelectionAvailability.graph()?.chartChannels;
+            return screen && channels?.size ? { scopeId: screen.global.scopeId, keys: [...channels.keys()] } : undefined;
+          }
+        : sideChartKeys.current.get(`${key}\0${place.slice(5)}`);
+    const port: MainTabPort = { isCurrentGeneration, mainAddress, screenKey, commit, chartKeysFor };
     const firstHref = (id: string) => {
       if (!location.readState || !menuFor(mainAddress.get().arrival.url)) return null;
       const target = mainAddress.sides(tabOwner).find(item => item.id === id)?.screen;

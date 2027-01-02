@@ -96,8 +96,8 @@ export const EXPLORER_MESSAGES = {
   sequenceUnsupportedTitle: { ko: '시퀀스 미지원', en: 'Sequence unsupported' },
   sequenceUnsupportedBody: { ko: '기간 행 미지원', en: 'Period rows are not supported' },
   sequencePartialTitle: { ko: '일부 결과 · 현재 기간 범위만 표시', en: 'Partial results · Showing current period range only' },
-  pageDescriptionOne: { ko: '{count}파일 · 파일 순서 → 줄 번호 · Top View 미연결', en: '1 file · File order → Line number · Top View not linked' },
-  pageDescription: { ko: '{count}파일 · 파일 순서 → 줄 번호 · Top View 미연결', en: '{count} files · File order → Line number · Top View not linked' },
+  sourceInfoOne: { ko: '{count}파일 · 파일 순서 → 줄 번호 · Top View 미연결', en: '1 file · File order → Line number · Top View not linked' },
+  sourceInfo: { ko: '{count}파일 · 파일 순서 → 줄 번호 · Top View 미연결', en: '{count} files · File order → Line number · Top View not linked' },
   exportMenuLabel: { ko: '현재 범위 내보내기…', en: 'Export current range…' },
 
   // Source notice & reasons

@@ -57,6 +57,7 @@ SourceReadPort (capability discovery 후 지원하는 것만 노출)
 - 모든 호출은 서버가 `sourceOwner` 범위 ACL을 **그 요청에서** 판정하고, 요청 취소(`AbortSignal`)와 시간 예산을 강제한다.
 - 상한(시작값, 측정 후 조정): 한 응답 행 200, 행당 본문 8,000자(넘으면 `truncated=true`로 표시하고 자르지 않은 척하지 않음), 창 `before/after` 각 100(대상 줄 포함 한 응답 200행 상한이 우선하므로 `before + after + 1 > 200` 요청은 `invalid_request`로 거부하고 조용히 자르지 않음), 요청 시간 예산 10초. 브라우저에 전체 파일을 내려 한 번에 파싱하지 않는다.
 - `unsupported`는 오류가 아니라 **명시된 상태**다(«Parser 추적 미연결», «기간 행 미지원», «Top View 미연결»). 가짜 trace·가짜 Top View·가짜 판정을 만들지 않는다.
+- 로그 분석과 차수의 원본 화면에서는 파일 수, 순서와 Top View 연결 상태를 본문에 표시한다.
 - #1817은 provider seam과 Linux directory provider의 원문 창만 구현한다. 기본 비활성·비밀 workspace/actor/owner allowlist·Round manifest 바인딩이며, 전체 바이트 SHA-256 확인 뒤 행을 반환한다. Parser·검색·기간·Top View는 미지원이다. 설정은 [서버 README](../../../../apps/platform-api/README.md#optional-source-window-provider-1817). 합성 fixture 결과는 사내 Source 연동의 증거가 아니다.
 
 ### 3.2 `investigation` (조사 상태, 최소)

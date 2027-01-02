@@ -296,7 +296,13 @@ export function InvestigationScreen({ investigation, picker, embedded = false, p
       <InvestigationDetailRetryNotice />
       {writeNotice && <p role="status" className="text-xs text-text-secondary">{t(writeNotice.key, writeNotice.params)}</p>}
       {keys.invalid ? <PageKeyWarning sentences={keys.sentences} onRecover={keys.recover} /> : !set ? <StateMessage icon={<Info className="size-4" aria-hidden />} title={t('sourceAbsentTitle')} body={t('roundSampleUnavailable')} /> : <Tabs className="flex min-h-0 flex-1 flex-col" value={tab} onValueChange={value => setPage({ [pageKeys.tab]: value })}>
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2"><TabsList aria-label={t('logViewTabsAria')}><TabsTrigger value="raw">{t('tabSource')}</TabsTrigger><TabsTrigger value="sequence">{t('tabSequence')}</TabsTrigger></TabsList>{selection && <span className="text-xs text-text-secondary">{t('selectedLocation', { location: `${selection.fileRef}:${selection.line}` })}</span>}</div>
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <TabsList aria-label={t('logViewTabsAria')}><TabsTrigger value="raw">{t('tabSource')}</TabsTrigger><TabsTrigger value="sequence">{t('tabSequence')}</TabsTrigger></TabsList>
+            {!frame && <span className="text-xs text-text-secondary">{t(fileCount === 1 ? 'sourceInfoOne' : 'sourceInfo', { count: fileCount })}</span>}
+          </div>
+          {selection && <span className="text-xs text-text-secondary">{t('selectedLocation', { location: `${selection.fileRef}:${selection.line}` })}</span>}
+        </div>
         {(['raw', 'sequence'] as const).map(value => <TabsContent key={value} value={value} tabIndex={-1} className="mt-3 flex min-h-0 flex-1 flex-col gap-3 data-[state=inactive]:hidden">
           {tab === value && (active.loading ? <Loading onCancel={active.cancel} /> : active.cancelled ? <StateMessage icon={<Info className="size-4" aria-hidden />} title={t('queryCancelled')} action={<Button variant="secondary" size="toolbar" onClick={active.retry}>{t('requery')}</Button>} /> : active.failed ? (active.response ? <OutcomeView<unknown> response={active.response} onRetry={active.retry} compact>{() => null}</OutcomeView> : <StateMessage icon={<Info className="size-4" aria-hidden />} title={t('sourceReadFailed')} action={<Button variant="secondary" size="toolbar" onClick={active.retry}>{kt('retry')}</Button>} />) : <>
           <SourceNotice answer={accessDenied ? { state: 'permission_denied', reason: null, synthetic: false, label: null } : tab === 'raw' ? data : periodData} />
@@ -313,6 +319,6 @@ export function InvestigationScreen({ investigation, picker, embedded = false, p
       {!keys.invalid && (embedded || drawer !== 'basket') && selection && set && <RecordDrawer onVersion={acceptVersion} embedded={embedded} roundStart={roundStart} key={JSON.stringify([drawerIdentity, selection.fileRef, selection.line])} investigation={investigation} writeVersion={currentInvestigation.version} refreshDetail={refreshDetail} detailRefreshing={detailRefreshing} blocked={accessDenied} onDenied={() => setAccessDenied(true)} set={set} selection={selection} onClose={closeDrawer} />}
     </div>
   );
-  const framed = frame ? frame({ children: inner }) : <PlatformPage layout="fill" description={set ? t(fileCount === 1 ? 'pageDescriptionOne' : 'pageDescription', { count: fileCount }) : undefined} secondaryActions={set && <ExportEntry set={set} summary={summary} />}>{inner}</PlatformPage>;
+  const framed = frame ? frame({ children: inner }) : <PlatformPage layout="fill" secondaryActions={set && <ExportEntry set={set} summary={summary} />}>{inner}</PlatformPage>;
   return <PageKeysContext.Provider value={pageKeys}>{framed}</PageKeysContext.Provider>;
 }

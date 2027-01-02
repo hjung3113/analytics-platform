@@ -16,7 +16,7 @@ const meta = {
   title: '템플릿/Analysis Workspace',
   component: AnalysisLayout,
   parameters: { layout: 'fullscreen', docs: { page: templatePage('12.2 Analysis Workspace', 'Analysis Workspace', {
-    'Page Header': 'PlatformPage — title · description',
+    'Page Header': 'PlatformPage — title',
     'Global Context': '셸의 Context 바(§8 셸 슬롯). Storybook에는 셸이 없어 그리지 않는다',
     'KPI Summary': 'AnalysisLayout kpi ← StatCard 셋',
     'Primary Chart': 'AnalysisLayout charts ← AnalysisChartFrame 둘(2열)',
@@ -29,7 +29,7 @@ export default meta;
 
 /** 1440px 폭의 공정 가동 분석 화면. KPI 띠, 차트 두 개, 설비별 분해 표. */
 export const ProcessUtilization: StoryObj = {
-  render: () => <Frame><PlatformPage title="공정 가동 분석" description="공정별 가동률과 사이클타임을 비교하고 설비 단위로 나눠 본다." dataTrustSummary={<DataTrustIndicator trust={TRUST} assessments={[]} />}>
+  render: () => <Frame><PlatformPage title="공정 가동 분석" dataTrustSummary={<DataTrustIndicator trust={TRUST} assessments={[]} />}>
     <AnalysisLayout
       kpi={{ id: 'kpi', title: '가동 요약', node: <div className="grid grid-cols-3 gap-3">
         <StatCard icon={Gauge} chip="blue" label="평균 가동률" value="86.2" unit="%" delta={{ value: '+1.8%p', direction: 'up', good: true }} caption="11-01 – 11-14" />

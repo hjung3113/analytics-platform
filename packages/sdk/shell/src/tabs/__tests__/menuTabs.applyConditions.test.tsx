@@ -163,7 +163,7 @@ describe('what a pane does to the others, in the menu of its page (#4523)', () =
   it('says why it is off to the keyboard, does nothing then, and can be used in the open menu once the reason is gone', async () => {
     const state = { off: '이유' as string | null, version: 0, tell: () => {} };
     const applyConditions = vi.fn(() => true);
-    const value = { applyConditions, conditionsOff: () => state.off, conditionSources: { subscribe: (tell: () => void) => { state.tell = tell; return () => {}; }, version: () => state.version } } as unknown as MenuTabs;
+    const value = { applyConditions, previewConditions: () => ({ reason: state.off ?? undefined }), conditionSources: { subscribe: (tell: () => void) => { state.tell = tell; return () => {}; }, version: () => state.version } } as unknown as MenuTabs;
     const group = { title: '칸', items: (pick: (action: () => void) => void) => <ApplyConditionsItem pane="s1" pick={pick} /> };
     window.history.replaceState(null, '', `/mars/a${T1}`);
     render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry} mainTabs><MenuTabsProvider value={value}><PlatformPageMenuGroup.Provider value={group}><PlatformPage>본문</PlatformPage></PlatformPageMenuGroup.Provider></MenuTabsProvider></PlatformProvider></I18nProvider>);
