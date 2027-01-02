@@ -31,16 +31,17 @@ export function createHighlightState(view: TimelineView) {
     state = next;
     for (const listener of listeners) listener();
   };
-  const commit = (list: HighlightList) => {
-    const before = state.list;
+  const commit = (list: HighlightList, added: readonly HighlightLine[] = []) => {
+    const before = state;
     const { signal } = controller;
-    if (signal.aborted || list === before) return before;
+    if (signal.aborted || list === before.list) return before.list;
     publish({ ...state, list });
     view.recordUndo?.(() => {
       if (signal.aborted) return;
-      const askedLineId = state.askedLineId && before.lines.some(line => line.id === state.askedLineId)
-        ? state.askedLineId : undefined;
-      publish({ list: before, askedLineId });
+      // Restore earlier intent only when this undo takes away the requested line.
+      // That earlier line may itself be absent until the next undo.
+      const askedLineId = added.some(line => line.id === state.askedLineId) ? before.askedLineId : state.askedLineId;
+      publish({ list: before.list, askedLineId });
     }, signal);
     return list;
   };
@@ -60,7 +61,7 @@ export function createHighlightState(view: TimelineView) {
       },
       addMany: (targets: readonly HighlightTarget[]): AddHighlightsResult => {
         const result = addHighlights(state.list, targets);
-        commit(result.list);
+        commit(result.list, result.added);
         return result;
       },
       move: (id: string, beforeId: string | null) => commit(moveHighlight(state.list, id, beforeId)),

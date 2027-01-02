@@ -1,15 +1,16 @@
 import userEvent from '@testing-library/user-event';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { House } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, PlatformProvider, createRegistry, type PlatformSlots, type VocComposeProps } from '@ap/kernel';
-import { useHostPlatform } from '@ap/kernel/host';
+import { PaneScreenProvider, useHostPlatform } from '@ap/kernel/host';
 import { Popover, PopoverContent, PopoverTrigger, useDetailPanelContent } from '@ap/ui';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import type { Session } from '@ap/contracts';
 import { groupId, spaceId } from '@ap/contracts';
+import { useVocCompose } from '@ap/components';
 import { AppShell } from '../AppShell';
 
 const menu = (id: string, label: string, path: string, pageKeys: string[]) => ({
@@ -55,11 +56,11 @@ function Screen() {
 }
 function SecondDetail() { useDetailPanelContent(<p>다른 상세 본문</p>); return null; }
 
-function mount(url = '/?v=1&granularity=day&q=x&scopeId=MEM', slots: PlatformSlots = SLOTS, reg = registry) {
+function mount(url = '/?v=1&granularity=day&q=x&scopeId=MEM', slots: PlatformSlots = SLOTS, reg = registry, action?: ReactNode) {
   window.history.replaceState(null, '', url);
   const session = testSession(['platform:view']);
   return render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={reg} slots={slots}>
-    <AppShell><Screen /></AppShell>
+    <AppShell><Screen />{action}</AppShell>
   </PlatformProvider></I18nProvider>);
 }
 
@@ -93,6 +94,57 @@ const openDrawer = () => fireEvent.click(railButton());
 const makeDirty = async () => { await userEvent.setup().type(within(drawer()).getByLabelText('내용'), 'a'); };
 const urlKeys = () => new URLSearchParams(window.location.search);
 const CONFIRM = '작성 중인 내용을 버릴까요?';
+
+function PageVocAction() {
+  const compose = useVocCompose();
+  return compose && <button type="button" onClick={event => compose.openFrom(event.currentTarget)}>VOC 남기기</button>;
+}
+
+it('opens the same drawer in place from a page and returns focus there after discarding the kept draft', async () => {
+  mount('/?v=1', SLOTS, registry, <PageVocAction />);
+  const user = userEvent.setup();
+  const opener = screen.getByRole('button', { name: 'VOC 남기기' });
+  const address = window.location.href;
+  opener.focus();
+  await user.keyboard('{Enter}');
+  expect(heading()).toHaveFocus();
+  expect(window.location.href).toBe(address);
+  await makeDirty();
+  await user.click(screen.getByRole('button', { name: '상세 열기' }));
+  expect(drawer().hidden).toBe(true);
+  await user.click(opener);
+  expect(within(drawer()).getByLabelText('내용')).toHaveValue('a');
+  expect(seen.mounts).toBe(1);
+  await user.click(opener);
+  expect(heading()).toHaveFocus();
+  await user.keyboard('{Escape}');
+  expect(within(drawer()).getByText(CONFIRM)).toBeVisible();
+  await user.click(within(drawer()).getByRole('button', { name: '버리기' }));
+  expect(drawer().hidden).toBe(true);
+  expect(opener).toHaveFocus();
+});
+
+it('leaves focus where the user moved it while a VOC submission was pending', async () => {
+  mount('/?v=1', SLOTS, registry, <PageVocAction />);
+  await userEvent.setup().click(screen.getByRole('button', { name: 'VOC 남기기' }));
+  const body = screen.getByRole('textbox', { name: '본문 입력' });
+  body.focus();
+  act(() => { last().onSubmitted({ vocId: 'v1', displayId: 'VOC-1' }); });
+  expect(drawer().hidden).toBe(true);
+  expect(body).toHaveFocus();
+});
+
+it('attaches the screen that owns the VOC button when it sits in a side pane', async () => {
+  mount('/?v=1', SLOTS, registry,
+    <PaneScreenProvider paneId="voc-source" screen={{ menuId: 'other', params: {}, query: '?v=1' }}
+      onChange={() => {}} onLeave={() => {}}>
+      <PageVocAction />
+    </PaneScreenProvider>);
+  const address = window.location.href;
+  await userEvent.setup().click(screen.getByRole('button', { name: 'VOC 남기기' }));
+  expect(last().context.menuId).toBe('other');
+  expect(window.location.href).toBe(address);
+});
 
 it('the open drawer keeps the focus of a control of its own that goes away', async () => {
   mount();

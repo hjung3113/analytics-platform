@@ -126,7 +126,8 @@ export type { ChartExportActionsPolicy } from './chart/ChartImageCopyButton';
 export { Timeline, type TimelineProps } from './chart/Timeline';
 export type { ChartMenuItem } from './chart/FramePointTools';
 export type { ScreenGestureOf, TimelineGesture, TimelinePart } from './chart/timeline/timelineGestures';
-export { useTimelineView, useTimelineViewWithState, type TimelineMove, type TimelineView, type TimelineViewState } from './chart/timeline/timelineView';
+export { useTimelineCanUndo, useTimelineView, useTimelineViewWithState, type TimelineMove, type TimelineView, type TimelineViewState } from './chart/timeline/timelineView';
+export { VocComposeActionContext, useVocCompose, type VocComposeScreen } from './vocComposeAction';
 export { LaneTimeline, type LaneTimelineProps, type LaneTimelineHandle, type TimelineLane, type TimelineSegment, type TimelineOverlay } from './chart/LaneTimeline';
 export { TIMELINE_NO_ROW, type TimelineChunk, type TimelineData, type TimelinePlacement, type TimelineRows, type TimelinePaint } from './chart/timelineTypes';
 export { placeTimelineBars, paintTimelineBars, sumTimelineRange, type TimelineColumns, type TimelineRowBasis, type TimelineRangeSums } from './chart/timelineCalc';
@@ -159,7 +160,7 @@ export { type HierarchyNavState } from './hierarchy/hierarchyState';
 export { ObjectLinks, type ObjectLinksProps } from './archetypes/ObjectLinks';
 
 export { browserPreferenceKey } from './preferences/browserPreference';
-export { followScrollOffset, type FollowEnd, type FollowLimit, type ScrollFollowOptions } from './visibleArea';
+export { followScrollOffset, revealInScroll, type FollowEnd, type FollowLimit, type ScrollFollowOptions } from './visibleArea';
 export { useCollapsePreference, type CollapsePreference, type CollapsePreferenceOptions } from './filters/useCollapsePreference';
 
 export { PageConditionLayer, type PageConditionLayerProps } from './filters/PageConditionLayer';

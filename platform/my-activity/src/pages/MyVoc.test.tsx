@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { memoryStorage } from '@ap/kernel/testing';
@@ -7,7 +7,10 @@ import { setFeatureApi } from '@ap/feature-bridge/feature-api';
 import { featureQueryClient } from '@ap/feature-bridge';
 import { createFeatureMenuHarness, LAZY_MOUNT_WAIT } from '@ap/feature-bridge/testing';
 import { UserRound } from 'lucide-react';
+import { VocComposeActionContext } from '@ap/components';
+import { I18nProvider, PlatformProvider } from '@ap/kernel';
 import { ID_A, ID_B, json, mountAt, registry, stubFetch, switchableAdapter, type Call } from '../feature/test-support';
+import MyVoc from './MyVoc';
 
 const origin = () => window.location.origin;
 const session = (extra: Permission[] = []) => switchableAdapter('user-a', ['platform:view', 'voc:view', ...extra]);
@@ -126,6 +129,26 @@ describe('VOC without a feature API (mock preview) — V1', () => {
     expect(screen.getByRole('status').textContent).toContain('실서버 필요');
     expect(calls).toEqual([]);
   });
+});
+
+it('keeps the VOC list address and filter when the page opens the shell composer', async () => {
+  const openFrom = vi.fn();
+  window.history.replaceState(null, '', '/voc?v=1&q=chart');
+  render(<I18nProvider><PlatformProvider adapter={session().adapter} registry={registry}>
+    <VocComposeActionContext.Provider value={{ openFrom, panelId: 'voc-drawer', visible: false }}>
+      <MyVoc />
+    </VocComposeActionContext.Provider>
+  </PlatformProvider></I18nProvider>);
+  const opener = await screen.findByRole('button', { name: 'VOC 남기기' });
+  fireEvent.click(opener);
+  expect(openFrom.mock.calls[0]?.[0] === opener).toBe(true);
+  const screenInput = openFrom.mock.calls[0]?.[1];
+  expect(screenInput?.page).toContainEqual(['q', 'chart']);
+  expect(Object.keys(screenInput).sort()).toEqual(['absoluteUrl', 'global', 'page', 'platformScreen', 'registry', 'route']);
+  fireEvent.click(opener);
+  expect(openFrom.mock.calls[1]?.[1] === screenInput).toBe(false);
+  expect(window.location.pathname).toBe('/voc');
+  expect(search().get('q')).toBe('chart');
 });
 
 describe('VOC through the feature bridge', () => {

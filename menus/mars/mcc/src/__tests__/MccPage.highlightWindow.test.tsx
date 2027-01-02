@@ -233,13 +233,7 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     expect(floatingWindow()?.textContent).toContain('강조');
     expect(document.activeElement).toBe(searchInput());
 
-    // First Escape closes the open picker list; second Escape closes the window and returns focus to trigger
-    act(() => {
-      document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-    });
-    expect(document.querySelector('[role="listbox"]')).toBeNull();
-    expect(floatingWindow()).toBeTruthy();
-    expect(document.activeElement).toBe(searchInput());
+    // Escape on empty search closes the window and returns focus to the trigger.
     act(() => {
       document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     });
@@ -572,12 +566,13 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     });
     expect(ruleRows()).toHaveLength(2);
 
-    // Escape with candidates open closes ONLY candidates, window stays open
+    // Escape clears the query and keeps the window and candidates.
     expect(document.querySelector('[role="listbox"]')).toBeTruthy();
     act(() => {
       searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     });
-    expect(document.querySelector('[role="listbox"]')).toBeNull();
+    expect(searchInput()?.value).toBe('');
+    expect(document.querySelector('[role="listbox"]')).toBeTruthy();
     expect(floatingWindow()).toBeTruthy();
 
     // Summary refresh keeps window open
@@ -698,7 +693,7 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     await wait(() => expect(legendEntries().find(e => e.label === 'Module VTM1')?.color).toBe('rgb(0, 180, 255)'));
   });
 
-  it('C5: observes panel bounds after cold load, switches to fill when shrunk and restores geometry when grown, and scrolls body at min size', async () => {
+  it('C5: observes panel bounds after cold load and preserves the scroll panes when filling and restoring the frame', async () => {
     let resolveBars: ((res: MenuQueryResponse<unknown>) => void) | undefined;
     load(async req => {
       if (req.endpoint === 'mcc.waferVisits') return good(packVisits());
@@ -720,18 +715,26 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
 
     act(() => highlightTrigger()?.click());
     await wait(() => expect(floatingWindow()).toBeTruthy());
+    const bodySection = floatingWindow()!.querySelector('section[aria-label="강조 줄"]')!;
+    const pickerPane = searchInput()!.closest('.overflow-y-auto');
+    const chosenList = bodySection.querySelector('ul')!;
+    const chosenPane = chosenList.closest('.overflow-y-auto');
+    expect(pickerPane?.parentElement?.parentElement === bodySection && chosenPane?.parentElement === bodySection).toBe(true);
 
     // Shrink panel below HIGHLIGHT_WINDOW_MIN (288x224) -> must switch to fill mode
     reportResize(260, 200);
     await wait(() => expect(floatingWindow()?.dataset.floatingMode).toBe('fill'));
+    expect(bodySection.classList.contains('overflow-y-auto')).toBe(true);
+    expect(searchInput()!.closest('.overflow-y-auto') === pickerPane).toBe(true);
+    expect(chosenList.closest('.overflow-y-auto') === chosenPane).toBe(true);
 
     // Grow panel back -> must return to window mode
     reportResize(900, 560);
     await wait(() => expect(floatingWindow()?.dataset.floatingMode).toBe('window'));
 
-    // Lines list below the non-scrolling search surface must be scrollable at min size (Rule 1).
-    const bodySection = floatingWindow()?.querySelector('section[aria-label="강조 줄"]');
-    expect(bodySection?.querySelector('.overflow-y-auto')).toBeTruthy();
+    expect(bodySection.classList.contains('overflow-y-auto')).toBe(true);
+    expect(searchInput()!.closest('.overflow-y-auto') === pickerPane).toBe(true);
+    expect(chosenList.closest('.overflow-y-auto') === chosenPane).toBe(true);
   });
 
   it('C6: keeps search draft and picked same-name selections across a staggered refresh without stealing focus', async () => {
@@ -956,7 +959,6 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     const reloadBtn = [...host.querySelectorAll('button')].find(b => b.textContent === 'Refresh fixture summary');
     act(() => reloadBtn?.click());
     await wait(() => expect(v2VisitsServed && drawn() && Boolean(searchInput())).toBe(true));
-    act(() => { searchInput()?.click(); });
     await wait(() => expect([...document.querySelectorAll('[role="option"]')].some(o => o.textContent?.includes('L400'))).toBe(true));
 
     const waferOptsAfter = [...document.querySelectorAll<HTMLElement>('[role="option"]')].filter(o => o.textContent?.includes('W03'));
@@ -1224,6 +1226,9 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
       expect(labels).toContain('다시 읽기');
       expect(labels).toContain('기간 요약 다시 읽기');
     });
+    // The smallest strip shows its first row only, so both stand there.
+    const firstRow = floatingWindow()!.querySelector('[data-picker-messages]')!.firstElementChild!;
+    expect([...firstRow.querySelectorAll('button')].map(button => button.textContent?.trim())).toEqual(['다시 읽기', '기간 요약 다시 읽기']);
 
     // Clicking «기간 요약 다시 읽기» inside Highlights reloads summary and recovers
     summaryVersion = 'v2';
@@ -1347,7 +1352,7 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     expect(paintCount).toBe(paintsBeforeDrag);
 
     // Scrolling the highlight list while dragging also triggers ZERO chart paints (C5)
-    const scroller = list.closest('section')!;
+    const scroller = list.closest<HTMLElement>('.overflow-y-auto')!;
     scroller.style.overflowY = 'auto';
     let scrollTop = 0;
     Object.defineProperty(scroller, 'clientHeight', { configurable: true, get: () => 64 });
@@ -1575,7 +1580,7 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     expect(outside.filter(node => node.textContent === '일부 시간의 데이터가 바뀌었습니다.')).toHaveLength(1);
   });
 
-  it('P3: first Escape closes the list keeping text and focus, and the second closes the window even with text', async () => {
+  it('P3: Escape clears search without moving focus, then closes the window', async () => {
     await openStandard();
     act(() => highlightTrigger()?.click());
     await wait(() => expect(searchInput()).toBeTruthy());
@@ -1583,8 +1588,8 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     await wait(() => expect(document.querySelector('[role="option"]')).toBeTruthy());
     const escape = () => act(() => { searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
     escape();
-    expect(document.querySelector('[role="option"]')).toBeNull();
-    expect(searchInput()?.value).toBe('W0');
+    expect(document.querySelector('[role="option"]')).toBeTruthy();
+    expect(searchInput()?.value).toBe('');
     expect(document.activeElement).toBe(searchInput());
     escape();
     expect(floatingWindow()).toBeFalsy();

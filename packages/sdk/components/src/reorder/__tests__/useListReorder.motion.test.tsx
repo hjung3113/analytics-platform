@@ -711,6 +711,33 @@ describe('useListReorder (animate: true) — single place() rule', () => {
     expect(onMove).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['follow', 'reduce'] as const)('a key move that ends a drag shows the focused row where the move puts it (motion: %s, #4694)', motion => {
+    applyMotionPreference(motion);
+    const initial = ['a', 'b', 'c', 'd', 'e'];
+    fake.heights = new Map(initial.map(id => [id, 64]));
+    fake.clientHeight = 128;
+    const onMove = vi.fn();
+    render(<MotionHarness fake={fake} initial={initial} onMoveSpy={onMove} scrollable />);
+    const scroller = screen.getByTestId('scroller');
+    const rowC = screen.getByTestId('row-c');
+    act(() => { scroller.scrollTop = 64; });
+    rowC.scrollIntoView = () => {
+      const { top, bottom } = rowC.getBoundingClientRect();
+      if (top < 0) scroller.scrollTop += top;
+      else if (bottom > 128) scroller.scrollTop += bottom - 128;
+    };
+    rowC.focus();
+    fireEvent.pointerDown(screen.getByTestId('handle-c'), pointer(96));
+    fireEvent.pointerMove(window, pointer(40));
+    flushFrame();
+    expect(fake.targetOffset(rowC)).toBe(-56);
+    fireEvent.keyDown(rowC, { key: 'ArrowDown', altKey: true });
+    fake.advance(1);
+    expect(onMove).toHaveBeenCalledExactlyOnceWith('c', 3);
+    expect(document.activeElement).toBe(rowC);
+    expect(rowC.getBoundingClientRect()).toMatchObject({ top: 64, bottom: 128 });
+  });
+
   it('C2: re-grabbing during a settle preserves both the grabbed row and untouched siblings without snapping', () => {
     fake.heights = new Map([['a', 32], ['b', 32], ['c', 32], ['d', 32]]);
     render(<MotionHarness fake={fake} initial={['a', 'b', 'c', 'd']} />);
@@ -1323,5 +1350,87 @@ describe('useListReorder (animate: true) — single place() rule', () => {
       }),
       { numRuns: 40 },
     );
+  });
+
+  it('property: a new order keeps the focused row in sight if it was, or if a key moved it, and otherwise leaves the scroll alone (#4694)', () => {
+    type Step =
+      | { kind: 'focus' | 'key' | 'remove'; at: number; down: boolean }
+      | { kind: 'press' | 'move'; at: number; by: number }
+      | { kind: 'scroll'; to: number }
+      | { kind: 'order'; order: number[] }
+      | { kind: 'height'; at: number; height: number }
+      | { kind: 'advance'; progress: number };
+    const at = fc.nat(5);
+    const step: fc.Arbitrary<Step> = fc.oneof(
+      fc.record({ kind: fc.constantFrom('focus' as const, 'key' as const, 'key' as const, 'remove' as const), at, down: fc.boolean() }),
+      fc.record({ kind: fc.constantFrom('press' as const, 'move' as const), at, by: fc.integer({ min: -90, max: 90 }) }),
+      fc.record({ kind: fc.constant('scroll' as const), to: fc.nat(260) }),
+      fc.record({ kind: fc.constant('order' as const), order: fc.shuffledSubarray([0, 1, 2, 3, 4, 5], { minLength: 6 }) }),
+      fc.record({ kind: fc.constant('height' as const), at, height: fc.integer({ min: 24, max: 96 }) }),
+      fc.record({ kind: fc.constant('advance' as const), progress: fc.constantFrom(0.25, 0.5, 1) }),
+    );
+    let kept = 0;
+    let left = 0;
+    fc.assert(fc.property(fc.array(step, { minLength: 8, maxLength: 30 }), fc.constantFrom('follow' as const, 'reduce' as const), (steps, motion) => {
+      cleanup();
+      fake.dispose();
+      applyMotionPreference(motion);
+      fake = new LayoutFake({ r0: 32, r1: 44, r2: 80, r3: 52, r4: 32, r5: 64 });
+      fake.clientHeight = 100;
+      const apiRef = { current: null as HarnessApi | null };
+      render(<MotionHarness fake={fake} initial={['r0', 'r1', 'r2', 'r3', 'r4', 'r5']} scrollable apiRef={apiRef} />);
+      const scroller = screen.getByTestId('scroller');
+      for (const row of screen.getAllByTestId(/^row-/)) {
+        row.scrollIntoView = () => {
+          const { top, bottom } = row.getBoundingClientRect();
+          if (top < 0) scroller.scrollTop += top;
+          else if (bottom > 100) scroller.scrollTop += bottom - 100;
+        };
+      }
+      let pressedAt: number | null = null;
+      const ids = () => fake.liveRows().map(row => row.id);
+      /** Where the focused row comes to rest in the area: its place in the list and, in a drag, the place the drag gives it. */
+      const focusedAtRest = () => {
+        const row = fake.liveRows().find(({ id }) => document.activeElement === screen.getByTestId(`row-${id}`));
+        if (!row) return null;
+        const top = row.top + fake.targetOffset(screen.getByTestId(`row-${row.id}`)) - fake.scrollTop;
+        return { id: row.id, top, bottom: top + row.height };
+      };
+      for (const action of steps) {
+        const order = ids();
+        const id = 'at' in action ? order[action.at % order.length]! : '';
+        const before = focusedAtRest();
+        const scrollBefore = fake.scrollTop;
+        const inSight = before !== null && Math.min(before.bottom, 100) - Math.max(before.top, 0) > 1;
+        if (action.kind === 'advance') fake.advance(action.progress);
+        else if (action.kind === 'focus') screen.getByTestId(`row-${id}`).focus();
+        else if (action.kind === 'scroll') scroller.scrollTop = action.to;
+        else if (action.kind === 'height') { fake.heights.set(id, action.height); act(() => apiRef.current!.forceRender()); }
+        else if (action.kind === 'press' && pressedAt === null) {
+          const held = action.by > 0 && before ? before.id : id; // Often the focused row itself.
+          pressedAt = fake.seenViewportTop(screen.getByTestId(`row-${held}`)) + 10;
+          fireEvent.pointerDown(screen.getByTestId(`handle-${held}`), pointer(pressedAt));
+        } else if (action.kind === 'move' && pressedAt !== null) {
+          fireEvent.pointerMove(window, pointer(pressedAt += action.by));
+          flushFrame();
+        } else if (action.kind === 'order') act(() => apiRef.current!.setExternalIds(action.order.map(index => `r${index}`).filter(each => order.includes(each))));
+        else if (action.kind === 'remove' && order.length > 2) act(() => apiRef.current!.setExternalIds(order.filter(each => each !== id)));
+        else if (action.kind === 'key' && before) fireEvent.keyDown(screen.getByTestId(`row-${before.id}`), { key: action.down ? 'ArrowDown' : 'ArrowUp', altKey: true });
+        scroller.scrollTop = fake.scrollTop; // A browser brings the scroll back into a list that got shorter.
+        if (ids().join() === order.join()) continue;
+        pressedAt = null; // A new order ends a drag.
+        const after = focusedAtRest();
+        if (!before || !after) continue;
+        if (inSight || action.kind === 'key') {
+          kept++;
+          expect(after.top).toBeGreaterThanOrEqual(0);
+          expect(after.bottom).toBeLessThanOrEqual(100);
+        } else {
+          left++;
+          expect(fake.scrollTop).toBe(Math.min(scrollBefore, scroller.scrollHeight - 100));
+        }
+      }
+    }), { numRuns: 250 });
+    expect(Math.min(kept, left)).toBeGreaterThan(8);
   });
 });

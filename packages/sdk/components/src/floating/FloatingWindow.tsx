@@ -56,7 +56,7 @@ const SIZES: FloatingSizePreset[] = ['small', 'medium', 'large'];
 const ARROWS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']);
 const ANNOUNCE_DELAY_MS = 300;
 
-type Gesture = { pointerId: number; kind: 'move' | FloatingHandle; startX: number; startY: number; start: FloatingGeometry; last: FloatingGeometry };
+type Gesture = { pointerId: number; kind: 'move' | FloatingHandle; startX: number; startY: number; start: FloatingGeometry; last: FloatingGeometry; stop: () => void };
 
 /**
  * A non-modal window frame (06 §13): no backdrop, no focus trap, no outside-click close. Drawn `absolute` inside the caller's positioned container.
@@ -75,7 +75,7 @@ export const FloatingWindow = /*#__PURE__*/ forwardRef<FloatingWindowHandle, Flo
   useEffect(() => () => { clearTimeout(timer.current); }, []);
   // A gesture belongs to the window frame; leaving `window` mode drops it so a stale draft never masks the controlled geometry.
   if (mode !== 'window' && live) setLive(null);
-  useEffect(() => { if (mode !== 'window') gesture.current = null; }, [mode]);
+  useEffect(() => () => gesture.current?.stop(), [mode]);
 
   const shown = clampGeometry(live ?? geometry, area, minSize);
   const announce = (from: FloatingGeometry, to: FloatingGeometry) => {
@@ -91,12 +91,38 @@ export const FloatingWindow = /*#__PURE__*/ forwardRef<FloatingWindowHandle, Flo
 
   const begin = (kind: Gesture['kind']) => (event: PointerEvent<HTMLElement>) => {
     if (event.button !== 0 || (event.target as HTMLElement).closest('button, [role="menuitem"]')) return;
-    event.currentTarget.setPointerCapture?.(event.pointerId);
-    gesture.current = { pointerId: event.pointerId, kind, startX: event.clientX, startY: event.clientY, start: shown, last: shown };
+    const target = event.currentTarget;
+    const { pointerId, clientX: startX, clientY: startY } = event;
+    gesture.current?.stop();
+    target.setPointerCapture?.(pointerId);
+    const listeners = new AbortController();
+    const stop = () => {
+      gesture.current = null;
+      listeners.abort();
+      if (target.hasPointerCapture?.(pointerId)) target.releasePointerCapture(pointerId);
+      setLive(null);
+    };
+    const owner = target.ownerDocument.defaultView;
+    const capture = { capture: true, signal: listeners.signal };
+    owner?.addEventListener('keydown', key => {
+      if (key.key !== 'Escape') return;
+      key.preventDefault();
+      key.stopPropagation();
+      stop();
+    }, capture);
+    owner?.addEventListener('blur', stop, { signal: listeners.signal });
+    owner?.addEventListener('pointerdown', press => {
+      if (press.button !== 0 || press.pointerId !== pointerId) stop();
+    }, capture);
+    gesture.current = { pointerId, kind, startX, startY, start: shown, last: shown, stop };
   };
   const drag = (event: PointerEvent<HTMLElement>) => {
     const g = gesture.current;
     if (!g || g.pointerId !== event.pointerId) return;
+    if ((event.buttons & ~1) !== 0) {
+      g.stop();
+      return;
+    }
     const dx = event.clientX - g.startX;
     const dy = event.clientY - g.startY;
     g.last = g.kind === 'move' ? clampGeometry({ ...g.start, x: g.start.x + dx, y: g.start.y + dy }, area, minSize) : resizeGeometry(g.kind, g.start, dx, dy, area, minSize);
@@ -104,11 +130,9 @@ export const FloatingWindow = /*#__PURE__*/ forwardRef<FloatingWindowHandle, Flo
   };
   const end = (event: PointerEvent<HTMLElement>, apply: boolean) => {
     const g = gesture.current;
-    if (g && g.pointerId !== event.pointerId) return;
-    gesture.current = null;
-    event.currentTarget.releasePointerCapture?.(event.pointerId);
-    setLive(null);
-    if (g && apply) {
+    if (!g || g.pointerId !== event.pointerId) return;
+    g.stop();
+    if (apply) {
       const last = clampGeometry(g.last, area, minSize);
       const moved = last.x !== g.start.x || last.y !== g.start.y || last.width !== g.start.width || last.height !== g.start.height;
       if (moved) { onGeometryChange(last); announce(g.start, last); }
