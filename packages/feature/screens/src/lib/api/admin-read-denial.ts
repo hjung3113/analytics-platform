@@ -16,6 +16,7 @@ export function useWorkspaceAdmin({ enabled = true }: { enabled?: boolean } = {}
     // on every approval would let a persistently forbidden count retry forever.
     listEnabled: allowed || (check.isPending && getAdminSession(client)?.lastDecision === 'approved'),
     pending: check.isPending,
+    fetching: check.fetchStatus !== 'idle',
     failed: check.isError,
     error: check.error,
     refetch: check.refetch,

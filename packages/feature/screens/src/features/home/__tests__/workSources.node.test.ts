@@ -36,6 +36,7 @@ function buildSource(
     id,
     rows,
     pending: kind === 'pending',
+    fetching: kind === 'pending',
     failed: kind === 'failed',
     refused: kind === 'refused',
     errorMessage: kind === 'failed' ? `${id} failed` : undefined,
@@ -159,12 +160,14 @@ describe('workSources — prerequisites and property checks', () => {
       id: 'permission-review',
       rows: ['review-1'],
       pending: false,
+      fetching: false,
       failed: false,
       refused: false,
       retry: retryList,
       prerequisite: {
         id: 'workspace-admin',
         pending: false,
+        fetching: false,
         failed: true,
         refused: false,
         approved: true,
@@ -177,7 +180,7 @@ describe('workSources — prerequisites and property checks', () => {
     if (transient.outcome === 'failed') {
       expect(transient.messages).toEqual(['불러오지 못했습니다']);
       expect(transient.failedReads.map((read) => read.id)).toEqual(['workspace-admin']);
-      transient.failedReads[0]?.retry();
+      transient.failedReads[0]?.retry?.();
       expect(retryCheck).toHaveBeenCalledTimes(1);
       expect(retryList).not.toHaveBeenCalled();
     }
@@ -187,12 +190,14 @@ describe('workSources — prerequisites and property checks', () => {
       id: 'permission-review',
       rows: ['stale-row'],
       pending: false,
+      fetching: false,
       failed: false,
       refused: false,
       retry: retryList,
       prerequisite: {
         id: 'workspace-admin',
         pending: false,
+        fetching: false,
         failed: true,
         refused: false,
         approved: false,
@@ -208,12 +213,14 @@ describe('workSources — prerequisites and property checks', () => {
       id: 'permission-review',
       rows: ['review-1'],
       pending: false,
+      fetching: false,
       failed: false,
       refused: false,
       retry: retryList,
       prerequisite: {
         id: 'workspace-admin',
         pending: true,
+        fetching: true,
         failed: false,
         refused: false,
         approved: false,
@@ -228,12 +235,14 @@ describe('workSources — prerequisites and property checks', () => {
       id: 'permission-review',
       rows: ['review-1'],
       pending: false,
+      fetching: false,
       failed: false,
       refused: false,
       retry: retryList,
       prerequisite: {
         id: 'workspace-admin',
         pending: false,
+        fetching: false,
         failed: false,
         refused: true,
         approved: false,
@@ -249,6 +258,7 @@ describe('workSources — prerequisites and property checks', () => {
     const mePrereq = {
       id: 'me',
       pending: false,
+      fetching: false,
       failed: true,
       refused: false,
       approved: false,
@@ -259,6 +269,7 @@ describe('workSources — prerequisites and property checks', () => {
       id: 'tasks',
       rows: [],
       pending: false,
+      fetching: false,
       failed: false,
       refused: false,
       retry: vi.fn(),
@@ -268,6 +279,7 @@ describe('workSources — prerequisites and property checks', () => {
       id: 'task-requests',
       rows: [],
       pending: false,
+      fetching: false,
       failed: false,
       refused: false,
       retry: vi.fn(),
@@ -289,6 +301,7 @@ describe('workSources — prerequisites and property checks', () => {
       id: 'task-requests',
       rows: ['tr-1'],
       pending: false,
+      fetching: false,
       failed: true,
       refused: false,
       errorMessage: '요청이 너무 많습니다. 8초 후 다시 시도해 주세요.',
@@ -296,6 +309,7 @@ describe('workSources — prerequisites and property checks', () => {
       prerequisite: {
         id: 'me',
         pending: false,
+        fetching: false,
         failed: true,
         refused: false,
         approved: true,
@@ -307,12 +321,14 @@ describe('workSources — prerequisites and property checks', () => {
       id: 'tasks',
       rows: ['t-1'],
       pending: false,
+      fetching: false,
       failed: false,
       refused: false,
       retry: retryTasks,
       prerequisite: {
         id: 'me',
         pending: false,
+        fetching: false,
         failed: true,
         refused: false,
         approved: true,
@@ -339,6 +355,7 @@ describe('workSources — prerequisites and property checks', () => {
       id: 'permission-review',
       rows: ['stale-count'],
       pending: false,
+      fetching: false,
       failed: true,
       refused: false,
       errorMessage: '검토할 권한 요청을 불러오지 못했습니다.',
@@ -346,6 +363,7 @@ describe('workSources — prerequisites and property checks', () => {
       prerequisite: {
         id: 'workspace-admin',
         pending: false,
+        fetching: false,
         failed: true,
         refused: false,
         approved: false,

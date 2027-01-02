@@ -170,7 +170,7 @@ function useDropOnIdle(client: QueryClient, openKey: QueryKey, hash: string, isI
  * lets an enabled hook keep its last accepted `ok`/`empty` result as `refreshing` while a key that differs only in page inputs
  * loads; the kept result keeps its own `completedAt`, and any reply of the new key (also an error) replaces it.
  */
-function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (signal: AbortSignal) => Promise<ReadResult<T>>, enabled: boolean, refreshEpoch: number, idle: readonly QueryMissing[] | null, keepScope?: readonly unknown[], options?: { params?: unknown; requestReady?: boolean; discardAuditResultsThrough?: number; menuId?: string }): QueryState<T> {
+function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (signal: AbortSignal) => Promise<ReadResult<T>>, enabled: boolean, refreshEpoch: number, idle: readonly QueryMissing[] | null, keepScope?: readonly unknown[], options?: { params?: unknown; requestReady?: boolean; discardAuditResultsThrough?: number; menuId?: string; awaitableRefetch?: boolean }): QueryState<T> & { refetchAndWait?: () => Promise<void> } {
   const { client, gen } = useQueryEngine();
   const { target } = useRefusalTarget(options?.menuId);
   const isIdle = idle !== null;
@@ -249,11 +249,12 @@ function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (sign
     if (needsFreshAnswer && committed.current?.ready) void engineRefetch({ cancelRefetch: false });
   }, [needsFreshAnswer, engineRefetch, committed]);
   // TanStack's `refetch()` ignores `enabled`; a closed gate (06 §19) stays closed. `cancelRefetch: false` lets observers of one key share the request.
-  const refetch = useCallback(() => {
+  const refetchAndWait = useCallback(async () => {
     if (!committed.current?.ready) return;
     setCancelledKey(null);
-    void engineRefetch({ cancelRefetch: false });
+    await engineRefetch({ cancelRefetch: false });
   }, [engineRefetch, committed]);
+  const refetch = useCallback(() => { void refetchAndWait(); }, [refetchAndWait]);
   const pause = useCallback(() => {
     const current = committed.current;
     if (current?.ready && current.key === hash) setCancelledKey(hash);
@@ -263,14 +264,15 @@ function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (sign
     resultParams: result?.params,
     showingPrevious: result !== null && jsonHash([result.params]) !== jsonHash([options.params]),
   };
-  if (idle !== null) return { status: 'idle', response: null, missing: idle, completedAt: null, refetch, ...extra(null) };
+  const actions = options?.awaitableRefetch ? { refetch, refetchAndWait } : { refetch };
+  if (idle !== null) return { status: 'idle', response: null, missing: idle, completedAt: null, ...actions, ...extra(null) };
   const response = shown?.answer.response ?? null;
   const status = cancelled ? 'done' : !shown ? 'loading' : active && (query.isFetching || kept || waitingForEpoch) ? 'refreshing' : 'done';
   const cancel = active && query.fetchStatus !== 'idle' ? pause : undefined;
   const previousResult = prior && !revoked && (response?.outcome === 'error' || response?.outcome === 'timeout')
     ? { response: prior.answer.response, completedAt: prior.at, params: prior.params } : undefined;
   const showCancelled = cancelled && !(shown && discardsPrevious(shown.answer));
-  return { status, response, missing: [], completedAt: shown?.at ?? null, refetch, cancel, cancelled: showCancelled || undefined, previousResult, ...extra(shown) };
+  return { status, response, missing: [], completedAt: shown?.at ?? null, ...actions, cancel, cancelled: showCancelled || undefined, previousResult, ...extra(shown) };
 }
 
 /**
@@ -525,6 +527,12 @@ export type MenuQueryState<P, T> = QueryState<T> & {
   previousResult?: NonNullable<QueryState<T>['previousResult']> & { params?: P };
 };
 
+type MenuQueryResult<P, T> = MenuQueryState<P, T> & {
+  response: MenuQueryResponse<T> | null;
+  /** Settles when the requested or joined read ends, including offline waiting. A closed gate resolves without sending. */
+  refetchAndWait: () => Promise<void>;
+};
+
 /**
  * Queries one declared menu endpoint through the platform adapter. Result identity includes the session generation,
  * endpoint, projected Context and params. Scope-guarded reads also include the screen's accepted validation.
@@ -543,16 +551,16 @@ export type MenuQueryState<P, T> = QueryState<T> & {
  * `resultParams` is the params the shown result was loaded with and `showingPrevious` is true while a kept result with other params
  * shows (both are `undefined` unless `keepPrevious` is on): build titles, drill/click handlers, exports and writes from `resultParams` (not the current selection) while it is true.
  */
-export function useMenuQuery<P, T>(spec: EndpointSpec<P, T>, params: NoInfer<P>, options?: MenuQueryOptions): MenuQueryState<P, T>;
+export function useMenuQuery<P, T>(spec: EndpointSpec<P, T>, params: NoInfer<P>, options?: MenuQueryOptions): MenuQueryResult<P, T>;
 /** The positional `enabled` form is deprecated: pass `{ enabled }` in `options` (an unnamed boolean says nothing at the call site). It keeps working. */
-export function useMenuQuery<P, T>(spec: EndpointSpec<P, T>, params: NoInfer<P>, enabled?: boolean, options?: MenuQueryOptions): MenuQueryState<P, T>;
-export function useMenuQuery<P, T>(spec: EndpointSpec<P, T>, params: NoInfer<P>, third?: boolean | MenuQueryOptions | undefined, fourth?: MenuQueryOptions): MenuQueryState<P, T> {
+export function useMenuQuery<P, T>(spec: EndpointSpec<P, T>, params: NoInfer<P>, enabled?: boolean, options?: MenuQueryOptions): MenuQueryResult<P, T>;
+export function useMenuQuery<P, T>(spec: EndpointSpec<P, T>, params: NoInfer<P>, third?: boolean | MenuQueryOptions | undefined, fourth?: MenuQueryOptions): MenuQueryResult<P, T> {
   const options = typeof third === 'object' ? third : fourth;
   const enabled = (typeof third === 'boolean' ? third : true) && (options?.enabled ?? true);
   const { ready, missing, read, identity } = useMenuReadIdentity(spec);
   // `resultParams` is the `params` object handed to the lifecycle below, so it is a `P`; the engine layer types it `unknown`.
   const parts = ['menu', ...identity, params] as const;
-  return useQueryLifecycle<T>(parts, signal => read(params, signal), enabled && ready, 0, missing, options?.keepPrevious ? identity : undefined, { params, requestReady: ready, menuId: spec.menuId }) as MenuQueryState<P, T>;
+  return useQueryLifecycle<T>(parts, signal => read(params, signal), enabled && ready, 0, missing, options?.keepPrevious ? identity : undefined, { params, requestReady: ready, menuId: spec.menuId, awaitableRefetch: true }) as MenuQueryResult<P, T>;
 }
 
 export type MenuFetch<P, T> = {

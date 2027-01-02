@@ -99,6 +99,7 @@ const DEVELOPER_ME = {
   },
   isLoading: false,
   isPending: false,
+  fetchStatus: 'idle',
   isSuccess: true,
   status: 'success' as const,
 };
@@ -124,6 +125,7 @@ describe('TriageRoute capability gate (REV-2 #9 + NEW-3)', () => {
   it('Developer WITHOUT voc.triage capability sees PermissionBlockedPanel', async () => {
     vi.mocked(usePermissionCheck).mockReturnValue({
       isPending: false,
+      fetchStatus: 'idle',
       isError: false,
       data: {
         state: 'blocked_non_requestable',
@@ -141,6 +143,7 @@ describe('TriageRoute capability gate (REV-2 #9 + NEW-3)', () => {
   it('Admin WITH voc.triage approved sees the queue', async () => {
     vi.mocked(usePermissionCheck).mockReturnValue({
       isPending: false,
+      fetchStatus: 'idle',
       isError: false,
       data: {
         state: 'approved',
@@ -187,6 +190,7 @@ describe('TriageRoute capability gate (REV-2 #9 + NEW-3)', () => {
   it('does not fetch the triage queue when permission check is blocked', async () => {
     vi.mocked(usePermissionCheck).mockReturnValue({
       isPending: false,
+      fetchStatus: 'idle',
       isError: false,
       data: {
         state: 'blocked_non_requestable',
@@ -210,6 +214,7 @@ describe('TriageRoute capability gate (REV-2 #9 + NEW-3)', () => {
     async ({ permissionState }) => {
       vi.mocked(usePermissionCheck).mockReturnValue({
         isPending: false,
+        fetchStatus: 'idle',
         isError: false,
         data: {
           state: permissionState,

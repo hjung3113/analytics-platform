@@ -30,6 +30,7 @@ Unknown
   바가 일부 사유만 표시하거나 바가 없으면 목록을 표시한다. 초안에만 있는 기간과 대상의 문구는 [Components §13.10.5](13-10-05-query-bar.md#펼친-조회-바)를 따른다.
   이전 결과·시각을 즉시 가리고 진행 요청을 취소하며 늦은 응답을 버린다.
 - `refetch()`와 `usePlatformQuery`의 `refreshEpoch` 변경은 비활성화·idle 게이트에서 요청을 보내지 않는다. 사용자가 조회를 취소한 상태에서는 둘 다 조회를 재개한다.
+  `useMenuQuery`의 `refetchAndWait()`도 같은 게이트를 따르며, 시작하거나 합류한 조회가 끝날 때 완료된다. 오프라인 대기도 조회 수명에 포함한다.
 - `usePlatformQuery`의 `refreshEpoch`는 조회 신원에 포함되지 않는다. 값이 바뀔 때 진행 중인 요청이 있으면 끝까지 기다린 뒤 새 요청을 한 번 시작한다. 같은 요청이 진행되는 동안 값이 여러 번 바뀌어도 후속 요청은 하나다.
   같은 신원에 표시할 응답이 있으면, 마지막 값 변경 이후 시작한 요청의 응답이 올 때까지 `refreshing`으로 보인다.
   `useProtectedPlatformQuery`([§17 보호된 단일 조회](../kernel/17-permission-aware-ux.md#17-permission-aware-ux-contract))는 예외로, 응답을 공유 캐시에 두지 않고 활성화·입력 복귀·`refreshEpoch` 변경·`refetch`마다 직전 응답을 같은 렌더에서 가린 뒤 진행 중이던 요청을 중단하고 새 활성화를 시작하며, 현재 활성화의 요청이 종결될 때까지(오프라인 대기 포함) `loading`을 반환한다.

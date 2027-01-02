@@ -333,7 +333,7 @@ describe('workspace assembly (#260)', () => {
     const assembly = await createAssembly({ registry }) as Assembly;
     const fakeSlot: NotificationsSlot = { menuId: 'notifications', UnreadCount: ({ children }) => children(null), Recent: () => null };
     const fakeVocCompose: VocComposeSlot = { Compose: () => null };
-    const fakeHomeTodo: HomeTodoSlot = { Todo: () => null };
+    const fakeHomeTodo: HomeTodoSlot = { sources: [] };
     const fakeScopeControl: ScopeControlSlot = { For: () => null };
     const fakeNavCounts: NavCountsSlot = { For: () => null };
     const fakeSection: SpaceNavSectionSlot = { For: () => null };

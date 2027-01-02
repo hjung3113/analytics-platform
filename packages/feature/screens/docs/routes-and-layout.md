@@ -172,9 +172,7 @@ assigned to the current reviewer (`reviewer=me`). It displays at most four rows,
 with review requests first and Tasks filling the remaining rows. Done and Released
 Tasks are excluded by the Task-owned open-status predicate.
 
-Frontend Home renders only backend-provided queue groups. It may choose layout,
-empty states, and ordering affordances, but it must not infer hidden queues from
-role labels alone.
+The work Dashboard lists only queues returned by the server. The row opens its primary destination and a separate info button exposes the queue description. Secondary destinations with the same address share the row link.
 
 `/home?tab=inbox` (tab label `수신함`) is the Actor's notification inbox
 (`packages/feature/screens/src/features/home/InboxPanel.tsx`; contract

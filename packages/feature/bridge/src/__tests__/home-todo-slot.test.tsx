@@ -1,6 +1,6 @@
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
+import { I18nProvider, PlatformProvider, createRegistry, type HomeTodoState } from '@ap/kernel';
 import { memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
 import { groupId, spaceId } from '@ap/contracts';
 import { UserRound } from 'lucide-react';
@@ -15,7 +15,7 @@ const registry = createRegistry({
   menus: [{ id: 'filler', primary: true, group: groupId('filler'), label: { ko: '채움', en: 'Filler' }, description: { ko: '채움', en: 'Filler' }, path: '/mars/filler', icon: UserRound, permission: 'platform:view', requiresScope: false, pageType: 'management', context: { global: [], page: [] } as never, features: {} as never, pageKeys: [] }],
 });
 
-const { Todo } = homeTodoSlot;
+const { Todo } = homeTodoSlot.sources[0]!;
 const session = testSession(['platform:view']);
 const adapter = testAdapter({ session: () => session });
 
@@ -31,22 +31,34 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('homeTodoSlot loading card (#4694 C5)', () => {
-  it('stays empty when no feature session is ready', () => {
-    const view = render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><Todo /></PlatformProvider></I18nProvider>);
+describe('homeTodoSlot state reporting (#4694 Fix 3)', () => {
+  it('reports none when no feature API is installed', () => {
+    const reported: HomeTodoState[] = [];
+    const view = render(
+      <I18nProvider>
+        <PlatformProvider adapter={adapter} registry={registry}>
+          <Todo onState={state => reported.push(state)} />
+        </PlatformProvider>
+      </I18nProvider>,
+    );
     expect(view.container.innerHTML).toBe('');
+    expect(reported.at(-1)).toBe('none');
   });
 
-  it('uses the same language as the panel that follows even in an English session', () => {
+  it('reports reading while the feature session and lazy page load', () => {
     setFeatureApi({
       basePath: '/api/features',
       onSessionLost: () => {},
       isSessionOver: () => false,
     });
-    render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><Todo /></PlatformProvider></I18nProvider>);
-    const region = screen.getByRole('region', { name: '내 할 일 불러오는 중' });
-    expect(region.getAttribute('aria-busy')).toBe('true');
-    expect(within(region).getByRole('heading', { level: 2, name: '내 할 일' })).toBeTruthy();
-    expect(within(region).getByTestId('home-todo-loading')).toBeTruthy();
+    const reported: HomeTodoState[] = [];
+    render(
+      <I18nProvider>
+        <PlatformProvider adapter={adapter} registry={registry}>
+          <Todo onState={state => reported.push(state)} />
+        </PlatformProvider>
+      </I18nProvider>,
+    );
+    expect(reported.at(-1)).toBe('reading');
   });
 });

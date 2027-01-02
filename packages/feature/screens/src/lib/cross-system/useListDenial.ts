@@ -79,7 +79,8 @@ export function useScopedEmptyListPermission({
   // Retain the denial card while a fresh result determines its available actions.
   const holdsRequest = recheckPolicy === 'hold-request';
   const recheck = holdsRequest ? { heldBlock: block && { ...block, request: null } } : { lastBlocked: block };
-  if (status === 'pending' && (!check.isSuccess || (holdsRequest && block))) return { state: 'checking', ...recheck };
+  // An earlier approval does not vouch for «empty» while it is asked again; only a shown denial may stay.
+  if (status === 'pending' && (!check.isSuccess || !block || holdsRequest)) return { state: 'checking', ...recheck };
   if (status === 'error') return { state: 'error', retry: () => void check.refetch(), ...recheck };
   return block ?? { state: 'allowed' };
 }

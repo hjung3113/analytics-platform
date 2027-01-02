@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { focusManager, onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, assert, describe, expect, it, vi } from 'vitest';
 
@@ -225,6 +225,22 @@ it('keeps Triage denial focus through a same-queue window refresh', async () => 
   await act(async () => queue.resolve(queueDenial(SYSTEM)));
   await screen.findByText('확인 중');
   expect(document.activeElement).not.toBe(document.body);
+});
+
+it.each(['triage', 'inbox'] as const)('holds the %s request while the refused list waits for the connection (#4694)', async (view) => {
+  const list = vi.fn((): Response | Promise<Response> => queueDenial(SYSTEM));
+  const { client } = mount(view, { existing: false, list, check: params =>
+    params.get('capability') === 'voc.triage' ? approvedCheck() : Response.json(requestableCheck()) });
+  await screen.findByRole('button', { name: '권한 요청' });
+  const reads = list.mock.calls.length;
+  try {
+    onlineManager.setOnline(false);
+    act(() => { void client.refetchQueries({ queryKey: ['vocs'] }); });
+    await waitFor(() => expect(client.getQueryCache().findAll({ queryKey: ['vocs'] }).map(query => query.state.fetchStatus)).toContain('paused'));
+    expect(screen.queryByRole('button', { name: '권한 요청' })).toBeNull();
+    expect(list).toHaveBeenCalledTimes(reads);
+  } finally { act(() => onlineManager.setOnline(true)); }
+  expect(await screen.findByRole('button', { name: '권한 요청' })).toBeInTheDocument();
 });
 
 it('uses the hinted triage check for a queue 403 even with a cached approval', async () => {
