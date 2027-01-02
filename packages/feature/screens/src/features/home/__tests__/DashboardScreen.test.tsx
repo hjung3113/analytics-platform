@@ -319,6 +319,24 @@ describe('DashboardScreen assigned work (#2052 FEA-25)', () => {
     expect(await within(screen.getByTestId('home-my-work')).findByText('현재 내게 배정된 작업이 없습니다.')).toBeTruthy();
   });
 
+  it('does not say that nothing is assigned while an empty answer is read again (#4694 C2)', async () => {
+    const served = globalThis.fetch;
+    const { client } = mount();
+    await settle(client);
+    const none = '현재 내게 배정된 작업이 없습니다.';
+    expect(within(screen.getByTestId('home-my-work')).getByText(none)).toBeTruthy();
+    let answer: ((value: Response) => void) | undefined;
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
+      new URL(String(input), 'http://x').pathname === '/api/features/tasks'
+        ? new Promise<Response>((resolve) => { answer = resolve; })
+        : served(input, init)) as typeof fetch;
+    act(() => { void client.refetchQueries({ queryKey: ['home-my-tasks'] }); });
+    await waitFor(() => expect(answer).toBeDefined());
+    await waitFor(() => expect(within(screen.getByTestId('home-my-work')).queryByText(none)).toBeNull());
+    answer?.(json({ items: [], page: { has_more: false } }));
+    expect(await within(screen.getByTestId('home-my-work')).findByText(none)).toBeTruthy();
+  });
+
   it('shows failure with retry instead of spinning forever when /me fails, and retry loads assigned work (#4694 C7)', async () => {
     let meShouldFail = true;
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {

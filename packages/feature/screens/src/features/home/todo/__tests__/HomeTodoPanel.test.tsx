@@ -1174,6 +1174,15 @@ describe('HomeTodoPanel joined rendering and closed-gate retry (#4694 C8, C10)',
     await settleQueries(client);
     expect(reported.at(-1)).toBe('empty');
     expect(view.container.textContent).not.toContain('권한이 없습니다');
+
+    // Read again: «nothing» is not said before the answer, which can bring a queue of a new grant.
+    let resolveNav!: (value: unknown) => void;
+    installQueueFetch({ navCounts: new Promise((resolve) => { resolveNav = resolve; }) });
+    act(() => { void client.refetchQueries({ queryKey: [...NAV_COUNTS_QUERY_KEY] }); });
+    await waitFor(() => expect(reported.at(-1)).toBe('reading'));
+    resolveNav({ counts: { 'voc.tab.unassigned': 2 } });
+    expect(await screen.findByRole('link', { name: /분류할 VOC/ })).toBeInTheDocument();
+    expect(reported.at(-1)).toBe('shown');
   });
 
   it('does not report empty while a cached empty notifications read is re-reading (#4694 C2)', async () => {

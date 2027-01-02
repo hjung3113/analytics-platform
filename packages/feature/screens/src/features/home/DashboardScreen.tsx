@@ -94,6 +94,7 @@ type MyWorkRow = {
 type MeQueryState = {
   data?: { actor: { id: string } } | undefined;
   isPending: boolean;
+  fetchStatus: 'fetching' | 'paused' | 'idle';
   isError: boolean;
   error: unknown;
   refetch: () => Promise<unknown>;
@@ -155,6 +156,7 @@ export function useDashboardData(me: MeQueryState, managedSystemId?: string) {
   const mePrereq: WorkPrerequisiteInput = {
     id: 'me',
     pending: me.isPending,
+    fetching: me.fetchStatus !== 'idle',
     failed: me.isError && !meRefused,
     refused: meRefused,
     approved: actorId !== undefined,
@@ -180,6 +182,7 @@ export function useDashboardData(me: MeQueryState, managedSystemId?: string) {
     id: 'task-requests',
     rows: requestRows,
     pending: pendingRequests.isPending,
+    fetching: pendingRequests.fetchStatus !== 'idle',
     failed: pendingRequests.isError && !requestsRefused,
     refused: requestsRefused,
     errorMessage: readErrorMessage(pendingRequests.error, HOME_COPY.assignedWorkLoadError),
@@ -190,6 +193,7 @@ export function useDashboardData(me: MeQueryState, managedSystemId?: string) {
     id: 'tasks',
     rows: taskRows,
     pending: myTasks.isPending,
+    fetching: myTasks.fetchStatus !== 'idle',
     failed: myTasks.isError && !tasksRefused,
     refused: tasksRefused,
     errorMessage: readErrorMessage(myTasks.error, HOME_COPY.assignedWorkLoadError),

@@ -34,7 +34,8 @@ export type WorkSource<TRow = unknown> =
 export type WorkPrerequisiteInput = {
   id: string;
   pending: boolean;
-  fetching?: boolean;
+  /** A read is on its way or paused, also over an earlier answer: until it settles nothing may say «empty». */
+  fetching: boolean;
   failed: boolean;
   refused: boolean;
   /** True while the prerequisite holds an approved/valid cached answer (including during a transient refresh failure). */
@@ -47,7 +48,7 @@ export type WorkSourceInput<TRow> = {
   id: string;
   rows: readonly TRow[];
   pending: boolean;
-  fetching?: boolean;
+  fetching: boolean;
   failed: boolean;
   refused: boolean;
   errorMessage?: string | undefined;
