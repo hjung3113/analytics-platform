@@ -359,3 +359,54 @@ it('leaves alone only the empty list a decision is about: another empty list is 
   for (const stop of stops) stop();
   client.clear();
 });
+
+it('ends a read under way of the empty list a decision is about, so its rows from before the refusal never come', async () => {
+  const client = createFeatureQueryClient();
+  let release = () => {};
+  let asked = 0;
+  vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ state: 'denied', decision: { allow: false, reason: 'no_grant' } }), { status: 200, headers: { 'content-type': 'application/json' } }));
+  const list = new QueryObserver<{ items: string[] }>(client, {
+    queryKey: ['explained'],
+    queryFn: () => {
+      asked++;
+      // The second read carries a row from before the refusal and is late; every other one is empty.
+      return asked === 2 ? new Promise((resolve) => { release = () => resolve({ items: ['before the refusal'] }); }) : { items: [] };
+    },
+  });
+  const stop = list.subscribe(() => {});
+  await turn();
+  void list.refetch();
+  await turn();
+  const gate = renderHook(() => useScopedEmptyListPermission({ capability: 'finding.read', managedSystemId: SYSTEM, emptyLists: [false, ['explained']] }), {
+    wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+  await turn();
+  release();
+  await turn();
+  expect(list.getCurrentResult().data).toEqual({ items: [] });
+  expect(list.getCurrentResult().fetchStatus).toBe('idle');
+  expect(asked).toBe(3);
+  expect(gate.result.current.state).toBe('blocked');
+  gate.unmount();
+  stop();
+  client.clear();
+});
+
+it('keeps an open form whose answer has no id of its own in place, also when its next read fails', async () => {
+  const client = createFeatureQueryClient();
+  let down = false;
+  const form = new QueryObserver(client, {
+    queryKey: ['form'], meta: { openRecord: true }, retry: false,
+    queryFn: () => (down ? Promise.reject(new Error('down')) : Promise.resolve({ survey: { id: 'survey' }, questions: [] })),
+  });
+  const stop = form.subscribe(() => {});
+  await turn();
+  down = true;
+  await client.fetchQuery({ queryKey: ['refused'], queryFn: () => Promise.reject(noGrant()) }).catch(() => undefined);
+  await turn();
+  expect(form.getCurrentResult().isError).toBe(true);
+  expect(form.getCurrentResult().data).toEqual({ survey: { id: 'survey' }, questions: [] });
+  stop();
+  expect(client.getQueryData(['form'])).toBeUndefined();
+  client.clear();
+});

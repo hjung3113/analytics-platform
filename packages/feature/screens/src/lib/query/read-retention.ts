@@ -85,8 +85,9 @@ function isOwn({ meta, queryKey }: Query): boolean {
 const PERMISSION_KEYS: ReadonlySet<unknown> = new Set(['permission-check', 'permission-scope', 'managed-system-scope']);
 const isPermission = ({ queryKey }: Query) => PERMISSION_KEYS.has(queryKey[0]);
 
-/** One record, as a detail read answers it: bare, or with the order of its read. */
-function isRecord(data: unknown): boolean {
+/** One record, as a detail read answers it: bare, or with the order of its read. A read of another shape says so in its `meta`. */
+function isRecord({ meta, state: { data } }: Query): boolean {
+  if (meta?.openRecord === true) return data !== undefined;
   const record = (data as { data?: unknown } | undefined)?.data ?? data;
   return typeof record === 'object' && record !== null && 'id' in record;
 }
@@ -94,7 +95,8 @@ function isRecord(data: unknown): boolean {
 /**
  * The server newly refused the reader some content, so the cache starts again (#5016), whatever the key and whenever the answer came: every
  * read under way ends, every answer goes, and what is on the screen is asked again. `sources` are the reads that brought the refusal. They,
- * the browser's own entries and content that is already gone are left alone, and that is what makes the reads come to rest.
+ * the browser's own entries and content that is already gone are left alone, and that is what makes the reads come to rest. Only a read of
+ * a source that is still under way ends and is asked again: it may carry an answer from before the refusal.
  *
  * A shown permission answer, and an open record because typed text lives in it, stay in place while they are asked again, and go with their
  * last reader until then. Their own answer counts as on any other day.
@@ -109,10 +111,14 @@ function startAgain(client: QueryClient, { refusedAs, unconfirmed }: ReadRetenti
       const { data, fetchStatus } = query.state;
       const permission = isPermission(query);
       const underWay = fetchStatus !== 'idle';
-      if (sources.includes(query) || isOwn(query) || (!permission && !underWay && data === undefined)) continue;
+      if (isOwn(query) || (!permission && !underWay && data === undefined)) continue;
+      if (sources.includes(query)) {
+        if (underWay && query.getObserversCount() > 0) again.push(query);
+        continue;
+      }
       const active = query.isActive();
       if (query.getObserversCount() > 0 && (underWay || active)) again.push(query);
-      if (active && (permission || isRecord(data))) unconfirmed.add(query);
+      if (active && (permission || isRecord(query))) unconfirmed.add(query);
       else clearAnswer(client, query);
     }
     for (const query of again) {

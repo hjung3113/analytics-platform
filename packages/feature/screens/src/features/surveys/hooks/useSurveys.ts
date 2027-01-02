@@ -132,6 +132,8 @@ export function useMySurveyResponses() {
 export function useSurveyRespondentForm(surveyId: string) {
   return useQuery({
     queryKey: surveyKeys.respondentForm(surveyId),
+    // The written answers live beside this form, so a refusal elsewhere leaves it in place (`read-retention.ts`).
+    meta: { openRecord: true },
     queryFn: async ({ signal }) =>
       (
         await apiRequest('GET', apiPath`/surveys/${surveyId}/form`, surveyRespondentFormDtoSchema, {

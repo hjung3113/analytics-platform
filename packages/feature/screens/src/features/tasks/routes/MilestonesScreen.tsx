@@ -356,8 +356,7 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
   // R6 (Astra P2) — list loading/denied/error present INSIDE the list slot:
   // the shell and the detail slot keep their lifetime across tab refetches,
   // so uncached tab switches can no longer destroy create or title drafts.
-  // Retained rows stay hidden on a settled list error, and the counts read
-  // keeps its own independent suppression.
+  // Rows stay on a failed re-read; the counts are blank until they are read.
   return (
     <>
       <ListFrame
