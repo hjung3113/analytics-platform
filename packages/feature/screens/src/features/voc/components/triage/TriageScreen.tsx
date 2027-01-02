@@ -5,7 +5,7 @@ import { permissionCardExitAction } from '../../../../components/permission-card
 // TriageScreen — the triage workbench (queue, tabs with counts, selection, advance, inline panel, undo) over the host seam.
 //
 // Reads URL state (tab, managedSystem, selected) from the route search.
-// Owns data fetching via useTriagePages: one cursor chain per scope and pin.
+// useTriagePages shares a cursor chain per scope and reads a missing selection separately.
 //
 // Architecture (from PLAN-21 §Architecture sketch):
 //   No new route file-route. /vocs?view=triage mounts TriageRoute from vocs.tsx

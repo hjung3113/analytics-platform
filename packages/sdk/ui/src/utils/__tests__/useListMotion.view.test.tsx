@@ -1,24 +1,28 @@
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useListMotion } from '../useListMotion';
 import { installListMotionEnvironment } from './list-motion-environment';
 
-// jsdom has no layout. Every row is 100 px high and its place follows from the DOM, as in a browser; a leaving row is out of the flow.
+// jsdom has no layout. A row defaults to 100 px and a leaving row is out of the flow.
 const ROW = 100;
 const VIEW = 300;
+const heights = new WeakMap<Element, number>();
+const height = (element: Element) => heights.get(element) ?? ROW;
 let environment: ReturnType<typeof installListMotionEnvironment>;
 const inFlow = (list: Element) => ([...list.children] as HTMLElement[]).filter((row) => row.style.position !== 'absolute');
 const fake = {
   clientHeight: { get: () => VIEW },
-  offsetHeight: { get: () => ROW },
+  offsetHeight: { get(this: HTMLElement) { return height(this); } },
   offsetTop: {
     get(this: HTMLElement) {
-      return this.parentElement ? inFlow(this.parentElement).indexOf(this) * ROW : 0;
+      if (!this.parentElement) return 0;
+      const siblings = inFlow(this.parentElement);
+      return siblings.slice(0, siblings.indexOf(this)).reduce((sum, row) => sum + height(row), 0);
     },
   },
   scrollHeight: {
     get(this: HTMLElement) {
-      return inFlow(this).length * ROW;
+      return inFlow(this).reduce((sum, row) => sum + height(row), 0);
     },
   },
 } satisfies Record<string, { get(this: HTMLElement): number }>;
@@ -84,4 +88,36 @@ it('leaves a scroll that the screen made in the same update', async () => {
 
 it('does not touch a list that another element scrolls', async () => {
   expect(await after(450, 'xyabcdefghij', undefined, false)).toBe(450);
+});
+
+it.each(['row', 'pane'])('holds the visible row when the %s resizes without a DOM mutation', async (target) => {
+  const observed = new Map<Element, Set<() => void>>();
+  vi.stubGlobal('ResizeObserver', class {
+    private readonly notify: () => void;
+    constructor(callback: ResizeObserverCallback) {
+      this.notify = () => callback([], this);
+    }
+    observe(element: Element) {
+      const callbacks = observed.get(element) ?? new Set();
+      callbacks.add(this.notify);
+      observed.set(element, callbacks);
+    }
+    unobserve(element: Element) {
+      observed.get(element)?.delete(this.notify);
+    }
+    disconnect() {
+      for (const callbacks of observed.values()) callbacks.delete(this.notify);
+    }
+  });
+  const view = render(<List ids="abcdefghij" />);
+  const list = view.getByTestId('list');
+  const row = list.firstElementChild;
+  if (row === null) throw new Error('missing first row');
+  list.scrollTop = 450;
+  fireEvent.scroll(list);
+  heights.set(row, 160);
+  await act(async () => {
+    for (const notify of observed.get(target === 'row' ? row : list) ?? []) notify();
+  });
+  expect(list.scrollTop).toBe(510);
 });

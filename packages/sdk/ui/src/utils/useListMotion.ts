@@ -31,12 +31,26 @@ function holdView(list: HTMLElement): () => void {
     }
     look();
   };
+  const sizes = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(hold);
+  sizes?.observe(list);
+  let measured = new Set<HTMLElement>();
+  const measureRows = () => {
+    const current = new Set(rows());
+    for (const row of measured) if (!current.has(row)) sizes?.unobserve(row);
+    for (const row of current) if (!measured.has(row)) sizes?.observe(row, { box: 'border-box' });
+    measured = current;
+  };
   look();
-  const changes = new MutationObserver(hold);
+  measureRows();
+  const changes = new MutationObserver(() => {
+    hold();
+    measureRows();
+  });
   changes.observe(list, { childList: true, subtree: true, characterData: true });
   list.addEventListener('scroll', look, { passive: true });
   return () => {
     changes.disconnect();
+    sizes?.disconnect();
     list.removeEventListener('scroll', look);
   };
 }

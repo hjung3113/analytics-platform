@@ -231,11 +231,13 @@ as the other surfaces.
   VOC Inbox and 내 VOC append pages under the rows with the same control and never put the
   cursor in the URL. VOC Triage also appends cursor pages of 50 through its queue's
   load-more control; a partial-list notice states the loaded count. Its queue is one page
-  chain per Managed System, tab, Analytics Area and pin: a re-read replays every loaded page
-  in one read, or stops where the list ends, and keeps focus and scroll on a surviving row; a
-  pin-only change keeps the loaded depth; Tab, Managed System or Analytics Area changes start
-  a new chain. Later-page failures retain the loaded rows and offer retry; overlapping pins
-  are deduplicated.
+  chain of server pages per Managed System, tab and filters. A visit starts at one page and
+  draws up to its requested depth. A re-read replays cached pages, checking for an eligible
+  reader before each send. If the server list grows again, reading continues to the visit's
+  requested depth. Changing scope or receiving a refusal starts a new visit. A failed More
+  retains loaded rows and offers Retry to the visit that requested the page. Selection keeps
+  the visit's depth. Once the drawn pages settle, a selected VOC missing from them gets a
+  separate scoped list read and is drawn once at the top if confirmed by the server.
 - A selected ID absent from loaded pages resolves through its detail endpoint;
   page membership does not prove deletion. Detail 404 or the screen's active
   scope/filter rule reconciles selection. VOC Cluster selections (`/voc-clusters?selected=` and
@@ -687,10 +689,10 @@ ListShell detail-panel slot. Strict URL keys: `managedSystem` (UUID or `all`), `
 highlight UUID), `cursor` (opaque). Omit unfiltered defaults; drop invalid keys
 independently. Clients map scope/source to `managed_system_id`/`source_type`.
 
-Refresh/Back/Forward restores filters, page and selected safe detail. After a re-read, a
-`cursor` that no longer names a page of the chain on screen is replaced in place by the last
-page's, so the address and the drawn page stay one without a history step; a next page a
-re-read interrupted is read again once the re-read has answered. A later-page URL
+Refresh/Back/Forward restores filters, page position and selected safe detail. A re-read
+preserves the requested position, clamped to the end of the list if it got shorter. If the
+cursor for that position changes, the address is replaced in place without a history step.
+A next page interrupted by a re-read is read again once the re-read has answered. A later-page URL
 opened without a cached first-page chain offers compact `처음부터 보기` above the rows;
 it pushes the same filters and selection without `cursor`. Scope/source/
 search changes clear cursor and reconcile selection against safe detail/current

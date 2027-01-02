@@ -3,11 +3,12 @@
 // the replacement; `examples` are the sequences that told them apart.
 import { registerTriageTestHost } from '../../../../../test/triage-host';
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import fc from 'fast-check';
 import { beforeAll, expect, it, vi } from 'vitest';
 import { removeVocFromLists } from '../../../../../lib/cross-system/vocListRemoval';
 import { createFeatureQueryClient } from '../../../../../lib/query/query-client';
+import { useTriagePages } from '../../../hooks/useTriagePages';
 import { TriageQueue } from '../TriageQueue';
 import type { VocTriageScreenProps } from '../VocTriageScreen';
 import type * as MeModule from '../../../../../lib/api/me';
@@ -70,7 +71,7 @@ const commands = [
 ] as const;
 type Command = (typeof commands)[number];
 
-type Read = { tab: Tab; cursor: string | null; generation: number; pin: string | null; settle: (response: Response) => void; settled: boolean };
+type Read = { tab: Tab; cursor: string | null; generation: number; pin: string | null; limit: string | null; settle: (response: Response) => void; settled: boolean };
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -78,6 +79,7 @@ const json = (body: unknown, status = 200) =>
 /** The server: rows per tab, the cursor generation, and the reads still open. A cursor is `generation:page`. */
 const server = { generation: 1, rows: { untriaged: [] as string[], high: [] as string[] } };
 let reads: Read[];
+let fast = false;
 let client: QueryClient;
 let searchState: Record<string, string>;
 const ui = () => <QueryClientProvider client={client}><TriageScreen /></QueryClientProvider>;
@@ -108,7 +110,7 @@ function page(read: Read): Response {
   if (read.cursor !== null && !read.cursor.startsWith(`${read.generation}:`)) {
     return json({ code: 'validation.failed', message: 'stale cursor', detail: { fields: [{ path: ['cursor'], code: 'invalid_cursor' }] } }, 422);
   }
-  const pageRows = rows.slice(index * PAGE, index * PAGE + PAGE);
+  const pageRows = rows.slice(index * PAGE, index * PAGE + (read.limit === '1' ? 1 : PAGE));
   // The pin goes first, once; the tab's own pages, cursor and `has_more` do not move for it.
   const items = read.pin !== null && index === 0 && rows.includes(read.pin) && !pageRows.includes(read.pin)
     ? [read.pin, ...pageRows]
@@ -143,11 +145,6 @@ async function checkTimeline(timeline: Command[]) {
       pages[0] = [pin, ...(pages[0] ?? [])];
     }
     return dedupe(pages.flat());
-  };
-  /** A page beyond the loaded depth arrived: it is the next page that was asked for. */
-  const landed = (read: Read) => {
-    if (pageIndex(read) > 0 && read.tab === tab) depth = Math.max(depth, pageIndex(read) + 1);
-    failed = false;
   };
   const rank = (value: string) => server.rows[tab].indexOf(value);
   /** After every event: the tab's own rows once each in server order (a hoisted pin first), a surviving row keeping its element and the focus, the scroller its offset. */
@@ -190,7 +187,7 @@ async function checkTimeline(timeline: Command[]) {
           if (command === 'rotate') server.generation += 1;
           answer(read, page(read));
           await flush();
-          landed(read);
+          failed = false;
           break;
         case 'fail': {
           if (!read) break;
@@ -302,11 +299,10 @@ async function checkTimeline(timeline: Command[]) {
       if (count > 12) throw new Error('the chain does not come to rest');
       for (const open of pending()) {
         answer(open, page(open));
-        landed(open);
       }
       await flush();
     }
-    // At rest: a re-read replays the loaded depth, or stops where the list ends, and the chain comes to rest.
+    // At rest: each cached page is asked once. A prior visit may have cached a longer prefix.
     const before = reads.length;
     await act(async () => { void client.invalidateQueries({ queryKey: ['vocs', 'triage'] }); });
     for (let count = 0; pending().length > 0 || count === 0; count += 1) {
@@ -314,7 +310,15 @@ async function checkTimeline(timeline: Command[]) {
       for (const open of pending()) answer(open, page(open));
       await flush();
     }
-    expect(reads.length - before).toBe(Math.min(depth, Math.max(1, Math.ceil(server.rows[tab].length / PAGE))));
+    const replay = reads.slice(before);
+    const baseReads = replay.filter((read) => read.pin === null);
+    const available = Math.max(1, Math.ceil(server.rows[tab].length / PAGE));
+    expect(baseReads.length).toBeGreaterThanOrEqual(Math.min(depth, available));
+    expect(baseReads.length).toBeLessThanOrEqual(available);
+    expect(baseReads.map(pageIndex)).toEqual(Array.from({ length: baseReads.length }, (_, index) => index));
+    const selectedReads = replay.filter((read) => read.pin !== null);
+    expect(selectedReads.length).toBeLessThanOrEqual(1);
+    expect(selectedReads.every((read) => read.pin === pin && read.limit === '1')).toBe(true);
     const queue = region();
     expect(queue !== null && within(queue).queryByRole('alert')).toBeNull();
     expect(drawn()).toEqual(expected());
@@ -339,6 +343,7 @@ beforeAll(async () => {
           cursor: url.searchParams.get('cursor'),
           generation: server.generation,
           pin: url.searchParams.get('pin_voc_id'),
+          limit: url.searchParams.get('limit'),
           settle: resolve,
           settled: false,
         };
@@ -347,6 +352,7 @@ beforeAll(async () => {
           reject(new DOMException('aborted', 'AbortError'));
         });
         reads.push(read);
+        if (fast) answer(read, page(read));
       });
     }),
   );
@@ -429,7 +435,7 @@ it('selecting an already loaded row sends no request and keeps its natural posit
   }
 });
 
-it('failed pin carry keeps loaded rows and offers Retry', async () => {
+it('a failed selected read keeps loaded rows and offers Retry', async () => {
   server.generation = 1;
   server.rows = { untriaged: Array.from({ length: 12 }, (_, n) => id('untriaged', n + 1)), high: [] };
   reads = [];
@@ -445,14 +451,13 @@ it('failed pin carry keeps loaded rows and offers Retry', async () => {
     await waitFor(() => expect(pending()).toHaveLength(1));
     answerPage(present(pending()[0]));
     await waitFor(() => expect(drawn()).toHaveLength(PAGE * 2));
-    // Deep link to a pin not in loaded rows: triggers a fresh chain read; failing page 2 keeps rows and shows Retry.
+    // A deep link outside the drawn pages asks only for its selected record.
     const deepPin = id('untriaged', 12);
     searchState = { view: 'triage', managedSystem: MS, tab: 'untriaged', selected: deepPin };
     view.rerender(ui());
     await waitFor(() => expect(pending()).toHaveLength(1));
-    answerPage(present(pending()[0]));
-    await waitFor(() => expect(pending()).toHaveLength(1));
-    // Fail page 2 with a transient 503 (plus its one retry): loaded rows stay and footer Retry is shown.
+    expect(pending()[0]).toMatchObject({ cursor: null, pin: deepPin, limit: '1' });
+    // A transient 503 and its one retry keep the base rows and show Retry.
     answer(present(pending()[0]), json({ code: 'internal.unavailable', message: 'down' }, 503));
     await flush();
     if (pending().length > 0) {
@@ -460,7 +465,7 @@ it('failed pin carry keeps loaded rows and offers Retry', async () => {
       await flush();
     }
     expect(within(present(region())).queryByRole('button', { name: '다시 시도' })).not.toBeNull();
-    expect(drawn().length).toBeGreaterThanOrEqual(PAGE);
+    expect(drawn()).toEqual(server.rows.untriaged.slice(0, 2 * PAGE));
   } finally {
     view.unmount();
     client.clear();
@@ -469,3 +474,154 @@ it('failed pin carry keeps loaded rows and offers Retry', async () => {
 
 it('a failed next page keeps the loaded rows and offers its own retry', () =>
   checkTimeline(['more', 'answer', 'more', 'fail']));
+
+type Visit = { tab: Tab; enabled?: boolean; pinVocId?: string };
+const visitSteps = ['shared depth', 'failed More on return', 'fast growth', 'gate closes', 'two selections', 'selection refused'] as const;
+
+it.each(visitSteps)('keeps request and row ownership through %s', (step) =>
+  fc.assert(fc.asyncProperty(fc.boolean(), async (swapTabs) => {
+    const tab = swapTabs ? 'high' : 'untriaged';
+    const other = swapTabs ? 'untriaged' : 'high';
+    const full = Array.from({ length: 12 }, (_, n) => id(tab, n + 1));
+    server.generation = 1;
+    server.rows = { ...server.rows, [tab]: full, [other]: [id(other, 1)] };
+    reads = [];
+    client = createFeatureQueryClient();
+    client.setDefaultOptions({ queries: { retryDelay: 1 } });
+    const mount = (initialProps: Visit) => renderHook(
+      (visit: Visit) => useTriagePages({ view: 'triage', managedSystemId: MS, ...visit }),
+      { initialProps, wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> },
+    );
+    const first = mount({ tab });
+    const rows = (reader = first) => reader.result.current.data?.items.map((item) => item.id);
+    const walk = () => reads.map((read) => [read.tab, read.cursor, read.pin]);
+    const reply = async () => {
+      await waitFor(() => expect(pending()).toHaveLength(1));
+      answerPage(present(pending()[0]));
+      await flush();
+    };
+    const more = () => act(() => first.result.current.loadMore());
+    const reread = () => act(() => { void client.invalidateQueries({ queryKey: ['vocs', 'triage'] }); });
+    let second: ReturnType<typeof mount> | undefined;
+    try {
+      await reply();
+      await waitFor(() => expect(rows()).toEqual(full.slice(0, PAGE)));
+      switch (step) {
+        case 'shared depth':
+          more();
+          await reply();
+          second = mount({ tab });
+          await flush();
+          expect(rows()).toEqual(full.slice(0, 2 * PAGE));
+          expect(rows(second)).toEqual(full.slice(0, PAGE));
+          act(second.result.current.loadMore);
+          await flush();
+          expect(rows(second)).toEqual(full.slice(0, 2 * PAGE));
+          expect(walk()).toEqual([[tab, null, null], [tab, '1:1', null]]);
+          break;
+        case 'failed More on return':
+          more();
+          await waitFor(() => expect(pending()).toHaveLength(1));
+          answer(present(pending()[0]), json({ code: 'internal.unavailable', message: 'down' }, 503));
+          await flush();
+          await waitFor(() => expect(first.result.current.pageError).toBe(true));
+          first.rerender({ tab: other });
+          await reply();
+          first.rerender({ tab });
+          await flush();
+          expect(first.result.current.pageError).toBe(false);
+          expect(first.result.current.hasMore).toBe(true);
+          expect(rows()).toEqual(full.slice(0, PAGE));
+          more();
+          await reply();
+          expect(rows()).toEqual(full.slice(0, 2 * PAGE));
+          expect(walk()).toEqual([[tab, null, null], [tab, '1:1', null], [other, null, null], [tab, '1:1', null]]);
+          break;
+        case 'fast growth':
+          more();
+          await reply();
+          more();
+          await reply();
+          fast = true;
+          server.rows[tab] = full.slice(0, PAGE);
+          reread();
+          await waitFor(() => expect(rows()).toEqual(full.slice(0, PAGE)));
+          expect(first.result.current.hasMore).toBe(false);
+          server.rows[tab] = full;
+          reread();
+          await waitFor(() => expect(rows()).toEqual(full));
+          expect(walk()).toEqual([
+            [tab, null, null], [tab, '1:1', null], [tab, '1:2', null],
+            [tab, null, null], [tab, null, null], [tab, '1:1', null], [tab, '1:2', null],
+          ]);
+          break;
+        case 'gate closes':
+          more();
+          await reply();
+          reread();
+          await waitFor(() => expect(pending()).toHaveLength(1));
+          first.rerender({ tab, enabled: false });
+          await reply();
+          expect(walk()).toEqual([[tab, null, null], [tab, '1:1', null], [tab, null, null]]);
+          expect(rows()).toEqual(full.slice(0, 2 * PAGE));
+          break;
+        case 'two selections': {
+          const p = present(full[8]);
+          const q = present(full[9]);
+          second = mount({ tab });
+          first.rerender({ tab, pinVocId: p });
+          second.rerender({ tab, pinVocId: q });
+          await flush();
+          expect(pending().map((read) => [read.pin, read.limit])).toEqual([[p, '1'], [q, '1']]);
+          for (const read of pending()) answerPage(read);
+          await flush();
+          expect(rows()).toEqual([p, ...full.slice(0, PAGE)]);
+          expect(rows(second)).toEqual([q, ...full.slice(0, PAGE)]);
+          expect(walk()).toEqual([[tab, null, null], [tab, null, p], [tab, null, q]]);
+          more();
+          await reply();
+          more();
+          await reply();
+          expect(rows()).toEqual(full);
+          expect(rows(second)).toEqual([q, ...full.slice(0, PAGE)]);
+          expect(walk().slice(3)).toEqual([[tab, '1:1', null], [tab, '1:2', null]]);
+          break;
+        }
+        case 'selection refused': {
+          const pin = present(full[8]);
+          first.rerender({ tab, pinVocId: pin });
+          await reply();
+          expect(rows()).toEqual([pin, ...full.slice(0, PAGE)]);
+          second = mount({ tab });
+          reread();
+          await waitFor(() => expect(pending()).toHaveLength(1));
+          await reply();
+          await waitFor(() => expect(pending().map((read) => read.pin)).toEqual([pin]));
+          answer(present(pending()[0]), json({ code: 'permission.denied', message: 'forbidden' }, 403));
+          await flush();
+          expect(rows()).toBeUndefined();
+          expect(rows(second)).toBeUndefined();
+          expect(walk()).toEqual([[tab, null, null], [tab, null, pin], [tab, null, null], [tab, null, pin], [tab, null, null]]);
+          expect(first.result.current.isError).toBe(true);
+          await reply();
+          expect(rows()).toEqual(full.slice(0, PAGE));
+          expect(rows(second)).toEqual(full.slice(0, PAGE));
+          expect(reads).toHaveLength(5);
+          reread();
+          await reply();
+          await waitFor(() => expect(pending().map((read) => read.pin)).toEqual([pin]));
+          await reply();
+          expect(rows()).toEqual([pin, ...full.slice(0, PAGE)]);
+          expect(rows(second)).toEqual(full.slice(0, PAGE));
+          expect(first.result.current.isError).toBe(false);
+          expect(walk().slice(5)).toEqual([[tab, null, null], [tab, null, pin]]);
+          break;
+        }
+      }
+    } finally {
+      fast = false;
+      second?.unmount();
+      first.unmount();
+      client.clear();
+    }
+  }), { numRuns: 2, examples: [[false], [true]] }));

@@ -245,7 +245,7 @@ it('settled undo restores the server row without changing selection, history or 
     ),
   );
   await waitFor(() => expect(client.isFetching({ queryKey: ['vocs', 'triage'] })).toBe(0));
-  expect(postCompensationPin).toBe(third.id);
+  expect(postCompensationPin).toBeNull();
   expect(screen.getByRole('button', { name: /VOC-2/ })).toBeInTheDocument();
   expect(router.state.location.search.selected).toBe(third.id);
   expect(history.location.href).toBe(location);

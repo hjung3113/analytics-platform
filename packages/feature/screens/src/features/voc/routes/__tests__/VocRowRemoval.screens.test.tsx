@@ -625,7 +625,8 @@ describe('loading and next-page controls after removing the only loaded row', ()
     let detailRefused = false;
 
     installTransport({
-      triage: () => {
+      triage: (url) => {
+        if (url.searchParams.has('pin_voc_id')) return json({ items: [], page: { has_more: false } });
         triageCalls += 1;
         if (triageCalls === 1) {
           return json({ items: [listRow(VOC_1, '첫 번째 VOC')], page: { has_more: true, cursor: 'c2' } });

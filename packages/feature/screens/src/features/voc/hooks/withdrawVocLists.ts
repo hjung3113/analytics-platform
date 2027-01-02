@@ -115,9 +115,9 @@ function withdrawVocLists(
 
   notifyManager.batch(() => {
     for (const query of toClearOnly) clearAnswer(client, query);
+    for (const query of toClearAndAsk) clearAnswer(client, query);
     for (const query of toClearAndAsk) {
-      clearAnswer(client, query);
-      void query.fetch().catch(() => undefined);
+      if (query.isActive()) void query.fetch().catch(() => undefined);
     }
     notifyVocListRefusal(client, family[1]);
   });
@@ -150,7 +150,11 @@ export async function readVocList<T>(
     const refused = issuing();
     // Read before settling, which ends the read and with it this mark.
     const refusedWhileExtending = refused?.state.fetchMeta?.fetchMore !== undefined;
-    if (refused) settleRefused(refused, error);
+    if (refused) {
+      // This refusal answered the invalidation. A later invalidation may ask the selected VOC again.
+      if (refused.queryKey[2] === 'selected') refused.setState({ isInvalidated: false });
+      settleRefused(refused, error);
+    }
     if (family !== null) withdrawVocLists(client, ['vocs', family], refused, refusedWhileExtending);
     throw error;
   }

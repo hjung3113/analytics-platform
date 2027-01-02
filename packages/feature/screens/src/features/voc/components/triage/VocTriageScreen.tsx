@@ -627,13 +627,8 @@ export function VocTriageScreen({
           >{queueFooter}</TriageQueue>
         </div>
 
-        {/* Deep link target this queue cannot show (#383) — never silently
-            swap in another VOC's commit form. #922 FIX1: an uncached deep link
-            mounts with queuePending=true and empty items, which is not yet
-            evidence the target is missing — suppress the notice until the
-            queue request settles. #935: a failed read is likewise not
-            evidence — suppress while the queue error state is up. */}
-        {selectedSummary === null && deepLinkTargetMissing && queuePending !== true && queueError !== true && (
+        {/* Only a settled read can confirm that the queue cannot show the deep link (#383, #922). */}
+        {selectedSummary === null && deepLinkTargetMissing && queueSettled !== false && queuePending !== true && queueError !== true && (
           <div className="w-detail-panel shrink-0 border-l border-border-subtle p-6">
             <p
               data-testid="triage-deeplink-missing"

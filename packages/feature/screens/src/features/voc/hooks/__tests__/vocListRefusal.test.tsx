@@ -535,7 +535,7 @@ describe('placeholder continuity across ordinary GC and refusal', () => {
     }
   });
 
-  it('triage keeps loaded rows across pin-only changes without splitting the cache when no refusal occurred', async () => {
+  it('triage keeps the shared pages across pin-only changes when no refusal occurred', async () => {
     const { shortClient, wrapper: shortWrapper } = shortGcWrapper();
     try {
       const hook = renderHook(
@@ -545,10 +545,13 @@ describe('placeholder continuity across ordinary GC and refusal', () => {
       );
       await waitFor(() => expect(calls).toHaveLength(1));
       await respond(calls[0], pageOf(['t1'], { ms: MS_A }), 20);
+      await waitFor(() => expect(calls).toHaveLength(2));
+      expect(calls[1]?.url.searchParams.get('pin_voc_id')).toBe('pin-1');
       expect(hook.result.current.data?.items.map((i) => i.id)).toEqual(['t1']);
 
       hook.rerender({ pinVocId: 'pin-2' });
-      await waitFor(() => expect(calls).toHaveLength(2));
+      await waitFor(() => expect(calls).toHaveLength(3));
+      expect(calls[2]?.url.searchParams.get('pin_voc_id')).toBe('pin-2');
       expect(hook.result.current.data?.items.map((i) => i.id)).toEqual(['t1']);
     } finally {
       shortClient.clear();

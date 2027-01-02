@@ -1,152 +1,136 @@
-import { type InfiniteData, hashKey, useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { CancelledError, hashKey, useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
 import { useVocListRemovalRevision } from '../../../lib/cross-system/vocListRemoval';
+import { isListForbidden } from '../../../lib/cross-system/useListDenial';
 import { isFinalAnswer } from '../../../lib/query/refused-read';
+import { useCheckQuery } from '../../../lib/query/use-read';
 import { vocListPagesKey } from '../lib/voc-list-pages-cache';
 import { type UseVocListParams, type VocListPage, fetchVocListPage } from './vocListTransport';
 import { VOC_PAGE_SIZE } from './useVocListPages';
 import { readVocList, useVocListRefusalEpoch } from './withdrawVocLists';
 
-type ChainData = InfiniteData<VocListPage, string | undefined>;
-/** The scope is the Managed System, tab and filters; the pin is sent on read and never keys the chain. */
 export type UseTriagePagesParams = Pick<UseVocListParams, 'managedSystemId' | 'tab' | 'filters' | 'pinVocId' | 'enabled'> & {
   view: 'triage';
 };
 
-/** The cursor of the page after `page`; a page without paging metadata ends the list, as the first page's own read did. */
-const nextCursor = (page: VocListPage) => (page.page?.has_more ? page.page?.cursor : undefined);
+const nextCursor = (page: VocListPage) => (page.page?.has_more ? page.page.cursor : undefined);
+const canRetry = (count: number, error: Error) => count < 1 && !(error instanceof CancelledError) && !isFinalAnswer(error);
+const STALE_TIME = 30_000;
 
-/**
- * Triage queue: one cursor chain per scope (Managed System, tab, filters). The reader's `depth`
- * is the only local state: More increments it, a scope change (including returning to an earlier
- * scope) and a refusal reset it to 1, and re-reads or pin changes keep it. The pin is read when
- * sent and never splits the cache; selecting a loaded row sends nothing.
- */
-export function useTriagePages({ managedSystemId, tab, filters, pinVocId, enabled }: UseTriagePagesParams) {
+export function useTriagePages({ managedSystemId, tab, filters, pinVocId, enabled = true }: UseTriagePagesParams) {
   const client = useQueryClient();
   const refusalEpoch = useVocListRefusalEpoch(client, 'triage');
   useVocListRemovalRevision(client, 'triage');
-  const queryKey = [...vocListPagesKey('triage'), { managedSystemId, tab, filters }] as const;
-  const scope = hashKey(queryKey);
-  const [visit, setVisit] = useState({ scope, refusalEpoch, depth: 1 });
-  const depth = visit.scope === scope && visit.refusalEpoch === refusalEpoch ? visit.depth : 1;
-  if (visit.scope !== scope || visit.refusalEpoch !== refusalEpoch) {
-    setVisit({ scope, refusalEpoch, depth: 1 });
-  }
-  const pinRef = useRef(pinVocId);
-  const askedPinRef = useRef<{ scope: string; pin: string } | null>(null);
-  const queryKeyRef = useRef(queryKey);
-  useLayoutEffect(() => {
-    pinRef.current = pinVocId;
-    queryKeyRef.current = queryKey;
-    if (askedPinRef.current?.scope !== scope) askedPinRef.current = null;
-  });
-  // Returning to a cached scope resets its visit to page one so an invalidated replay stays at depth 1.
-  useLayoutEffect(() => {
-    const cached = client.getQueryCache().find<ChainData>({ queryKey: queryKeyRef.current, exact: true });
-    if (cached?.state.data && cached.state.data.pages.length > 1) {
-      const wasInvalidated = cached.state.isInvalidated;
-      cached.setData(
-        { pages: cached.state.data.pages.slice(0, 1), pageParams: cached.state.data.pageParams.slice(0, 1) },
-        { updatedAt: cached.state.dataUpdatedAt, manual: true },
-      );
-      if (wasInvalidated) cached.setState({ isInvalidated: true });
-    }
-  }, [client, scope]);
+  const scope = { managedSystemId, tab, filters };
+  const queryKey = [...vocListPagesKey('triage'), scope] as const;
+  const visitKey = hashKey([scope, refusalEpoch]);
+  const [visit, setVisit] = useState({ key: visitKey, depth: 1 });
+  const depth = visit.key === visitKey ? visit.depth : 1;
+  if (visit.key !== visitKey) setVisit({ key: visitKey, depth });
 
+  const read = (signal: AbortSignal, key: readonly unknown[], cursor?: string, pin?: string) =>
+    readVocList({ client, family: 'triage', queryKey: key, signal }, () => fetchVocListPage(
+      {
+        view: 'triage', ...scope, q: undefined, sort: undefined, pinVocId: pin,
+        limit: pin !== undefined ? 1 : cursor !== undefined ? VOC_PAGE_SIZE : undefined,
+      },
+      { signal, cursor },
+    ));
   const list = useInfiniteQuery({
     queryKey,
-    enabled: enabled !== false,
+    enabled,
     initialPageParam: undefined as string | undefined,
-    queryFn: ({ signal, pageParam, queryKey: activeKey }) =>
-      readVocList({ client, family: 'triage', queryKey: activeKey, signal }, () =>
-        fetchVocListPage(
-          {
-            view: 'triage', managedSystemId, tab, filters,
-            pinVocId: pageParam === undefined ? (() => {
-              if (pinRef.current !== undefined) askedPinRef.current = { scope, pin: pinRef.current };
-              return pinRef.current;
-            })() : undefined,
-            limit: pageParam === undefined ? undefined : VOC_PAGE_SIZE,
-            q: undefined, sort: undefined,
-          },
-          { signal, cursor: pageParam },
-        )),
-    getNextPageParam: nextCursor,
-    staleTime: 30_000,
-    retry: (failureCount, error) => {
-      if (isFinalAnswer(error)) return false;
-      const active = client.getQueryCache().get(scope);
-      // A next-page fetch (manual or automatic) makes one attempt on 503 (C9).
-      if (active?.state.fetchMeta?.fetchMore !== undefined) return false;
-      return failureCount < 1;
+    queryFn: ({ signal, pageParam, queryKey: key }) => {
+      const query = client.getQueryCache().find({ queryKey: key, exact: true });
+      // A replay calls this again after each page. Any enabled reader can keep the chain going.
+      if ((pageParam !== undefined || query?.state.data !== undefined) && !query?.isActive()) {
+        throw new CancelledError({ revert: true });
+      }
+      return read(signal, key, pageParam);
     },
+    getNextPageParam: nextCursor,
+    staleTime: STALE_TIME,
+    retry: (count, error) => canRetry(count, error) &&
+      client.getQueryCache().find({ queryKey, exact: true })?.state.fetchMeta?.fetchMore === undefined,
   });
 
-  const allPages = list.data?.pages ?? [];
-  const visiblePages = allPages.slice(0, depth);
-  const last = visiblePages.at(-1);
-  // Preserve server order and draw a server-hoisted pin in its natural place when a loaded page has it.
-  const rawPages = visiblePages.map((page) => page.items);
-  const laterIds = new Set(rawPages.slice(1).flatMap((pageItems) => pageItems.map((item) => item.id)));
-  const hoistedPin = pinVocId !== undefined && rawPages[0]?.[0]?.id === pinVocId && laterIds.has(pinVocId)
-    ? pinVocId
-    : undefined;
-  const seen = new Set<string>();
-  const items = rawPages.flatMap((pageItems, pageIdx) =>
-    pageItems.filter((item) => {
-      if (pageIdx === 0 && hoistedPin !== undefined && item.id === hoistedPin) return false;
-      if (seen.has(item.id)) return false;
-      seen.add(item.id);
-      return true;
-    }),
-  );
-
-  const loadedPages = allPages.length;
-  const needsMore = enabled !== false && loadedPages > 0 && loadedPages < depth && list.hasNextPage;
-  const { fetchNextPage, refetch } = list;
-  // Single place that continues reading to `depth` while enabled (including after a cancelled/replaced read).
+  const pages = list.data?.pages ?? [];
+  const loaded = pages.length;
+  const tail = pages.at(-1);
+  const cursor = tail && nextCursor(tail);
+  const { fetchNextPage } = list;
+  const waiting = loaded < depth && cursor !== undefined;
+  const extensionFailed = waiting && list.isFetchNextPageError;
   useEffect(() => {
-    if (needsMore && !list.isFetching && !list.isError) {
+    if (enabled && loaded < depth && cursor !== undefined && list.fetchStatus === 'idle' && !list.isError) {
       void fetchNextPage({ cancelRefetch: false });
     }
-  }, [needsMore, list.isFetching, list.isError, fetchNextPage]);
+  }, [enabled, loaded, depth, cursor, list.fetchStatus, list.isError, fetchNextPage]);
 
-  // Deep link: only a selected id missing from the loaded rows asks the chain again (once per scope+pin).
-  const pinMissing =
-    pinVocId !== undefined &&
-    enabled !== false &&
-    list.isSuccess &&
-    !list.isFetching &&
-    loadedPages >= Math.min(depth, list.hasNextPage ? depth : loadedPages) &&
-    !items.some((item) => item.id === pinVocId);
-  useEffect(() => {
-    if (!pinMissing || pinVocId === undefined) return;
-    if (askedPinRef.current?.scope === scope && askedPinRef.current.pin === pinVocId) return;
-    askedPinRef.current = { scope, pin: pinVocId };
-    void refetch({ cancelRefetch: false });
-  }, [pinMissing, pinVocId, scope, refetch]);
+  const visiblePages = pages.slice(0, depth);
+  const last = visiblePages.at(-1);
+  const ids = new Set<string>();
+  const items = visiblePages.flatMap((page) => page.items.filter((item) => {
+    if (ids.has(item.id)) return false;
+    ids.add(item.id);
+    return true;
+  }));
+  const pinKey = ['vocs', 'triage', 'selected', scope, pinVocId] as const;
+  const missing = pinVocId !== undefined && !ids.has(pinVocId);
+  const pinMissing = enabled && missing && last !== undefined;
+  const base = client.getQueryCache().find({ queryKey, exact: true });
+  const generation = base?.state.dataUpdateCount;
+  const pin = useCheckQuery<VocListPage, Error, VocListPage, typeof pinKey>({
+    queryKey: pinKey,
+    // Invalidation evaluates enabled before React can commit the base chain's new state.
+    enabled: pinMissing && !waiting && list.fetchStatus === 'idle' && !list.isRefetchError &&
+      (query => base?.state.fetchStatus === 'idle' && base.state.dataUpdateCount === generation &&
+        !base.state.isInvalidated && (!isListForbidden(query.state.error) || query.state.isInvalidated)),
+    queryFn: ({ signal, queryKey: key }) => {
+      if (!client.getQueryCache().find({ queryKey: key, exact: true })?.isActive()) {
+        throw new CancelledError({ revert: true });
+      }
+      return read(signal, key, undefined, key[4]);
+    },
+    retry: canRetry,
+    staleTime: (query) => query.state.data?.items.some((item) => item.id === pinVocId) ? STALE_TIME : 0,
+  });
+  const selected = pinMissing ? pin.shown?.items.find((item) => item.id === pinVocId) : undefined;
+  if (selected) items.unshift(selected);
+  // A selected read can remain refused while the withdrawn base chain restarts.
+  const pinError = missing ? pin.error : null;
+  const listError = list.isFetchNextPageError && !extensionFailed ? null : list.error;
+  const error = listError ?? pinError;
+  const pinReading = pinMissing && pin.fetchStatus !== 'idle';
+  const refetch = () => {
+    if (!pinError || !pinMissing || listError) return list.refetch();
+    if (isListForbidden(pinError)) return client.resetQueries({ queryKey: pinKey, exact: true });
+    return pin.refetch();
+  };
 
-  const hasMore = last !== undefined && nextCursor(last) !== undefined;
-  const pageError = list.isError && loadedPages > 0 && (loadedPages < depth || list.isRefetchError || list.isFetchNextPageError);
-  const readingMore = list.isFetchingNextPage || (list.isFetching && loadedPages > 0 && loadedPages < depth && list.hasNextPage);
   return {
     ...list,
-    // The last visible page's `page` says whether the chain has more.
     data: last === undefined ? undefined : { ...last, items },
-    hasMore,
-    pageError,
-    isFetchingNextPage: readingMore,
-    // A row was taken out here and not by an answer: the items do not say what the server has confirmed.
+    error,
+    isError: error !== null,
+    isSuccess: last !== undefined && error === null && (!pinMissing || pin.confirmed !== undefined),
+    isFetching: list.isFetching || pinReading,
+    hasMore: last !== undefined && nextCursor(last) !== undefined,
+    pageError: loaded > 0 && (extensionFailed || list.isRefetchError || pinError !== null),
+    isFetchingNextPage: waiting && list.isFetching,
+    // A removal updated the rows locally. Only a read can confirm them.
     markedStale: client.getQueryCache().findAll({ queryKey: ['vocs', 'triage'], type: 'active' }).some((query) => query.state.isInvalidated),
     loadMore: () => {
-      if (enabled === false) return;
-      setVisit({ scope, refusalEpoch, depth: depth + 1 });
+      if (!enabled || list.fetchStatus !== 'idle' || depth > loaded || last === undefined || nextCursor(last) === undefined) return;
+      setVisit({ key: visitKey, depth: depth + 1 });
+      // An earlier visit left a shared extension error. This press owns a fresh attempt.
+      if (depth === loaded && list.isFetchNextPageError) void fetchNextPage({ cancelRefetch: false });
     },
     retryPage: () => {
-      if (enabled === false) return;
-      if (list.isFetchNextPageError) void fetchNextPage({ cancelRefetch: false });
+      if (!enabled) return;
+      if (extensionFailed) void fetchNextPage({ cancelRefetch: false });
       else void refetch();
     },
+    refetch,
   };
 }

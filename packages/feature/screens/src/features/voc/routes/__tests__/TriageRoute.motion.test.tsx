@@ -62,6 +62,7 @@ function mount() {
         return json({ updated_at: '2026-01-02T00:00:00.000Z' });
       }
       if (url.pathname === '/vocs') {
+        if (url.searchParams.has('pin_voc_id')) return json({ items: [] });
         if (
           url.searchParams.get('tab') === 'high' ||
           url.searchParams.get('managed_system_id') === 'bbbbbbbb-0000-4000-8000-00000000000b'
