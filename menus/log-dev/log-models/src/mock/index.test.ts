@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { emptyGlobal, type HierarchyNode, type HierarchyPage } from '@ap/contracts';
 import { logModelsActionsMock as logLifecycleActionsMock, logLifecycleMock, PROJECT_ID, ROUND_ID, REQUEST_ID, ATTEMPT_ID, resetLifecycle, fixtureId, setProjectMockSoftwareCatalog } from './index';
 import { models, OPINION_ATTEMPT_ID, OPINION_REQUEST_ID, recordMockRoundEvidenceRefs, requests, rounds, rules, setMockSoftwareReaders, stageLifecycleFixture } from './fixtures';
@@ -338,6 +338,10 @@ describe('actor names from the one mock people list (3763i Q38)', () => {
 });
 
 describe('models projectActivity sorting (#4133)', () => {
+  // The dates below are later than every write of a test, whatever day it runs.
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-01T00:00:00.000Z') }); });
+  afterEach(() => { vi.useRealTimers(); });
+
   const listByActivity = (ids: string[], actor = 'admin', extra: Params = {}) =>
     readAs(actor, 'models', {
       page: 0, pageSize: 10, includeClosedProjects: false,
@@ -415,6 +419,7 @@ describe('models projectActivity sorting (#4133)', () => {
     expect(listByActivity(ids, 'admin').rows.map(r => r.code)).toEqual(['GATE-VIS', 'GATE-HID']);
     expect(listByActivity(ids, 'viewer').rows.map(r => r.code)).toEqual(['GATE-VIS', 'GATE-HID']);
 
+    vi.setSystemTime(new Date('2026-12-20T00:00:00.000Z'));
     write('gateDecide', { roundId: hidden.roundId, targetStage: 'beta', decision: 'rejected', reason: '숨김 차수 거절' });
 
     const adminEvents = readAs('admin', 'projectEvents', { projectId: hidden.projectId, page: 0, pageSize: 20 }) as { rows: { kind: string }[] };

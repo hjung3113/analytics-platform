@@ -1,12 +1,12 @@
 import {
-  isLiveSource, planApplyConditions, planConditionsTargets, planRestoreConditions,
-  type ApplyConditionsInput, type ApplyConditionsOptions, type ApplyConditionsRefusalReason, type ConditionTarget, type ConditionsSource, type MainConditionState, type PlannedConditionTarget, type RestoreConditionsOptions, type SkippedConditionTarget, type WrittenCondition,
+  isLiveSource, planApplyConditions, planConditions, planConditionsTargets, planRestoreConditions,
+  type ApplyConditionsInput, type ApplyConditionsOptions, type ApplyConditionsRefusalReason, type ConditionsPlan, type ConditionTarget, type ConditionsSource, type MainConditionState, type PlannedConditionTarget, type RestoreConditionsOptions, type SkippedConditionTarget, type WrittenCondition,
 } from './main-conditions-plan';
 import { createMainTabAction, type MainTabAction, type MainTabPort } from './main-tab-action';
 
-export { planConditionsTargets };
+export { planConditions, planConditionsTargets };
 export type {
-  ApplyConditionsInput, ApplyConditionsOptions, ApplyConditionsRefusalReason, ConditionTarget, ConditionsSource, MainConditionState, MainTabAction, PlannedConditionTarget, RestoreConditionsOptions, SkippedConditionTarget, WrittenCondition,
+  ApplyConditionsInput, ApplyConditionsOptions, ApplyConditionsRefusalReason, ConditionsPlan, ConditionTarget, ConditionsSource, MainConditionState, MainTabAction, PlannedConditionTarget, RestoreConditionsOptions, SkippedConditionTarget, WrittenCondition,
 };
 
 /** Applies `global` to the named places of the shown tab in one history entry, computed from live screens at write time. */
@@ -30,13 +30,7 @@ export function applyConditions({ from, to, global }: ApplyConditionsInput, opti
         if (options?.admit && !options.admit(policy)) return null;
         const result = planApplyConditions(
           live, places, global, policy.registry, policy.canOpen,
-          place => (place === 'main'
-            ? () => {
-                const screen = port.mainState.current?.().screen;
-                const channels = screen?.analysisSelectionAvailability.graph()?.chartChannels;
-                return screen && channels?.size ? { scopeId: screen.global.scopeId, keys: [...channels.keys()] } : undefined;
-              }
-            : port.sideChartKeys.current.get(`${key}\0${place.slice(5)}`)),
+          port.chartKeysFor(key),
           options && (written => { reportSkipped(); options.onWritten?.(written); }),
           port.mainAddress.get, skipped,
         );

@@ -287,24 +287,31 @@ describe('primary navigation boundary (#194 FIX1)', () => {
 
 
 describe('shell accessibility (#194 FIX2)', () => {
-  it('keeps the empty-state guidance for favorites and recent in the expanded sidebar (07 §3)', () => {
+  it('uses no sidebar space for empty favorites while keeping recent guidance', () => {
     window.history.replaceState(null, '', '/unregistered?v=1');
     localStorage.setItem('platform:sidebar-collapsed:v1:u1:', 'false');
     mount();
-    const favorites = screen.getByRole('region', { name: '즐겨찾기' });
-    expect(within(favorites).getByText('즐겨찾기가 없습니다. 화면 제목 옆 ☆로 추가하세요.')).toBeTruthy();
-    expect(within(favorites).queryByRole('link')).toBeNull();
+    expect(screen.queryByRole('region', { name: '즐겨찾기' })).toBeNull();
     const recent = screen.getByRole('region', { name: '최근 방문' });
     expect(within(recent).getByText('최근 방문한 화면이 없습니다.')).toBeTruthy();
     expect(within(recent).queryByRole('link')).toBeNull();
   });
 
-  // #3764 C-07: the sidebar wrapped «☆로 추 / 가하세요» inside a word (DESIGN.md Korean line breaks).
-  it('wraps the empty-state guidance for favorites and recent at word boundaries', () => {
+  it('shows the favorites section when the first favorite is added and removes it with the last', () => {
+    localStorage.setItem('platform:sidebar-collapsed:v1:u1:', 'false');
+    mount();
+    expect(screen.queryByRole('region', { name: '즐겨찾기' })).toBeNull();
+    const toggle = screen.getByRole('button', { name: 'save favorite' });
+    fireEvent.click(toggle);
+    expect(within(screen.getByRole('region', { name: '즐겨찾기' })).getByRole('link', { name: '홈' })).toBeTruthy();
+    fireEvent.click(toggle);
+    expect(screen.queryByRole('region', { name: '즐겨찾기' })).toBeNull();
+  });
+
+  it('wraps the recent empty-state guidance at word boundaries', () => {
     window.history.replaceState(null, '', '/unregistered?v=1');
     localStorage.setItem('platform:sidebar-collapsed:v1:u1:', 'false');
     mount();
-    expect(within(screen.getByRole('region', { name: '즐겨찾기' })).getByText('즐겨찾기가 없습니다. 화면 제목 옆 ☆로 추가하세요.')).toHaveClass('break-keep');
     expect(within(screen.getByRole('region', { name: '최근 방문' })).getByText('최근 방문한 화면이 없습니다.')).toHaveClass('break-keep');
   });
 
@@ -1239,6 +1246,7 @@ describe('sidebar navViews, navCounts and spaceNavSection (#761)', () => {
 
   it('draws the space section only when expanded, after the primary menu and before favorites', () => {
     window.history.replaceState(null, '', '/other?v=1');
+    localStorage.setItem('platform:favorites:u1', JSON.stringify(['other']));
     mount(['platform:view'], true, navViewsRegistry(), { spaceNavSection: { For: () => ({ label: { ko: '저장된 보기', en: 'Saved' }, Body: SectionBody }) } });
     const section = screen.getByRole('region', { name: '저장된 보기' });
     expect(within(section).getByText('saved views body')).toBeTruthy();

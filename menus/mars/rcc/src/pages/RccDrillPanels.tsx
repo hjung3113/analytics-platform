@@ -68,7 +68,8 @@ export function RccDrillPanels({ units, unit, usage, step, targets, days, struct
   // PPID and the Layer number in cohort labels (PPID-204 · L2) are read beside these charts (#3764 UX-06).
   const cohortTerms = <><p>{m('abbrPpid')}</p><p>{m('abbrLayer')}</p></>;
   // The title's L1 is the Process level, not the Layer number; the total counts every Layer of the cohort (#3764 UX-06 C2).
-  const totalTerms = <><p>{m('abbrL1Total')}</p>{cohortTerms}</>;
+  // The first chart also says what RCC is: the page head draws no description (#4694).
+  const totalTerms = <><p>{m('abbrRcc')}</p><p>{m('abbrL1Total')}</p>{cohortTerms}</>;
   const metric = days.length === 1 ? m('dailyMetric') : `${m('dailyMetric')} · ${m('periodMetric', { count: days.length })}`;
   const drillTo = (patch: Record<string, string | null>) => setPage(patch, { focus: 'drill' });
 

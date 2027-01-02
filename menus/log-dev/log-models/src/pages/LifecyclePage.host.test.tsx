@@ -457,11 +457,13 @@ describe('lifecycle interactions with the real Kernel host', () => {
       expect(button('요청 등록', element('header')).className.split(' ')).toEqual(expect.arrayContaining(['h-8', 'px-3']));
     });
   });
-  it('uses 차수 in the requests menu description in the page head', async () => {
+  it('uses 차수 in the requests menu description, which menu search shows and the page head does not (#4694)', async () => {
+    const text = '차수별 검증 실행 요청·시도·결과와 취소 이력';
+    expect(manifests.find(menu => menu.id === 'log-validation-requests')?.description).toMatchObject({ ko: text });
     mount('', 1, 'requests');
-    await waitFor(() => {
-      expect(within(element('header')).getByTitle('차수별 검증 실행 요청·시도·결과와 취소 이력')).toBeTruthy();
-    });
+    await waitFor(() => { expect(element('header').textContent).not.toBe(''); });
+    expect(within(element('header')).queryByTitle(text)).toBeNull();
+    expect(element('header').textContent).not.toContain(text);
   });
   it('uses 차수 in request registration errors returned by the server', async () => {
     const t = mount('', 1, 'requests', q => {

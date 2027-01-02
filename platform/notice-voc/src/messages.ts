@@ -3,7 +3,6 @@ import type { Text } from '@ap/contracts';
 export const NOTICE_VOC_MESSAGES = {
 
   // Faq
-  faqFrequentlyAskedQuestions: { ko: '자주 묻는 질문', en: 'Frequently asked questions' },
   faqComingSoon: { ko: '준비 중입니다', en: 'Coming soon' },
   faqFrequentlyAskedQuestionsAreBeingPreparedLeave: { ko: '자주 묻는 질문은 준비 중입니다. 궁금한 점은 VOC로 남겨 주세요.', en: 'Frequently asked questions are being prepared. Leave a VOC for anything you want to know.' },
   faqOpenVOC: { ko: 'VOC 남기기', en: 'Open VOC' },
@@ -76,10 +75,8 @@ export const NOTICE_VOC_MESSAGES = {
   noticesEnded: { ko: '종료됨 {length}', en: 'Ended {length}' },
   noticesEndedNotices: { ko: '종료된 공지', en: 'Ended notices' },
   noticesNoticeContent: { ko: '공지 내용', en: 'Notice content' },
-  noticesActiveNoticesEndedNotices: { ko: '진행 중 공지 · 종료된 공지', en: 'Active notices · Ended notices' },
   noticesWriteNotice: { ko: '공지 작성', en: 'Write notice' },
   noticesNoticeListArea: { ko: '공지 목록 영역', en: 'Notice list area' },
   noticesNoNotices: { ko: '공지가 없습니다', en: 'No notices' },
-  noticesWriteNotice2: { ko: '공지 작성', en: 'Write notice' },
   noticesNotices: { ko: '공지', en: 'Notices' },
 } satisfies Record<string, Text>;

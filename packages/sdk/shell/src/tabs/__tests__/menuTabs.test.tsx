@@ -304,6 +304,10 @@ describe('the tab strip (#4523)', () => {
     await open('c');
     await click(card('메뉴 b').parentElement!.querySelector<HTMLElement>('[data-tab-close]')!);
     const stops = () => cards().map(tab => tab.tabIndex);
+    // Closing a card gives its neighbour the focus. While the focus is in the row, the stop is the card that has it: the ⋯ of that card comes next.
+    expect(document.activeElement).toBe(card('메뉴 a'));
+    expect(stops()).toEqual([0, -1]);
+    act(() => { card('메뉴 a').blur(); });
     expect(stops()).toEqual([-1, 0]);
     await go(() => { window.history.go(-2); });
     expect([window.location.pathname, names(), stops()]).toEqual(['/nowhere', ['메뉴 a', '메뉴 c'], [0, -1]]);

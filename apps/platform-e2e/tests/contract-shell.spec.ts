@@ -110,18 +110,15 @@ test.describe('셸 sticky 계약 (06 §7)', () => {
     // The star's accessible name flips between 화면을 즐겨찾기에 추가/화면을 즐겨찾기에서 제거 with aria-pressed.
     const star = header.getByRole('button', { name: /즐겨찾기/ });
     const trust = header.getByRole('button', { name: '데이터 신뢰' });
-    const description = header.getByRole('button', { name: /물리 점유율/ });
+    await expect(header.getByRole('button', { name: /물리 점유율/ })).toHaveCount(0);
     const noOverlap = (a: { x: number; y: number; width: number; height: number }, b: { x: number; y: number; width: number; height: number }) =>
       a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y;
     await waitForFiniteAnimations(page.getByRole('dialog', { name: /설비 요약/ }));
     const starBox = await star.boundingBox();
     const trustBox = await trust.boundingBox();
-    const descriptionBox = await description.boundingBox();
     expect(starBox).not.toBeNull();
     expect(trustBox).not.toBeNull();
-    expect(descriptionBox).not.toBeNull();
     expect(noOverlap(starBox!, trustBox!)).toBe(true);
-    expect(noOverlap(descriptionBox!, trustBox!)).toBe(true);
     await expect.poll(() => star.evaluate(el => {
       const rect = el.getBoundingClientRect();
       const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
