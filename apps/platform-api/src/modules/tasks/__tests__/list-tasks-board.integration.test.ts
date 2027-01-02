@@ -5,7 +5,7 @@
 
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { loadConfig } from '../../../config.js';
 import { type DbHandle, createDb } from '../../../db/client.js';
@@ -202,6 +202,32 @@ describe.skipIf(!runIntegration)('Task board list contract (#1178)', () => {
       'b-high-msB',
       'b-urgent-dev-msA',
     ]);
+  });
+
+  it('counts the rows of the first page at the same moment, whatever commits during the request (#5005)', async () => {
+    const moving = tasks.get('doing-med')?.id;
+    const execute = db.db.execute.bind(db.db);
+    const spy = vi.spyOn(db.db, 'execute').mockImplementation(((query: Parameters<typeof execute>[0]) =>
+      execute(query).then(async (result) => {
+        // Another person's move commits right after the rows are read.
+        if (result.rows.some((row) => row.id === moving)) {
+          await migrate.pool.query("update task.tasks set status = 'review' where id = $1", [moving]);
+        }
+        return result;
+      })) as typeof db.db.execute);
+    try {
+      const body = (await get({ status: 'doing', managed_system_id: msA, limit: '50' })).json<{
+        items: { id: string }[];
+        page: { total: number };
+      }>();
+      expect(body.items.map(({ id }) => id)).toEqual([moving]);
+      expect(body.page.total).toBe(1);
+      const after = (await get({ status: 'doing', managed_system_id: msA, limit: '50' })).json();
+      expect(after).toMatchObject({ items: [], page: { total: 0, has_more: false } });
+    } finally {
+      spy.mockRestore();
+      await migrate.pool.query("update task.tasks set status = 'doing' where id = $1", [moving]);
+    }
   });
 
   it('status_group=open excludes done and released and leaves in-flight as todo/doing/review', async () => {

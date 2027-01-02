@@ -8,9 +8,11 @@ import { hasFetchedAnswer, nextReadOrder, readProvenance, withdrawsRecord } from
 import { refreshSaveRead } from '../../../lib/query/use-save-frame';
 
 /** `at` is the order in which a read or a save started. */
-type Move = { status: TaskStatus; at: number };
+type Placed = { status: TaskStatus; at: number };
 /** A status the server gave, in a read or as the receipt of a save. */
-type Answer = Move & { version: string };
+type Answer = Placed & { version: string };
+/** A Task on its way to `status`: `task` is as it was before, `at` is the press, `answered` the order in which its receipt came. */
+export type Move = Placed & { task: TaskDto; answered?: number };
 
 /** The newest version, and for one version the answer that started last. */
 function newest(left: Answer | undefined, right: Answer | undefined) {
@@ -35,7 +37,7 @@ function createStore(client: QueryClient) {
   const ownsSession = captureApiSession();
   const saving = new Map<string, Move>();
   /** The last success, until a read carries its version or a newer one. */
-  const saved = new Map<string, Answer>();
+  const saved = new Map<string, Move & Answer>();
   const refusals = new Map<string, { error: ApiError; at: number }>();
   const listeners = new Set<() => void>();
   let revision = 0;
@@ -104,8 +106,8 @@ function createStore(client: QueryClient) {
     const read = latestReads(task.id).get(task.id);
     if (!ownsSession() || saving.has(task.id) || (refusals.has(task.id) && !read)) return;
     const known = newest(newest({ status: task.status, version: task.updated_at, at: -1 }, read), saved.get(task.id));
-    if (known?.status === target) return;
-    saving.set(task.id, { status: target, at: nextReadOrder() });
+    if (!known || known.status === target) return;
+    saving.set(task.id, { task: { ...task, status: known.status }, status: target, at: nextReadOrder() });
     publish();
     return known;
   }
@@ -116,7 +118,7 @@ function createStore(client: QueryClient) {
     if (!move || !ownsSession()) return;
     saving.delete(id);
     if (version !== undefined && move.at > refusedAt(id)) {
-      const receipt = { ...move, version };
+      const receipt = { ...move, version, answered: nextReadOrder() };
       if (newest(latestReads(id).get(id), receipt) === receipt) saved.set(id, receipt);
       else saved.delete(id);
     }

@@ -3,10 +3,10 @@ import { listTasks } from '../../../lib/api/tasks';
 import { concreteListSystemId } from '../../../lib/cross-system/useListDenial';
 import { placeholderDataForSearchOnly } from '../../../lib/query/placeholder-data-for-search';
 import type { ListTasksResponse, TaskDto, TaskStatus } from '@ap/feature-shared';
-import { type QueryKey, useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { type QueryKey, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 import { projectOpenItems, projectStatusColumns, projectTaskDetail, type TaskBoardScope, type TaskBoardServerFilters } from './projectTaskBoard';
-import { useReadStarts } from '../../../lib/query/use-read';
+import { readStart } from '../../../lib/query/use-read';
 import { useTaskStatusView } from './taskStatusAnswers';
 
 export const TASK_BOARD_PAGE_SIZE = 50;
@@ -127,11 +127,12 @@ export function useTaskBoardData({
     staleTime: 30_000,
   });
   const statusView = useTaskStatusView();
-  const started = useReadStarts(statusView.moves.size > 0);
+  const client = useQueryClient();
   const readableDetail = detail && !statusView.refused(detail.id) ? detail : undefined;
   const population = React.useMemo(() => ({ scope, filters, detail: readableDetail }), [scope, filters, readableDetail]);
+  // The status view is new at every answer of a Task list, so these orders are never behind it.
   const starts = rawColumns.map(({ query, queryKey }) =>
-    query.isPlaceholderData || query.data === undefined ? -1 : started({ queryKey, data: query.data })).join();
+    query.isPlaceholderData || query.data === undefined ? -1 : readStart(client, { queryKey, data: query.data })).join();
   const projectedColumns = React.useMemo(
     () => projectStatusColumns(
       rawColumns.map(({ status, query }, index) => ({
@@ -164,9 +165,10 @@ export function useTaskBoardData({
 
   const rawOpenItems = openSet.data?.items ?? NO_TASKS;
   const openPopulation = openSet.data && !openSet.isPlaceholderData ? population : undefined;
+  const openAt = readStart(client, { queryKey: openKey, data: openSet.data });
   const openItems = React.useMemo(
-    () => projectOpenItems(rawOpenItems, statusView, openPopulation),
-    [rawOpenItems, statusView, openPopulation],
+    () => projectOpenItems(rawOpenItems, statusView, openPopulation, openAt),
+    [rawOpenItems, statusView, openPopulation, openAt],
   );
   // Every Task the board has loaded, whichever grouping shows it.
   const loaded = React.useMemo(

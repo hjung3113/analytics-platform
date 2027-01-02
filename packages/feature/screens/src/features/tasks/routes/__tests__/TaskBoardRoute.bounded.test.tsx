@@ -519,10 +519,10 @@ describe('bounded Task board (#1178)', () => {
         const release = new Map<TaskStatus, () => void>();
         for (const status of order) model.holds.read.set(status, new Promise((resolve) => release.set(status, resolve)));
         const refresh = client.refetchQueries({ queryKey: ['tasks', 'board'], type: 'active' });
-        let hasMoving = true;
         for (const status of order) {
           await act(async () => release.get(status)?.());
-          if (status === 'review') hasMoving = false;
+          // One list without the Task can also be the move itself. Both without it say that it is gone.
+          const hasMoving = status === order[0];
           await check({ backlog: { cards: others, total: 50 }, done: { cards: hasMoving ? [moving] : [], total: hasMoving ? 1 : 0 } });
         }
         await refresh;

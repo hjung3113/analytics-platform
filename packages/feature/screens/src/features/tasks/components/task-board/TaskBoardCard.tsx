@@ -56,7 +56,7 @@ export const TaskBoardCard = memo(function TaskBoardCard({
       type="button"
       {...(enabled ? draggable.listeners : {})}
       {...(enabled ? draggable.attributes : {})}
-      {...(saving ? { 'aria-busy': true, 'aria-disabled': true, onKeyDown: preventPickupClick } : {})}
+      {...(enabled && saving ? { 'aria-busy': true, 'aria-disabled': true, onKeyDown: preventPickupClick } : {})}
       aria-describedby={description || undefined}
       onClick={() => onSelect(task.id)}
       aria-label={`${task.display_id}: ${task.title}`}

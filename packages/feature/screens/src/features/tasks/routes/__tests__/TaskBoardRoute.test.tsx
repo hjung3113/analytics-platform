@@ -919,13 +919,19 @@ describe('TaskBoardRoute', () => {
     api.getTask
       .mockResolvedValueOnce({ ...doneTask, source: null })
       .mockResolvedValueOnce({ ...releasedTask, source: null });
-    api.updateTaskStatus.mockResolvedValue(releasedTask);
+    let save!: (result: typeof releasedTask) => void;
+    api.updateTaskStatus.mockReturnValue(new Promise((resolve) => { save = resolve; }));
 
     renderBoard(doneTask.id, undefined, true);
     const footerAction = await screen.findByRole('button', { name: '다음 상태로 이동' });
     expect(screen.getAllByText('완료').length).toBeGreaterThan(0);
 
+    footerAction.focus();
     fireEvent.click(footerAction);
+    await waitFor(() => expect(footerAction).toHaveAttribute('aria-disabled', 'true'));
+    // The last step removes the button: it stays until the server answers. Then the drawer, a focus home, takes the focus.
+    expect(footerAction).toHaveFocus();
+    await act(async () => { save(releasedTask); });
 
     await waitFor(() => expect(api.getTask).toHaveBeenCalledTimes(2));
     await waitFor(() =>

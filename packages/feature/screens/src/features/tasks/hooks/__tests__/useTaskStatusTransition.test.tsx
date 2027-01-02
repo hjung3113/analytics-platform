@@ -105,15 +105,37 @@ describe('useTaskStatusTransition board reconciliation', () => {
   });
   afterEach(() => vi.useRealTimers());
 
-  it('stops drawing a pending move when the board loses its last answer for the Task', async () => {
-    const { result } = await setupBoard();
-    updateTaskStatusMock.mockImplementationOnce(() => new Promise(() => {}));
+  it.each(['receipt', 'refusal'] as const)('keeps a moved card the source list already left out, until the %s', async (end) => {
+    const { result } = await setupBoard({ client: createFeatureQueryClient() });
+    let finish!: (value: TaskDto) => void;
+    let refuse!: (error: unknown) => void;
+    updateTaskStatusMock.mockImplementationOnce(() => new Promise((resolve, reject) => { finish = resolve; refuse = reject; }));
     act(() => result.current.mutation.mutate({ task: backlogTask, status: 'todo' }));
     await waitFor(() => expect(result.current.board.columns[1].items).toHaveLength(1));
     listTasksMock.mockResolvedValue({ items: [], page: { total: 0, has_more: false } });
     await act(async () => { await result.current.board.columns[0].query.refetch(); });
+    await waitFor(() => expect(result.current.board.columns[0].total).toBe(0));
+    expect(result.current.board.columns[1].items.map(({ id }) => id)).toEqual([task.id]);
+
+    // The lists still leave the Task out, so what ends the card is the answer to the move.
+    await act(async () => {
+      if (end === 'refusal') refuse(new ApiError(403, { code: 'permission.denied', message: 'denied' }));
+      else finish({ ...backlogTask, status: 'todo', updated_at: '2026-12-01T00:00:00.000Z' });
+    });
     await waitFor(() => expect(result.current.board.loaded).toHaveLength(0));
-    expect(result.current.board.columns[1].total).toBe(1);
+    expect(result.current.board.columns[1].total).toBe(0);
+  });
+
+  it('does not wake the board for an answer that holds no Task', async () => {
+    const client = createFeatureQueryClient();
+    const { result } = await setupBoard({ client });
+    updateTaskStatusMock.mockImplementationOnce(() => new Promise(() => {}));
+    act(() => result.current.mutation.mutate({ task: backlogTask, status: 'todo' }));
+    await waitFor(() => expect(result.current.board.columns[1].items).toHaveLength(1));
+    const before = result.current;
+    await act(async () => { await client.fetchQuery({ queryKey: ['unrelated'], queryFn: async () => ({ value: 1 }) }); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(result.current).toBe(before);
   });
 
   it('sends nothing for a second press while the save runs, and the next press uses the receipt version', async () => {

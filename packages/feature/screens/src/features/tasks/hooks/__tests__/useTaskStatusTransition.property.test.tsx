@@ -68,8 +68,8 @@ function fixtureView(columns: ColumnServerInput[], intents: FixtureMove[]): Stat
     }
   }
   const moves = new Map(intents.filter(({ id, savedAt }) => (answers.get(id)?.at ?? 0) <= savedAt)
-    .map((intent) => [intent.id, intent]));
-  return { moves, status: (task) => moves.get(task.id)?.target ?? answers.get(task.id)?.task.status ?? task.status,
+    .map(({ id, target, at, savedAt }) => [id, { task: makeTask(id, target), status: target, at, answered: savedAt }]));
+  return { moves, status: (task) => moves.get(task.id)?.status ?? answers.get(task.id)?.task.status ?? task.status,
     refused: () => false };
 }
 
@@ -248,8 +248,8 @@ async function mountModel() {
   const held = new Set<TaskStatus>();
   let releases: (() => void)[] = [];
   // What the model knows of a Task beside the reads in the cache.
-  const saving = new Map<string, { target: TaskStatus; seq: number }>();
-  const saved = new Map<string, { target: TaskStatus; seq: number; version: string }>();
+  const saving = new Map<string, { from: TaskStatus; target: TaskStatus; seq: number; answered?: number }>();
+  const saved = new Map<string, { from: TaskStatus; target: TaskStatus; seq: number; version: string; answered: number }>();
   const refusedAt = new Map<string, number>();
 
   listTasksMock.mockImplementation(async ({ status } = {}) => {
@@ -324,8 +324,13 @@ async function mountModel() {
       const save = saving.get(id);
       const move = save && save.seq > refusal ? save : saved.get(id);
       const read = newestRead(id);
-      // The detail alone puts a card on the board only while the Task is being moved.
-      if (rows.length === 0 && !(move && id === 'c1' && read)) continue;
+      if (rows.length === 0 && refusal > 0 && !read) continue;
+      // Without a row only a move puts a card on the board, and a later read of where it went decides.
+      if (rows.length === 0) {
+        if (!move) continue;
+        const leftOut = columnAnswer(move.from)?.seq ?? 0;
+        if ((columnAnswer(move.target)?.seq ?? 0) > (move.answered ?? (leftOut > move.seq ? leftOut : Infinity))) continue;
+      }
       const source = rows.toSorted((a, b) => (columnAnswer(a)?.seq ?? 0) - (columnAnswer(b)?.seq ?? 0)).at(-1);
       const drawn = refusal > 0 && !read ? source : move?.target ?? read?.task.status;
       if (!drawn) throw new Error('A drawn card has a status');
@@ -369,7 +374,7 @@ async function mountModel() {
         const known = saved.get(id)?.target ?? newestRead(id)?.task.status;
         const sends = !saving.has(id) && known !== undefined && known !== target;
         const before = updateTaskStatusMock.mock.calls.length;
-        if (sends) saving.set(id, { target, seq: ++seq });
+        if (sends) saving.set(id, { from: known, target, seq: ++seq });
         const press = event.surface === 'select' ? drawer : moves;
         const outcome = { settled: false };
         outcomes.push(outcome);
@@ -400,7 +405,7 @@ async function mountModel() {
         saving.delete(event.id);
         const receipt = event.kind === 'answer' || event.kind === 'lost after commit' ? handle(event.id, write) : undefined;
         if (receipt && event.kind === 'answer' && move.seq > (refusedAt.get(event.id) ?? 0)) {
-          saved.set(event.id, { ...move, version: receipt.updated_at });
+          saved.set(event.id, { ...move, version: receipt.updated_at, answered: ++seq });
         }
         await act(async () => {
           if (event.kind === 'denied') write.reject(new ApiError(403, { code: 'permission.denied', message: 'denied' }));
