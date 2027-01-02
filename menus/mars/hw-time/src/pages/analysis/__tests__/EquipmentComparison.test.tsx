@@ -238,7 +238,7 @@ it.each(['hw-current', 'hw-module-motions'])('preserves the published set and sc
   const savedViews = createFakeSavedViewStore([testSavedView({
     id: 'comparison', kind: 'menu-view', menuId: 'hw-time', menuSchemaVersion: 1, savedScopeId: 'MEM',
     context: { roomNames: ['PHOTO'], from: applied.from, to: applied.to },
-    page, chartOptions: {}, layout: null,
+    page: [...page, [heldOutput.key, second]], chartOptions: {}, layout: null,
     panels: { version: 1, instances: [publisher, following, held, { ...publisher, id: HELD_SOURCE_ID }] },
   })]);
   let views: SavedViews | undefined;

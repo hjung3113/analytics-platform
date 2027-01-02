@@ -14,7 +14,7 @@ export type { UnsavedGuardOptions } from './platform/navigationGuard';
 export { useSavedViewSupport, diagnoseSavedView } from './saved-view';
 export { useTabWork, type PlaceDestination, type TabWork, type WorkFacts, type WorkLoses } from './platform/useTabWork';
 export { useSavedViewPanels, type SavedViewPanelsOutcome, type UnsavedPanels } from './saved-view/useSavedViewPanels';
-export { useSavedViewOpened } from './saved-view/useSavedViewOpened';
+export { useSavedViewOpened, type SavedViewOpenDetail } from './saved-view/useSavedViewOpened';
 export { followInput, followInstead, freePanelId, holdInput, holdsSelection, namesInstance, resolveHeldInputs } from './saved-view/panel-graph';
 export { customGroupItemId, customGroupMembers, customGroupReadState, expandCustomGroups } from './saved-view/expand-custom-groups';
 export type { ExpandCustomGroupsInput, ExpandCustomGroupsResult } from './saved-view/expand-custom-groups';

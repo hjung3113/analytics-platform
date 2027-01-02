@@ -18,7 +18,7 @@ const OPTION_KEYS = ['barsSort', 'barsGroup', 'barsMinMax', 'align', 'trend', 'p
 const PAGE_KEYS = ['drillModule', 'drillMotion', MOTION_BASIS_KEY, 'row', 'sort', 'page', 'focus', 'verdict', 'date', ...OPTION_KEYS, ...Object.values(HW_TIME_FILTER_KEYS), ...WORKBENCH_PAGE_KEYS];
 const SAVED_VIEW_SUPPORT: SavedViewSupport = {
   menuId: 'hw-time', menuSchemaVersion: 1, contextKeys: ['time', 'roomNames', 'line', 'prcGroup', 'condition', 'selection'],
-  pageKeys: PAGE_KEYS.filter(key => key !== 'page' && key !== 'focus'),
+  pageKeys: [...PAGE_KEYS.filter(key => key !== 'page' && key !== 'focus'), MOTION_EQUIPMENT_KEY],
 };
 
 const GROUP = groupId('hwTime');
