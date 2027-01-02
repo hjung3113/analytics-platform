@@ -4,7 +4,7 @@ import type { MenuQuery, Pair } from '@ap/contracts';
 import { usePlatform } from '@ap/kernel';
 import { memoryStorage } from '@ap/kernel/testing';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { HwTimeRunRow, HwTimeRunSelection, HwTimeRuns } from '../../../endpoints';
+import type { HwTimeMotionDays, HwTimeRunRow, HwTimeRunSelection, HwTimeRuns } from '../../../endpoints';
 import { createMotionRangeSelection, useMotionRangeSelection, useTrendRangeDates } from '../motionRangeSelection';
 import { answer, chartRenders, renderOverview, requests, settle } from '../test-support';
 import { drawn } from '../../../shared/test-support';
@@ -104,7 +104,7 @@ it.each([
 it('keeps an empty selection answer distinct from failures and reports unavailable equipment', async () => {
   await renderOverview(step + '&motionEquipment=PHOTO0999', respond);
   expect(line().getByText(/0회차/)).toBeTruthy();
-  expect(screen.getByText('선택한 설비 중 현재 조건에 해당하지 않는 설비가 있습니다.')).toBeTruthy();
+  expect(line().getByText('선택한 설비 중 현재 조건에 해당하지 않는 설비가 있습니다.')).toBeTruthy();
   open();
   expect(await table().findByText('조건에 맞는 결과가 없습니다')).toBeTruthy();
 });
@@ -232,6 +232,87 @@ it.each([
   await settle();
   expect(line().queryAllByRole('status')).toHaveLength(0);
   expect(screen.queryAllByText(/^선택 미적용/)).not.toHaveLength(0);
+});
+
+// The lines tell of the settled selection: a pick in the middle of a drag settles at once, the preview never does (#4764).
+it('a pick during a drag is told of at once, and ends the line of the earlier target change', async () => {
+  await renderOverview(step + savedRange, respond, { ...trendChart, children: <Controls /> });
+  chooseModule('PM2');
+  const targetLine = '추세 대상이 바뀌어 기존 선택 구간을 지웠습니다.';
+  expect(await screen.findByText(targetLine)).toBeTruthy();
+  const tree = () => within(screen.getByRole('region', { name: 'panel tree' })).queryAllByText(/^선택 미적용/).length;
+  await holdStart('ArrowRight');
+  await settle();
+  expect([screen.queryAllByText(targetLine).length, tree()]).toEqual([1, 0]);
+  fireEvent.click(screen.getByRole('button', { name: 'Choose second equipment' }));
+  await settle();
+  expect(new URLSearchParams(location.search).get('trendRange')).toBeNull();
+  expect(line().getByText(/2026-09-20/)).toBeTruthy();
+  expect([screen.queryAllByText(targetLine).length, tree()]).toEqual([0, 1]);
+});
+
+it('a day without runs of the picked equipment is told of when the range settles on it, not while it is previewed', async () => {
+  const firstDayOnly = (request: MenuQuery) => {
+    const reply = respond(request);
+    if (request.endpoint !== 'hwTime.motionDays' || reply.outcome !== 'ok') return reply;
+    const data = reply.data as HwTimeMotionDays;
+    const days = data.days.filter(day => day.date === start);
+    return { ...reply, data: { ...data, days, bins: data.bins.map(bin => ({ ...bin, count: days[0]!.binCounts[0]! })) } };
+  };
+  await renderOverview(`${step}&motionEquipment=${first}`, firstDayOnly, trendChart);
+  const text = '선택한 설비 중 현재 조건에 해당하지 않는 설비가 있습니다.';
+  const range = () => new URLSearchParams(location.search).get('trendRange');
+  const seen = () => line().queryAllByText(text).length;
+  const announced = () => screen.getAllByRole('status').filter(node => node.textContent === text).length;
+  await waitFor(() => expect(line().getByText(/설비 1대/)).toBeTruthy());
+  await holdStart('ArrowRight');
+  await waitFor(() => expect(line().getByText(/설비 0대/)).toBeTruthy());
+  await settle();
+  expect({ range: range(), seen: seen(), announced: announced() }).toEqual({ range: null, seen: 0, announced: 0 });
+  // The query did return runs: only the range has none.
+  const answers = ['motion-breakdown', 'motion-distribution', 'motion-equipment'].map(id => within(screen.getByRole('region', { name: `panel ${id}` })));
+  const reasons = () => answers.map(answer => [answer.queryAllByText('이 구간에는 회차가 없습니다.').length, answer.queryAllByText(/조회는 성공했고/).length, answer.queryAllByRole('button', { name: /조건/ }).length]);
+  const rangeOnly = [[1, 0, 0], [1, 0, 0], [1, 0, 0]];
+  expect(reasons()).toEqual(rangeOnly);
+  release();
+  await settle();
+  await waitFor(() => expect({ range: range(), seen: seen(), announced: announced() }).toEqual({ range: '09-20/09-20', seen: 1, announced: 1 }));
+  expect(reasons()).toEqual(rangeOnly);
+});
+
+// The preview reaches only the panels that are linked to the trend's range (#4764).
+it('a detached distribution keeps its own chart whatever the trend selects', async () => {
+  const reads: Parameters<typeof answer>[0][] = [];
+  await renderOverview('&moduleType=PM&drillMotion=Chuck&trend=PM1/Chuck&pins=trend&pins=distribution&distributionLink=detached', request => (reads.push(request), request.endpoint) === 'hwTime.distribution'
+    ? { ...answer(request), data: { bins: [{ start: 40, end: 50, count: 82 }], total: 82, equipment: 2, bounds: { lower: null, upper: 40 } } } : respond(request), { ...trendChart, children: <Controls /> });
+  const chart = () => screen.getByTestId('hw-overview-distribution');
+  const own = () => [screen.queryAllByTestId('hw-overview-distribution').length, screen.queryAllByTestId('hw-motion-distribution').length];
+  await waitFor(() => expect(own()).toEqual([1, 0]));
+  const first = chart();
+  // With nothing selected a link change leaves the chart, and the table a person opened in it, where it is.
+  for (const now of ['구간 분포 연결 해제됨', '구간 분포 연결됨']) {
+    fireEvent.click(screen.getByRole('button', { name: now }));
+    await settle();
+    expect(chart()).toBe(first);
+  }
+  await holdStart('ArrowRight');
+  await waitFor(() => expect(line().getByText(/61회차/)).toBeTruthy());
+  expect(own()).toEqual([1, 0]);
+  release();
+  await settle();
+  expect(new URLSearchParams(location.search).get('trendRange')).toBe('09-20/09-20');
+  expect(own()).toEqual([1, 0]);
+  expect(chart()).toBe(first);
+  const distribution = within(screen.getByRole('region', { name: 'panel distribution' }));
+  expect(distribution.getByText(/^선택 미적용/)).toBeTruthy();
+  reads.length = 0;
+  fireEvent.click(screen.getByRole('button', { name: 'Choose second equipment' }));
+  await settle();
+  // The summary's own read only: the detached panel asks for nothing of its own here.
+  expect(reads.filter(read => read.endpoint === 'hwTime.motionDays')).toHaveLength(1);
+  expect(chart()).toBe(first);
+  fireEvent.click(screen.getByRole('button', { name: '구간 분포 연결 해제됨' }));
+  await waitFor(() => expect(own()).toEqual([0, 1]));
 });
 
 const motionStep = '&moduleType=PM&drillMotion=Chuck';

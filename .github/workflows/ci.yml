@@ -40,7 +40,7 @@ concurrency:
 # 새 검사 배치는 .agents/conductor/addenda/lens-quality.md의 Pre-go-live를 따른다.
 # PR 최소 모드(#1931, 소유자 지시: 운영 전까지 PR CI 벽시계 약 10분, 운영 시점은 소유자가 정한다): 아래 검사는 PR에서 돌지 않고 main push와
 # `workflow_dispatch`(주 1회 `full=true` 포함)에서만 돈다 — 전체 E2E(계약 smoke 포함), SDK upgrade gate의 self-test,
-# SDK upgrade gate의 키트 브라우저 검사, Backend images, Platform static의 production 조립 검사(--force-mock 두 개, 타입 검사를 포함한 real production build와 시작 청크 검사, edge 이미지 nginx -t; #2182). mock 조립의 `check:prod-graph`는 PR에서도 돈다. 앱 번들에 들어가는 파일을 바꾼 PR은 real 번들만 만들어 시작 스크립트의 크기와 바깥 주소·소스맵을 검사한다(`bundle` 출력, #4665 소유자 2026-12-24, #5083). SDK 릴리스 tarball·외부 소비자·키트 검사(메인 push는 Platform test shard 2, PR·dispatch는 Platform static), SDK 실행 순환 검사와 `SDK upgrade gate` job은 SDK 묶음이나 그 gate가 읽는 파일을 바꾼 PR에서도 돈다(`sdk` 출력, #2658, #4467). Backend integration(DB 통합 시험과 실서버 적합성 `platform-conformance.integration.test.ts`)은 수동 실행에서 항상 돈다. PR과 main push는 서버나 계약이 바뀌었거나 변경 범위를 알 수 없을 때 실행한다(`server` 출력, #4032, #5083). 필수 검사 두 개의 이름과 의미는 그대로다. 옮긴 검사가 깨지면 main push가 먼저 빨개진다.
+# SDK upgrade gate의 키트 브라우저 검사, Backend images, Platform static의 production 조립 검사(--force-mock 두 개, 타입 검사를 포함한 real production build와 시작 청크 검사, edge 이미지 nginx -t; #2182). mock 조립의 `check:prod-graph`는 PR에서도 돈다. 앱 번들에 들어가는 파일을 바꾼 PR은 real 번들만 만들어 시작 스크립트의 크기와 바깥 주소·소스맵을 검사한다(`bundle` 출력, #4665 소유자 2026-12-24, #5083). SDK 릴리스 tarball·외부 소비자·키트 검사(메인 push는 Static report, PR·dispatch는 Platform static), SDK 실행 순환 검사와 `SDK upgrade gate` job은 SDK 묶음이나 그 gate가 읽는 파일을 바꾼 PR에서도 돈다(`sdk` 출력, #2658, #4467). Backend integration(DB 통합 시험과 실서버 적합성 `platform-conformance.integration.test.ts`)은 수동 실행에서 항상 돈다. PR과 main push는 서버나 계약이 바뀌었거나 변경 범위를 알 수 없을 때 실행한다(`server` 출력, #4032, #5083). 필수 검사 두 개의 이름과 의미는 그대로다. 옮긴 검사가 깨지면 main push가 먼저 빨개진다.
 # 소개 사이트 캡처(`Intro site captures`, #608)는 CI에서 뺐다(#2153, 소유자 2026-11-14: 소유자가 소개 사이트 재개를 말할 때까지 관리하지 않는다). 미구현(보류): `shots.mjs`의
 # testid 전환과 캡처 갱신. 다시 열 조건: 소유자가 재개를 말할 때 — job을 git 기록(#2153 직전)에서 되살리고 testid 전환부터. `classify-changes.mjs`의 `site` 판정은 그때를 위해 남긴다.
 
@@ -355,7 +355,7 @@ jobs:
         if: ${{ env.DOCS_ONLY != 'true' }}
       # #519 (ADR-0056): the nine release tarballs, then a clean outside consumer installs them (install, tsc, vite build, CSS classes, vitest).
       # #2658: also on a PR that changes SDK code (classify-changes `sdk`), so a broken kit fails the PR instead of main.
-      # The same host-only step runs on Platform test shard 2 on main, where passed-task replay leaves room.
+      # On a push to main the same host-only step runs in Static report, which only the failure summary waits for.
       - &sdk-release-checks
         name: SDK release tarballs and outside consumer
         if: ${{ !cancelled() && env.DOCS_ONLY != 'true' && env.SDK_RELEASE_CHECKS == 'true' && steps.install.outcome == 'success' && (github.event_name == 'push' || success()) }}
@@ -545,7 +545,10 @@ jobs:
     name: Platform test (${{ matrix.label }})
     needs: changes
     if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
+    # ARM64: three paired cold runs took 3-31 % less test time per shard than x64, a projected 10-14 % shorter test wait per PR (#5083).
+    # PRs and main share it because each skips what the other passed; RUNNER_ARCH in turbo's globalEnv keeps a pass from counting on
+    # another architecture. Build, server integration and E2E stay on x64.
+    runs-on: ubuntu-24.04-arm
     # Runaway guard, not a budget (#1680: #1749 was cancelled twice at 30 with no failing test on the old single job).
     timeout-minutes: 30
     permissions:
@@ -565,11 +568,10 @@ jobs:
       DOCS_ONLY: ${{ (needs.changes.result == 'success' && needs.changes.outputs.code || '') == 'false' }}
       TURBO_FORCE: ${{ (needs.changes.result == 'success' && needs.changes.outputs.full || '') != 'false' }}
       # Total vitest workers = runner vCPUs: packages at once (`matrix.packages`) × `matrix.workers` = 4 on the 4-vCPU
-      # ubuntu-latest. Uncapped, each package starts ncpu-1 workers (6 on 4 vCPUs) that compete for CPU, and a jsdom test that takes
+      # runner. Uncapped, each package starts ncpu-1 workers (6 on 4 vCPUs) that compete for CPU, and a jsdom test that takes
       # about 1 s alone takes 3-4 s, stretching test times under contention (#1559: measured 1.3-1.8 s max per test
       # with the cap vs 2.6-3.5 s without, for a 10-15 % longer package run). Same values as ~/.zshenv; workspace default timeout is 15 s (#5053).
       VITEST_MAX_WORKERS: ${{ matrix.workers }}
-      SDK_RELEASE_CHECKS: ${{ github.event_name == 'push' && matrix.shard == 2 }}
     steps:
       - uses: actions/checkout@v7
         if: ${{ env.DOCS_ONLY != 'true' }}
@@ -588,8 +590,8 @@ jobs:
         if: ${{ env.DOCS_ONLY != 'true' && env.TURBO_FORCE != 'true' }}
         with:
           path: .turbo/cache
-          key: turbo-${{ runner.os }}-node${{ hashFiles('.nvmrc') }}-test-${{ matrix.shard }}-${{ github.sha }}
-          restore-keys: turbo-${{ runner.os }}-node${{ hashFiles('.nvmrc') }}-test-${{ matrix.shard }}-
+          key: turbo-${{ runner.os }}-${{ runner.arch }}-node${{ hashFiles('.nvmrc') }}-test-${{ matrix.shard }}-${{ github.sha }}
+          restore-keys: turbo-${{ runner.os }}-${{ runner.arch }}-node${{ hashFiles('.nvmrc') }}-test-${{ matrix.shard }}-
       - id: passed_find
         name: Find PR passed tasks
         if: ${{ env.DOCS_ONLY != 'true' && env.TURBO_FORCE != 'true' && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) }}
@@ -681,8 +683,7 @@ jobs:
         if: ${{ !cancelled() && github.event_name == 'push' && env.DOCS_ONLY != 'true' }}
         with:
           path: .turbo/cache
-          key: turbo-${{ runner.os }}-node${{ hashFiles('.nvmrc') }}-test-${{ matrix.shard }}-${{ github.sha }}
-      - *sdk-release-checks
+          key: turbo-${{ runner.os }}-${{ runner.arch }}-node${{ hashFiles('.nvmrc') }}-test-${{ matrix.shard }}-${{ github.sha }}
 
   feature-integration:
     needs: changes
@@ -920,16 +921,21 @@ jobs:
         run: node tooling/sdk/sdk-upgrade-gate.mjs --self-test
 
   # #2181: knip (unused files, exports, dependencies) and madge (SDK import cycles) counts, as a report in the run summary and an artifact.
-  # Never on a PR (PR CI stays at about 10 minutes, #1931): main push and manual runs only, beside the other jobs (no `needs`), so
-  # it adds no wait to the run (an install plus about 20 s of tools, measured locally; E2E runs longer). One gate (owner 2026-12-07): the runtime
+  # Never on a PR (PR CI stays at about 10 minutes, #1931): main push and manual runs only, and only `main-failure-summary`
+  # waits for it (an install plus about 20 s of tools, measured locally). One gate (owner 2026-12-07): the runtime
   # cycle count (type imports excluded) may not exceed RUNTIME_CYCLE_LIMIT in tooling/scripts/static-report.mjs, which exits 3 then and fails this job.
   # A tool or network failure of the report itself (exit 1) is reported but never fails the run. knip stays a report.
   # The gate alone also runs on a PR that changes the SDK bundle (owner 2026-12-24): step «SDK runtime import cycles» of Platform static.
   static-report:
     name: Static report (knip, SDK cycles)
-    if: ${{ github.event_name != 'pull_request' }}
+    needs: changes
+    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
+    env:
+      DOCS_ONLY: ${{ (needs.changes.result == 'success' && needs.changes.outputs.code || '') == 'false' }}
+      # A push to main runs the SDK tarball check here: it needs Docker on x64, and only the failure summary waits for this job (#5083).
+      SDK_RELEASE_CHECKS: ${{ github.event_name == 'push' }}
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -938,7 +944,8 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       # knip loads the workspace's own configs and plugins, so the install comes first.
-      - run: pnpm install --frozen-lockfile
+      - id: install
+        run: pnpm install --frozen-lockfile
       - run: |
           node tooling/scripts/static-report.mjs --self-test
           code=0
@@ -952,6 +959,7 @@ jobs:
           name: static-report
           path: ${{ runner.temp }}/static-report
           retention-days: 30
+      - *sdk-release-checks
 
   # PR guard (#2643): checks size, release scope and PR intent under .agents/conductor/steps/flow.md §Size and path.
   # `Platform workspace` requires it without adding a required check name. On main pushes and manual runs the policy step is skipped.
@@ -1231,7 +1239,7 @@ jobs:
 
   main-failure-summary:
     name: Main batch failure summary
-    needs: [changes, platform-workspace, platform-contracts-e2e, backend-images]
+    needs: [changes, platform-workspace, platform-contracts-e2e, backend-images, static-report]
     if: ${{ failure() && github.event_name == 'push' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -1262,5 +1270,6 @@ jobs:
             changes=${{ needs.changes.result }},
             workspace=${{ needs.platform-workspace.result }},
             E2E=${{ needs.platform-contracts-e2e.result }},
-            images=${{ needs.backend-images.result }}
+            images=${{ needs.backend-images.result }},
+            static-report=${{ needs.static-report.result }}
         run: node .github/scripts/ci-failure-summary.mjs "$RUNNER_TEMP/main-failures"

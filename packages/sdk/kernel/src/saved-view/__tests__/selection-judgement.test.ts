@@ -14,7 +14,7 @@ const applied = { global: { ...emptyGlobal, scopeId: scope }, page: [] };
 const traversal = { departureMenuId: 'home', departureScopeId: scope };
 const arrival: SelectionArrival = {
   state: { entry, arrival: initialArrival, traversal: { kind: 'none' } },
-  entry, arrival: initialArrival, scope, traversal: null, resumed: false, list: 'ready', sidebar: 'none', drillPath: new Set(['level']), anchor: null,
+  entry, arrival: initialArrival, scope, traversal: null, resumed: false, list: 'ready', sidebar: 'none', drillPath: new Set(['level']), anchor: null, menu: null,
 };
 
 describe('judgeSelection', () => {
