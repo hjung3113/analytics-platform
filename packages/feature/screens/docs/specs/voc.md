@@ -107,7 +107,7 @@ The Inbox and Triage Analytics Area selects offer only areas belonging to the vi
 
 | Prototype surface | Production component | shadcn/ui base | Props | State variants |
 |---|---|---|---|---|
-| Triage queue | `<TriageQueueTable>` in `features/voc/components/triage/`: the shared `<ListTable>` of `@ap/ui` with its headings read but not drawn, and the cells of `<VocInboxTable>` (`list/vocListCells`) | `<ListTable>` | `vocs`, `selectedId`, `showPostponed`, `onSelect` | default · selected · loading (ten placeholder rows) |
+| Triage queue | `<TriageQueueTable>` in `features/voc/components/triage/`: the shared `<ListTable>` of `@ap/ui` with its headings read but not drawn, and the cells of `<VocInboxTable>` (`list/vocListCells`) | `<ListTable>` | `vocs`, `selectedId`, `showPostponed`, `onSelect` | default · selected · loading (ten placeholder rows on a tab's first read, one line while an empty tab is read again) |
 | `<TriagePanel>` | `<TriagePanel>` in `features/voc/components/triage/` | shadcn `<RadioGroup>` for severity, `<Button>` ghost for cluster decision | `voc: VocDetail`, `onAct: (kind: 'confirm' \| 'finding' \| 'skip') => void` | dirty · clean · submitting (button spinner) |
 | Severity picker grid | `<SeverityPicker>` in `features/voc/components/triage/` | shadcn `<ToggleGroup>` | `value`, `onChange`, `disabled?` | 4 options, color bar per option |
 | Owner picker rows | `<OwnerPicker>` in `features/voc/components/triage/` | shadcn `<Combobox>` (when count > 5) or `<RadioGroup>` rows | `candidates: OwnerCandidate[]`, `value: string \| null`, `onChange`, `loadMore?` | default · loading suggestions · empty |
