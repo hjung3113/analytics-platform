@@ -5,7 +5,7 @@ import { type MeResponse, useMeBridge } from '../../../lib/api/me';
 import { type CapabilityScope, fetchCapabilityScopeViaClient } from '../../../lib/api/permission-reads';
 import { usePermissionCheckBridge } from '../../../lib/cross-system/usePermissionCheckBridge';
 import { type OutcomeRead, useReadOutcome } from '../../../lib/query/useReadOutcome';
-import { type PublishAccess, readAccess, readFailure } from './usePublicUpdateAccess';
+import { readFailure } from './usePublicUpdateAccess';
 
 const admits = (scope: CapabilityScope | undefined): boolean =>
   scope?.kind === 'all' || (scope?.kind === 'scoped' && scope.managed_system_ids.length > 0);
@@ -30,7 +30,8 @@ export interface TriageGateFailure {
  *
  * Children of the workbench subscribe to the same queries, and a child that mounts on a query without data reads it again. So the
  * workbench is drawn only with an answer in hand, and a re-read never brings `loading` back: otherwise the read of the child would unmount
- * the child, without end (#4782).
+ * the child, without end (#4782). A refused publish in the selected System refuses its check (`recordPublishRefusal`): the workbench
+ * leaves once and comes back with the answer of the check that runs then.
  *
  * `loading` can follow an open workbench only where a first read is still missing: for another Managed System, or when the point check
  * is refused and the scope was never read. When the point check answers "not approved" instead, the open workbench stays until the scope
@@ -57,15 +58,6 @@ export function useTriageGate(managedSystemId: string | undefined) {
   });
   // A scope that is not needed is not read: a failure left in the cache is not the outcome of the read that starts once it is.
   const scoped = useReadOutcome(scope, needsScope ? 'needed' : 'unused');
-  /**
-   * What the workspace-wide reads say about one System. `undefined` leaves the question to that System's own check: a selected System
-   * answers only for itself, and an approved workspace does not name the Systems it is denied in.
-   */
-  const scopeAccess = (systemId: string | undefined): PublishAccess | undefined => {
-    if (!needsScope || systemId === undefined) return undefined;
-    if (checked === 'refused') return { state: 'lost', failure: null };
-    return readAccess(scoped, scope, ({ scope: held }) => held.kind === 'all' || held.managed_system_ids.includes(systemId));
-  };
 
   // The target whose workbench is open, or null.
   const [openTarget, setOpenTarget] = useState<string | null>(null);
@@ -102,5 +94,5 @@ export function useTriageGate(managedSystemId: string | undefined) {
       for (const read of unanswered) void read.refetch();
     },
   };
-  return { state, allowed, failure, check, scopeAccess, sessionFailure: me.isError ? readFailure(me) : null, me: me.data as MeResponse | undefined, confirmedMe: me.confirmed ?? null };
+  return { state, allowed, failure, check, sessionFailure: me.isError ? readFailure(me) : null, me: me.data as MeResponse | undefined, confirmedMe: me.confirmed ?? null };
 }

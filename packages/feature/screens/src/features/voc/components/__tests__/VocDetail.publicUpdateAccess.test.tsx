@@ -81,6 +81,8 @@ async function write() {
   return editor;
 }
 const publish = () => screen.getByRole('button', { name: '답변 공개' });
+const asked = () => vi.mocked(fetch).mock.calls
+  .filter(([url]) => String(url).includes('/me/permissions/check') && String(url).includes('voc.triage')).length;
 const reread = () => act(async () => {
   await client.refetchQueries({ queryKey: ['permission-check'], type: 'active' });
   await new Promise((resolve) => setTimeout(resolve, 5));
@@ -139,9 +141,27 @@ it('offers the failed check again beside Publish, also in the preview and after 
   const preview = within(await screen.findByRole('dialog'));
   expect(preview.getByRole('button', { name: '답변 공개' })).toBeDisabled();
   check = ALLOW;
-  await act(() => client.refetchQueries({ queryKey: ['permission-check', 'voc.triage', MS], exact: true }).then(() => undefined));
+  const before = asked();
   fireEvent.click(preview.getByRole('button', { name: '다시 확인' }));
   await waitFor(() => expect(preview.getByRole('button', { name: '답변 공개' })).toBeEnabled());
   expect(preview.queryByRole('button', { name: '다시 확인' })).toBeNull();
+  expect(asked()).toBe(before + 1);
+  expect(editor).toHaveValue(TEXT);
+});
+
+it('arms Publish by one press beside it after a refused write whose check failed', async () => {
+  const editor = await write();
+  await waitFor(() => expect(publish()).toBeEnabled());
+  afterPublish = () => problem(503, 'internal.unexpected');
+  fireEvent.click(publish());
+  const again = await screen.findByRole('button', { name: '다시 확인' });
+  expect(publish()).toBeDisabled();
+  check = ALLOW;
+  const before = asked();
+  fireEvent.click(again);
+  await waitFor(() => expect(publish()).toBeEnabled());
+  expect(asked()).toBe(before + 1);
+  expect(screen.queryByRole('button', { name: '다시 확인' })).toBeNull();
+  expect(screen.getAllByTestId('draft-editor')[0]).toBe(editor);
   expect(editor).toHaveValue(TEXT);
 });

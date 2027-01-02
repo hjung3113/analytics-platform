@@ -24,7 +24,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type * as React from 'react';
 import { canUsePublicComposer } from '../../hooks/useComposerVisibility';
-import { type PublishAccess, endPublishRefusal, usePublicUpdateAccess } from '../../hooks/usePublicUpdateAccess';
+import { usePublicUpdateAccess } from '../../hooks/usePublicUpdateAccess';
 import type { TriageInput } from '../../lib/triage-types';
 
 interface ComposerState {
@@ -140,7 +140,6 @@ export function useTriagePublicUpdate({ me, confirmedMe }: { me?: MeResponse | n
     (voc: VocListItem, dismissUndo: () => void, confirmation: TriageInput): void => {
       if (openingActorId === undefined || store.read() !== null) return;
       void queryClient.invalidateQueries({ queryKey: vocDetailQueryKey(voc.id), exact: true, refetchType: 'none' });
-      endPublishRefusal(queryClient, openingActorId, voc.primary_managed_system_id);
       store.step((current) => current ?? {
         id: store.nextId(),
         actorId: openingActorId,
@@ -163,15 +162,12 @@ export function TriagePublicUpdateDialog({
   me,
   confirmedMe = me,
   sessionFailure,
-  scopeAccess,
 }: {
   controller: ReturnType<typeof useTriagePublicUpdate>;
   me?: MeResponse | null;
   confirmedMe?: MeResponse | null;
   /** The session read that failed (`useTriageGate`). */
   sessionFailure?: RereadFailure | null;
-  /** What the screen's workspace-wide reads say about a System (`useTriageGate`). */
-  scopeAccess?: (managedSystemId: string | undefined) => PublishAccess | undefined;
 }): React.ReactElement {
   const { session, held, close, closeComposer, endComposer, patchComposer, setDiscardOpen, settle, startComposer } = controller;
   const publicUpdateId = session?.vocId ?? null;
@@ -179,7 +175,7 @@ export function TriagePublicUpdateDialog({
   const readResult = useQueryReadResult(detailQuery, { queryKey: vocDetailQueryKey(publicUpdateId) });
   const voc = detailQuery.data !== undefined && 'description_rich_content' in detailQuery.data ? (detailQuery.data as VocDetailEnvelope) : null;
   const managedSystemId = session === null ? undefined : voc?.primary_managed_system_id ?? session.managedSystemId;
-  const access = usePublicUpdateAccess({ managedSystemId, me, confirmedMe, sessionFailure, scopeAccess: scopeAccess?.(managedSystemId) });
+  const access = usePublicUpdateAccess({ managedSystemId, opening: session?.id ?? 0, me, confirmedMe, sessionFailure });
   const activeComposer = session?.composer ?? null;
   const keepOnStatusChange = activeComposer !== null && (activeComposer.sending || activeComposer.dirty || activeComposer.keptAfterSuccess);
   const dialogOpen =

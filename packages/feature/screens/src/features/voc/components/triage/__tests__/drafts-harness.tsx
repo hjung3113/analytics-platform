@@ -7,6 +7,7 @@ import { vi } from 'vitest';
 
 import { type HostSeam, HostSeamProvider } from '../../../../../lib/host/host-seam';
 import { createFeatureQueryClient } from '../../../../../lib/query/query-client';
+import { useVocDetailParts } from '../../detail/useVocDetailParts';
 import { TriageScreen } from '../TriageScreen';
 
 export const MS_A = '10000000-0000-4000-8000-000000000001';
@@ -36,6 +37,10 @@ export interface UploadRequest {
   answer: (serverId: string | null) => Promise<void>;
 }
 
+function Detail({ vocId: id }: { vocId: string }) {
+  return <div data-testid="voc-detail">{useVocDetailParts({ vocId: id, onClose: () => undefined }).body}</div>;
+}
+
 const addressSearch = (address: Address) => ({
   view: 'triage',
   tab: 'untriaged',
@@ -56,15 +61,21 @@ export function mountDrafts(start: Address = 'A') {
     session: 'allow' as 'allow' | 'fail',
     status: new Map<string, string>(),
     triaged: new Set<string>(),
+    /** The answers of accepted confirmations wait for `releaseConfirms`. */
+    holdConfirms: false,
   };
   const publishes: PublishRequest[] = [];
   const uploads: UploadRequest[] = [];
-  /** Permission reads without an answer. */
-  let heldReads: (() => void)[] = [];
+  /** Permission reads without an answer, oldest first. */
+  let heldReads: { system: string | null; answer: (access?: Access) => void }[] = [];
+  let heldConfirms: (() => void)[] = [];
+  /** While set, no permission answer arrives: an answer never comes in the same turn as the question. */
+  let inTransit: Promise<void> | null = null;
   const undos: (() => void)[] = [];
   const notifyError = vi.fn<(message: string) => void>();
   let publishSeq = 0;
   let setSearch!: (next: Record<string, string>) => void;
+  let showDetail!: (id: string | null) => void;
 
   const row = (id: string) => ({
     id, display_id: `VOC-${id.slice(-3)}`, title: `VOC ${id.slice(-3)}`, primary_managed_system_id: systemOf(id), analytics_area_id: null,
@@ -78,12 +89,12 @@ export function mountDrafts(start: Address = 'A') {
     linked_execution: { findingRef: null, taskRef: null }, conversation_timeline: [], conversation_page: { has_more: false },
     permission_decisions: {}, attachments: [],
   });
-  /** A held read is answered by `releaseReads`, with what the server says then. */
-  const hold = (ask: () => Response | Promise<Response>) =>
-    new Promise<Response>((resolve) => { heldReads.push(() => resolve(ask())); });
-  const answerCheck = (read: () => Access): Response | Promise<Response> => {
+  /** A held read is answered by `releaseReads`, with what the server says then, or by `releaseOldest`. */
+  const hold = (system: string | null, ask: (access?: Access) => Response | Promise<Response>) =>
+    new Promise<Response>((resolve) => { heldReads.push({ system, answer: (access) => resolve(ask(access)) }); });
+  const answerCheck = (system: string | null, read: () => Access): Response | Promise<Response> => {
     const access = read();
-    if (access === 'hold') return hold(() => answerCheck(read));
+    if (access === 'hold') return hold(system, (given) => answerCheck(system, given === undefined ? read : () => given));
     if (access === 'fail') return problem(503, 'internal.unexpected');
     if (access === 'refuse') return problem(403, 'permission.denied');
     return Response.json(access === 'allow'
@@ -93,8 +104,8 @@ export function mountDrafts(start: Address = 'A') {
   /** One scope answer for both Systems: an outage or a refusal of either is that of the read. */
   const answerScope = (): Response | Promise<Response> => {
     const modes = [server.access[MS_A], server.access[MS_B]];
-    if (modes.includes('hold')) return hold(answerScope);
-    for (const mode of ['refuse', 'fail'] as const) if (modes.includes(mode)) return answerCheck(() => mode);
+    if (modes.includes('hold')) return hold(null, answerScope);
+    for (const mode of ['refuse', 'fail'] as const) if (modes.includes(mode)) return answerCheck(null, () => mode);
     return Response.json({ scope: { kind: 'scoped', managed_system_ids: [MS_A, MS_B].filter((id) => server.access[id] === 'allow') } });
   };
 
@@ -109,8 +120,9 @@ export function mountDrafts(start: Address = 'A') {
         workspace_id: 'ws',
       });
     }
+    if (url.pathname.startsWith('/me/permissions/') && inTransit !== null) await inTransit;
     if (url.pathname === '/me/permissions/check') {
-      return answerCheck(() => (system === null ? server.workspace : server.access[system] ?? 'deny'));
+      return answerCheck(system, () => (system === null ? server.workspace : server.access[system] ?? 'deny'));
     }
     if (url.pathname === '/me/permissions/scope') {
       return url.searchParams.get('capability') === 'voc.triage'
@@ -151,7 +163,14 @@ export function mountDrafts(start: Address = 'A') {
           status: body.next_reporter_facing_status,
           attachmentIds: body.attachment_ids,
           answer: async (kind = 'ok') => {
-            if (kind === 'refuse') resolve(problem(403, 'permission.denied'));
+            if (kind === 'refuse') {
+              let arrive!: () => void;
+              inTransit = new Promise((done) => { arrive = done; });
+              resolve(problem(403, 'permission.denied'));
+              await settle();
+              inTransit = null;
+              arrive();
+            }
             else if (kind === 'fail') resolve(problem(503, 'internal.unexpected'));
             else {
               const before = server.status.get(publishTo) ?? 'received';
@@ -174,6 +193,7 @@ export function mountDrafts(start: Address = 'A') {
     if (id !== undefined) {
       if (method !== 'PATCH') return Response.json(detail(id));
       server.triaged.add(id);
+      if (server.holdConfirms) await new Promise<void>((resolve) => { heldConfirms.push(resolve); });
       return Response.json({ id, triage_state: 'triaged', updated_at: AT });
     }
     return Response.json({
@@ -184,6 +204,8 @@ export function mountDrafts(start: Address = 'A') {
   function Page() {
     const [search, set] = React.useState<Record<string, string>>(addressSearch(start));
     setSearch = set;
+    const [detailOf, setDetailOf] = React.useState<string | null>(null);
+    showDetail = setDetailOf;
     const host: HostSeam = {
       canLink: () => true,
       Link: ({ to, children, ...rest }) => <a href={to} {...rest}>{children}</a>,
@@ -199,7 +221,7 @@ export function mountDrafts(start: Address = 'A') {
       notifyError,
       notifySuccess: vi.fn(),
     };
-    return <HostSeamProvider value={host}><TriageScreen /></HostSeamProvider>;
+    return <HostSeamProvider value={host}>{detailOf === null ? <TriageScreen /> : <Detail vocId={detailOf} />}</HostSeamProvider>;
   }
   const view = render(<QueryClientProvider client={client}><Page /></QueryClientProvider>);
 
@@ -210,10 +232,20 @@ export function mountDrafts(start: Address = 'A') {
 
   return {
     client, server, publishes, uploads, undos, notifyError, editor, publishButton, statusBox, settle,
-    async open(): Promise<HTMLTextAreaElement> {
+    async confirm(): Promise<void> {
       const confirm = await screen.findByRole('button', { name: /분류 확정/ });
       await waitFor(() => { if ((confirm as HTMLButtonElement).disabled) throw new Error('confirm is not ready'); });
       fireEvent.click(confirm);
+      await settle();
+    },
+    async releaseConfirms() {
+      const answers = heldConfirms;
+      heldConfirms = [];
+      for (const answer of answers) answer();
+      await settle();
+    },
+    async open(): Promise<HTMLTextAreaElement> {
+      await this.confirm();
       return screen.findByTestId<HTMLTextAreaElement>('draft-editor');
     },
     type(text: string) {
@@ -258,7 +290,23 @@ export function mountDrafts(start: Address = 'A') {
     async releaseReads() {
       const reads = heldReads;
       heldReads = [];
-      for (const answer of reads) answer();
+      for (const read of reads) read.answer();
+      await settle();
+    },
+    /** The oldest waiting check of a System answers with what the server said when it was asked. Returns how many still wait. */
+    async releaseOldest(system: string, access: Access) {
+      const index = heldReads.findIndex((read) => read.system === system);
+      if (index < 0) throw new Error('no check waits');
+      heldReads.splice(index, 1)[0]?.answer(access);
+      await settle();
+      return heldReads.filter((read) => read.system === system).length;
+    },
+    /** How many checks of a System were asked. */
+    checksOf: (system: string) => vi.mocked(fetch).mock.calls
+      .filter(([url]) => String(url).includes('/me/permissions/check') && String(url).includes(system)).length,
+    /** Leaves the triage screen for the normal detail of a VOC. */
+    async openDetail(id: string) {
+      act(() => showDetail(id));
       await settle();
     },
     recheckButton: () => within(dialog()).queryByRole<HTMLButtonElement>('button', { name: '다시 확인' }),

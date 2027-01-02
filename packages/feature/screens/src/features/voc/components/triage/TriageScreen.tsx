@@ -430,7 +430,6 @@ export function TriageScreen(): React.ReactElement {
         {...(me !== undefined ? { me } : {})}
         confirmedMe={confirmedMe}
         sessionFailure={gate.sessionFailure}
-        scopeAccess={gate.scopeAccess}
       />
     </>
   );

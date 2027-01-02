@@ -86,9 +86,81 @@ describe('the access of the draft is that of its own VOC', () => {
     await drafts.publishes[0]?.answer('refuse');
     expect(drafts.editor()).toBeNull();
     drafts.server.access[MS_A] = 'allow';
-    await drafts.rereadAccess();
+    await drafts.releaseReads();
     expect(await drafts.open()).toBeInTheDocument();
     await waitFor(() => expect(drafts.publishButton()).toBeEnabled());
+  });
+
+  it('opens a draft for a confirmation accepted before a refusal, and arms it by the check that runs after the refusal', async () => {
+    await write();
+    await drafts.press();
+    await drafts.discard();
+    drafts.server.holdConfirms = true;
+    await drafts.confirm();
+    drafts.server.access[MS_A] = 'hold';
+    await drafts.publishes[0]?.answer('refuse');
+    await drafts.releaseConfirms();
+    const editor = await screen.findByTestId('draft-editor');
+    await waitFor(() => expect(drafts.publishButton()).toBeDisabled());
+    expect(drafts.recheckButton()).toBeNull();
+    await drafts.settle();
+    expect(drafts.editor()).toBe(editor);
+    expect(drafts.publishButton()).toBeDisabled();
+    // The server has just said no: the queue of that System is not shown until the check answers.
+    expect(screen.queryByRole('tab', { name: /미분류/, hidden: true })).toBeNull();
+    const asked = drafts.checksOf(MS_A);
+    drafts.server.access[MS_A] = 'allow';
+    await drafts.releaseReads();
+    await waitFor(() => expect(drafts.publishButton()).toBeEnabled());
+    expect(drafts.editor()).toBe(editor);
+    expect(screen.getByRole('tab', { name: /미분류/, hidden: true })).toBeInTheDocument();
+    await drafts.settle();
+    expect(drafts.checksOf(MS_A)).toBe(asked);
+    await drafts.press();
+    expect(drafts.publishes[1]?.vocId).toBe(VOCS_A[1]);
+  });
+
+  it('arms the detail by its own check after a refusal whose check never answered, also when a confirmation opened no draft', async () => {
+    await write('all');
+    await drafts.press();
+    drafts.server.access[MS_A] = 'hold';
+    drafts.server.status.set(VOCS_A[1] as string, 'reviewing');
+    await drafts.rereadQueue();
+    await drafts.publishes[0]?.answer('refuse');
+    await waitFor(() => expect(drafts.editor()).toBeNull());
+    drafts.server.access[MS_A] = 'allow';
+    await drafts.confirm();
+    expect(drafts.server.triaged.has(VOCS_A[1] as string)).toBe(true);
+    expect(drafts.editor()).toBeNull();
+    await drafts.openDetail(VOCS_A[1] as string);
+    fireEvent.change((await screen.findAllByTestId('draft-editor'))[0] as HTMLElement, { target: { value: TEXT } });
+    await waitFor(() => expect(screen.getByRole('button', { name: '답변 공개' })).toBeEnabled());
+  });
+
+  it('never arms Publish by an approval that was on its way when the publish was refused', async () => {
+    await write();
+    await drafts.press();
+    await drafts.discard();
+    drafts.server.holdConfirms = true;
+    await drafts.confirm();
+    drafts.server.access[MS_A] = 'hold';
+    await drafts.rereadAccess();
+    await drafts.publishes[0]?.answer('refuse');
+    await drafts.releaseConfirms();
+    await screen.findByTestId('draft-editor');
+    await drafts.releaseOldest(MS_A, 'allow');
+    expect(drafts.publishButton()).toBeDisabled();
+    drafts.server.access[MS_A] = 'deny';
+    await drafts.releaseReads();
+    await waitFor(() => expect(drafts.editor()).toBeNull());
+  });
+
+  it('asks the check of its own System once when no System is selected', async () => {
+    drafts = mountDrafts('all');
+    await drafts.open();
+    await waitFor(() => expect(drafts.publishButton()).toBeEnabled());
+    expect(drafts.checksOf(MS_A)).toBe(1);
+    expect(drafts.checksOf(MS_B)).toBe(0);
   });
 
   it.each(['A', 'all'] as const)('says why Publish is off after a failed check and asks that read again (address %s)', async (address) => {
@@ -112,7 +184,7 @@ describe('the access of the draft is that of its own VOC', () => {
     await drafts.settle();
     fireEvent.click(button as HTMLButtonElement);
     await drafts.settle();
-    expect(asked().slice(before)).toEqual([expect.stringContaining(address === 'A' ? `managed_system_id=${MS_A}` : '/scope?capability=voc.triage')]);
+    expect(asked().slice(before)).toEqual([expect.stringContaining(`managed_system_id=${MS_A}`)]);
     expect(dialog.queryByRole('alert')).toBeNull();
     expect(button).toHaveFocus();
     expect(drafts.publishButton()).toBeDisabled();
@@ -127,15 +199,17 @@ describe('the access of the draft is that of its own VOC', () => {
     expect(drafts.publishes[0]).toMatchObject({ text: TEXT, status: 'progress', attachmentIds: ['10000000-0000-4000-8000-000000000701'] });
   });
 
-  it('shows no failure while the first check of the scope only waits', async () => {
+  it('keeps its own answer while the scope of the new address only waits', async () => {
     await write();
     drafts.server.access[MS_A] = 'hold';
     await drafts.go('all');
-    expect(drafts.publishButton()).toBeDisabled();
+    expect(screen.getByText('불러오는 중…')).toBeInTheDocument();
+    expect(drafts.publishButton()).toBeEnabled();
     expect(drafts.recheckButton()).toBeNull();
-    drafts.server.access[MS_A] = 'allow';
+    drafts.server.access[MS_A] = 'deny';
     await drafts.releaseReads();
-    await waitFor(() => expect(drafts.publishButton()).toBeEnabled());
+    await drafts.rereadAccess();
+    await waitFor(() => expect(drafts.editor()).toBeNull());
   });
 
   it('says so when the session read behind the answer failed, and asks that read again', async () => {

@@ -411,7 +411,7 @@ export function PublicUpdateComposer({
         notifyError(mapUnknownError(error).message);
       }
       if (isPermissionDenied(error) && sentToRef.current !== null) {
-        recordPublishRefusal(queryClient, sentToRef.current.actorId, sentToRef.current.managedSystemId);
+        recordPublishRefusal(queryClient, sentToRef.current.actorId, sentToRef.current.managedSystemId, error);
       }
     },
   });

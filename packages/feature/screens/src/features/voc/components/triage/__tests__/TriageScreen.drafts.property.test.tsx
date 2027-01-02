@@ -27,7 +27,7 @@ interface Draft {
   running: number[];
 }
 /** What the screen knows from one permission read: the Systems of its last answer, and how the newest attempt stands. */
-interface Read { systems: string | null; attempt: 'answered' | 'refused' | 'failed' | 'held'; failedBefore: boolean }
+interface Read { systems: string | null; attempt: 'answered' | 'refused' | 'failed' | 'held'; failedBefore: boolean; refusedBefore?: boolean }
 interface Model {
   address: Address;
   a: Access;
@@ -42,7 +42,9 @@ interface Model {
   publishes: number;
   /** Uploads and publishes whose draft has gone and that are not answered yet. */
   orphanUploads: number[];
-  orphanPublishes: number[];
+  orphanPublishes: { request: number; actor: string }[];
+  /** A confirmation the server accepted and whose answer is on its way. */
+  confirming: boolean;
 }
 interface Real { drafts: Drafts; node: HTMLElement | null }
 type Command = fc.AsyncCommand<Model, Real>;
@@ -51,17 +53,16 @@ const unread = (): Read => ({ systems: null, attempt: 'held', failedBefore: fals
 const newModel = (): Model => ({
   address: 'A', a: 'allow', b: 'allow',
   reads: { a: { systems: 'a', attempt: 'answered', failedBefore: false }, b: unread(), scope: unread() }, queue: 'allow', actor: ACTOR_1, left: VOCS_A.length, draft: null, publishes: 0,
-  orphanUploads: [], orphanPublishes: [],
+  orphanUploads: [], orphanPublishes: [], confirming: false,
 });
 
-/** What the reads say about System A: without a selected System the one scope answer speaks for both. */
+/** What the point check of A says: the draft asks no other read, whatever the address is. */
 function accessOfA(m: Model): 'allowed' | 'lost' | 'unknown' {
-  const read = ownerRead(m);
+  const read = m.reads.a;
   if (read.attempt === 'refused') return 'lost';
   if (read.systems === null || failed(read)) return 'unknown';
   return read.systems.includes('a') ? 'allowed' : 'lost';
 }
-const ownerRead = (m: Model): Read => (m.address === 'all' ? m.reads.scope : m.reads.a);
 /** A failure stands until an answer, also while the next attempt waits. */
 const failed = (read: Read): boolean => read.attempt === 'failed' || (read.attempt === 'held' && read.failedBefore);
 function gateOpen(m: Model): boolean {
@@ -70,14 +71,22 @@ function gateOpen(m: Model): boolean {
 }
 /** The reads on screen ask again. */
 function refresh(m: Model): void {
-  const active: (keyof Model['reads'])[] = m.address === 'all' ? ['scope'] : m.address === 'A' ? ['a'] : m.draft === null ? ['b'] : ['b', 'a'];
-  for (const key of active) ask(m, key);
+  for (const key of ['a', 'b', 'scope'] as const) if (watched(m, key)) ask(m, key);
+}
+const watched = (m: Model, key: keyof Model['reads']): boolean =>
+  (key === 'scope' ? 'all' : key.toUpperCase()) === m.address || (key === 'a' && m.draft !== null);
+/** The check of A that nobody watches any more is cancelled: what it said before stands. */
+function unwatch(m: Model): void {
+  const read = m.reads.a;
+  if (watched(m, 'a') || read.attempt !== 'held') return;
+  m.reads.a = { ...read, attempt: read.failedBefore ? 'failed' : read.systems === null ? 'refused' : 'answered', failedBefore: false };
 }
 function ask(m: Model, key: keyof Model['reads']): void {
   const read = m.reads[key];
   const modes = key === 'scope' ? [m.a, m.b] : [m[key]];
   const failedBefore = failed(read);
-  if (modes.includes('hold')) m.reads[key] = { ...read, attempt: 'held', failedBefore };
+  const refusedBefore = read.attempt === 'refused' || (read.attempt === 'held' && read.refusedBefore === true);
+  if (modes.includes('hold')) m.reads[key] = { ...read, attempt: 'held', failedBefore, refusedBefore };
   else if (modes.includes('refuse')) m.reads[key] = { systems: null, attempt: 'refused', failedBefore };
   else if (modes.includes('fail')) m.reads[key] = { ...read, attempt: 'failed', failedBefore };
   else {
@@ -88,8 +97,24 @@ function ask(m: Model, key: keyof Model['reads']): void {
 function endDraft(m: Model): void {
   if (m.draft === null) return;
   m.orphanUploads.push(...m.draft.running);
-  if (m.draft.sent !== null) m.orphanPublishes.push(m.draft.sent.request);
+  if (m.draft.sent !== null) m.orphanPublishes.push({ request: m.draft.sent.request, actor: m.actor });
   m.draft = null;
+  unwatch(m);
+}
+/** The server refused a publish: that is the answer of the check of A now, and the check runs again. */
+function refusePublish(m: Model): void {
+  const answered = m.reads.a.systems !== null;
+  const failedBefore = failed(m.reads.a);
+  m.reads.a = { systems: null, attempt: 'refused', failedBefore: !answered && failedBefore };
+  refresh(m);
+  // A draft that has had no answer since it opened waits for the check.
+  if (answered || accessOfA(m) === 'lost') endDraft(m);
+}
+function openDraft(m: Model): void {
+  m.draft = {
+    vocId: VOCS_A[VOCS_A.length - m.left - 1] ?? '', text: VOC_TRIAGE_PUBLIC_UPDATE_COPY.prefill, sent: null, status: 'reviewing',
+    files: [], running: [],
+  };
 }
 const canPublish = (m: Model) =>
   m.draft !== null && accessOfA(m) === 'allowed' && m.draft.running.length === 0 && m.draft.sent === null;
@@ -111,12 +136,13 @@ async function verify(m: Model, { drafts, node }: Real): Promise<void> {
     await waitFor(() => expect(drafts.publishButton().disabled).toBe(!canPublish(m)));
     // The reason stands beside Publish while the read that owns the answer has failed, and not while one only waits.
     expect(drafts.recheckButton() !== null && drafts.recheckButton()?.getAttribute('aria-busy') !== 'true')
-      .toBe(ownerRead(m).attempt === 'failed');
+      .toBe(m.reads.a.attempt === 'failed');
     for (const index of draft.running) expect(drafts.uploads[index]?.signal?.aborted).toBe(false);
   }
+  if (m.address === 'A' && m.reads.a.systems === null) expect(screen.queryByRole('tab', { name: /미분류/, hidden: true })).toBeNull();
   if (m.address === 'B' && m.reads.b.systems === null) {
     expect(screen.queryByRole('tab', { name: /미분류/, hidden: true })).toBeNull();
-    if (m.reads.b.attempt === 'held' && !m.reads.b.failedBefore) expect(screen.getByText('불러오는 중…')).toBeInTheDocument();
+    if (m.reads.b.attempt === 'held' && !m.reads.b.failedBefore && !m.reads.b.refusedBefore) expect(screen.getByText('불러오는 중…')).toBeInTheDocument();
     if (m.reads.b.attempt === 'failed') {
       const dialog = screen.queryByTestId('triage-public-update-dialog');
       expect(screen.getAllByText(VOC_TRIAGE_GATE_ERROR_TITLES.permission).some((title) => !dialog?.contains(title))).toBe(true);
@@ -138,16 +164,36 @@ function command(name: string, check: (m: Model) => boolean, run: (m: Model, r: 
   };
 }
 
-const open = command('open',
-  (m) => m.draft === null && m.address === 'A' && gateOpen(m) && m.queue === 'allow' && m.left > 1,
-  async (m, r) => {
-    r.node = await r.drafts.open();
-    m.draft = {
-      vocId: VOCS_A[VOCS_A.length - m.left] ?? '', text: VOC_TRIAGE_PUBLIC_UPDATE_COPY.prefill, sent: null, status: 'reviewing',
-      files: [], running: [],
-    };
-    m.left -= 1;
-  });
+const canConfirm = (m: Model) =>
+  m.draft === null && !m.confirming && m.address === 'A' && gateOpen(m) && m.queue === 'allow' && m.left > 1;
+const open = command('open', canConfirm, async (m, r) => {
+  r.node = await r.drafts.open();
+  m.left -= 1;
+  openDraft(m);
+});
+
+const confirm = command('confirm without an answer', canConfirm, async (m, r) => {
+  r.drafts.server.holdConfirms = true;
+  await r.drafts.confirm();
+  r.drafts.server.holdConfirms = false;
+  m.left -= 1;
+  m.confirming = true;
+});
+/** The answer of that confirmation opens its draft, whatever happened to the screen and the access since. */
+const confirmed = command('the confirm answer', (m) => m.confirming, async (m, r) => {
+  await r.drafts.releaseConfirms();
+  m.confirming = false;
+  const unasked = !watched(m, 'a') && m.reads.a.systems === null;
+  openDraft(m);
+  // The failure of a read from before the draft is not its outcome while that read runs again.
+  if (unasked) {
+    m.reads.a = unread();
+    ask(m, 'a');
+  }
+  if (m.reads.a.attempt === 'held' && m.reads.a.systems === null) m.reads.a.failedBefore = false;
+  if (accessOfA(m) === 'lost') endDraft(m);
+  else r.node = await screen.findByTestId('draft-editor');
+});
 
 let revision = 0;
 const type = command('type', (m) => m.draft !== null, (m, r) => {
@@ -207,14 +253,23 @@ const answerPublish = (kind: 'ok' | 'refuse' | 'fail') => command(`publish answe
     const { sent } = draft;
     await r.drafts.publishes[sent.request]?.answer(kind);
     draft.sent = null;
-    if (kind === 'refuse') refresh(m);
-    if (kind === 'refuse' || (kind === 'ok' && !sent.edited)) endDraft(m);
+    if (kind === 'refuse') refusePublish(m);
+    else if (kind === 'ok' && !sent.edited) endDraft(m);
     else if (kind === 'ok') draft.files = draft.files.filter((id) => !sent.files.includes(id));
   });
 
-const latePublish = command('late publish answers ok', (m) => m.orphanPublishes.length > 0, async (m, r) => {
-  const request = m.orphanPublishes.shift();
-  if (request !== undefined) await r.drafts.publishes[request]?.answer('ok');
+const latePublish = (kind: 'ok' | 'refuse') => command(`late publish answers ${kind}`, (m) => m.orphanPublishes.length > 0, async (m, r) => {
+  const sent = m.orphanPublishes.shift();
+  if (sent === undefined) return;
+  await r.drafts.publishes[sent.request]?.answer(kind);
+  // A refusal of somebody who has left says nothing about the actor of now.
+  if (kind === 'refuse' && sent.actor === m.actor) refusePublish(m);
+});
+
+/** The oldest waiting check of A answers «approved», as the server would have said when it was asked. Only the newest check may answer. */
+const olderApproval = command('the oldest check of A approves', (m) => m.a === 'hold' && m.reads.a.attempt === 'held' && watched(m, 'a'), async (m, r) => {
+  const newest = (await r.drafts.releaseOldest(MS_A, 'allow')) === 0;
+  if (newest) m.reads.a = { systems: 'a', attempt: 'answered', failedBefore: false };
 });
 
 const discard = command('discard', (m) => m.draft !== null, async (m, r) => {
@@ -232,6 +287,9 @@ const reread = async (m: Model, r: Real) => {
 const go = (address: Address) => command(`go ${address}`, (m) => m.address !== address, async (m, r) => {
   await r.drafts.go(address);
   m.address = address;
+  unwatch(m);
+  // An outcome of an earlier visit is not that of the read that runs now.
+  if (address === 'B' && m.reads.b.systems === null) m.reads.b = unread();
   await reread(m, r);
 });
 const setAccess = (system: 'a' | 'b', access: Access) => command(`${system} ${access}`, (m) => m[system] !== access, async (m, r) => {
@@ -241,14 +299,14 @@ const setAccess = (system: 'a' | 'b', access: Access) => command(`${system} ${ac
 });
 
 /** «다시 확인» beside Publish, after the outage of A has ended. */
-const recheck = command('check again', (m) => m.draft !== null && ownerRead(m).attempt === 'failed', async (m, r) => {
+const recheck = command('check again', (m) => m.draft !== null && m.reads.a.attempt === 'failed', async (m, r) => {
   if (m.a === 'fail') {
     m.a = 'allow';
     r.drafts.server.access[MS_A] = 'allow';
   }
   fireEvent.click(r.drafts.recheckButton() as HTMLButtonElement);
   await r.drafts.settle();
-  ask(m, m.address === 'all' ? 'scope' : 'a');
+  ask(m, 'a');
   if (accessOfA(m) === 'lost') endDraft(m);
 });
 
@@ -264,10 +322,10 @@ const restoreQueue = command('queue allowed', (m) => m.queue === 'refuse' && gat
   await r.drafts.rereadQueue();
 });
 
-const changeActor = command('new actor', () => true, async (m, r) => {
+const changeActor = command('new actor', (m) => !m.confirming, async (m, r) => {
+  endDraft(m);
   m.actor = m.actor === ACTOR_1 ? ACTOR_2 : ACTOR_1;
   await r.drafts.changeActor(m.actor);
-  endDraft(m);
 });
 
 async function run(commands: Iterable<Command>): Promise<void> {
@@ -297,6 +355,7 @@ describe('the life of a post-confirm answer (#5010)', () => {
     ['a refused queue', [open, type, pick('progress'), attach, refuseQueue, answerUpload(true), press, answerPublish('ok')]],
     ['a refused check of another System', [open, type, attach, setAccess('b', 'refuse'), go('B'), answerUpload(true), press, answerPublish('ok')]],
     ['a failed check of another System', [open, type, setAccess('b', 'fail'), go('B'), press, type, answerPublish('ok'), press]],
+    ['a refused check of another System, asked again', [open, go('B'), setAccess('b', 'refuse'), setAccess('b', 'hold')]],
     ['its own refused check', [open, type, attach, go('B'), setAccess('a', 'refuse'), lateUpload(false)]],
     ['a held check of another System during a send', [open, type, press, setAccess('b', 'hold'), go('B'), answerPublish('ok')]],
     ['a held check of another System that fails', [
@@ -304,21 +363,30 @@ describe('the life of a post-confirm answer (#5010)', () => {
       answerPublish('ok'),
     ]],
     ['a held check of another System that is allowed', [open, type, press, setAccess('b', 'hold'), go('B'), setAccess('b', 'allow'), type, answerPublish('ok'), press]],
-    ['its own held check', [open, type, setAccess('a', 'hold'), press, setAccess('a', 'deny'), latePublish]],
+    ['its own held check', [open, type, setAccess('a', 'hold'), press, setAccess('a', 'deny'), latePublish('ok')]],
     ['a failed own check, asked again', [open, type, go('B'), setAccess('a', 'fail'), recheck, press, answerPublish('ok')]],
-    ['a failed scope, asked again', [open, type, go('all'), setAccess('a', 'fail'), recheck, press, answerPublish('ok')]],
+    ['a failed check without a selected System, asked again', [open, type, go('all'), setAccess('a', 'fail'), recheck, press, answerPublish('ok')]],
     ['a scope that narrows', [open, type, go('all'), setAccess('a', 'deny')]],
     ['a failed own check', [open, type, setAccess('a', 'fail'), type, setAccess('a', 'allow'), press]],
     ['a late upload answer', [open, attach, discard, lateUpload(true), open, attach, discard, lateUpload(false)]],
-    ['a new actor that publishes', [open, type, press, changeActor, latePublish, open, type, press, answerPublish('ok')]],
+    ['a new actor that publishes', [open, type, press, changeActor, latePublish('ok'), open, type, press, answerPublish('ok')]],
     ['a refused write', [open, type, press, answerPublish('refuse'), open, press]],
+    ['a refused write whose check waits', [open, type, press, setAccess('a', 'hold'), answerPublish('refuse'), setAccess('a', 'allow'), open, press]],
+    ['a refused write whose check fails', [open, type, press, setAccess('a', 'fail'), answerPublish('refuse'), setAccess('a', 'allow'), open, press]],
+    ['a confirmation accepted before a refusal', [
+      open, press, discard, confirm, setAccess('a', 'hold'), latePublish('refuse'), confirmed, type, olderApproval, setAccess('a', 'allow'), press,
+    ]],
+    ['a confirmation accepted before a refusal, then a failed check', [
+      open, press, discard, confirm, setAccess('a', 'hold'), latePublish('refuse'), confirmed, type, setAccess('a', 'fail'), recheck, press,
+    ]],
+    ['a refused write of an actor who has left', [open, type, press, changeActor, open, type, latePublish('refuse'), press]],
     ['a failed write', [open, type, press, answerPublish('fail'), press, answerPublish('ok')]],
   ])('%s', (_name, commands) => runAll(commands));
 
   it('holds over generated command sequences', async () => {
     const actions = [
       open, type, pick('progress'), pick('received'), attach, answerUpload(true), answerUpload(false), lateUpload(true), lateUpload(false),
-      press, answerPublish('ok'), answerPublish('refuse'), answerPublish('fail'), latePublish, discard, go('A'), go('B'), go('all'),
+      press, answerPublish('ok'), answerPublish('refuse'), answerPublish('fail'), latePublish('ok'), latePublish('refuse'), olderApproval, confirm, confirmed, discard, go('A'), go('B'), go('all'),
       setAccess('a', 'allow'), setAccess('a', 'deny'), setAccess('a', 'refuse'), setAccess('a', 'fail'), setAccess('a', 'hold'), recheck,
       setAccess('b', 'allow'), setAccess('b', 'deny'), setAccess('b', 'refuse'), setAccess('b', 'fail'), setAccess('b', 'hold'),
       refuseQueue, restoreQueue, changeActor,
