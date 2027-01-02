@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 
 import { type UploadAttachmentOpts, uploadAttachment } from '../api/attachments';
 
-class DiscardedEditorUploadError extends Error {
+export class DiscardedEditorUploadError extends Error {
   readonly discarded = true;
 
   constructor() {

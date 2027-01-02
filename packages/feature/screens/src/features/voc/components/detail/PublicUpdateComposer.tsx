@@ -67,11 +67,12 @@ import {
   isForbiddenTransition,
   useReporterStatusTransitions,
 } from '../../hooks/useReporterStatusTransitions';
+import { type PublishAccess, recheckPublishAccess } from '../../hooks/usePublicUpdateAccess';
 import { useVocPublicUpdateMutation } from '../../hooks/useVocPublicUpdateMutation';
 import { vocConversationPrefixKey, vocDetailQueryKey } from '../../../../lib/cross-system/vocQueryKeys';
 import { mapUnknownError } from '../../../../lib/api/errorMapper';
 import type { MeResponse } from '../../../../lib/api/me';
-import type { ApiError } from '../../../../lib/api/types';
+import { type ApiError, isPermissionDenied } from '../../../../lib/api/types';
 import { REPORTER_STATUS_LABELS } from '../../../../lib/copy/reporter-status-labels';
 import { useHostSeam } from '../../../../lib/host/host-seam';
 import {
@@ -89,6 +90,7 @@ import { ComposerAttachmentDropzone } from './ComposerAttachmentDropzone';
 import { ComposerFooter } from './ComposerFooter';
 import { ComposerPublicPreview } from './ComposerPublicPreview';
 import { ReporterStatusChangeBlock } from './ReporterStatusChangeBlock';
+import { PublishAccessNotice } from './PublishAccessNotice';
 import { PublicUpdateToolbar } from './rich-toolbars/PublicUpdateToolbar';
 import { useComposerHold } from './useComposerHold';
 
@@ -115,6 +117,8 @@ export interface PublicUpdateComposerProps {
   onPosted?: (tab: 'public') => void;
   /** Reports whether a successful post cleared the draft or preserved newer edits (#4801, C5). */
   onPublishSettled?: (result: { draftCleared: boolean }) => void;
+  /** The server refused the publish this composer sent. */
+  onPublishRefused?: () => void;
   /** Reports whether a publish request from this composer is currently in flight. */
   onSendingChange?: (sending: boolean) => void;
   /** Reports user edits so a parent close action can ask before discarding. */
@@ -129,7 +133,9 @@ export interface PublicUpdateComposerProps {
   discardGeneration?: number;
   /** Called when a confirmed route discard drops this standalone composer. */
   onRouteDiscard?: () => void;
-  /** Parent gate for writes that need a fresh VOC version before submit. */
+  /** The access of this VOC (`usePublicUpdateAccess`). Publish is off unless it is allowed, and a failed read says so beside it. */
+  access?: PublishAccess;
+  /** Parent gate for writes: in triage, a fresh VOC version. */
   submissionBlocked?: boolean;
 }
 
@@ -166,6 +172,7 @@ export function PublicUpdateComposer({
   onDraftChange,
   onPosted,
   onPublishSettled,
+  onPublishRefused,
   onSendingChange,
   onDirtyChange,
   guardedByParent = false,
@@ -173,6 +180,7 @@ export function PublicUpdateComposer({
   onHeldChange,
   discardGeneration = 0,
   onRouteDiscard,
+  access,
   submissionBlocked = false,
   initialDraftDoc,
   initialNextStatus,
@@ -405,6 +413,10 @@ export function PublicUpdateComposer({
       if (getComposerErrorTone(error.code) == null) {
         notifyError(mapUnknownError(error).message);
       }
+      if (isPermissionDenied(error)) {
+        recheckPublishAccess(queryClient);
+        onPublishRefused?.();
+      }
     },
   });
 
@@ -415,6 +427,7 @@ export function PublicUpdateComposer({
   const isTransitionBlocked = isForbiddenSelected && !draftRevision.hasUnknownOutcome;
   const isSubmitBlocked =
     submissionBlocked ||
+    (access !== undefined && access.state !== 'allowed') ||
     isEmpty ||
     mutation.isPending ||
     isGateBlocked ||
@@ -558,6 +571,8 @@ export function PublicUpdateComposer({
         </div>
       )}
 
+      {access && <PublishAccessNotice access={access} />}
+
       {/* ComposerFooter — shared across all three composer surfaces */}
       <ComposerFooter
         submitLabel="답변 공개"
@@ -582,6 +597,7 @@ export function PublicUpdateComposer({
           nextStatus={nextStatus}
           draftDoc={draftDoc}
         />
+        {access && <PublishAccessNotice access={access} />}
         <div className="flex justify-end gap-2 border-t border-border-subtle pt-3">
           <Button type="button" variant="secondary" size="sm" onClick={() => setPreviewOpen(false)}>
             이어서 편집

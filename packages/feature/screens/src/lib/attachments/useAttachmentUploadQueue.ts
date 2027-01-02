@@ -5,6 +5,7 @@ import { mapHostedError } from '../api/errorMapper';
 import { mintIdempotencyKey, randomUuidV4 } from '../api/idempotency';
 import type { ApiError } from '../api/types';
 import { useHostSeam } from '../host/host-seam';
+import { DiscardedEditorUploadError } from './rich-editor-upload';
 
 const MAX_SIZE_BYTES = 25 * 1024 * 1024;
 
@@ -151,21 +152,32 @@ export function useAttachmentUploadQueue({
 
   // #4801: discarding a draft empties the entire queue, aborts running uploads,
   // and invalidates the current generation so late responses are ignored.
+  // The queue lives as long as its owner: unmount ends the last generation the same way (#5010).
   const queueGenerationRef = React.useRef(0);
+  const runningRef = React.useRef(new Set<AbortController>());
+  const mountedRef = React.useRef(false);
+  const endGeneration = React.useCallback((): void => {
+    queueGenerationRef.current += 1;
+    for (const abort of runningRef.current) abort.abort();
+    runningRef.current.clear();
+  }, []);
+  React.useLayoutEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      endGeneration();
+    };
+  }, [endGeneration]);
   const lastDiscardTokenRef = React.useRef(discardToken);
   React.useLayoutEffect(() => {
     if (discardToken === undefined || lastDiscardTokenRef.current === discardToken) return;
     lastDiscardTokenRef.current = discardToken;
-    queueGenerationRef.current += 1;
-    setRows((current) => {
-      for (const row of current) {
-        if (row.state.kind === 'uploading') row.abort.abort();
-      }
-      return current.length === 0 ? current : [];
-    });
-  }, [discardToken]);
+    endGeneration();
+    setRows((current) => (current.length === 0 ? current : []));
+  }, [discardToken, endGeneration]);
 
   const uploadFile = React.useCallback(async (file: File) => {
+    if (!mountedRef.current) throw new DiscardedEditorUploadError();
     const generation = queueGenerationRef.current;
     const rejection = clientSideRejection(file);
     const row: AttachmentUploadQueueRow = {
@@ -174,19 +186,23 @@ export function useAttachmentUploadQueue({
     };
     setRows(current => [...current, row]);
     if (rejection) throw new Error(rejection.message);
+    const ended = () => queueGenerationRef.current !== generation || row.abort.signal.aborted;
+    runningRef.current.add(row.abort);
     try {
       const result = await uploadAttachment(file, { idempotencyKey: row.idempotencyKey, signal: row.abort.signal });
-      if (queueGenerationRef.current !== generation || row.abort.signal.aborted) return result;
+      if (ended()) throw new DiscardedEditorUploadError();
       setRows(current => current.map(item => item.rowId === row.rowId ? { ...item, state: { kind: 'uploaded', serverId: result.id } } : item));
       return result;
     } catch (err) {
-      if (queueGenerationRef.current !== generation || row.abort.signal.aborted) throw err;
+      if (ended()) throw new DiscardedEditorUploadError();
       const apiErr = err as ApiError;
       const mapped = mapHostedError(err, { lang: langRef.current });
       if (apiErr.code === 'storage.unavailable') notifyErrorRef.current(mapped.message);
       const message = apiErr.code === 'attachment.too_large' ? COPY.oversize : apiErr.code === 'attachment.unsupported_type' ? COPY.unsupportedType : mapped.message;
       setRows(current => current.map(item => item.rowId === row.rowId ? { ...item, state: { kind: 'error', code: apiErr.code ?? 'internal.unexpected', message } } : item));
       throw err;
+    } finally {
+      runningRef.current.delete(row.abort);
     }
   }, []);
   const addFiles = React.useCallback((fileList: FileList | File[] | null): void => {

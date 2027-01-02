@@ -10,51 +10,41 @@
 
 import { useFocusHandOver } from '../../../../components/useFocusHandOver';
 import { CreateFindingModal } from '../../../cross-system/create-finding/CreateFindingModal';
-import { PublicUpdateComposer } from '../detail/PublicUpdateComposer';
 import { VocHeaderActions } from '../detail/DetailHeader';
 import { SummaryPermissionBody } from '../detail/SummaryPermissionView';
-import { VOC_LIST_LOAD_ERROR_LABELS, VOC_TRIAGE_PUBLIC_UPDATE_COPY } from '../../../../lib/copy/voc';
+import { VOC_LIST_LOAD_ERROR_LABELS } from '../../../../lib/copy/voc';
 import { type VocDetailResult, useVocDetail } from '../../../../lib/cross-system/useVocDetail';
 import { withdrawsRecord } from '../../../../lib/query/refused-read';
-import { useQueryReadResult } from '../../../../lib/query/use-read';
 import type { ReadOutcome } from '../../../../lib/query/useReadOutcome';
 import { vocDetailQueryKey } from '../../../../lib/cross-system/vocQueryKeys';
-import type { MeResponse } from '../../../../lib/api/me';
 import { TRIAGE_STATE_LABELS } from '../../../../lib/copy/enum-labels';
 import { GLOSSARY } from '../../../../lib/copy/glossary';
 import { VOC_TRIAGE_PAGING_COPY, VOC_TRIAGE_QUEUE_TOTAL_LABELS, VOC_TRIAGE_TAB_LABELS } from '../../../../lib/copy/voc-views';
 import { useHostSeam } from '../../../../lib/host/host-seam';
 import { useFullscreenPanel } from '../../../../lib/panel/useFullscreenPanel';
-import type { VocDetailEnvelope, VocListItem, VocSummaryEnvelope } from '@ap/feature-shared';
+import type { VocListItem, VocSummaryEnvelope } from '@ap/feature-shared';
 import {
   DetailPanelFullscreenContext,
   DetailPanelFullscreenToggle,
   DetailPanelReadingColumn,
-  cn,
   Button,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DirtyConfirmation,
+  cn,
   ListTabs,
   type ListToolbarTab,
-  type TipTapDoc,
   ToolbarKicker,
 } from '@ap/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { Flag } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type * as React from 'react';
 import { VocAreaFilterSelect } from '../VocAreaFilterSelect';
 import { PanelContent } from './PanelContent';
 import { TriagePanel } from './TriagePanel';
 import { TriageQueue } from './TriageQueue';
 import { useVocTriageScreenController } from './useVocTriageScreenController';
-import { canUsePublicComposer } from '../../hooks/useComposerVisibility';
 import { type TriageOwnWrites, shownRow, useTriageOwnWrites } from '../../hooks/useTriageOwnWrites';
 import type { TriagePanelDrafts } from '../../hooks/useTriagePanelState';
+import type { TriageInput } from '../../lib/triage-types';
 
 export type TriageTab = 'unassigned' | 'untriaged' | 'high' | 'waiting';
 
@@ -102,11 +92,12 @@ export interface VocTriageScreenProps {
   tabCounts?: Partial<Record<TriageTab, number>>;
   processedCount?: number;
   onProcessed?: (delta: 1 | -1) => void;
-  me?: MeResponse | null;
-  confirmedMe?: MeResponse | null;
   onAdvanceVoc?: (id: string | null) => void;
   onSelectVoc: (id: string) => void;
   onTabChange: (tab: TriageTab) => void;
+  onConfirmSuccess?: (voc: VocListItem, dismissUndo: () => void, confirmation: TriageInput) => void;
+  onUndoConfirm?: (confirmation: TriageInput) => void;
+  onPublicUpdateHoldChange?: (held: boolean) => void;
 }
 
 const TRIAGE_TABS: { value: TriageTab; label: string }[] = [
@@ -116,21 +107,6 @@ const TRIAGE_TABS: { value: TriageTab; label: string }[] = [
   { value: 'waiting', label: VOC_TRIAGE_TAB_LABELS.waiting },
 ];
 const TRIAGE_QUEUE_PANEL_ID = 'triage-queue-panel';
-
-interface PublicUpdateComposerState {
-  id: number;
-  dirty: boolean;
-  sending: boolean;
-  keptAfterSuccess: boolean;
-}
-
-interface PublicUpdateSession {
-  id: number;
-  vocId: string;
-  dismissUndo: () => void;
-  composer: PublicUpdateComposerState | null;
-  discardConfirmationOpen: boolean;
-}
 
 /** Holds the panel. It takes the focus when only its content changes, and gives it to the selected tab when it leaves itself. */
 function PanelFrame({ className, tab, children }: {
@@ -165,11 +141,12 @@ export function VocTriageScreen({
   tabCounts,
   processedCount = 0,
   onProcessed,
-  me,
-  confirmedMe = me,
   onAdvanceVoc,
   onSelectVoc,
   onTabChange,
+  onConfirmSuccess,
+  onUndoConfirm,
+  onPublicUpdateHoldChange,
 }: VocTriageScreenProps): React.ReactElement {
   const { hostOwnsTitle } = useHostSeam();
   const rootRef = useRef<HTMLDivElement>(null);
@@ -178,107 +155,7 @@ export function VocTriageScreen({
     sourceId: string | null;
     context: string;
   } | null>(null);
-  const nextPublicUpdateIdRef = useRef(0);
-  const [publicUpdateSession, setPublicUpdateSession] = useState<PublicUpdateSession | null>(null);
-  const publicUpdateSessionRef = useRef<PublicUpdateSession | null>(null);
   const queryClient = useQueryClient();
-  const publicUpdateId = publicUpdateSession?.vocId ?? null;
-  const publicUpdateDetailQuery = useVocDetail(publicUpdateId);
-  const publicUpdateRead = useQueryReadResult(publicUpdateDetailQuery, { queryKey: vocDetailQueryKey(publicUpdateId) });
-  const publicUpdateVoc =
-    publicUpdateDetailQuery.data !== undefined &&
-    'description_rich_content' in publicUpdateDetailQuery.data
-      ? (publicUpdateDetailQuery.data as VocDetailEnvelope)
-      : null;
-  const mayPublishPublicUpdate = canUsePublicComposer(confirmedMe);
-  const retainPublicUpdate = canUsePublicComposer(me) || me === undefined;
-  const closePublicUpdate = useCallback((sessionId?: number): void => {
-    if (sessionId !== undefined && publicUpdateSessionRef.current?.id !== sessionId) return;
-    publicUpdateSessionRef.current = null;
-    setPublicUpdateSession((prev) =>
-      sessionId !== undefined && prev?.id !== sessionId ? prev : null,
-    );
-  }, []);
-  const activeComposer = publicUpdateSession?.composer ?? null;
-  const keepPublicUpdateOnStatusChange =
-    activeComposer !== null &&
-    (activeComposer.sending || activeComposer.dirty || activeComposer.keptAfterSuccess);
-  const publicUpdateDialogOpen =
-    publicUpdateSession !== null &&
-    pendingFocus === null &&
-    retainPublicUpdate &&
-    (keepPublicUpdateOnStatusChange ||
-      publicUpdateDetailQuery.isPending ||
-      publicUpdateDetailQuery.isFetching ||
-      publicUpdateDetailQuery.isError ||
-      (publicUpdateDetailQuery.isSuccess &&
-        (publicUpdateVoc === null || publicUpdateVoc.reporter_facing_status === 'received')));
-  const handleConfirmSuccess = useCallback(
-    (voc: VocListItem, dismissUndo: () => void): void => {
-      if (!mayPublishPublicUpdate || publicUpdateSessionRef.current !== null) return;
-      void queryClient.invalidateQueries({
-        queryKey: vocDetailQueryKey(voc.id),
-        exact: true,
-        refetchType: 'none',
-      });
-      const sessionId = (nextPublicUpdateIdRef.current += 1);
-      const composerId = (nextPublicUpdateIdRef.current += 1);
-      const session: PublicUpdateSession = {
-        id: sessionId,
-        vocId: voc.id,
-        dismissUndo,
-        composer: {
-          id: composerId,
-          dirty: false,
-          sending: false,
-          keptAfterSuccess: false,
-        },
-        discardConfirmationOpen: false,
-      };
-      publicUpdateSessionRef.current = session;
-      setPublicUpdateSession(session);
-    },
-    [mayPublishPublicUpdate, queryClient],
-  );
-  const handleUndoConfirm = useCallback(
-    (vocId: string): void => {
-      const current = publicUpdateSessionRef.current;
-      if (current?.vocId === vocId) closePublicUpdate(current.id);
-    },
-    [closePublicUpdate],
-  );
-  const updateComposer = useCallback(
-    (
-      sessionId: number,
-      composerId: number,
-      patch: Partial<Pick<PublicUpdateComposerState, 'dirty' | 'sending' | 'keptAfterSuccess'>>,
-    ): void => {
-      setPublicUpdateSession((prev) => {
-        if (prev?.id !== sessionId || prev.composer?.id !== composerId) return prev;
-        const next = { ...prev.composer, ...patch };
-        if (
-          next.dirty === prev.composer.dirty &&
-          next.sending === prev.composer.sending &&
-          next.keptAfterSuccess === prev.composer.keptAfterSuccess
-        ) {
-          return prev;
-        }
-        return { ...prev, composer: next };
-      });
-    },
-    [],
-  );
-  const handlePublicUpdateSettled = useCallback(
-    (sessionId: number, composerId: number, { draftCleared }: { draftCleared: boolean }): void => {
-      const current = publicUpdateSessionRef.current;
-      if (current?.id !== sessionId) return;
-      current.dismissUndo();
-      if (current.composer?.id !== composerId) return;
-      if (draftCleared) closePublicUpdate(sessionId);
-      else updateComposer(sessionId, composerId, { sending: false, keptAfterSuccess: true });
-    },
-    [closePublicUpdate, updateComposer],
-  );
   // Undo does not reselect or refocus the restored VOC (owner, 2026-10-10: cost > gain).
   // To reinstate, see #957 (reselection) and #964 (focus correction after sonner's focus return).
   function handleAdvanceVoc(id: string | null): void {
@@ -376,6 +253,14 @@ export function VocTriageScreen({
     if (panelVoc === null && selectedSummary === null) close();
   }, [close, panelVoc, selectedSummary]);
   useEffect(() => {
+    onPublicUpdateHoldChange?.(pendingFocus !== null);
+  }, [onPublicUpdateHoldChange, pendingFocus]);
+  useEffect(() => {
+    return () => {
+      onPublicUpdateHoldChange?.(false);
+    };
+  }, [onPublicUpdateHoldChange]);
+  useEffect(() => {
     if (!pendingFocus) return;
     if (
       pendingFocus.context !== (queueContext ?? activeTab) ||
@@ -407,60 +292,6 @@ export function VocTriageScreen({
     queueContext,
     activeTab,
   ]);
-  useEffect(() => {
-    publicUpdateSessionRef.current = publicUpdateSession;
-  }, [publicUpdateSession]);
-  useEffect(() => {
-    if (publicUpdateSession === null) return;
-    if (!retainPublicUpdate) {
-      closePublicUpdate(publicUpdateSession.id);
-      return;
-    }
-    // A final refusal, or an answer without the body, ends the composer that was shown.
-    if (!publicUpdateDetailQuery.isPending && publicUpdateVoc === null) {
-      if (publicUpdateSession.composer !== null || publicUpdateSession.discardConfirmationOpen) {
-        const next: PublicUpdateSession = {
-          ...publicUpdateSession,
-          composer: null,
-          discardConfirmationOpen: false,
-        };
-        publicUpdateSessionRef.current = next;
-        setPublicUpdateSession(next);
-        return;
-      }
-    }
-    if (
-      publicUpdateDetailQuery.isPending ||
-      publicUpdateDetailQuery.isFetching ||
-      !publicUpdateDetailQuery.isSuccess
-    ) {
-      return;
-    }
-    const isStillReceived = publicUpdateDetailQuery.data?.reporter_facing_status === 'received';
-    if (!isStillReceived && !keepPublicUpdateOnStatusChange) {
-      closePublicUpdate(publicUpdateSession.id);
-      return;
-    }
-    if (isStillReceived && publicUpdateVoc !== null && publicUpdateSession.composer === null) {
-      const composerId = (nextPublicUpdateIdRef.current += 1);
-      const next: PublicUpdateSession = {
-        ...publicUpdateSession,
-        composer: { id: composerId, dirty: false, sending: false, keptAfterSuccess: false },
-      };
-      publicUpdateSessionRef.current = next;
-      setPublicUpdateSession(next);
-    }
-  }, [
-    closePublicUpdate,
-    keepPublicUpdateOnStatusChange,
-    retainPublicUpdate,
-    publicUpdateDetailQuery.data?.reporter_facing_status,
-    publicUpdateDetailQuery.isFetching,
-    publicUpdateDetailQuery.isPending,
-    publicUpdateDetailQuery.isSuccess,
-    publicUpdateSession,
-    publicUpdateVoc,
-  ]);
   const tabs: ListToolbarTab[] = TRIAGE_TABS.map((tab) => {
     const badgeCount = tabCounts?.[tab.value];
     return {
@@ -475,70 +306,6 @@ export function VocTriageScreen({
     queueTotal === undefined
       ? VOC_TRIAGE_QUEUE_TOTAL_LABELS[queueTotalUnavailableState ?? 'unavailable']
       : `전체 대기열 ${queueTotal} VOC`;
-  let publicUpdateContent: React.ReactNode = null;
-  if (
-    publicUpdateSession !== null &&
-    publicUpdateSession.composer !== null &&
-    publicUpdateVoc !== null &&
-    (publicUpdateVoc.reporter_facing_status === 'received' || keepPublicUpdateOnStatusChange)
-  ) {
-    const sessionId = publicUpdateSession.id;
-    const composerId = publicUpdateSession.composer.id;
-    const initialDraftDoc = {
-      type: 'doc',
-      content: [
-        {
-          type: 'paragraph',
-          content: [{ type: 'text', text: VOC_TRIAGE_PUBLIC_UPDATE_COPY.prefill }],
-        },
-      ],
-    } satisfies TipTapDoc;
-    publicUpdateContent = (
-      <PublicUpdateComposer
-        key={composerId}
-        voc={publicUpdateVoc}
-        me={me}
-        submissionBlocked={
-          !mayPublishPublicUpdate || !publicUpdateRead.confirmed || !publicUpdateDetailQuery.isFetchedAfterMount || publicUpdateDetailQuery.isFetching
-        }
-        initialNextStatus="reviewing"
-        initialDraftDoc={initialDraftDoc}
-        focusOnOpen
-        onPublishSettled={(result) => handlePublicUpdateSettled(sessionId, composerId, result)}
-        onDirtyChange={(dirty) => updateComposer(sessionId, composerId, { dirty })}
-        onSendingChange={(sending) => updateComposer(sessionId, composerId, { sending })}
-        onRouteDiscard={() => {
-          if (publicUpdateSessionRef.current?.composer?.id === composerId) {
-            closePublicUpdate(sessionId);
-          }
-        }}
-      />
-    );
-  } else if (
-    publicUpdateDetailQuery.isPending ||
-    (publicUpdateSession?.composer === null &&
-      publicUpdateVoc?.reporter_facing_status === 'received')
-  ) {
-    publicUpdateContent = (
-      <p className="text-sm text-text-muted">{VOC_TRIAGE_PUBLIC_UPDATE_COPY.loading}</p>
-    );
-  } else if (publicUpdateDetailQuery.isError || publicUpdateVoc === null) {
-    publicUpdateContent = (
-      <div className="grid gap-2" role="alert">
-        <p className="text-sm text-text-danger">{VOC_TRIAGE_PUBLIC_UPDATE_COPY.loadError}</p>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => {
-            void publicUpdateDetailQuery.refetch();
-          }}
-        >
-          {VOC_TRIAGE_PUBLIC_UPDATE_COPY.retry}
-        </Button>
-      </div>
-    );
-  }
 
   return (
     <div ref={rootRef} className="flex flex-col h-full">
@@ -688,8 +455,8 @@ export function VocTriageScreen({
                       {...(panelDrafts !== undefined ? { panelDrafts } : {})}
                       ownWrites={ownWrites}
                       onAct={handleAct}
-                      onConfirmSuccess={handleConfirmSuccess}
-                      onUndoConfirm={handleUndoConfirm}
+                      {...(onConfirmSuccess !== undefined ? { onConfirmSuccess } : {})}
+                      {...(onUndoConfirm !== undefined ? { onUndoConfirm } : {})}
                       onOptimisticRemove={(id) => {
                         setPendingFocus(null);
                         setShown(null);
@@ -734,43 +501,6 @@ export function VocTriageScreen({
           }}
         />
       )}
-
-      {publicUpdateSession !== null && (
-        <Dialog
-          open={publicUpdateDialogOpen}
-          onOpenChange={(open) => {
-            if (!open) {
-              if (publicUpdateSession.composer?.dirty) {
-                const sessionId = publicUpdateSession.id;
-                setPublicUpdateSession((prev) =>
-                  prev?.id === sessionId ? { ...prev, discardConfirmationOpen: true } : prev,
-                );
-              } else {
-                closePublicUpdate(publicUpdateSession.id);
-              }
-            }
-          }}
-        >
-          <DialogContent data-testid="triage-public-update-dialog" className="max-w-3xl">
-            <DialogHeader>
-              <DialogTitle>{VOC_TRIAGE_PUBLIC_UPDATE_COPY.title}</DialogTitle>
-              <DialogDescription>{VOC_TRIAGE_PUBLIC_UPDATE_COPY.description}</DialogDescription>
-            </DialogHeader>
-            {publicUpdateContent}
-          </DialogContent>
-        </Dialog>
-      )}
-      <DirtyConfirmation
-        open={publicUpdateSession?.discardConfirmationOpen === true}
-        onConfirm={() => closePublicUpdate(publicUpdateSession?.id)}
-        onCancel={() => {
-          const sessionId = publicUpdateSession?.id;
-          if (sessionId === undefined) return;
-          setPublicUpdateSession((prev) =>
-            prev?.id === sessionId ? { ...prev, discardConfirmationOpen: false } : prev,
-          );
-        }}
-      />
     </div>
   );
 }

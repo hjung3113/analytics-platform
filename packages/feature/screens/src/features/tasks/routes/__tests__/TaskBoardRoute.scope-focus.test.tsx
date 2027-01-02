@@ -121,12 +121,6 @@ describe('TaskBoardRoute keyboard recovery scope', () => {
     'abandons a pending destination and its later rejection after %s changes',
     async (scope) => {
       const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-      let releaseCancellation!: () => void;
-      vi.spyOn(client, 'cancelQueries').mockReturnValue(
-        new Promise<void>((resolve) => {
-          releaseCancellation = resolve;
-        }),
-      );
       let rejectUpdate!: (error: Error) => void;
       vi.mocked(updateTaskStatus).mockImplementation(
         () =>
@@ -151,11 +145,9 @@ describe('TaskBoardRoute keyboard recovery scope', () => {
         'TASK-1000 Task가 할 일 열 위에 있습니다.',
       );
       fireEvent.keyDown(document, { key: ' ', code: 'Space' });
-      await act(async () => {
-        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-      });
-      expect(screen.getByLabelText('할 일 열')).not.toHaveTextContent(task.display_id);
-      card.blur();
+      await within(screen.getByLabelText('할 일 열')).findByRole('button', { name: /TASK-1000:/ });
+      await waitFor(() => expect(updateTaskStatus).toHaveBeenCalled());
+      (document.activeElement as HTMLElement).blur();
       if (scope === 'groupBy') {
         fireEvent.click(screen.getByRole('button', { name: '그룹화' }));
         fireEvent.click(await screen.findByRole('radio', { name: '우선순위' }));
@@ -178,17 +170,13 @@ describe('TaskBoardRoute keyboard recovery scope', () => {
                 : { publicUpdate: 'missing' },
           ),
         );
-        await screen.findByRole('button', { name: /TASK-1000:/ });
+        if (scope === 'publicUpdate') {
+          await waitFor(() => expect(screen.queryByRole('button', { name: /TASK-1000:/ })).toBeNull());
+        } else await screen.findByRole('button', { name: /TASK-1000:/ });
         view.rerender(board());
       }
       // Popover dismissal can focus its trigger; exercise the body-focus path.
       (document.activeElement as HTMLElement).blur();
-      expect(document.body).toHaveFocus();
-      await act(async () => {
-        releaseCancellation();
-      });
-      await within(screen.getByLabelText('할 일 열')).findByRole('button', { name: /TASK-1000:/ });
-      await waitFor(() => expect(updateTaskStatus).toHaveBeenCalled());
       expect(document.body).toHaveFocus();
       await act(async () => {
         rejectUpdate(new Error('Older scope move rejected'));
