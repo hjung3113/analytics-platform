@@ -512,6 +512,7 @@
     "platform/access": "platform-feature",
     "platform/admin": "platform-core",
     "platform/dashboard": "platform-feature",
+    "platform/dev-guide": "platform-feature",
     "platform/feature-admin": "platform-feature",
     "platform/findings": "platform-feature",
     "platform/home": "platform-core",
