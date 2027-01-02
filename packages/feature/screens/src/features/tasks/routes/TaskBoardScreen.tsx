@@ -805,8 +805,6 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
                         unknownActorLabel={unknownActorLabel}
                         enabled={statusGrouping}
                         isSaving={data.statusView.saving}
-                        waitingForColumn={(task) => statusGrouping && data.statusView.saving(task.id) &&
-                          data.statusView.status(task) !== column.key}
                       />
                     );
                   })}

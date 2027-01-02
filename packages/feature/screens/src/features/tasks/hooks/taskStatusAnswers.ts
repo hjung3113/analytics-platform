@@ -7,16 +7,14 @@ import { ApiError } from '../../../lib/api/types';
 import { hasFetchedAnswer, nextReadOrder, readProvenance, withdrawsRecord } from '../../../lib/query/read-retention';
 import { refreshSaveRead } from '../../../lib/query/use-save-frame';
 
-/** A Task as the server gave it, in a read or as the receipt of a save. `at` is the order in which that read or save started. */
+/** A Task as a read gave it. `at` is the order in which that read started. */
 type Answer = { task: TaskDto; at: number };
-type Save = { from: TaskStatus; status: TaskStatus; at: number };
+type Save = { from: TaskStatus; status: TaskStatus };
 
-/** Where a pressed Task may be drawn while no list of the board holds it. It lives for the session; only a refusal ends it. */
+/** A pressed Task, which is drawn also while no list of the board holds it. It lives for the session; only a refusal ends it. */
 export type Placement = {
-  /** The newest fields known. */
+  /** As the newest read or save receipt gave it. */
   task: TaskDto;
-  /** The columns it was known or drawn in, last one first. */
-  path: readonly TaskStatus[];
   /** The press. A failed save moved nothing, so it has none. */
   at?: number | undefined;
   /** When a list last left the Task out, and when the last exact read of it that ended had started. */
@@ -47,8 +45,6 @@ function readTasks(client: QueryClient, query: Query): Answer[] {
 function createStore(client: QueryClient) {
   const ownsSession = captureApiSession();
   const saving = new Map<string, Save>();
-  /** The last success, until a read carries its version or a newer one. */
-  const saved = new Map<string, Answer>();
   const placements = new Map<string, Placement>();
   const exactStarts = new WeakMap<Query, number>();
   const refusals = new Map<string, { error: ApiError; at: number }>();
@@ -65,13 +61,12 @@ function createStore(client: QueryClient) {
     if (placement) placements.set(id, { ...placement, ...change });
   }
 
-  /** A list that could hold a pressed Task answers without it. */
+  /** The list of a pressed Task's status answers without it: of the status last read and, during a save, of its target too. */
   function noteLeftOut({ queryKey }: Query, reads: Answer[]) {
     if (queryKey[1] !== 'board') return;
     const { status: column } = queryKey[2] as { status: TaskStatus | 'open' };
-    for (const [id, { path }] of placements) {
-      const drawn = saving.get(id)?.status ?? saved.get(id)?.task.status;
-      if (['open', ...path, drawn].includes(column) && !reads.some((read) => read.task.id === id)) {
+    for (const [id, { task }] of placements) {
+      if (['open', task.status, saving.get(id)?.status].includes(column) && !reads.some((read) => read.task.id === id)) {
         place(id, { leftOut: nextReadOrder() });
       }
     }
@@ -94,19 +89,14 @@ function createStore(client: QueryClient) {
       if (typeof id === 'string' && action.type !== 'success' && error instanceof ApiError &&
           (error.status === 403 || error.status === 404) && refusals.get(id)?.error !== error) {
         refusals.set(id, { error, at: nextReadOrder() });
-        saved.delete(id);
         placements.delete(id);
         queueMicrotask(() => { if (ownsSession()) refreshSaveRead(client, ['tasks', 'board']); });
       }
-      if (saved.size > 0 || placements.size > 0) {
+      if (placements.size > 0) {
         const reads = readTasks(client, query);
-        for (const read of reads) {
-          const { task } = read;
-          if (newest(saved.get(task.id), read) === read) saved.delete(task.id);
+        for (const { task } of reads) {
           const placement = placements.get(task.id);
-          if (placement && task.updated_at >= placement.task.updated_at) {
-            place(task.id, { task, path: [...new Set([task.status, ...placement.path])] });
-          }
+          if (placement && task.updated_at >= placement.task.updated_at) place(task.id, { task });
         }
         if (typeof id === 'string') {
           if (action.type === 'success' || (action.type === 'error' && !isCancelledError(action.error))) {
@@ -133,14 +123,16 @@ function createStore(client: QueryClient) {
 
   function view() {
     const reads = latestReads();
-    // A refusal ends what is drawn of a save. Its request stays open, and the Task stays busy, until it answers.
-    const moves = new Map<string, TaskStatus>([...saved].map(([id, { task }]) => [id, task.status]));
-    for (const [id, { status, at }] of saving) if (at > refusedAt(id)) moves.set(id, status);
     const pending = new Map(saving);
-    // `saved` leaves as soon as a read is newer, so a known move always names the status.
-    const status = (task: TaskDto) => moves.get(task.id) ?? (reads.get(task.id)?.task ?? task).status;
+    const placed: ReadonlyMap<string, Placement> = new Map(placements);
+    const status = (task: TaskDto) => {
+      const placement = placed.get(task.id);
+      // A refusal ends the placement, and with it what is drawn of a save. The Task stays busy until its request answers.
+      if (placement) return pending.get(task.id)?.status ?? placement.task.status;
+      return (reads.get(task.id)?.task ?? task).status;
+    };
     return {
-      placements: new Map(placements) as ReadonlyMap<string, Placement>,
+      placements: placed,
       saving: (id: string) => pending.has(id),
       status,
       /** Next exists while the Task has a step left. During a save that is asked of the status before the press. */
@@ -154,13 +146,11 @@ function createStore(client: QueryClient) {
     const { id } = task;
     const read = latestReads(id).get(id);
     if (!ownsSession() || saving.has(id) || (refusals.has(id) && !read)) return;
-    const known = newest(newest({ task, at: -1 }, read), saved.get(id))?.task;
+    const known = placements.get(id)?.task ?? newest({ task, at: -1 }, read)?.task;
     if (!known || known.status === target) return;
     const at = nextReadOrder();
-    saving.set(id, { from: known.status, status: target, at });
-    // The pressed card carries the column that draws it, which can be another one while the known status has no answer.
-    const path = [...new Set([known.status, task.status, ...(placements.get(id)?.path ?? [])])];
-    placements.set(id, { task: known, path, at, leftOut: 0, confirmed: 0 });
+    saving.set(id, { from: known.status, status: target });
+    placements.set(id, { task: known, at, leftOut: 0, confirmed: 0 });
     publish();
     return known;
   }
@@ -172,10 +162,8 @@ function createStore(client: QueryClient) {
     if (!save || !ownsSession()) return;
     saving.delete(id);
     if (version === undefined) place(id, { at: undefined });
-    if (version !== undefined && save.at > refusedAt(id)) {
-      const receipt = { task: { ...task, status: save.status, updated_at: version }, at: save.at };
-      if (newest(latestReads(id).get(id), receipt) === receipt) saved.set(id, receipt);
-      else saved.delete(id);
+    else if (version >= (placements.get(id)?.task.updated_at ?? '')) {
+      place(id, { task: { ...task, status: save.status, updated_at: version } });
     }
     publish();
   }

@@ -341,7 +341,7 @@ describe('useTaskStatusTransition board reconciliation', () => {
     const stays = { ...backlogTask, id: 'stays' } as const;
     let finish!: (error?: unknown) => void;
     updateTaskStatusMock.mockImplementationOnce(() => new Promise((resolve, reject) => {
-      finish = (error) => (error ? reject(error) : resolve({ ...backlogTask, status: 'todo' }));
+      finish = (error) => (error ? reject(error) : resolve({ ...backlogTask, status: 'todo', updated_at: '2026-12-01T00:00:00.000Z' }));
     }));
     let move!: Promise<unknown>;
     act(() => { move = result.current.mutation.mutateAsync({ task: backlogTask, status: 'todo' }).catch(() => undefined); });

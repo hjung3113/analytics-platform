@@ -77,15 +77,13 @@ export function projectStatusColumns(
     if (view.refused(id)) continue;
     const status = view.status(source.task);
     if (publicUpdate && status !== source.column && status !== 'released') continue;
-    // Without an answer for this search the column cannot draw the card, so it waits in the last one it passed.
-    const target = [status, source.column, ...(view.placements.get(id)?.path ?? [])].map((place) => place && answers.get(place))
-      .find((place) => place && (place.rows.has(id) || (place.column.data && place.column.at >= 0)));
+    const target = answers.get(status);
     if (!target) continue;
-    source.placement = target.column.status;
+    source.placement = status;
     if (target.rows.has(id)) continue;
-    target.incoming.push(projectTaskDetail(source.task, () => target.column.status));
+    target.incoming.push(projectTaskDetail(source.task, () => status));
     // A partial answer that started after the press may already count the card in its unread pages.
-    if (target.column.at <= (view.placements.get(id)?.at ?? -1) || !target.column.data?.pages.at(-1)?.page?.has_more) target.added++;
+    if (target.column.at < (view.placements.get(id)?.at ?? -1) || !target.column.data?.pages.at(-1)?.page?.has_more) target.added++;
   }
 
   return [...answers.values()].map(({ column, rows, incoming: items, added }) => {

@@ -914,7 +914,7 @@ describe('TaskBoardRoute', () => {
 
   it('refreshes the selected detail after moving a task from done to released', async () => {
     const doneTask = { ...task, status: 'done' as const };
-    const releasedTask = { ...doneTask, status: 'released' as const };
+    const releasedTask = { ...doneTask, status: 'released' as const, updated_at: '2026-12-31T00:00:00.000Z' };
     api.listTasks.mockImplementation(boardList([doneTask]));
     api.getTask
       .mockResolvedValueOnce({ ...doneTask, source: null })

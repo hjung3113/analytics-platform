@@ -1,5 +1,6 @@
 import { TASK_LINK_MISSING_MESSAGE } from '../../../../lib/copy/tasks';
 import { HOME_INBOX_COPY } from '../../../../lib/copy/home';
+import { TASK_BOARD_COPY } from '../../../../lib/copy/task-board';
 import { createFeatureQueryClient } from '../../../../lib/query/query-client';
 import { TaskBoardRoute } from '../../../../test/screen-host/features/tasks/routes/TaskBoardRoute';
 import type { ListTasksQuery, TaskDto, TaskStatus } from '@ap/feature-shared';
@@ -397,15 +398,29 @@ describe('bounded Task board (#1178)', () => {
     await waitFor(() => expect(cardsIn('backlog')).toHaveLength(1));
     model.hold(moving.id);
     await drag(moving, 'todo');
-    expect(cardsIn('backlog')).toHaveLength(1);
+    const standsInTodo = () => {
+      expect([cardsIn('backlog').length, cardsIn('todo').length]).toEqual([0, 1]);
+      expect(headerCount('backlog')).toHaveTextContent(/^0$/);
+      expect(headerCount('todo')).toHaveTextContent(/^—$/);
+    };
+    standsInTodo();
+    expect(within(column('todo')).getByText(TASK_BOARD_COPY.columnLoading)).toBeInTheDocument();
     await act(async () => release());
     await within(column('todo')).findByRole('button', { name: HOME_INBOX_COPY.retry });
+    standsInTodo();
     expect(model.patches.map(({ body }) => body)).toEqual([{ status: 'todo' }]);
     await drag(moving, 'doing');
     expect(model.patches).toHaveLength(1);
     await act(async () => model.holds.release.get(moving.id)?.(false));
     await waitFor(() => expect(client.isMutating()).toBe(0));
     expect(model.patches).toHaveLength(1);
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    standsInTodo();
+    model.holds.failColumn.clear();
+    fireEvent.click(within(column('todo')).getByRole('button', { name: HOME_INBOX_COPY.retry }));
+    await waitFor(() => expect(headerCount('todo')).toHaveTextContent(/^1$/));
+    expect(cardsIn('todo')).toHaveLength(1);
+    expect(within(column('todo')).queryByRole('button', { name: HOME_INBOX_COPY.retry })).not.toBeInTheDocument();
     await drag({ ...moving, status: 'todo' }, 'doing');
     await waitFor(() => expect(model.patches.map(({ body }) => body)).toEqual([
       { status: 'todo' }, { status: 'doing' },
@@ -428,10 +443,13 @@ describe('bounded Task board (#1178)', () => {
       (query) => (query.queryKey[2] as { q?: string; status: string }).q === 'Matching' &&
         (query.queryKey[2] as { status: string }).status === 'backlog' && query.state.status === 'success',
     )).toBe(true));
-    expect(cardsIn('backlog')).toHaveLength(1);
-    expect(cardsIn('todo')).toHaveLength(0);
+    expect(cardsIn('backlog')).toHaveLength(0);
+    expect(cardsIn('todo')).toHaveLength(1);
+    expect(headerCount('todo')).toHaveTextContent(/^1$/);
     await act(async () => release());
-    await waitFor(() => expect(cardsIn('todo')).toHaveLength(1));
+    await waitFor(() => expect(client.isFetching({ queryKey: ['tasks', 'board'] })).toBe(0));
+    expect(cardsIn('todo')).toHaveLength(1);
+    expect(headerCount('todo')).toHaveTextContent(/^1$/);
     expect(cardsIn('backlog')).toHaveLength(0);
     await act(async () => model.holds.release.get(moving.id)?.(false));
   });
@@ -583,10 +601,10 @@ describe('bounded Task board (#1178)', () => {
         },
       };
     }
-    const expectBoard = (expected: Partial<Record<TaskStatus, number>>) => {
+    const expectBoard = (expected: Partial<Record<TaskStatus, number>>, unanswered: TaskStatus[] = []) => {
       for (const status of STATUSES) {
         expect([status, cardsIn(status).length, headerCount(status)?.textContent])
-          .toEqual([status, expected[status] ?? 0, String(expected[status] ?? 0)]);
+          .toEqual([status, expected[status] ?? 0, unanswered.includes(status) ? '—' : String(expected[status] ?? 0)]);
       }
     };
 
@@ -654,7 +672,7 @@ describe('bounded Task board (#1178)', () => {
       expectBoard({ todo: 1 });
     });
 
-    it.each(['drag', 'Next'])('C17 keeps the card through a second press from its fallback column: %s', async (surface) => {
+    it.each(['drag', 'Next'])('C17 keeps the card through a second press while neither column has answered: %s', async (surface) => {
       const moving = makeTask('backlog');
       const stays = makeTask('backlog');
       const destinations = gate();
@@ -663,19 +681,18 @@ describe('bounded Task board (#1178)', () => {
       await read('backlog');
       await reply.open();
       await settle();
-      expect(cardsIn('backlog')).toHaveLength(2);
+      expectBoard({ backlog: 1, todo: 1 }, ['todo', 'doing']);
       const saved = moving.updated_at;
       model.hold(moving.id);
-      if (surface === 'drag') await drag({ ...moving, status: 'backlog' }, 'doing');
+      if (surface === 'drag') await drag(moving, 'doing');
       else fireEvent.click(screen.getByRole('button', { name: '다음 상태로 이동' }));
       await settle();
       expect(model.patches.at(-1)).toEqual({ id: moving.id, body: { status: 'doing' } });
       expect(model.versions.at(-1)).toBe(saved);
-      expect(cardsIn('backlog')).toHaveLength(2);
-      expect(headerCount('backlog')).toHaveTextContent(/^2$/);
+      expectBoard({ backlog: 1, doing: 1 }, ['todo', 'doing']);
       await act(async () => model.holds.release.get(moving.id)?.(false));
       await settle();
-      expect(cardsIn('backlog')).toHaveLength(2);
+      expectBoard({ backlog: 1, doing: 1 }, ['todo', 'doing']);
       model.holds.read.clear();
       await destinations.open();
       await settle();
@@ -765,16 +782,14 @@ describe('bounded Task board (#1178)', () => {
       expectBoard({ todo: 1 });
     });
 
-    it('C17 keeps and counts the card in its source column while the destination has no first answer', async () => {
+    it('C17 keeps the card in its destination while that column has no first answer', async () => {
       const moving = makeTask('backlog');
       const destination = gate();
       const { model, read, commit } = await start([moving], {}, destination.wait);
       const reply = await commit(moving, 'todo');
       await read('backlog');
       await settle();
-      expect(cardsIn('backlog')).toHaveLength(1);
-      expect(headerCount('backlog')).toHaveTextContent(/^1$/);
-      expect(cardsIn('todo')).toHaveLength(0);
+      expectBoard({ todo: 1 }, ['todo']);
       model.holds.read.delete('todo');
       await destination.open();
       await reply.open();
@@ -827,6 +842,7 @@ describe('bounded Task board (#1178)', () => {
       for (const status of ['backlog', 'todo', 'doing'] as const) await read(status);
       await settle();
       expect(model.detailReads).toHaveLength(0);
+      // The server has done the write, and the save still waits for its answer.
       await act(async () => model.holds.release.get(moving.id)?.(false));
       const exact = gate();
       model.holds.detail = exact.wait;
@@ -841,11 +857,82 @@ describe('bounded Task board (#1178)', () => {
       await settle();
       // The answers that came while it ran share one more read.
       expect(model.detailReads).toHaveLength(2);
-      // A column the Task was never in says nothing about it.
+      // A column the Task is not in says nothing about it, and after the save neither does the one it came from.
       await read('doing');
       await settle();
       expect(model.detailReads).toHaveLength(2);
+      await reply.open();
+      await read('backlog');
+      await settle();
+      expect(model.detailReads).toHaveLength(2);
       expectBoard({ todo: 1 });
+    });
+
+    it('C22 follows a colleague into a column without an answer, and its omission asks once', async () => {
+      const moving = makeTask('backlog');
+      const doing = gate();
+      const { model, read, commit } = await start(
+        [moving, makeTask('review', { primary_managed_system_id: OTHER_MS })], {}, doing.wait, ['doing']);
+      const reply = await commit(moving, 'todo');
+      expectBoard({ todo: 1, review: 1 }, ['doing']);
+      model.holds.read.set('todo', gate().wait);
+      moving.status = 'doing';
+      moving.updated_at = '2026-09-01T00:00:00.000Z';
+      await read('backlog');
+      await settle();
+      // During the save the card stands in its target; then its exact answer is the newest.
+      expect(model.detailReads).toEqual([moving.id]);
+      expectBoard({ todo: 1, review: 1 }, ['doing']);
+      await reply.open();
+      await settle();
+      expectBoard({ doing: 1, review: 1 }, ['doing']);
+      model.grants.delete(MS);
+      await read('backlog');
+      await settle();
+      expect(model.detailReads).toEqual([moving.id]);
+      expectBoard({ doing: 1, review: 1 }, ['doing']);
+      // The first read of Doing started before the move, so it leaves the Task out.
+      await doing.open();
+      await settle();
+      expect(model.detailReads).toEqual([moving.id, moving.id]);
+      expectBoard({ review: 1 });
+    });
+
+    it('C22 keeps a card that the drawer Select moves from a column without an answer, when the save fails', async () => {
+      const moving = makeTask('doing');
+      const todo = gate();
+      const { model, read, readExact } = await start(
+        [moving, makeTask('backlog', { primary_managed_system_id: OTHER_MS })], { selectedParam: moving.id }, todo.wait);
+      moving.status = 'todo';
+      moving.updated_at = '2026-09-01T00:00:00.000Z';
+      await readExact(moving.id);
+      await settle();
+      expectBoard({ todo: 1, backlog: 1 }, ['todo']);
+      model.hold(moving.id);
+      const select = screen.getByRole('combobox', { name: '상태' });
+      expect(select).toHaveTextContent(TASK_STATUS_LABELS.todo);
+      select.focus();
+      await userEvent.setup().keyboard('{Enter}{ArrowUp}{Enter}');
+      await settle();
+      expect(model.patches).toEqual([{ id: moving.id, body: { status: 'backlog' } }]);
+      expect(model.versions).toEqual([moving.updated_at]);
+      expectBoard({ backlog: 2 }, ['todo']);
+      await read('doing');
+      await settle();
+      expectBoard({ backlog: 2 }, ['todo']);
+      await act(async () => model.holds.release.get(moving.id)?.(true));
+      await settle();
+      expectBoard({ todo: 1, backlog: 1 }, ['todo']);
+      model.holds.read.delete('todo');
+      await todo.open();
+      await settle();
+      expectBoard({ todo: 1, backlog: 1 });
+      const before = model.detailReads.length;
+      model.grants.delete(MS);
+      await read('todo');
+      await settle();
+      expect(model.detailReads.slice(before)).toEqual([moving.id]);
+      expectBoard({ backlog: 1 });
     });
 
     it('keeps the card when the exact read fails without an answer, and asks no more than its retry', async () => {
