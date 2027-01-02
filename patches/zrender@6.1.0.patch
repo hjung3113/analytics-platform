@@ -1,5 +1,5 @@
 diff --git a/lib/contain/text.js b/lib/contain/text.js
-index f84c00e..7059586 100644
+index f84c00e..c27ac77 100644
 --- a/lib/contain/text.js
 +++ b/lib/contain/text.js
 @@ -16,7 +16,7 @@ export function ensureFontMeasureInfo(font) {
@@ -24,7 +24,7 @@ index f84c00e..7059586 100644
 +    return fontMeasureInfo.stWideCharWidth;
 +}
 +// Read from the start of the font up to its size: style, variant and weight, then the size in px. 0 for any font that does not read so.
-+var FONT_SIZE = /^\s*(?:(?:normal|italic|oblique|small-caps|bold|bolder|lighter|\d{3})\s+)*(\d*\.?\d+)px[\s/]/i;
++var FONT_SIZE = /^\s*(?:(?:normal|italic|oblique|small-caps|bold|bolder|lighter|\d+(?:\.\d+)?)\s+)*(\d*\.?\d+)px[\s/]/i;
 +function absoluteFontSize(font) {
 +    var size = FONT_SIZE.exec(font);
 +    return size ? +size[1] : 0;

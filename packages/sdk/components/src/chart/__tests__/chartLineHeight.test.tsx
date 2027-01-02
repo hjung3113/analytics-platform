@@ -49,6 +49,8 @@ describe('the height of a line', () => {
     ['normal 700 .5px/20px "Some Face"', 0.5],
     ['italic 12px/1.4 Face', 12],
     ['bold 12px / 20px Face', 12],
+    ['99 12px Face', 12],
+    ['450.5 12px Face', 12],
     // The size is not in px: the engine measures as it always did.
     ['1em "99px Demo", sans-serif', PROBE_WIDTH],
     ['1em/20px Demo', PROBE_WIDTH],
@@ -77,5 +79,11 @@ describe('the height of a line', () => {
   it.each(['1em/20px sans-serif', '1em / 20px sans-serif'])('keeps both lines of a label whose font is %s', async font => {
     widthOf = uneven;
     expect(await drawnText({ text: 'A\nB', font, width: 100, height: 18, lineOverflow: 'truncate' })).toEqual(['A', 'B']);
+  });
+
+  it('takes the size of a font the engine writes from its own options, for any numeric weight', async () => {
+    widthOf = text => text === PROBE ? 13 : 7;
+    expect(await drawnText({ text: 'A\nB', fontFamily: 'sans-serif', fontWeight: 1000, fontSize: 12, width: 100, height: 24, lineOverflow: 'truncate' })).toEqual(['A', 'B']);
+    expect(asked.filter(([text]) => text === PROBE)).toEqual([]);
   });
 });
