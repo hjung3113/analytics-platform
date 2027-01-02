@@ -10,7 +10,7 @@ import { ChartBoundsLegend } from './ChartBoundsLegend';
 import type { BoundProjection } from './chartBounds';
 import { CHART_MARKS, MIN_MAX_DASH, MIN_MAX_OUTLINE_WIDTH, MIN_MAX_TOKENS } from './chartMarks';
 import type { ChartStatus } from './chartStatus';
-import { CHART_LEGEND_GAPS, CHART_LEGEND_ITEM, CHART_LEGEND_ROW, ChartLegendLabel, ChartLegendSample, ChartStatusLegend } from './ChartStatusLegend';
+import { CHART_LEGEND_GAPS, CHART_LEGEND_ITEM, CHART_LEGEND_LINE_GAP, CHART_LEGEND_ROW, ChartLegendLabel, ChartLegendSample, ChartStatusLegend } from './ChartStatusLegend';
 import { ChartUnitLine } from './ChartUnitLine';
 import { withUnit, type UnitPart } from './chartUnit';
 import { strokeToken, token } from './EChart';
@@ -109,7 +109,7 @@ export function FrameLegend({
   </span> : null;
   if (chrome !== 'standard' && legend === false && !categoryValueMarkLegend && !minMaxLegend) return <ChartUnitLine parts={unitParts} reserve={unitReserved} compact={compact} place="row" />;
   const unit = <ChartUnitLine parts={unitParts} reserve={unitReserved} compact={compact} place={side && chrome === 'standard' ? 'stack' : 'wrap'} />;
-  if (chrome !== 'standard') return <div role="group" aria-label={m('chartLegend')} className={cn('px-4 pt-2', showPeriodGroups ? 'flex flex-col gap-1' : CHART_LEGEND_ROW)}>
+  if (chrome !== 'standard') return <div role="group" aria-label={m('chartLegend')} className={cn('px-4 pt-2', showPeriodGroups ? cn('flex flex-col', CHART_LEGEND_LINE_GAP) : CHART_LEGEND_ROW)}>
       {unit}
       {legend !== false && <>
         {/* eslint-disable-next-line shadcn/no-inline-styles -- legend column count depends on the visible period groups at runtime */}

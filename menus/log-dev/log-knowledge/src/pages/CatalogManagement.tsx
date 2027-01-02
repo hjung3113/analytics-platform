@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Plus } from 'lucide-react';
 import type { CatalogPageParams } from '../endpoints';
 import { isUuid, menuPermission, type EndpointSpec } from '@ap/contracts';
 import { useI18n, useMenuQuery, usePlatform } from '@ap/kernel';
 import { ManagementLayout, PageKeyWarning, QueryView, PlatformPage, usePageKeyRules } from '@ap/components';
-import { Button, Tabs, TabsList, TabsTrigger } from '@ap/ui';
+import { Button, Tabs, TabsContent, TabsList, TabsTrigger } from '@ap/ui';
 import { CATALOG_TABS, DEFAULT_TAB, PROJECT_MODEL_CREATE, defaultFilterParams, isCatalogTab, isFocusValue, tabOf, tabPatch, type CatalogKind, type CatalogRow } from './catalogModel';
 import { catalogMessages as c, TAB_LABEL_TEXT } from '../messages';
 import { CatalogDrawer } from './CatalogDrawer';
@@ -36,16 +36,17 @@ function CatalogTotalNotice({ kind }: { kind: CatalogKind }) {
 }
 
 /** `revision` re-reads only the counts: the tab triggers stay mounted, so a save never takes focus from a tab. */
-function CatalogTabs({ kind, revision, onChange }: { kind: CatalogKind; revision: number; onChange: (next: string) => void }) {
+function CatalogTabs({ kind, revision, onChange, children }: { kind: CatalogKind; revision: number; onChange: (next: string) => void; children: ReactNode }) {
   const { tx } = useI18n();
-  return <>
-    <Tabs value={kind} onValueChange={onChange}>
-      <TabsList aria-label={tx(c.tabList)}>
+  return <Tabs value={kind} onValueChange={onChange}>
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 *:min-w-0">
+      <div><TabsList aria-label={tx(c.tabList)}>
         {CATALOG_TABS.map(id => <TabsTrigger key={id} value={id}>{tx(TAB_LABEL_TEXT[id])}<CatalogTotal key={revision} kind={id} /></TabsTrigger>)}
-      </TabsList>
-    </Tabs>
-    {CATALOG_TABS.map(id => <CatalogTotalNotice key={`${id}:${revision}`} kind={id} />)}
-  </>;
+      </TabsList></div>
+      {CATALOG_TABS.map(id => <CatalogTotalNotice key={`${id}:${revision}`} kind={id} />)}
+      {CATALOG_TABS.map(id => <TabsContent key={id} value={id} tabIndex={-1} className="mt-0">{id === kind && children}</TabsContent>)}
+    </div>
+  </Tabs>;
 }
 
 // One number per catalog mount, for the kept-page key (#2380).
@@ -104,10 +105,9 @@ export default function CatalogManagement() {
     if (rawTab === null && !hasFilter && rawQ === null) setPage({ tab: DEFAULT_TAB, filter: defaultFilterParams() }, { replace: true });
   }, [rawTab, hasFilter, rawQ, setPage]);
 
-  const body = keys.invalid || kind === null ? <PageKeyWarning sentences={keys.sentences} onRecover={keys.recover} /> : <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 *:min-w-0">
-    <CatalogTabs revision={revision} kind={kind} onChange={next => { if (isCatalogTab(next)) setPage(tabPatch({ tab: next, filter: defaultFilterParams() })); }} />
+  const body = keys.invalid || kind === null ? <PageKeyWarning sentences={keys.sentences} onRecover={keys.recover} /> : <CatalogTabs revision={revision} kind={kind} onChange={next => { if (isCatalogTab(next)) setPage(tabPatch({ tab: next, filter: defaultFilterParams() })); }}>
     <CatalogTable key={`${kind}:${revision}`} kind={kind} onImport={kind === 'software' ? undefined : startImport} q={q} focus={continueRegistration ? 'new' : focus} rowsRef={rowsRef} options={options} labels={options.labels} rememberLinkLabel={options.rememberLinkLabel} cacheKey={`log-knowledge-catalog:${mountKey}:${kind}:${revision}`} />
-  </div>;
+  </CatalogTabs>;
   return <PlatformPage description={tx(c.description)}
     primaryAction={kind && !importing && <Button type="button" size="sm" onClick={() => setPage({ focus: 'new' })}><Plus className="size-3.5" aria-hidden />{tx(c.add(tx(TAB_LABEL_TEXT[kind])))}</Button>}>
     {importing ? <ImportWizard onExit={() => { setImporting(false); written(); }} /> : <ManagementLayout table={body}

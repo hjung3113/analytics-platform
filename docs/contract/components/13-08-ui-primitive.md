@@ -7,6 +7,10 @@ shadcn/ui + Radix 조합은 [04 프론트엔드 기술 스택](../../architectur
 
 `InfoTip`(`@ap/ui`): props `{ label: string; children: ReactNode; descriptionId?: string }`. 24px ⓘ 버튼(`<button type="button" aria-label={label}>`)이고, hover·포커스로 tooltip(`TooltipContent portal size="sm"`, 최대 18rem)이 열리며 Esc로 닫힌다. 같은 글은 늘 있는 `sr-only` 설명 칸(`div`라 목록 같은 블록 설명도 올바르게 담는다) 하나에 두고 버튼이 `aria-describedby`로 가리킨다(`descriptionId`를 주면 그 id, 섹션도 같은 칸을 가리킬 수 있다). 정적 안내 문장에만 쓴다: 경고·부분 데이터·미완료 상태·권한 안내·상태 배지는 ⓘ로 숨기지 않고 보이는 글로 둔다(첫 화면 점검 원칙). 표 툴바 ⓘ(`ToolbarDescription`)는 이 조각에 기본 라벨 「설명」만 채운다. 차트 머리의 ⓘ(compact 차트의 `description`, 라벨 「차트 설명」)와 `LaneTimeline`의 「조작 방법」 ⓘ도 이 조각이다.
 
+긴 정적 안내는 열린 안내 안에서 스크롤된다. 포커스는 버튼을 떠나지 않는다. 안내가 창보다 길면 버튼에서 누른 ↑·↓, Page Up·Page Down, Home·End가 안내를 스크롤한다. 여닫는 규칙은 짧은 안내와 같아, 포인터가 떠나거나 다른 안내가 열리면 닫히고 버튼에서 Enter를 누르면 다시 열린다.
+
+`TabsTrigger`가 가리키는 `TabsContent`는 비활성일 때에도 DOM에 둔다. 패널 없는 `ListTabs`는 호출자가 `controlsId`로 실제 패널을 연결할 때만 `aria-controls`를 단다.
+
 `FocusTooltip`(`@ap/ui`)은 컨트롤이 속한 문서에서 누른 Tab, Shift+Tab, 방향키, Home, End가 키보드 포커스를 옮길 때 이름표를 바로 연다. 닫힌 팝업에서 돌아온 포커스, 코드가 따로 옮긴 포커스, 다른 창에서 돌아오거나 문서 밖에서 Tab으로 들어올 때의 포커스에는 이름표가 닫힌 채로 남는다. 포커스가 떠나거나 Esc를 누르면 이름표가 닫힌다. 마우스에는 네이티브 `title`을 쓴다.
 
 `IconButton`(`@ap/ui`)은 이름표가 있는 아이콘 버튼이다. `Button`을 직접 그리며 `variant`와 `size`는 같은 값을 쓴다. `label`이 언제나 접근 가능한 이름이다. `aria-label`, `aria-labelledby`, `title`, `asChild`, `disabled`, `loading`은 받지 않는다. 메뉴나 팝오버를 열 때는 `<DropdownMenuTrigger asChild><IconButton … /></DropdownMenuTrigger>`처럼 트리거를 바깥에 둔다.

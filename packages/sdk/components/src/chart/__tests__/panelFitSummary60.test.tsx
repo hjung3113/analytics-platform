@@ -27,6 +27,9 @@ const TOOLBAR = 32;
 const LINE = 20;
 const ENTRY = 100;
 const SIDE_GAP = 4;
+let legendRow = LINE;
+let legendGap = 0;
+let sideGap = SIDE_GAP;
 let rampHeight = 24;
 const panel = { width: 550, height: 170 };
 
@@ -65,27 +68,31 @@ function rectOf(element: Element): DOMRect {
   if (element.hasAttribute('data-fill-popover-trigger')) return new DOMRect(0, 0, 60, 32);
   if (part === 'instead') return new DOMRect(0, 0, width, 36);
   if (part === 'slack') return new DOMRect(0, 0, width, (element as HTMLElement).style.height === 'auto' ? LINE : 36);
-  if (part === 'legend') return new DOMRect(0, 0, width, own || Math.ceil(inFlow(element).length / perLine()) * LINE + 8);
+  if (part === 'legend') {
+    const rows = Math.ceil(inFlow(element).length / perLine());
+    const naturalH = rows ? rows * legendRow + (rows - 1) * legendGap + 8 : 0;
+    return new DOMRect(0, 0, width, own || naturalH);
+  }
   if (part === 'side') {
     const items = inFlow(element);
-    const heightOf = (item: Element) => item.querySelector('[data-heatmap-step]') ? rampHeight : LINE;
-    const naturalH = items.length ? items.reduce((sum, item) => sum + heightOf(item), 0) + (items.length - 1) * SIDE_GAP + 8 : 0;
+    const heightOf = (item: Element) => item.querySelector('[data-heatmap-step]') ? rampHeight : legendRow;
+    const naturalH = items.length ? items.reduce((sum, item) => sum + heightOf(item), 0) + (items.length - 1) * sideGap + 8 : 0;
     return new DOMRect(0, 0, 128, own || naturalH);
   }
   if (part === 'table') return new DOMRect(0, 0, width, 600);
   const legendList = element.closest('[data-fill-part="legend"]');
   if (legendList && legendList !== element) {
     const at = inFlow(legendList).indexOf(element);
-    if (at >= 0) return new DOMRect((at % perLine()) * ENTRY, 4 + Math.floor(at / perLine()) * LINE, ENTRY - 10, LINE);
+    if (at >= 0) return new DOMRect((at % perLine()) * ENTRY, 4 + Math.floor(at / perLine()) * (legendRow + legendGap), ENTRY - 10, legendRow);
   }
   const sideList = element.closest('[data-fill-part="side"]');
   if (sideList && sideList !== element) {
     const items = inFlow(sideList);
     const at = items.indexOf(element);
     if (at >= 0) {
-      const heightOf = (item: Element) => item.querySelector('[data-heatmap-step]') ? rampHeight : LINE;
+      const heightOf = (item: Element) => item.querySelector('[data-heatmap-step]') ? rampHeight : legendRow;
       let top = 4;
-      for (let i = 0; i < at; i += 1) top += heightOf(items[i]!) + SIDE_GAP;
+      for (let i = 0; i < at; i += 1) top += heightOf(items[i]!) + sideGap;
       return new DOMRect(8, top, 112, heightOf(element));
     }
   }
@@ -98,7 +105,7 @@ function rectOf(element: Element): DOMRect {
 const observers = new Set<() => void>();
 let sheet: HTMLStyleElement;
 beforeEach(() => {
-  observers.clear(); plot = undefined; panel.width = 550; panel.height = 170; rampHeight = 24;
+  observers.clear(); plot = undefined; panel.width = 550; panel.height = 170; rampHeight = 24; legendRow = LINE; legendGap = 0; sideGap = SIDE_GAP;
   sheet = document.head.appendChild(document.createElement('style'));
   sheet.textContent = '*{margin:0;padding:0}.contents{display:contents}.hidden,[hidden]{display:none!important}.absolute,.sr-only{position:absolute}.max-h-20{max-height:80px}[data-fill-part="legend"],[data-fill-part="side"]{padding-bottom:4px;padding-left:8px;padding-top:4px}';
   setChartTextMeasurer(text => text.length * 6);
@@ -418,6 +425,65 @@ describe('FIX6-2: legends show whole items only, behind +N, with no internal scr
     const moreBtn = screen.getByRole('button', { name: /범례 모두 보기/ });
     expect(moreBtn).toHaveTextContent(/^\+\d+$/);
     expect(Number.parseFloat(legend.style.height)).toBeLessThanOrEqual(80);
+  });
+
+  it('uses the 24px row pitch (16px row + 8px gap) for the 80px cap: keeps 3 whole rows (72px), places +N after them, and opens hidden keys (#4694)', async () => {
+    legendRow = 16;
+    legendGap = 8;
+    const seven = Array.from({ length: 7 }, (_, i) => ({ id: `s${i}`, label: `항목 ${i + 1}`, value: 10 + i }));
+    await mount(chart({ kind: 'donut', slices: seven }), 180, 320);
+    const legend = document.querySelector<HTMLElement>('[data-fill-part="legend"]')!;
+    // With 16px rows, 8px gap and 4px top/bottom padding: 3 rows = 72px <= 80px, 4 rows = 96px > 80px.
+    expect(Number.parseFloat(legend.style.height)).toBe(72);
+    expect(legend.className).not.toContain('overflow-y-auto');
+    expect(legend.className).toContain('overflow-hidden');
+    const hiddenItems = legend.querySelectorAll('[data-legend-hidden]');
+    expect(hiddenItems.length).toBeGreaterThan(0);
+    const moreBtn = screen.getByRole('button', { name: /범례 모두 보기/ });
+    expect(moreBtn).toHaveTextContent(`+${hiddenItems.length}`);
+    // +N sits inside the legend box right after the last visible item (no internal scroll).
+    expect(legend.contains(moreBtn)).toBe(true);
+    const visibleItems = [...legend.children].filter(el => el.tagName !== 'BUTTON' && !el.hasAttribute('data-legend-hidden'));
+    const lastVisible = visibleItems.at(-1)!;
+    expect(lastVisible.compareDocumentPosition(moreBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The button stands behind the last key of the third row, in that row.
+    expect(lastVisible.getBoundingClientRect()).toMatchObject({ top: 52, right: 90 });
+    expect(moreBtn).toHaveStyle({ top: '52px', left: '98px', height: '16px' });
+    fireEvent.click(moreBtn);
+    const dialog = await screen.findByRole('dialog', { name: '범례' });
+    for (const hiddenItem of hiddenItems) {
+      expect(within(dialog).getByText(hiddenItem.textContent!)).toBeInTheDocument();
+    }
+  });
+
+  it('uses the 24px row pitch (16px row + 8px gap) for side legends: keeps whole rows, places +N after them, and opens hidden keys (#4694)', async () => {
+    legendRow = 16;
+    sideGap = 8;
+    const seven = Array.from({ length: 7 }, (_, i) => ({ id: `s${i}`, label: `항목 ${i + 1}`, value: 10 + i }));
+    await mount(chart({ kind: 'donut', slices: seven }, { legendPlacement: 'side' }), 550, 170);
+    const side = document.querySelector<HTMLElement>('[data-fill-part="side"]')!;
+    expect(side.className).not.toContain('overflow-y-auto');
+    expect(side.className).toContain('overflow-hidden');
+    const hiddenItems = side.querySelectorAll('[data-legend-hidden]');
+    expect(hiddenItems.length).toBeGreaterThan(0);
+    const moreBtn = screen.getByRole('button', { name: /범례 모두 보기/ });
+    expect(moreBtn).toHaveTextContent(`+${hiddenItems.length}`);
+    // Shown items are whole rows on a 24px pitch with 4px top/bottom padding; +N follows them inside side.
+    expect(side.contains(moreBtn)).toBe(true);
+    const visibleItems = inFlow(side).filter(el => !el.contains(moreBtn) && !el.hasAttribute('data-legend-hidden'));
+    // Whole rows stay visible before +N; hidden items carry data-legend-hidden and match the +N count.
+    expect(visibleItems.length).toBeGreaterThan(0);
+    expect(visibleItems.length + hiddenItems.length).toBe(inFlow(side).filter(el => !el.contains(moreBtn)).length);
+    const lastVisible = visibleItems.at(-1)!;
+    expect(lastVisible.compareDocumentPosition(moreBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The button has the row after the last key: one 24px pitch lower.
+    expect(lastVisible.getBoundingClientRect()).toMatchObject({ top: 52, left: 8 });
+    expect(moreBtn).toHaveStyle({ top: '76px', left: '8px', height: '16px' });
+    fireEvent.click(moreBtn);
+    const dialog = await screen.findByRole('dialog', { name: '범례' });
+    for (const hiddenItem of hiddenItems) {
+      expect(within(dialog).getByText(hiddenItem.textContent!)).toBeInTheDocument();
+    }
   });
 });
 

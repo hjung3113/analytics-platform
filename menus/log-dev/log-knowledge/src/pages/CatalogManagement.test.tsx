@@ -83,6 +83,16 @@ it('uses the small page action with a leading plus for model registration', asyn
 });
 
 describe('catalog management URL state', () => {
+  it('connects each catalog tab to a panel and places the table in the active one', async () => {
+    mount(`&tab=model${activeOnly()}`);
+    await screen.findByText('A-100', {}, slow);
+    for (const tab of screen.getAllByRole('tab')) {
+      const panel = document.getElementById(tab.getAttribute('aria-controls') ?? '');
+      expect(panel?.getAttribute('role')).toBe('tabpanel');
+      expect(panel?.getAttribute('aria-labelledby')).toBe(tab.id);
+    }
+    expect(Boolean(await within(screen.getByRole('tabpanel', { name: /모델/ })).findByText('A-100', {}, slow))).toBe(true);
+  });
   it('a bare address opens 모델 with 상태 활성, and the filter goes to the server', async () => {
     mount('');
     await screen.findByText('A-100', {}, slow);

@@ -545,7 +545,7 @@ jobs:
     name: Platform test (${{ matrix.label }})
     needs: changes
     if: ${{ !cancelled() }}
-    # ARM64: three paired cold runs took 3-31 % less test time per shard than x64, a projected 10-14 % shorter test wait per PR (#5083).
+    # ARM64: three paired cold runs took 3-31 % less test time per shard than x64, a projected 14 % shorter longest job per run on average, 2 % at worst (#5083).
     # PRs and main share it because each skips what the other passed; RUNNER_ARCH in turbo's globalEnv keeps a pass from counting on
     # another architecture. Build, server integration and E2E stay on x64.
     runs-on: ubuntu-24.04-arm

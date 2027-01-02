@@ -198,7 +198,7 @@ export function ListTabs({
                       value={tab.value}
                       disabled={tab.disabled}
                       {...(tab.id !== undefined ? { id: tab.id } : {})}
-                      {...(tab.controlsId !== undefined ? { 'aria-controls': tab.controlsId } : {})}
+                      aria-controls={tab.controlsId}
                       {...(tab.testId !== undefined ? { 'data-testid': tab.testId } : {})}
                       {...(tab.tip !== undefined ? { title: tab.tip } : {})}
                       className={cn(

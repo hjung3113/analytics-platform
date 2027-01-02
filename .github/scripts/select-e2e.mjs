@@ -28,6 +28,7 @@
 //   the area that keeps focus, the VOC focus handover hook, the three screens the spec opens and what makes their controls leave (select, cursor paging, issue table, triage controller) → also screen-focus (#4819)
 //   FocusTooltip and the shared name-tag focus rule → also contract-live-tabs (#5078)
 //   shared popup focus and DetailDrawer.tsx → also dialog-focus (#4968, #5065)
+//   axe-audited sources (#4694) → their guard specs (hw-time, mcc-highlight-tabs, eqv-studio, features-log-explorer)
 //   packages/sdk/shell/src/, packages/host/app-host/src/ and apps/platform-web/ → also the base-path run: it alone checks what a cold open
 //     downloads from a built app, and this code decides that (#4443)
 //     (none of these source rules counts __tests__/, __fixtures__/, *.test.* or *.md; the fixture folders named for geometry count whole)
@@ -93,6 +94,11 @@ const WATCHED = [
   // #4971: the document-wide focus-home arbiter affects screen, drawer and dialog focus recovery alike.
   { path: /^packages\/sdk\/ui\/src\/focusHome\.ts$/, specs: ['dialog-focus.spec.ts', 'drawer-focus.spec.ts', 'screen-focus.spec.ts'] },
   { path: /^packages\/sdk\/ui\/src\/components\/(?:shadcn\/tooltip\.tsx|nameTagFocus\.ts)$/, specs: ['contract-live-tabs.spec.ts'] },
+  // #4694: source-only changes to axe-audited surfaces select their guard specs.
+  { path: /^packages\/(?:sdk\/ui\/src\/(?:panel\/InfoTip|components\/shadcn\/tooltip)|sdk\/components\/src\/chart\/(?:Timeline|timeline\/TimelineTools))\.tsx$/, specs: ['mcc-highlight-tabs.spec.ts'] },
+  { path: /^packages\/sdk\/components\/src\/chart\/(?:analysisChartFrameParts|ChartInteractionToolbar|FrameLegend|ChartStatusLegend)\.tsx$/, specs: ['hw-time.spec.ts'] },
+  { path: /^packages\/eqv\/renderer\/src\/(?:scene\.ts|TopViewer\.tsx)$/, specs: ['eqv-studio.spec.ts'] },
+  { path: /^(?:menus\/log-dev\/log-analysis\/src\/pages\/LogExplorer|packages\/sdk\/ui\/src\/components\/shadcn\/tabs)\.tsx$/, specs: ['features-log-explorer.spec.ts'] },
   { path: /^packages\/sdk\/ui\/src\/(?:useFocusHome|components\/shadcn\/popover)\.tsx?$/, specs: ['drawer-focus.spec.ts'] },
   // #4968 and #5065: shared popup focus, and the drawer that must not claim focus from a modal dialog.
   { path: /^packages\/sdk\/(?:components\/src\/drawer\/DetailDrawer|ui\/src\/(?:useFocusHome|components\/(?:useDialogKeepsFocus|shadcn\/(?:dialog|alert-dialog|sheet|dropdown-menu|popover|select))))\.tsx?$/, specs: ['dialog-focus.spec.ts'] },
@@ -347,7 +353,7 @@ function selfTest() {
     sub(`dialog-focus.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
   for (const f of ['shadcn/tooltip.tsx', 'nameTagFocus.ts']) check(`watch: PR ${f} → live tab focus`,
     [existsSync(join(repo, `packages/sdk/ui/src/components/${f}`)), pr([`packages/sdk/ui/src/components/${f}`], all)],
-    [true, sub(`contract-live-tabs.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`)]);
+    [true, sub(`contract-live-tabs.spec.ts ${f === 'shadcn/tooltip.tsx' ? 'mcc-highlight-tabs.spec.ts ' : ''}${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`)]);
   check('watch: the popover also runs dialog and drawer focus', pr(['packages/sdk/ui/src/components/shadcn/popover.tsx'], all),
     sub(`dialog-focus.spec.ts drawer-focus.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
   check('watch: the select also runs popup focus', pr(['packages/sdk/ui/src/components/shadcn/select.tsx'], all),
@@ -369,6 +375,20 @@ function selfTest() {
   const HW_TIME_SPECS = '4493-baseline-hwtime-geometry.spec.ts hw-time-motion-range.spec.ts hw-time-scroll-line.spec.ts';
   check('watch: the horizontal reveal owner selects the scroll-line spec', pr([`${C}visibleArea.ts`], all),
     sub(`hw-time-scroll-line.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
+  // #4694: source-only changes to axe-audited surfaces select their guard specs.
+  for (const [f, want] of [
+    ['packages/sdk/ui/src/panel/InfoTip.tsx', ['mcc-highlight-tabs.spec.ts']],
+    [`${C}chart/timeline/TimelineTools.tsx`, ['mcc-highlight-tabs.spec.ts']],
+    [`${C}chart/analysisChartFrameParts.tsx`, ['hw-time.spec.ts']],
+    [`${C}chart/FrameLegend.tsx`, ['hw-time.spec.ts']],
+    [`${C}chart/ChartInteractionToolbar.tsx`, ['hw-time.spec.ts']],
+    [`${C}chart/Timeline.tsx`, ['mcc-highlight-tabs.spec.ts']],
+    [`${C}chart/ChartStatusLegend.tsx`, ['hw-time.spec.ts']],
+    ['packages/eqv/renderer/src/scene.ts', ['eqv-studio.spec.ts']],
+    ['packages/eqv/renderer/src/TopViewer.tsx', ['eqv-studio.spec.ts']],
+    ['menus/log-dev/log-analysis/src/pages/LogExplorer.tsx', ['features-log-explorer.spec.ts']],
+    ['packages/sdk/ui/src/components/shadcn/tabs.tsx', ['features-log-explorer.spec.ts']],
+  ]) check(`watch: #4694 PR ${f} selects ${want.join(', ')}`, [existsSync(join(repo, f)), want.every(spec => pr([f], all).e2e.split(' ').includes(spec))], [true, true]);
   // #3660: workspace code also runs the workspace and baseline-host specs.
   for (const f of [`${W}PanelWorkspace.tsx`, `${W}state/placement.ts`]) check(`watch: PR ${f}`, pr([f], all),
     sub(`4493-baseline-hosts.spec.ts 4493-baseline-hwtime-geometry.spec.ts ${TAB_SPECS} hw-time-motion-range.spec.ts hw-time-scroll-line.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
