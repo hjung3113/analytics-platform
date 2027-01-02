@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { ArrowDownToLine, ArrowUpToLine, ChevronLeft, ChevronRight, Ellipsis, Eye, EyeOff, GripVertical, Undo2, X } from 'lucide-react';
 import {
   FloatingWindow, fitsArea, useListReorder, useTimelineCanUndo,
@@ -29,15 +29,10 @@ export const EMPTY_HIGHLIGHT_DRAFT: HighlightSearchDraft = {
   text: '',
 };
 
-const TITLE_HEIGHT_PX = 40;
-const FOOTER_HEIGHT_PX = 32;
-const WINDOW_BORDER_PX = 2;
 const PICKER_GAP_PX = 8;
-const HIGHLIGHT_ROW_HEIGHT_PX = 32;
 const PICKER_BORDER_PX = 2;
 const PICKER_DROPDOWN_HEIGHT_PX = 212;
 const SCROLL_PANE = 'scrollbar-panel overflow-y-auto [overflow-anchor:none]';
-const STABLE_SCROLL_PANE = cn(SCROLL_PANE, '[scrollbar-gutter:stable]');
 
 function HighlightSwatch({ color, round = false, className }: { color: HighlightColor | 'remainder'; round?: boolean; className?: string }) {
   if (color === 'remainder') {
@@ -153,12 +148,6 @@ export function HighlightWindow(props: HighlightWindowProps) {
   const removal = useRowRemoval(searchInputRef);
 
   const mode = area.width > 0 && area.height > 0 && !fitsArea(area, HIGHLIGHT_WINDOW_MIN) ? 'fill' : 'window';
-  const windowHeight = mode === 'fill' ? area.height : area.height > 0
-    ? Math.min(Math.max(geometry.height, HIGHLIGHT_WINDOW_MIN.height), area.height)
-    : geometry.height;
-  const pickerRoom = windowHeight - WINDOW_BORDER_PX - TITLE_HEIGHT_PX - FOOTER_HEIGHT_PX
-    - PICKER_GAP_PX - HIGHLIGHT_ROW_HEIGHT_PX;
-  const splitPanes = pickerRoom >= SEARCH_BLOCK_HEIGHT_PX + PICKER_KINDS_HEIGHT + PICKER_ROW_HEIGHT + PICKER_BORDER_PX;
 
   const browser = useCandidateBrowser({
     text: draft.text,
@@ -176,22 +165,38 @@ export function HighlightWindow(props: HighlightWindowProps) {
   // This sizes the pane only. The virtual list always has room for every option.
   const openingNamesHeight = Math.min(browser.chosenCount * PICKER_ROW_HEIGHT + PICKER_GAP_PX, CHOSEN_LOADING_HEIGHT_PX);
   const reservedResultsHeight = PICKER_KINDS_HEIGHT + 1.5 * PICKER_ROW_HEIGHT + PICKER_GAP_PX + PICKER_BORDER_PX;
-  const pickerHeight = Math.min(pickerRoom, SEARCH_BLOCK_HEIGHT_PX
-    + Math.max(PICKER_DROPDOWN_HEIGHT_PX, openingNamesHeight + reservedResultsHeight));
+  const pickerOpeningCap = SEARCH_BLOCK_HEIGHT_PX + Math.max(PICKER_DROPDOWN_HEIGHT_PX, openingNamesHeight + reservedResultsHeight);
   const focusSearch = useCallback(() => {
     searchInputRef.current?.focus({ preventScroll: true });
+    searchInputRef.current?.scrollIntoView?.({ block: 'nearest' });
   }, []);
   const changeSearch = (text: string) => {
     onDraftChange({ text });
     browser.setActiveIndex(-1);
     browser.clearLimitAlert();
+    searchInputRef.current?.scrollIntoView?.({ block: 'nearest' });
   };
 
   useEffect(() => {
     if (!focusSearchOnOpen) return;
-    searchInputRef.current?.focus({ preventScroll: true });
+    focusSearch();
     onFocusedSearch?.();
-  }, [focusSearchOnOpen, onFocusedSearch]);
+  }, [focusSearch, focusSearchOnOpen, onFocusedSearch]);
+
+  useEffect(() => {
+    const body = bodyRef.current;
+    if (!body) return;
+    let { clientWidth, clientHeight } = body;
+    // A smaller viewport can clip an already focused control without firing focus again.
+    const observer = new ResizeObserver(() => {
+      if (body.clientWidth === clientWidth && body.clientHeight === clientHeight) return;
+      ({ clientWidth, clientHeight } = body);
+      const target = body.ownerDocument.activeElement;
+      if (target instanceof HTMLElement && body.contains(target)) target.scrollIntoView?.({ block: 'nearest' });
+    });
+    observer.observe(body);
+    return () => observer.disconnect();
+  }, []);
 
   const ids = useMemo(() => lines.map(item => item.id), [lines]);
   const currentOrderKey = ids.join('\0');
@@ -220,11 +225,15 @@ export function HighlightWindow(props: HighlightWindowProps) {
   }, [ids, onMove]);
 
   const reorder = useListReorder({ ids, onMove: moveByIndex, animate: true });
+  // The same scrollport can still move under a held pointer when the dock resizes.
+  const { cancel } = reorder;
+  useLayoutEffect(() => { cancel(); }, [cancel, area.left, area.top, area.width, area.height]);
 
   const focusRow = useCallback((id: string) => {
     const node = [...(listRef.current?.querySelectorAll<HTMLElement>('li[data-rule-id]') ?? [])]
       .find(el => el.dataset.ruleId === id);
     node?.focus({ preventScroll: true });
+    node?.scrollIntoView?.({ block: 'nearest' });
   }, []);
 
   useLayoutEffect(() => {
@@ -579,14 +588,12 @@ export function HighlightWindow(props: HighlightWindowProps) {
     >
       <div className="flex h-full min-h-0 flex-col">
         <section ref={bodyRef} aria-label={m('highlightPanelLabel')}
-          className={cn('flex min-h-0 flex-1 flex-col', splitPanes ? '@container' : STABLE_SCROLL_PANE)}>
-          {/* Rule 1 / C18: one persistent picker surface and focus home in the window DOM. */}
+          className={cn('flex min-h-0 flex-1 flex-col @container', SCROLL_PANE)}>
           <div
             ref={pickerSurfaceRef}
             tabIndex={pickerFocusHome.tabIndex}
-            className={cn('shrink-0 outline-none', splitPanes && [STABLE_SCROLL_PANE, 'mb-2 overflow-x-hidden scroll-pt-[84px]'])}
-            // eslint-disable-next-line shadcn/no-inline-styles -- the pane shares available window height with the chosen highlights
-            style={splitPanes ? { maxHeight: pickerHeight } : undefined}
+            className={cn('mcc-highlight-picker mb-2 shrink-0 overflow-x-hidden scroll-pt-11 outline-none [scrollbar-gutter:stable]', SCROLL_PANE)}
+            style={{ '--mcc-picker-opening': `${pickerOpeningCap}px` } as CSSProperties}
             data-untouched={draft.text.length === 0 ? 'true' : 'false'}
             onFocus={event => {
               pickerFocusHome.onFocus(event);
@@ -617,10 +624,9 @@ export function HighlightWindow(props: HighlightWindowProps) {
               changeSearch(`${draft.text.slice(0, start)}${joined}${draft.text.slice(end)}`);
             }}
           >
-            <HighlightCandidateBrowser model={browser} surfaceRef={splitPanes ? pickerSurfaceRef : bodyRef}
-              stickyControls={splitPanes} footer={pickerFooter} search={search} />
+            <HighlightCandidateBrowser model={browser} surfaceRef={pickerSurfaceRef} footer={pickerFooter} search={search} />
           </div>
-          <div className={cn('border-t border-border-subtle', splitPanes ? [SCROLL_PANE, 'min-h-0 flex-1'] : 'shrink-0')}>
+          <div className={cn('min-h-[33px] flex-1 border-t border-border-subtle', SCROLL_PANE)}>
             {selectedHighlights}
           </div>
         </section>

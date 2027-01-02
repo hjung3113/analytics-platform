@@ -341,31 +341,28 @@ export function useCandidateBrowser({
 export type CandidateBrowserModel = ReturnType<typeof useCandidateBrowser>;
 
 export function HighlightCandidateBrowser({
-  model, surfaceRef, stickyControls, search, footer,
+  model, surfaceRef, search, footer,
 }: {
   model: CandidateBrowserModel;
   surfaceRef: RefObject<HTMLElement | null>;
-  stickyControls: boolean;
   search: ReactNode;
   footer?: ReactNode;
 }) {
   const m = useMessages(MCC_MESSAGES);
   const { lang } = useI18n();
-  const searchHeader = useRef<HTMLDivElement>(null);
-  const kindHeader = useRef<HTMLDivElement>(null);
-  const results = useRef<HTMLDivElement>(null);
+  const resultsStart = useRef<HTMLDivElement>(null);
   const [pastFirstPage, setPastFirstPage] = useState(false);
   const { chosenCount, chosenHeight, navKeyAt, activeDescendantId, activeIndex, text } = model;
   const kindHeight = model.isMultiPaste ? 0 : PICKER_KINDS_HEIGHT;
 
   useEffect(() => {
     const surface = surfaceRef.current;
-    if (!stickyControls || !surface) return;
+    if (!surface) return;
     const readScroll = () => setPastFirstPage(surface.scrollTop > 0 && surface.scrollTop >= surface.clientHeight);
     readScroll();
     surface.addEventListener('scroll', readScroll, { passive: true });
     return () => surface.removeEventListener('scroll', readScroll);
-  }, [stickyControls, surfaceRef]);
+  }, [surfaceRef]);
 
   // One structural row reserves the space between the chosen names and candidates.
   // It has no option ID and is skipped by keyboard navigation.
@@ -387,29 +384,19 @@ export function HighlightCandidateBrowser({
     model.pickKind(value as HighlightKind);
     if (value === model.effectiveKind) return;
     const surface = surfaceRef.current;
-    if (!surface || !results.current) return;
-    // Use the results' flow position even when the visible kind strip is sticky.
-    const viewportTop = surface.getBoundingClientRect().top + surface.clientTop;
-    const controlsHeight = kindHeight + (stickyControls ? SEARCH_BLOCK_HEIGHT_PX : 0);
-    surface.scrollTop += results.current.getBoundingClientRect().top - viewportTop - controlsHeight;
+    const start = resultsStart.current;
+    if (!surface || !start) return;
+    // Align the results below the sticky controls, then reveal the strip and first row in the body.
+    surface.scrollTop += start.getBoundingClientRect().top
+      - surface.getBoundingClientRect().top - surface.clientTop - SEARCH_BLOCK_HEIGHT_PX;
+    start.scrollIntoView?.({ block: 'nearest' });
   };
 
   useLayoutEffect(() => {
     const surface = surfaceRef.current;
-    const row = activeDescendantId && document.getElementById(activeDescendantId);
-    if (!surface || !row || !surface.contains(row)) return;
-    const viewport = surface.getBoundingClientRect();
-    const rect = row.getBoundingClientRect();
-    if (viewport.height <= 0 || rect.height <= 0) return;
-    let top = viewport.top + surface.clientTop;
-    if (stickyControls) {
-      top = Math.max(top, searchHeader.current?.getBoundingClientRect().bottom ?? top);
-      const kinds = kindHeader.current?.getBoundingClientRect();
-      if (kinds && kinds.top <= top + 1) top = Math.max(top, kinds.bottom);
-    }
-    if (rect.top < top) surface.scrollTop += rect.top - top;
-    else if (rect.bottom > viewport.bottom) surface.scrollTop += rect.bottom - viewport.bottom;
-  }, [activeDescendantId, activeIndex, stickyControls, surfaceRef]);
+    const row = activeDescendantId && surface?.ownerDocument.getElementById(activeDescendantId);
+    if (row && surface?.contains(row)) row.scrollIntoView?.({ block: 'nearest' });
+  }, [activeDescendantId, activeIndex, surfaceRef]);
 
   const notCheckedNames = model.isMultiPaste ? model.unmatchedNames.join(', ') : model.searchTerm;
   const emptyListText = model.emptyReason === 'missing'
@@ -469,25 +456,22 @@ export function HighlightCandidateBrowser({
     const row = model.describeRow(chosen ? 'chosen' : 'candidate', index);
     return row && <OptionRow
       key={item.key} row={row} active={activeIndex === navIndex} posInSet={navIndex + 1} setSize={model.totalNavRows}
-      style={position} className="absolute inset-x-1 top-(--mcc-option-start) w-auto"
+      style={position} className={cn('absolute inset-x-1 top-(--mcc-option-start) w-auto', !model.isMultiPaste && (!chosen || pastFirstPage) && 'scroll-mt-10')}
     />;
   };
 
   // The grid overlays controls at their natural positions, then lets them stick
   // over both lists. Its content column supplies their space in the normal flow.
   // A classic scrollbar can use 8 px of the picker's right inset, leaving 4 px for the search focus ring.
-  return <div className={cn('grid grid-cols-1', stickyControls && 'w-[min(100cqi,calc(100%+8px))]')}>
-    <div ref={searchHeader} className={cn('z-20 h-11 self-start bg-surface-card px-3 pt-2 [grid-area:1/1]', stickyControls && 'sticky top-0')}>
+  return <div className="grid w-[min(100cqi,calc(100%+8px))] grid-cols-1">
+    <div className="sticky top-0 z-20 h-11 self-start bg-surface-card px-3 pt-2 [grid-area:1/1]">
       {search}
     </div>
     {!model.isMultiPaste && (
       <div className="pointer-events-none z-10 px-3 [grid-area:1/1]"
         // eslint-disable-next-line shadcn/no-inline-styles -- the strip starts after the chosen names and is reachable deep within them
-        style={{ paddingTop: SEARCH_BLOCK_HEIGHT_PX + 1 + (stickyControls && pastFirstPage ? 0 : chosenHeight) }}>
-        <div ref={kindHeader} data-highlight-kinds="" className={cn(
-          '@container/kinds pointer-events-auto mx-px flex h-10 items-center border-b border-border-subtle bg-surface-card px-1',
-          stickyControls && 'sticky top-11',
-        )}>
+        style={{ paddingTop: SEARCH_BLOCK_HEIGHT_PX + 1 + (pastFirstPage ? 0 : chosenHeight) }}>
+        <div data-highlight-kinds="" className="@container/kinds pointer-events-auto sticky top-11 mx-px flex h-10 items-center border-b border-border-subtle bg-surface-card px-1">
           <ToggleGroup
             type="single" size="sm" appearance="filter" aria-label={m('highlightKindGroup')}
             value={model.effectiveKind} onValueChange={chooseKind}
@@ -510,7 +494,7 @@ export function HighlightCandidateBrowser({
       </div>
     )}
     <div className="min-w-0 pt-11 [grid-area:1/1]">
-      <div data-picker-dropdown="" className={cn('mx-3 rounded-md border border-border-subtle bg-surface-card', stickyControls ? 'border-b-transparent' : 'mb-2')}>
+      <div data-picker-dropdown="" className="mx-3 rounded-md border border-border-subtle border-b-transparent bg-surface-card">
         <div id={model.listId} role="listbox" aria-multiselectable="true" aria-label={m('highlightCandidates')}>
           <VirtualList
             count={model.totalNavRows + 1} getKey={getKey} rowHeight={PICKER_ROW_HEIGHT} getRowHeight={getRowHeight}
@@ -525,7 +509,9 @@ export function HighlightCandidateBrowser({
                 </div>
               )}
               {!model.isMultiPaste && <div aria-hidden className="h-10" />}
-              <div ref={results} data-highlight-results="" className="relative">
+              <div className="relative">
+                {!model.isMultiPaste && <div ref={resultsStart} aria-hidden data-highlight-results-start=""
+                  className="pointer-events-none absolute -top-10 h-[68px] w-px" />}
                 {items.filter(item => item.index > chosenCount).map(renderItem)}
               </div>
             </>}
@@ -534,7 +520,7 @@ export function HighlightCandidateBrowser({
         </div>
         {footer}
       </div>
-      {stickyControls && <div aria-hidden className="pointer-events-none sticky bottom-0 z-10 mx-3 -mt-px h-px rounded-b-md border-b border-border-subtle" />}
+      <div aria-hidden className="pointer-events-none sticky bottom-0 z-10 mx-3 -mt-px h-px rounded-b-md border-b border-border-subtle" />
     </div>
   </div>;
 }

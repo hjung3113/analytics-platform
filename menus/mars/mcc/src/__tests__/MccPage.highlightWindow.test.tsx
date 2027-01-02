@@ -693,7 +693,7 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     await wait(() => expect(legendEntries().find(e => e.label === 'Module VTM1')?.color).toBe('rgb(0, 180, 255)'));
   });
 
-  it('C5: observes panel bounds after cold load, switches to fill when shrunk and restores geometry when grown, and scrolls body at min size', async () => {
+  it('C5: observes panel bounds after cold load and preserves the scroll panes when filling and restoring the frame', async () => {
     let resolveBars: ((res: MenuQueryResponse<unknown>) => void) | undefined;
     load(async req => {
       if (req.endpoint === 'mcc.waferVisits') return good(packVisits());
@@ -715,21 +715,26 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
 
     act(() => highlightTrigger()?.click());
     await wait(() => expect(floatingWindow()).toBeTruthy());
+    const bodySection = floatingWindow()!.querySelector('section[aria-label="강조 줄"]')!;
+    const pickerPane = searchInput()!.closest('.overflow-y-auto');
+    const chosenList = bodySection.querySelector('ul')!;
+    const chosenPane = chosenList.closest('.overflow-y-auto');
+    expect(pickerPane?.parentElement === bodySection && chosenPane?.parentElement === bodySection).toBe(true);
 
     // Shrink panel below HIGHLIGHT_WINDOW_MIN (288x224) -> must switch to fill mode
     reportResize(260, 200);
     await wait(() => expect(floatingWindow()?.dataset.floatingMode).toBe('fill'));
-    const bodySection = floatingWindow()?.querySelector('section[aria-label="강조 줄"]');
-    expect(bodySection?.classList.contains('overflow-y-auto')).toBe(true);
+    expect(bodySection.classList.contains('overflow-y-auto')).toBe(true);
+    expect(searchInput()!.closest('.overflow-y-auto') === pickerPane).toBe(true);
+    expect(chosenList.closest('.overflow-y-auto') === chosenPane).toBe(true);
 
     // Grow panel back -> must return to window mode
     reportResize(900, 560);
     await wait(() => expect(floatingWindow()?.dataset.floatingMode).toBe('window'));
 
-    expect(bodySection?.classList.contains('overflow-y-auto')).toBe(false);
-    const scrollers = floatingWindow()?.querySelectorAll('.overflow-y-auto');
-    expect(scrollers).toHaveLength(2);
-    expect(scrollers?.[0]?.contains(searchInput() ?? null)).toBe(true);
+    expect(bodySection.classList.contains('overflow-y-auto')).toBe(true);
+    expect(searchInput()!.closest('.overflow-y-auto') === pickerPane).toBe(true);
+    expect(chosenList.closest('.overflow-y-auto') === chosenPane).toBe(true);
   });
 
   it('C6: keeps search draft and picked same-name selections across a staggered refresh without stealing focus', async () => {
