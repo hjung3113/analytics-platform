@@ -15,7 +15,7 @@ import { MCC_PERMISSION } from '../permission';
 import { manifests } from '../index';
 import * as summaryModule from '../summary';
 import MccPage from '../MccPage';
-import { EMPTY_HIGHLIGHT_DRAFT, HighlightWindow } from '../HighlightWindow';
+import { EMPTY_HIGHLIGHT_DRAFT, HighlightWindow, type HighlightWindowProps } from '../HighlightWindow';
 import { PICKER_ROW_HEIGHT } from '../pickerLayout';
 
 const FROM = '2026-09-25T09:00:00';
@@ -210,7 +210,133 @@ function defaultQuery(visits: readonly MccWaferVisitRow[] = defaultVisits): Plat
   };
 }
 
+function renderHighlightWindow(height: number, chosenCount: number) {
+  const candidate = (field: 'Module' | 'Motion', name: string) => ({
+    target: { field, value: name, name }, searchName: name, searchFull: name, searchDetail: '',
+  });
+  const chosenBar: HighlightWindowProps['chosenBar'] = {
+    barId: 'synthetic-bar', linksLoading: false,
+    targets: Array.from({ length: chosenCount }, (_, i) => ({
+      target: { field: 'wafer', value: `visit-${i}`, name: `W${i}` },
+    })),
+  };
+  function WindowFixture() {
+    const view = useTimelineView();
+    return <HighlightWindow area={{ left: 0, top: 0, width: 800, height }}
+      geometry={{ x: 0, y: 0, width: 320, height }} onGeometryChange={vi.fn()} onClose={vi.fn()}
+      view={view} draft={EMPTY_HIGHLIGHT_DRAFT} onDraftChange={vi.fn()} lines={[]} grey={false}
+      candidates={[candidate('Module', 'Fixture Module'), candidate('Motion', 'Fixture Motion')]}
+      namesKnown waferDenied={false} waferVisitsStatus="ready" chosenBar={chosenBar} notices={[]}
+      onAddMany={vi.fn()} onAddChosenBarTarget={vi.fn()} onMove={vi.fn()} onRecolor={vi.fn()} onSetOff={vi.fn()}
+      onRemove={vi.fn()} onRemoveMany={vi.fn()} onSetGrey={vi.fn()} onStep={vi.fn()} />;
+  }
+  act(() => root.render(<I18nProvider><WindowFixture /></I18nProvider>));
+  return floatingWindow()!.querySelector<HTMLElement>('section[aria-label="강조 줄"]')!;
+}
+
 describe('MCC name picker (#4922)', () => {
+  it('keeps chosen highlights in sight below thousands of candidates at ordinary height', async () => {
+    const manyVisits: MccWaferVisitRow[] = Array.from({ length: 6_835 }, (_, index) => ({
+      visitId: `v${index}`,
+      waferName: `W${index}`,
+      lotId: 'L1',
+      enteredAt: wallClockEpochMs('2026-09-25T09:01:00')! + index,
+      enteredState: 'known',
+      leftAt: null,
+      leftState: 'outside',
+    }));
+    load(defaultQuery(manyVisits));
+    await wait(() => expect(drawn()).toBe(true));
+    act(() => { highlightTrigger()?.click(); });
+    await wait(() => expect(options().length).toBeGreaterThan(0));
+    act(() => { options()[0]!.click(); });
+    expect(ruleRows()).toHaveLength(1);
+    const waferKind = () => kindRadios().find(radio => radio.textContent?.includes('wafer'));
+    await wait(() => expect(waferKind()?.textContent).toMatch(/6\D?835/));
+    act(() => { waferKind()!.click(); });
+    key(searchInput()!, 'ArrowDown');
+    const activeId = searchInput()!.getAttribute('aria-activedescendant')!;
+    expect(document.getElementById(activeId)?.getAttribute('aria-setsize')).toBe('6835');
+    expect(options().length).toBeLessThan(40);
+
+    const pickerPane = listbox()!.closest<HTMLElement>('.overflow-y-auto')!;
+    const chosenPane = ruleRows()[0]!.closest<HTMLElement>('.overflow-y-auto')!;
+    // A chosen row that shares the candidates' viewport is thousands of rows below its visible area.
+    expect(pickerPane.contains(ruleRows()[0]!)).toBe(false);
+    expect(pickerPane.parentElement === chosenPane.parentElement).toBe(true);
+    expect(pickerPane.nextElementSibling === chosenPane).toBe(true);
+    expect(pickerPane.classList.contains('mb-2')).toBe(true);
+    expect(chosenPane.classList.contains('border-t')).toBe(true);
+    expect(document.getElementById(activeId)?.classList.contains('outline-focus-ring')).toBe(true);
+  });
+
+  it.each([160, 420])('assigns the scroll panes in the %i px window and keeps its footer in place', height => {
+    const body = renderHighlightWindow(height, 4);
+    const scrollers = [...floatingWindow()!.querySelectorAll('.overflow-y-auto')];
+    expect(scrollers).toHaveLength(height === 160 ? 1 : 2);
+    expect(scrollers[0] === body).toBe(height === 160);
+    expect(scrollers[0]!.contains(listbox())).toBe(true);
+    expect((scrollers[0] as HTMLElement).style.maxHeight).toBe(height === 420 ? '256px' : '');
+    expect(body.contains(floatingWindow()!.querySelector('[data-all]'))).toBe(false);
+    expect(Boolean(searchInput()!.closest('.sticky'))).toBe(height === 420);
+    expect(Boolean(kindRadios()[0]!.closest('.sticky'))).toBe(height === 420);
+  });
+
+  it.each([160, 420])('bounds 3,000 chosen-bar options in the %i px window and pins the active name', height => {
+    const originalRect = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.matches('.overflow-y-auto') && this.contains(listbox())) return new DOMRect(0, 0, 320, height === 160 ? 88 : 270);
+      if (this.parentElement?.matches('[role="listbox"]')) {
+        const scrollTop = this.closest<HTMLElement>('.overflow-y-auto')?.scrollTop ?? 0;
+        return new DOMRect(0, 45 - scrollTop, 320, 85_000);
+      }
+      return originalRect.call(this);
+    });
+    renderHighlightWindow(height, 3_000);
+    const scroller = listbox()!.closest<HTMLElement>('.overflow-y-auto')!;
+    const group = listbox()!.querySelector('[data-chosen-bar-targets]')!;
+    expect(group.getAttribute('aria-label')).toBeTruthy();
+    const mountedAtTop = options().length;
+    expect(mountedAtTop).toBeLessThan(40);
+    const search = searchInput()!;
+    key(search, 'ArrowDown');
+    const activeId = search.getAttribute('aria-activedescendant')!;
+    expect(group.contains(document.getElementById(activeId))).toBe(true);
+    const strip = kindRadios()[0]!.closest('[data-highlight-kinds]')!.parentElement!;
+    const stripAtTop = strip.style.paddingTop;
+    act(() => {
+      scroller.scrollTop = PICKER_ROW_HEIGHT * 1500;
+      scroller.dispatchEvent(new Event('scroll'));
+    });
+    expect(options().length).toBeLessThan(40);
+    expect(options().some(option => option.textContent?.includes('wafer W1500'))).toBe(true);
+    expect(strip.style.paddingTop === stripAtTop).toBe(height === 160);
+    expect(document.getElementById(activeId)?.getAttribute('aria-posinset')).toBe('1');
+    expect(document.getElementById(activeId)?.getAttribute('aria-setsize')).toBe('3001');
+    key(search, 'ArrowUp');
+    expect(document.getElementById(search.getAttribute('aria-activedescendant')!)?.textContent).toContain('Fixture Module');
+    key(search, 'ArrowDown');
+    expect(search.getAttribute('aria-activedescendant')).toBe(activeId);
+  });
+
+  it('keeps the arrow-focused kind visible and starts its results at the top in the short window', () => {
+    const body = renderHighlightWindow(160, 4);
+    const originalRect = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this === body) return new DOMRect(0, 40, 320, 88);
+      if (this.matches('[role="radiogroup"], [data-highlight-kinds]')) return new DOMRect(0, 40 + 165 - body.scrollTop, 320, 40);
+      if (this.matches('[data-highlight-results]')) return new DOMRect(0, 40 + 205 - body.scrollTop, 320, 28);
+      return originalRect.call(this);
+    });
+    const [module, motion] = kindRadios();
+    body.scrollTop = 150;
+    act(() => module!.focus());
+    key(module!, 'ArrowRight');
+    expect(document.activeElement === motion).toBe(true);
+    expect(body.scrollTop).toBe(165);
+    expect(options().some(option => option.textContent?.includes('Fixture Motion'))).toBe(true);
+  });
+
   it('keeps the picker above the selected names and offers undo in the window', async () => {
     load(defaultQuery());
     await wait(() => expect(drawn()).toBe(true));
@@ -662,7 +788,7 @@ describe('MCC name picker (#4922)', () => {
     expect(activeEl?.getAttribute('aria-setsize')).toBe('120');
 
     // Scroll far down past overscan.
-    const scroller = listbox()!.querySelector<HTMLElement>('.overflow-y-auto')!;
+    const scroller = listbox()!.closest<HTMLElement>('.overflow-y-auto')!;
     act(() => {
       Object.defineProperty(scroller, 'scrollTop', { value: 2500, configurable: true, writable: true });
       scroller.dispatchEvent(new Event('scroll'));
@@ -672,6 +798,11 @@ describe('MCC name picker (#4922)', () => {
     const stillMounted = document.getElementById(activeId!);
     expect(stillMounted).toBeTruthy();
     expect(listbox()?.contains(stillMounted)).toBe(true);
+
+    // Adding that name does not pull the viewport back to the pinned option.
+    key(searchInput()!, 'Enter');
+    expect(ruleRows()).toHaveLength(1);
+    expect(scroller.scrollTop).toBe(2500);
   });
 
   it('C7: chosen-bar block fixes its height at 4.5 rows while links load so arriving names never shift rows below', async () => {
@@ -941,6 +1072,11 @@ describe('MCC name picker (#4922)', () => {
     expect(southHandle).toBeTruthy();
     expect(southHandle?.className).toContain('z-30');
 
+    const dropdown = document.querySelector<HTMLElement>('[data-picker-dropdown]')!;
+    const body = dropdown.closest<HTMLElement>('section[aria-label="강조 줄"]')!;
+    expect(dropdown.closest('.overflow-y-auto') === body).toBe(false);
+    expect(floatingWindow()!.querySelectorAll('.overflow-y-auto')).toHaveLength(2);
+
     // Shrink the window and move it to the bottom of the plot.
     const titleBar = floatingWindow()!.querySelector<HTMLElement>('[role="group"][aria-label="강조 창 옮기기"]')!;
     act(() => { titleBar.focus(); });
@@ -948,10 +1084,9 @@ describe('MCC name picker (#4922)', () => {
     for (let i = 0; i < 8; i++) key(titleBar, 'ArrowDown', { shiftKey: true });
     await wait(() => expect(document.querySelector('[data-picker-dropdown]')).toBeTruthy());
 
-    const dropdown = document.querySelector<HTMLElement>('[data-picker-dropdown]')!;
-    const maxH = Number.parseFloat(dropdown.style.maxHeight);
-    expect(maxH).toBeLessThan(140);
-    expect(dropdown.className).toContain('overflow-y-auto');
+    expect(dropdown.style.maxHeight).toBe('');
+    expect(dropdown.closest('.overflow-y-auto') === body).toBe(true);
+    expect(floatingWindow()!.querySelectorAll('.overflow-y-auto')).toHaveLength(1);
   });
 
   it('keeps a candidate and link recovery reachable in the shared 160 px dock body', async () => {
@@ -989,7 +1124,7 @@ describe('MCC name picker (#4922)', () => {
     const body = picker.closest('section[aria-label]')!;
     const candidate = options().find(option => option.textContent?.includes('Module VTM1'))!;
     expect(Boolean(candidate)).toBe(true);
-    expect(picker.style.maxHeight ? Number.parseFloat(picker.style.maxHeight) : 160 - 40).toBeGreaterThanOrEqual(PICKER_ROW_HEIGHT);
+    expect(picker.style.maxHeight).toBe('');
     expect(candidate.closest('.overflow-y-auto') === body).toBe(true);
     const retry = picker.querySelector<HTMLButtonElement>('[data-picker-messages] button')!;
     expect(retry.textContent).toContain('다시 읽기');
@@ -1363,12 +1498,12 @@ describe('MCC name picker (#4922)', () => {
     act(() => { highlightTrigger()?.click(); });
     await wait(() => expect(document.querySelectorAll('[data-chosen-bar-targets] [role="option"]').length).toBeGreaterThanOrEqual(4));
 
-    const dropdown = document.querySelector<HTMLElement>('[data-picker-dropdown]')!;
+    const body = listbox()!.closest<HTMLElement>('.overflow-y-auto')!;
     host.scrollTop = 40;
     const origRect = HTMLElement.prototype.getBoundingClientRect;
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-      if (this === dropdown) return new DOMRect(0, 100, 260, 120);
-      if (this.hasAttribute?.('data-candidate-value')) return new DOMRect(0, 260 - dropdown.scrollTop, 260, 28);
+      if (this === body) return new DOMRect(0, 100, 260, 120);
+      if (this.hasAttribute?.('data-candidate-value')) return new DOMRect(0, 260 - body.scrollTop, 260, 28);
       return origRect.call(this);
     });
 
@@ -1385,14 +1520,14 @@ describe('MCC name picker (#4922)', () => {
       const activeEl = document.getElementById(activeId!)!;
       expect(activeEl.hasAttribute('data-candidate-value')).toBe(true);
       expect(scrollSpy).not.toHaveBeenCalled();
-      expect(dropdown.scrollTop).toBeGreaterThan(0);
+      expect(body.scrollTop).toBeGreaterThan(0);
       expect(host.scrollTop).toBe(40);
     } finally {
       HTMLElement.prototype.scrollIntoView = origScrollIntoView;
     }
   });
 
-  it('C13: after scrolling the surface and inner list down in the smallest window, a new query starts at the top of both', async () => {
+  it('C13: after scrolling down in the smallest window, a new query starts at the top of the body', async () => {
     load(defaultQuery());
     await wait(() => expect(drawn()).toBe(true));
 
@@ -1411,22 +1546,17 @@ describe('MCC name picker (#4922)', () => {
     for (let i = 0; i < 12; i++) key(titleBar, 'ArrowDown', { shiftKey: true });
     await wait(() => expect(document.querySelector('[data-picker-dropdown]')).toBeTruthy());
 
-    const dropdown = document.querySelector<HTMLElement>('[data-picker-dropdown]')!;
-    const innerList = dropdown.querySelector<HTMLElement>('[role="listbox"] > .overflow-y-auto:last-of-type')!;
-    dropdown.scrollTop = 27;
-    innerList.scrollTop = 90;
+    const body = listbox()!.closest<HTMLElement>('.overflow-y-auto')!;
+    body.scrollTop = 90;
 
     setInputValue(searchInput()!, 'W0');
     await wait(() => expect(searchInput()!.value).toBe('W0'));
-    expect(dropdown.scrollTop).toBe(0);
-    expect(innerList.scrollTop).toBe(0);
+    expect(body.scrollTop).toBe(0);
 
-    dropdown.scrollTop = 24;
-    innerList.scrollTop = 60;
+    body.scrollTop = 60;
     setInputValue(searchInput()!, 'W01');
     await wait(() => expect(searchInput()!.value).toBe('W01'));
-    expect(dropdown.scrollTop).toBe(0);
-    expect(innerList.scrollTop).toBe(0);
+    expect(body.scrollTop).toBe(0);
   });
 
   it('C17: non-selected bar context menu at the end uses the supplied occurrence without calling barId() on earlier bars', async () => {

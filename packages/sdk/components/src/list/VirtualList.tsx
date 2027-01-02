@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useImperativeHandle, useRef, useState, type CSSProperties, type ReactNode, type Ref, type RefObject } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type Ref, type RefObject } from 'react';
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
 import { cn } from '@ap/ui';
 
@@ -18,8 +18,10 @@ export type VirtualListProps = {
   count: number;
   /** Stable key resolver for each index (memoize on the caller's list). */
   getKey: (index: number) => string;
-  /** Fixed row height in pixels for the lifetime of a mounted list. */
+  /** Fixed row height in pixels, used when no per-row size is provided. */
   rowHeight: number;
+  /** Memoized size resolver for layouts with differently sized rows. */
+  getRowHeight?: (index: number) => number;
   /** Padding in pixels around the list; top/bottom go to the virtualizer's paddingStart/paddingEnd. */
   padding?: number;
   /** Index of an active or focused row that must remain mounted in the DOM regardless of scroll position. */
@@ -32,6 +34,8 @@ export type VirtualListProps = {
   style?: CSSProperties;
   empty?: ReactNode;
   renderItem: (item: VirtualListItem) => ReactNode;
+  /** Compose the mounted rows into groups while retaining their list-relative positions. */
+  renderItems?: (items: readonly VirtualListItem[], renderItem: VirtualListProps['renderItem']) => ReactNode;
 };
 
 const DEFAULT_VIEWPORT = { width: 320, height: 240 };
@@ -44,6 +48,7 @@ export function VirtualList({
   count,
   getKey,
   rowHeight,
+  getRowHeight,
   padding = 0,
   pinnedIndex = -1,
   overscan = 8,
@@ -53,6 +58,7 @@ export function VirtualList({
   style,
   empty,
   renderItem,
+  renderItems,
 }: VirtualListProps) {
   const scrollElRef = useRef<HTMLDivElement>(null);
   const [parentViewport, setParentViewport] = useState<{ node: HTMLElement; offset: number } | null>(null);
@@ -93,7 +99,7 @@ export function VirtualList({
     count,
     getScrollElement: () => scrollParentRef ? parentViewport?.node ?? null : scrollElRef.current,
     scrollMargin,
-    estimateSize: () => rowHeight,
+    estimateSize: getRowHeight ?? (() => rowHeight),
     getItemKey: getKey,
     rangeExtractor,
     overscan,
@@ -115,6 +121,8 @@ export function VirtualList({
     },
   });
 
+  useLayoutEffect(() => { virtualizer.measure(); }, [getRowHeight, rowHeight, virtualizer]);
+
   useImperativeHandle(handle, () => ({
     scrollToIndex: (index, options) => {
       if (index >= 0 && index < count) {
@@ -127,7 +135,12 @@ export function VirtualList({
     },
   }), [count, parentViewport, scrollMargin, scrollParentRef, virtualizer]);
 
-  const items = virtualizer.getVirtualItems();
+  const items = virtualizer.getVirtualItems().map(row => ({
+    index: row.index,
+    key: String(row.key),
+    start: row.start - scrollMargin,
+    size: row.size,
+  }));
   // eslint-disable-next-line shadcn/no-inline-styles -- horizontal inset matching virtualizer paddingStart/paddingEnd
   const scrollStyle = padding > 0 ? { ...style, paddingLeft: padding, paddingRight: padding } : style;
 
@@ -141,12 +154,7 @@ export function VirtualList({
           // eslint-disable-next-line shadcn/no-inline-styles -- total height comes from the virtualizer at runtime
           style={{ height: virtualizer.getTotalSize() }}
         >
-          {items.map(vRow => renderItem({
-            index: vRow.index,
-            key: String(vRow.key),
-            start: vRow.start - scrollMargin,
-            size: vRow.size,
-          }))}
+          {renderItems ? renderItems(items, renderItem) : items.map(renderItem)}
         </div>
       )}
     </div>

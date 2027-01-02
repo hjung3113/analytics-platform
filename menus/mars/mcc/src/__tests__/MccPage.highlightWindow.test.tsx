@@ -719,14 +719,17 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     // Shrink panel below HIGHLIGHT_WINDOW_MIN (288x224) -> must switch to fill mode
     reportResize(260, 200);
     await wait(() => expect(floatingWindow()?.dataset.floatingMode).toBe('fill'));
+    const bodySection = floatingWindow()?.querySelector('section[aria-label="강조 줄"]');
+    expect(bodySection?.classList.contains('overflow-y-auto')).toBe(true);
 
     // Grow panel back -> must return to window mode
     reportResize(900, 560);
     await wait(() => expect(floatingWindow()?.dataset.floatingMode).toBe('window'));
 
-    // Lines list below the non-scrolling search surface must be scrollable at min size (Rule 1).
-    const bodySection = floatingWindow()?.querySelector('section[aria-label="강조 줄"]');
-    expect(bodySection?.querySelector('.overflow-y-auto')).toBeTruthy();
+    expect(bodySection?.classList.contains('overflow-y-auto')).toBe(false);
+    const scrollers = floatingWindow()?.querySelectorAll('.overflow-y-auto');
+    expect(scrollers).toHaveLength(2);
+    expect(scrollers?.[0]?.contains(searchInput() ?? null)).toBe(true);
   });
 
   it('C6: keeps search draft and picked same-name selections across a staggered refresh without stealing focus', async () => {
@@ -1341,7 +1344,7 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     expect(paintCount).toBe(paintsBeforeDrag);
 
     // Scrolling the highlight list while dragging also triggers ZERO chart paints (C5)
-    const scroller = list.closest('section')!;
+    const scroller = list.closest<HTMLElement>('.overflow-y-auto')!;
     scroller.style.overflowY = 'auto';
     let scrollTop = 0;
     Object.defineProperty(scroller, 'clientHeight', { configurable: true, get: () => 64 });

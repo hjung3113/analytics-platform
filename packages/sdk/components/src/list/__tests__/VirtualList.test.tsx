@@ -1,5 +1,5 @@
 import { act, render } from '@testing-library/react';
-import { createRef } from 'react';
+import { createRef, useCallback } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { VirtualList } from '../VirtualList';
 
@@ -107,5 +107,27 @@ describe('VirtualList', () => {
     } finally {
       rect.mockRestore();
     }
+  });
+
+  it('composes mounted rows into groups and updates positions when a row changes height', () => {
+    const getKey = (index: number) => String(index);
+    function GroupedList({ separatorHeight }: { separatorHeight: number }) {
+      const getRowHeight = useCallback((index: number) => index === 1 ? separatorHeight : 28, [separatorHeight]);
+      return <VirtualList
+        count={3} rowHeight={28} getRowHeight={getRowHeight} getKey={getKey}
+        renderItem={row => <div key={row.key} data-index={row.index} data-start={row.start} />}
+        renderItems={(rows, renderItem) => <div role="group" aria-label="Grouped rows">
+          {rows.filter(row => row.index !== 1).map(renderItem)}
+        </div>}
+      />;
+    }
+    const { container, rerender } = render(<GroupedList separatorHeight={40} />);
+    const thirdRow = () => container.querySelector('[data-index="2"]');
+    expect(thirdRow()?.getAttribute('data-start')).toBe('68');
+    expect(thirdRow()?.closest('[role="group"]')?.getAttribute('aria-label')).toBe('Grouped rows');
+    expect(Boolean(container.querySelector('[data-index="1"]'))).toBe(false);
+
+    rerender(<GroupedList separatorHeight={95} />);
+    expect(thirdRow()?.getAttribute('data-start')).toBe('123');
   });
 });

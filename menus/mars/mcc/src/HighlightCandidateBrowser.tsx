@@ -1,8 +1,8 @@
 import {
-  useCallback, useId, useLayoutEffect, useMemo, useRef, useState,
+  useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
   type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject,
 } from 'react';
-import { VirtualList, type VirtualListHandle } from '@ap/components';
+import { VirtualList, type VirtualListItem } from '@ap/components';
 import { formatNumber } from '@ap/contracts';
 import { useI18n, useMessages } from '@ap/kernel';
 import { Checkbox, cn, ToggleGroup, ToggleGroupItem } from '@ap/ui';
@@ -14,9 +14,7 @@ import {
   type HighlightCandidate, type HighlightKind,
 } from './highlightSearch';
 import { MCC_MESSAGES } from './messages';
-import {
-  chosenBlockHeight, chosenBlockWantedHeight, PICKER_CHOSEN_PADDING, PICKER_RESULTS_MAX_HEIGHT, PICKER_RESULTS_MIN_HEIGHT, PICKER_ROW_HEIGHT,
-} from './pickerLayout';
+import { CHOSEN_LOADING_HEIGHT_PX, chosenBlockWantedHeight, PICKER_KINDS_HEIGHT, PICKER_ROW_HEIGHT, SEARCH_BLOCK_HEIGHT_PX } from './pickerLayout';
 
 const SPLIT = /[,，\r\n]+/;
 const BAR_ONLY_KINDS: readonly HighlightKind[] = ['Module', 'Motion'];
@@ -66,6 +64,8 @@ function Swatch({ color, off }: { color: HighlightColor; off: boolean }) {
     style={{ backgroundColor: `rgb(var(--mcc-highlight-${color}))` }} />;
 }
 
+const ACTIVE_OPTION = 'popup-search-option-active outline-1 -outline-offset-1 outline-focus-ring forced-active-outline';
+
 function OptionRow({
   row, active, posInSet, setSize, style, className,
 }: {
@@ -83,7 +83,7 @@ function OptionRow({
     onPointerDown={event => { event.preventDefault(); }} onClick={row.onToggle}
     className={cn(
       'flex h-7 w-full cursor-pointer items-center gap-2 rounded-md px-1.5 text-left text-xs hover:bg-surface-row-hover',
-      active && 'popup-search-option-active forced-active-outline', className,
+      active && ACTIVE_OPTION, className,
     )}
   >
     <Checkbox tabIndex={-1} aria-hidden checked={row.checked} onCheckedChange={() => {}} className="pointer-events-none shrink-0" />
@@ -105,11 +105,10 @@ function OptionRow({
 }
 
 export function useCandidateBrowser({
-  text, room, candidates, lines, waferDenied, waferVisitsStatus, chosenBar,
+  text, candidates, lines, waferDenied, waferVisitsStatus, chosenBar,
   onAddMany, onAddChosenBarTarget, onRemove, onRemoveMany,
 }: {
   text: string;
-  room: number;
   candidates: readonly HighlightCandidate[];
   lines: readonly HighlightLineView[];
   waferDenied: boolean;
@@ -130,13 +129,11 @@ export function useCandidateBrowser({
   const chosenBarLinksLoading = chosenBar?.linksLoading ?? false;
   const chosenBarTargets = useMemo(() => chosenBar?.targets ?? [], [chosenBar]);
 
-  // The mounted window and chosen bar own the block height, independently of notices (C7 / C16).
-  const initialChosenHeight = chosenBlockHeight(room, chosenBlockWantedHeight(chosenBarTargets.length, chosenBarLinksLoading));
-  const [latchedChosen, setLatchedChosen] = useState(() => ({
-    barId: chosenBarId, height: initialChosenHeight,
-  }));
-  if (latchedChosen.barId !== chosenBarId) {
-    setLatchedChosen({ barId: chosenBarId, height: initialChosenHeight });
+  // Keep the placeholder from opening or collapsing when a small link read settles.
+  const openingHeight = Math.min(CHOSEN_LOADING_HEIGHT_PX, chosenBlockWantedHeight(chosenBarTargets.length, chosenBarLinksLoading));
+  const [chosenOpening, setChosenOpening] = useState(() => ({ barId: chosenBarId, height: openingHeight }));
+  if (chosenOpening.barId !== chosenBarId) {
+    setChosenOpening({ barId: chosenBarId, height: openingHeight });
   }
 
   const availableKinds = waferDenied ? BAR_ONLY_KINDS : HIGHLIGHT_KINDS;
@@ -144,7 +141,9 @@ export function useCandidateBrowser({
   const isMultiPaste = rawPieces.length > 1;
   const searchTerm = isMultiPaste ? rawPieces.join(', ') : (rawPieces[0] ?? '');
   const showChosenBarBlock = searchTerm.length === 0 && chosenBarTargets.length > 0;
-  const chosenHeight = showChosenBarBlock ? latchedChosen.height : 0;
+  const chosenHeight = showChosenBarBlock
+    ? Math.max(chosenOpening.height, chosenBlockWantedHeight(chosenBarTargets.length, false))
+    : 0;
 
   const lineByKey = useMemo(() => new Map(lines.map(item => [candidateKey(item.line.target), item] as const)), [lines]);
   const exactIndex = useMemo(() => buildExactHighlightIndex(candidates), [candidates]);
@@ -328,11 +327,10 @@ export function useCandidateBrowser({
   }, [totalNavRows, clampedActive, activeKey, setActiveIndex, activateNavIndex, searchTerm.length, isMultiPaste, showSelectAll, toggleSelectAll, displayed.length, describeRow]);
 
   return {
-    listId, searchTerm, isMultiPaste, availableKinds, waferVisitsStatus, emptyReason, effectiveKind, pickKind, counts,
-    displayed, chosenBarTargets, showChosenBarBlock, chosenHeight, unmatchedNames: multiResult.unmatched,
-    showSelectAll, selectAllChecked, toggleSelectAll, describeRow,
+    listId, text, searchTerm, isMultiPaste, availableKinds, waferVisitsStatus, emptyReason, effectiveKind, pickKind, counts,
+    displayed, chosenCount, chosenHeight, unmatchedNames: multiResult.unmatched,
+    showSelectAll, selectAllChecked, toggleSelectAll, describeRow, navKeyAt,
     activeIndex: clampedActive,
-    activeCandidateIndex: clampedActive >= candOffset ? clampedActive - candOffset : -1,
     totalNavRows, setActiveIndex,
     activeDescendantId: resolvedActiveKey !== null ? optionDomId(listId, resolvedActiveKey) : undefined,
     limitAlert, clearLimitAlert: useCallback(() => setLimitAlert(false), []),
@@ -342,66 +340,76 @@ export function useCandidateBrowser({
 
 export type CandidateBrowserModel = ReturnType<typeof useCandidateBrowser>;
 
-function revealInContainer(container: HTMLElement | null, target: HTMLElement) {
-  if (!container) return;
-  const cRect = container.getBoundingClientRect();
-  const tRect = target.getBoundingClientRect();
-  if (cRect.height <= 0 || tRect.height <= 0) return;
-  if (tRect.top < cRect.top) container.scrollTop += tRect.top - cRect.top;
-  else if (tRect.bottom > cRect.bottom) container.scrollTop += tRect.bottom - cRect.bottom;
-}
-
 export function HighlightCandidateBrowser({
-  model, surfaceRef, sharedScroll, className, footer,
+  model, surfaceRef, stickyControls, search, footer,
 }: {
   model: CandidateBrowserModel;
   surfaceRef: RefObject<HTMLElement | null>;
-  sharedScroll: boolean;
-  className?: string;
+  stickyControls: boolean;
+  search: ReactNode;
   footer?: ReactNode;
 }) {
   const m = useMessages(MCC_MESSAGES);
   const { lang } = useI18n();
-  const virtualListRef = useRef<VirtualListHandle>(null);
-  const chosenListRef = useRef<HTMLDivElement>(null);
-  const chosenCount = model.showChosenBarBlock ? model.chosenBarTargets.length : 0;
-  const candOffset = chosenCount + (model.showSelectAll ? 1 : 0);
+  const searchHeader = useRef<HTMLDivElement>(null);
+  const kindHeader = useRef<HTMLDivElement>(null);
+  const results = useRef<HTMLDivElement>(null);
+  const [pastFirstPage, setPastFirstPage] = useState(false);
+  const { chosenCount, chosenHeight, navKeyAt, activeDescendantId, activeIndex, text } = model;
+  const kindHeight = model.isMultiPaste ? 0 : PICKER_KINDS_HEIGHT;
 
-  const getKey = useCallback((index: number) => {
-    const item = model.displayed[index];
-    return item ? candidateKey(item.target) : String(index);
-  }, [model.displayed]);
-
-  // C13: one picker-owned scroll controller for both active-row reveal and query/kind reset (never scrolls ancestors outside the picker).
-  const movePickerScroll = useCallback((action: { kind: 'top' } | { kind: 'reveal'; id: string; candidateIndex: number }) => {
+  useEffect(() => {
     const surface = surfaceRef.current;
-    if (action.kind === 'top') {
-      if (surface) surface.scrollTop = 0;
-      if (!sharedScroll) virtualListRef.current?.scrollToTop();
-      return;
-    }
-    if (!sharedScroll && action.candidateIndex >= 0) {
-      virtualListRef.current?.scrollToIndex(action.candidateIndex, { align: 'auto' });
-    }
-    const row = document.getElementById(action.id);
-    if (!row) return;
-    if (!sharedScroll && chosenListRef.current?.contains(row)) revealInContainer(chosenListRef.current, row);
-    revealInContainer(surface, row);
-  }, [sharedScroll, surfaceRef]);
+    if (!stickyControls || !surface) return;
+    const readScroll = () => setPastFirstPage(surface.scrollTop > 0 && surface.scrollTop >= surface.clientHeight);
+    readScroll();
+    surface.addEventListener('scroll', readScroll, { passive: true });
+    return () => surface.removeEventListener('scroll', readScroll);
+  }, [stickyControls, surfaceRef]);
+
+  // One structural row reserves the space between the chosen names and candidates.
+  // It has no option ID and is skipped by keyboard navigation.
+  const getKey = useCallback((index: number) => index === chosenCount
+    ? 'group-boundary'
+    : navKeyAt(index < chosenCount ? index : index - 1) ?? String(index), [chosenCount, navKeyAt]);
+  const getRowHeight = useCallback((index: number) => index === chosenCount
+    ? chosenHeight - chosenCount * PICKER_ROW_HEIGHT + kindHeight
+    : PICKER_ROW_HEIGHT, [chosenCount, chosenHeight, kindHeight]);
+
+  const previousText = useRef(text);
+  useLayoutEffect(() => {
+    if (previousText.current !== text && surfaceRef.current) surfaceRef.current.scrollTop = 0;
+    previousText.current = text;
+  }, [text, surfaceRef]);
+
+  const chooseKind = (value: string) => {
+    if (!value) return;
+    model.pickKind(value as HighlightKind);
+    if (value === model.effectiveKind) return;
+    const surface = surfaceRef.current;
+    if (!surface || !results.current) return;
+    // Use the results' flow position even when the visible kind strip is sticky.
+    const viewportTop = surface.getBoundingClientRect().top + surface.clientTop;
+    const controlsHeight = kindHeight + (stickyControls ? SEARCH_BLOCK_HEIGHT_PX : 0);
+    surface.scrollTop += results.current.getBoundingClientRect().top - viewportTop - controlsHeight;
+  };
 
   useLayoutEffect(() => {
-    if (!model.activeDescendantId) return;
-    movePickerScroll({ kind: 'reveal', id: model.activeDescendantId, candidateIndex: model.activeCandidateIndex });
-  }, [model.activeDescendantId, model.activeCandidateIndex, movePickerScroll]);
-
-  const prevScrollResetKey = useRef(`${model.effectiveKind}\0${model.searchTerm}`);
-  useLayoutEffect(() => {
-    const nextKey = `${model.effectiveKind}\0${model.searchTerm}`;
-    if (prevScrollResetKey.current !== nextKey) {
-      prevScrollResetKey.current = nextKey;
-      movePickerScroll({ kind: 'top' });
+    const surface = surfaceRef.current;
+    const row = activeDescendantId && document.getElementById(activeDescendantId);
+    if (!surface || !row || !surface.contains(row)) return;
+    const viewport = surface.getBoundingClientRect();
+    const rect = row.getBoundingClientRect();
+    if (viewport.height <= 0 || rect.height <= 0) return;
+    let top = viewport.top + surface.clientTop;
+    if (stickyControls) {
+      top = Math.max(top, searchHeader.current?.getBoundingClientRect().bottom ?? top);
+      const kinds = kindHeader.current?.getBoundingClientRect();
+      if (kinds && kinds.top <= top + 1) top = Math.max(top, kinds.bottom);
     }
-  }, [model.effectiveKind, model.searchTerm, movePickerScroll]);
+    if (rect.top < top) surface.scrollTop += rect.top - top;
+    else if (rect.bottom > viewport.bottom) surface.scrollTop += rect.bottom - viewport.bottom;
+  }, [activeDescendantId, activeIndex, stickyControls, surfaceRef]);
 
   const notCheckedNames = model.isMultiPaste ? model.unmatchedNames.join(', ') : model.searchTerm;
   const emptyListText = model.emptyReason === 'missing'
@@ -427,69 +435,25 @@ export function HighlightCandidateBrowser({
     </span>;
   };
 
-  const chosenHeight = sharedScroll
-    ? Math.max(model.chosenHeight, chosenCount * PICKER_ROW_HEIGHT + PICKER_CHOSEN_PADDING + 1)
-    : model.chosenHeight;
-  return <div className={cn('relative flex flex-1 flex-col', className)}>
-    {!model.isMultiPaste && (
-      <div
-        // eslint-disable-next-line shadcn/no-inline-styles -- aligned directly below the chosen-bar block
-        style={model.showChosenBarBlock ? { top: chosenHeight } : undefined}
-        className={cn('@container/kinds flex h-10 shrink-0 items-center border-b border-border-subtle bg-surface-card px-1', model.showChosenBarBlock && 'absolute inset-x-0 z-10')}
-      >
-        <ToggleGroup
-          type="single" size="sm" appearance="filter" aria-label={m('highlightKindGroup')}
-          value={model.effectiveKind} onValueChange={next => { if (next) model.pickKind(next as HighlightKind); }}
-          className="flex min-w-0 flex-1 items-center @[312px]/kinds:mx-1"
-        >
-          {model.availableKinds.map(kind => (
-            <ToggleGroupItem
-              key={kind} value={kind} appearance="selected-filter"
-              onPointerDown={event => { event.preventDefault(); }}
-              className="group h-7 min-w-0 flex-auto whitespace-nowrap"
-            >
-              <span className="inline-flex items-center gap-1 text-xs">
-                <span>{kind}</span>
-                {renderKindCount(kind)}
-              </span>
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
-      </div>
-    )}
-
-    <div
-      id={model.listId} role="listbox" aria-multiselectable="true" aria-label={m('highlightCandidates')}
-      className="flex flex-1 flex-col"
-    >
-      {model.showChosenBarBlock && (
-        <>
-          <div
-            ref={chosenListRef}
-            role="group" aria-label={m('highlightChosenBarNames')} data-chosen-bar-targets=""
-            // eslint-disable-next-line shadcn/no-inline-styles -- latched chosen-bar block height (C7 / C16)
-            style={{ height: chosenHeight }}
-            className={cn('shrink-0 border-b border-border-subtle p-1', !sharedScroll && 'scrollbar-panel overflow-y-auto')}
-          >
-            {model.chosenBarTargets.map((_, i) => {
-              const row = model.describeRow('chosen', i);
-              return row ? <OptionRow key={row.key} row={row} active={model.activeIndex === i} posInSet={i + 1} setSize={model.totalNavRows} /> : null;
-            })}
-          </div>
-          {!model.isMultiPaste && <div aria-hidden className="h-10 shrink-0" />}
-        </>
-      )}
-
-      {model.showSelectAll && (
+  const renderOption = (item: VirtualListItem) => {
+    const chosen = item.index < chosenCount;
+    const navIndex = chosen ? item.index : item.index - 1;
+    const offset = chosen ? 0 : chosenHeight + kindHeight;
+    const selectedAll = !chosen && model.showSelectAll && navIndex === chosenCount;
+    const start = item.start - offset + (selectedAll ? 0 : 4);
+    const position = { '--mcc-option-start': `${start}px` } as CSSProperties;
+    if (selectedAll) {
+      return (
         <div
+          key={item.key} style={position}
           id={optionDomId(model.listId, SELECT_ALL_KEY)} role="option"
           aria-selected={model.selectAllChecked === true} aria-posinset={chosenCount + 1} aria-setsize={model.totalNavRows}
           data-active={model.activeIndex === chosenCount ? 'true' : undefined}
           data-state={model.selectAllChecked === 'indeterminate' ? 'mixed' : model.selectAllChecked ? 'checked' : 'unchecked'}
           onPointerDown={event => { event.preventDefault(); }} onClick={() => model.toggleSelectAll()}
           className={cn(
-            'flex h-7 shrink-0 cursor-pointer items-center gap-2 border-b border-border-subtle px-2.5 text-xs font-medium text-text-primary hover:bg-surface-row-hover',
-            model.activeIndex === chosenCount && 'popup-search-option-active forced-active-outline',
+            'absolute inset-x-0 top-(--mcc-option-start) flex h-7 shrink-0 cursor-pointer items-center gap-2 border-b border-border-subtle px-2.5 text-xs font-medium text-text-primary hover:bg-surface-row-hover',
+            model.activeIndex === chosenCount && ACTIVE_OPTION,
           )}
         >
           <Checkbox tabIndex={-1} aria-hidden checked={model.selectAllChecked} onCheckedChange={() => {}} className="pointer-events-none" />
@@ -498,30 +462,79 @@ export function HighlightCandidateBrowser({
             {model.selectAllChecked === 'indeterminate' && <span className="sr-only"> · {m('highlightSearchResultsMixed')}</span>}
           </span>
         </div>
-      )}
+      );
+    }
 
-      <VirtualList
-        count={model.displayed.length} getKey={getKey} rowHeight={PICKER_ROW_HEIGHT} padding={4}
-        pinnedIndex={model.activeCandidateIndex} overscan={8} handle={virtualListRef}
-        scrollParentRef={sharedScroll ? surfaceRef : undefined}
-        style={sharedScroll || (model.displayed.length === 0 && emptyListText === null) ? undefined
-          // eslint-disable-next-line shadcn/no-inline-styles -- results keep at least 1.5 rows and cap at 288px
-          : { minHeight: PICKER_RESULTS_MIN_HEIGHT, maxHeight: PICKER_RESULTS_MAX_HEIGHT }}
-        empty={emptyListText && <p className="px-2 py-3 text-xs text-text-muted">{emptyListText}</p>}
-        renderItem={vRow => {
-          const row = model.describeRow('candidate', vRow.index);
-          if (!row) return null;
-          const navIndex = candOffset + vRow.index;
-          return <OptionRow
-            key={row.key} row={row} active={model.activeIndex === navIndex} posInSet={navIndex + 1} setSize={model.totalNavRows}
-            // eslint-disable-next-line shadcn/no-inline-styles -- VirtualList row positioning
-            style={{ height: vRow.size, transform: `translateY(${vRow.start}px)` }}
-            className="absolute left-0 top-0"
-          />;
-        }}
-      />
+    const index = chosen ? navIndex : navIndex - chosenCount - Number(model.showSelectAll);
+    const row = model.describeRow(chosen ? 'chosen' : 'candidate', index);
+    return row && <OptionRow
+      key={item.key} row={row} active={activeIndex === navIndex} posInSet={navIndex + 1} setSize={model.totalNavRows}
+      style={position} className="absolute inset-x-1 top-(--mcc-option-start) w-auto"
+    />;
+  };
+
+  // The grid overlays controls at their natural positions, then lets them stick
+  // over both lists. Its content column supplies their space in the normal flow.
+  // A classic scrollbar can use 8 px of the picker's right inset, leaving 4 px for the search focus ring.
+  return <div className={cn('grid grid-cols-1', stickyControls && 'w-[min(100cqi,calc(100%+8px))]')}>
+    <div ref={searchHeader} className={cn('z-20 h-11 self-start bg-surface-card px-3 pt-2 [grid-area:1/1]', stickyControls && 'sticky top-0')}>
+      {search}
     </div>
-
-    {footer}
+    {!model.isMultiPaste && (
+      <div className="pointer-events-none z-10 px-3 [grid-area:1/1]"
+        // eslint-disable-next-line shadcn/no-inline-styles -- the strip starts after the chosen names and is reachable deep within them
+        style={{ paddingTop: SEARCH_BLOCK_HEIGHT_PX + 1 + (stickyControls && pastFirstPage ? 0 : chosenHeight) }}>
+        <div ref={kindHeader} data-highlight-kinds="" className={cn(
+          '@container/kinds pointer-events-auto mx-px flex h-10 items-center border-b border-border-subtle bg-surface-card px-1',
+          stickyControls && 'sticky top-11',
+        )}>
+          <ToggleGroup
+            type="single" size="sm" appearance="filter" aria-label={m('highlightKindGroup')}
+            value={model.effectiveKind} onValueChange={chooseKind}
+            className="flex min-w-0 flex-1 items-center @[312px]/kinds:mx-1"
+          >
+            {model.availableKinds.map(kind => (
+              <ToggleGroupItem
+                key={kind} value={kind} appearance="selected-filter"
+                onPointerDown={event => { event.preventDefault(); }}
+                className="group h-7 min-w-0 flex-auto whitespace-nowrap"
+              >
+                <span className="inline-flex items-center gap-1 text-xs">
+                  <span>{kind}</span>
+                  {renderKindCount(kind)}
+                </span>
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+        </div>
+      </div>
+    )}
+    <div className="min-w-0 pt-11 [grid-area:1/1]">
+      <div data-picker-dropdown="" className={cn('mx-3 rounded-md border border-border-subtle bg-surface-card', stickyControls ? 'border-b-transparent' : 'mb-2')}>
+        <div id={model.listId} role="listbox" aria-multiselectable="true" aria-label={m('highlightCandidates')}>
+          <VirtualList
+            count={model.totalNavRows + 1} getKey={getKey} rowHeight={PICKER_ROW_HEIGHT} getRowHeight={getRowHeight}
+            pinnedIndex={activeIndex < chosenCount ? activeIndex : activeIndex + 1} scrollParentRef={surfaceRef}
+            className={model.displayed.length > 0 ? 'pb-2' : undefined}
+            renderItem={renderOption} renderItems={(items, renderItem) => <>
+              {chosenCount > 0 && (
+                <div role="group" aria-label={m('highlightChosenBarNames')} data-chosen-bar-targets=""
+                  // eslint-disable-next-line shadcn/no-inline-styles -- full chosen group height including its opening placeholder
+                  style={{ height: chosenHeight }} className="relative border-b border-border-subtle">
+                  {items.filter(item => item.index < chosenCount).map(renderItem)}
+                </div>
+              )}
+              {!model.isMultiPaste && <div aria-hidden className="h-10" />}
+              <div ref={results} data-highlight-results="" className="relative">
+                {items.filter(item => item.index > chosenCount).map(renderItem)}
+              </div>
+            </>}
+          />
+          {model.displayed.length === 0 && emptyListText && <p className="px-2 py-3 text-xs text-text-muted">{emptyListText}</p>}
+        </div>
+        {footer}
+      </div>
+      {stickyControls && <div aria-hidden className="pointer-events-none sticky bottom-0 z-10 mx-3 -mt-px h-px rounded-b-md border-b border-border-subtle" />}
+    </div>
   </div>;
 }

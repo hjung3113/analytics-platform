@@ -1665,38 +1665,93 @@ it.each([...MCC_MODULE_BASES, 'wafer'].flatMap(basis =>
   }
 });
 
+const pickCandidate = (value: string, motion = false) => {
+  act(() => host.querySelector<HTMLButtonElement>('[data-highlight-trigger]')?.click());
+  if (motion) {
+    const kind = [...host.querySelectorAll<HTMLElement>('[role="radio"]')].find(radio => radio.textContent?.startsWith('Motion'));
+    act(() => kind?.click());
+  }
+  const option = [...host.querySelectorAll<HTMLElement>('[role="option"][data-candidate-value]')]
+    .find(row => row.dataset.candidateValue === value);
+  expect(Boolean(option)).toBe(true);
+  act(() => option?.click());
+  act(() => host.querySelector<HTMLButtonElement>('[data-floating-window] button[aria-label="닫기"]')?.click());
+};
+
+it.each(['candidate', 'bar menu'] as const)('recovers the current line through two undos after adding from the %s', async source => {
+  await selectForHighlight();
+  const addTransfer = () => source === 'candidate' ? pickCandidate('Transfer', true) : chooseHighlight('Motion Transfer 강조');
+  const undo = () => {
+    act(() => plot()?.focus());
+    ctrlZFromFocus();
+  };
+  chooseHighlight('Module VTM1 강조');
+  pickCandidate('target');
+  chooseHighlight('Module VTM1 강조');
+  pressMcc('강조 지우기');
+  addTransfer();
+  expect(hasHighlight('Motion Transfer')).toBe(true);
+  undo();
+  expect(hasHighlight('Module PM1')).toBe(true);
+  undo();
+  expect(hasHighlight('Module VTM1')).toBe(true);
+
+  // Make PM1 current, then choose the older VTM1 again after adding Transfer.
+  pickCandidate('target'); // Delete the checked PM1.
+  pickCandidate('target'); // Add it again, making it current.
+  expect(hasHighlight('Module PM1')).toBe(true);
+  addTransfer();
+  chooseHighlight('Module VTM1 강조');
+  undo();
+  expect(hasHighlight('Module VTM1')).toBe(true);
+});
+
 it('follows a single bounded history across generated view and highlight actions', async () => {
-  const targets = ['Module VTM1', 'Motion Transfer'] as const;
-  await fc.assert(fc.asyncProperty(fc.array(fc.constantFrom('move', 'pick', 'button', 'key'), { minLength: 40, maxLength: 60 }),
+  const targets = ['Module VTM1', 'Motion Transfer', 'Module PM1'] as const;
+  await fc.assert(fc.asyncProperty(fc.array(fc.constantFrom('move', 'pick', 'pick-module', 'pick-motion', 'pick-pm', 'button', 'key'),
+    { minLength: 40, maxLength: 60 }),
     async generated => {
       await selectForHighlight();
       const initialTime = timeReadout();
       let zoomedTime: string | null | undefined;
       let lines: Array<{ id: number; name: typeof targets[number] }> = [];
-      let askedId: number | undefined;
+      const choices: number[] = [];
       let nextId = 0;
       let zoomed = false;
-      const history: ({ zoomed: boolean } | { lines: typeof lines })[] = [];
-      const currentLine = () => (askedId !== undefined ? lines.find(line => line.id === askedId) : undefined) ?? lines[0];
+      const history: (() => void)[] = [];
+      const currentLine = () => lines.find(line => line.id === choices.at(-1)) ?? lines[0];
       try {
         // Guarantee an eviction and an explicit remove before exploring arbitrary interleavings.
         for (const action of ['pick', ...Array<string>(30).fill('move'), 'button', ...generated]) {
-          if (action === 'pick') {
+          if (action.startsWith('pick')) {
             const cur = currentLine();
-            const name = cur?.name === targets[0] ? targets[1] : targets[0];
+            const name = action === 'pick-pm' ? targets[2]
+              : action === 'pick-motion' || (action === 'pick' && cur?.name === targets[0]) ? targets[1] : targets[0];
             const existing = lines.find(line => line.name === name);
             if (existing) {
-              askedId = existing.id;
+              if (name === targets[2]) continue; // Checking that painted candidate again would delete it.
+              choices.push(existing.id);
             } else {
               const created = { id: nextId++, name };
-              history.push({ lines });
+              const choicePosition = choices.length;
+              history.push(() => {
+                lines = lines.filter(line => line.id !== created.id);
+                if (choices.at(-1) === created.id) {
+                  choices.splice(choicePosition);
+                } else {
+                  for (let i = choices.length - 1; i >= choicePosition; i--) {
+                    if (choices[i] === created.id) choices.splice(i, 1);
+                  }
+                }
+              });
               lines = [created, ...lines];
-              askedId = created.id;
+              choices.push(created.id);
             }
-            chooseHighlight(`${name} 강조`);
+            if (name === targets[2]) pickCandidate('target');
+            else chooseHighlight(`${name} 강조`);
           } else if (action === 'move') {
             moveView(zoomed ? 1 : 0);
-            history.push({ zoomed });
+            history.push(() => { zoomed = !zoomed; });
             zoomed = !zoomed;
             if (zoomed && zoomedTime === undefined) {
               zoomedTime = timeReadout();
@@ -1704,13 +1759,12 @@ it('follows a single bounded history across generated view and highlight actions
             }
           } else if (action === 'button' && currentLine()) {
             const targetLine = currentLine()!;
-            history.push({ lines });
+            const position = lines.indexOf(targetLine);
+            history.push(() => { lines.splice(position, 0, targetLine); });
             lines = lines.filter(line => line.id !== targetLine.id);
             pressMcc('강조 지우기');
           } else if (action === 'key') {
-            const step = history.pop();
-            if (step && 'lines' in step) lines = step.lines;
-            if (step && 'zoomed' in step) zoomed = step.zoomed;
+            history.pop()?.();
             act(() => plot()?.focus());
             ctrlZFromFocus();
           }
@@ -1724,7 +1778,10 @@ it('follows a single bounded history across generated view and highlight actions
         act(() => root.unmount());
         root = createRoot(host);
       }
-    }), { numRuns: 5, examples: [[['pick', 'pick', 'pick', 'button', 'button', 'key', 'key']]] });
+    }), { numRuns: 5, examples: [
+      [['pick', 'pick', 'pick', 'button', 'button', 'key', 'key']],
+      [['pick-module', 'pick-motion', 'pick-module', 'button', 'pick-pm', 'key', 'key']],
+    ] });
   // Up to 460 page steps: 3 s on a workstation, 8 to 16 s on CI runners.
 }, 40_000);
 

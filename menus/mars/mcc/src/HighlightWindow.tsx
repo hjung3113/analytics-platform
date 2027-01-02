@@ -14,7 +14,7 @@ import { type HighlightTarget } from './barHighlight';
 import { HIGHLIGHT_COLORS, MAX_HIGHLIGHT_LINES, type AddHighlightsResult, type HighlightColor } from './highlightList';
 import { type HighlightLineView, type WaferProblem } from './highlightLineView';
 import { HIGHLIGHT_WINDOW_MIN, type HighlightCandidate } from './highlightSearch';
-import { PICKER_BORDER_PX, PICKER_RESERVED_HEIGHT, PICKER_ROW_HEIGHT } from './pickerLayout';
+import { CHOSEN_LOADING_HEIGHT_PX, PICKER_KINDS_HEIGHT, PICKER_ROW_HEIGHT, SEARCH_BLOCK_HEIGHT_PX } from './pickerLayout';
 import {
   HighlightCandidateBrowser, piecesOf, useCandidateBrowser,
   type ChosenBarHighlightInfo, type WaferVisitsReadStatus,
@@ -29,11 +29,15 @@ export const EMPTY_HIGHLIGHT_DRAFT: HighlightSearchDraft = {
   text: '',
 };
 
-const PICKER_MAX_HEIGHT_PX = 212;
 const TITLE_HEIGHT_PX = 40;
-const SEARCH_BLOCK_HEIGHT_PX = 44;
-// Keep room for the title, search, gap, one selected row, footer and window border.
-const NON_PICKER_HEIGHT_PX = TITLE_HEIGHT_PX + SEARCH_BLOCK_HEIGHT_PX + 4 + 32 + 32 + 2;
+const FOOTER_HEIGHT_PX = 32;
+const WINDOW_BORDER_PX = 2;
+const PICKER_GAP_PX = 8;
+const HIGHLIGHT_ROW_HEIGHT_PX = 32;
+const PICKER_BORDER_PX = 2;
+const PICKER_DROPDOWN_HEIGHT_PX = 212;
+const SCROLL_PANE = 'scrollbar-panel overflow-y-auto [overflow-anchor:none]';
+const STABLE_SCROLL_PANE = cn(SCROLL_PANE, '[scrollbar-gutter:stable]');
 
 function HighlightSwatch({ color, round = false, className }: { color: HighlightColor | 'remainder'; round?: boolean; className?: string }) {
   if (color === 'remainder') {
@@ -138,7 +142,6 @@ export function HighlightWindow(props: HighlightWindowProps) {
   const bodyRef = useRef<HTMLElement>(null);
   const pickerFocusHome = useFocusHome<HTMLDivElement>();
   const pickerSurfaceRef = pickerFocusHome.ref;
-  const pickerDropdownRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const ime = useImeEnterGuard();
@@ -153,13 +156,12 @@ export function HighlightWindow(props: HighlightWindowProps) {
   const windowHeight = mode === 'fill' ? area.height : area.height > 0
     ? Math.min(Math.max(geometry.height, HIGHLIGHT_WINDOW_MIN.height), area.height)
     : geometry.height;
-  const windowTop = mode === 'fill' ? 0 : Math.max(0, Math.min(geometry.y, area.height - windowHeight));
-  // Keep the chosen-bar group's opening size based on plot room. The window itself clips and scrolls the candidate surface.
-  const chosenRoom = (area.height || windowHeight) - windowTop - TITLE_HEIGHT_PX - SEARCH_BLOCK_HEIGHT_PX - 4;
+  const pickerRoom = windowHeight - WINDOW_BORDER_PX - TITLE_HEIGHT_PX - FOOTER_HEIGHT_PX
+    - PICKER_GAP_PX - HIGHLIGHT_ROW_HEIGHT_PX;
+  const splitPanes = pickerRoom >= SEARCH_BLOCK_HEIGHT_PX + PICKER_KINDS_HEIGHT + PICKER_ROW_HEIGHT + PICKER_BORDER_PX;
 
   const browser = useCandidateBrowser({
     text: draft.text,
-    room: chosenRoom,
     candidates,
     lines,
     waferDenied,
@@ -170,16 +172,15 @@ export function HighlightWindow(props: HighlightWindowProps) {
     onRemove,
     onRemoveMany,
   });
-  // A shorter body can't afford two scroll areas. Use the whole body as the viewport.
-  const pickerHeight = Math.min(
-    windowHeight - NON_PICKER_HEIGHT_PX,
-    Math.max(PICKER_MAX_HEIGHT_PX, browser.chosenHeight + PICKER_RESERVED_HEIGHT),
-  );
-  const scrollBody = pickerHeight < PICKER_ROW_HEIGHT + PICKER_BORDER_PX;
+  // Match the approved dropdown height, including its larger opening size for bar names.
+  // This sizes the pane only. The virtual list always has room for every option.
+  const openingNamesHeight = Math.min(browser.chosenCount * PICKER_ROW_HEIGHT + PICKER_GAP_PX, CHOSEN_LOADING_HEIGHT_PX);
+  const reservedResultsHeight = PICKER_KINDS_HEIGHT + 1.5 * PICKER_ROW_HEIGHT + PICKER_GAP_PX + PICKER_BORDER_PX;
+  const pickerHeight = Math.min(pickerRoom, SEARCH_BLOCK_HEIGHT_PX
+    + Math.max(PICKER_DROPDOWN_HEIGHT_PX, openingNamesHeight + reservedResultsHeight));
   const focusSearch = useCallback(() => {
     searchInputRef.current?.focus({ preventScroll: true });
-    if (scrollBody && bodyRef.current) bodyRef.current.scrollTop = 0;
-  }, [scrollBody]);
+  }, []);
   const changeSearch = (text: string) => {
     onDraftChange({ text });
     browser.setActiveIndex(-1);
@@ -373,6 +374,188 @@ export function HighlightWindow(props: HighlightWindowProps) {
     </div>
   ) : null;
 
+  const search = <SearchInput
+    size="toolbar"
+    role="combobox"
+    aria-autocomplete="list"
+    aria-expanded
+    aria-controls={browser.listId}
+    aria-activedescendant={browser.activeDescendantId}
+    className="w-full"
+    aria-label={m('highlightSearchLabel')}
+    placeholder={m('highlightSearchLabel')}
+    clearLabel={m('highlightClear')}
+    value={draft.text}
+    inputRef={searchInputRef}
+    onKeyDown={event => {
+      if (event.key === 'Escape') {
+        handleEscape(event);
+        return;
+      }
+      if (ime.isComposingEnter(event)) return;
+      browser.handleListKeyDown(event);
+    }}
+    onValueChange={next => {
+      if (ignoreComposingEscapeClear.current) return;
+      changeSearch(next);
+    }}
+  />;
+
+  const selectedHighlights = <ul ref={listRef} aria-label={m('highlightListLabel')} className="relative isolate"
+    onFocus={event => {
+      if (!(event.target instanceof HTMLElement)) return;
+      const rowEl = event.target.closest<HTMLElement>('li[data-rule-id]');
+      if (rowEl?.dataset.ruleId) focusedRow.current = { id: rowEl.dataset.ruleId, element: event.target };
+    }}
+    onBlur={event => {
+      const related = event.relatedTarget;
+      if (related instanceof Node && !event.currentTarget.contains(related)) {
+        focusedRow.current = null;
+      } else if (related === null && event.target instanceof HTMLElement
+        && event.target.isConnected && !event.target.matches(':disabled')
+        && event.target.ownerDocument.activeElement !== event.target) {
+        focusedRow.current = null;
+      }
+    }}>
+    {lines.map((item, i) => {
+      const { line } = item;
+      const isRefused = item.status === 'refused';
+      const displayLabel = rowLabel(item, i);
+      const row = reorder.row(item.id);
+      const usedByOther = new Set(
+        lines.filter(entry => entry.id !== item.id).map(entry => entry.line.color),
+      );
+      const covered = coveredText(item);
+      const subDetail = !isRefused ? item.detail : undefined;
+      const isFailedOrPartial = item.status === 'failed' || item.status === 'partial';
+      const rowTargetRef = removal.target(item.id);
+
+      return <li key={item.id} data-rule={displayLabel} data-rule-id={item.id} tabIndex={0}
+        aria-label={`${displayLabel}${line.off ? ` · ${m('highlightOff')}` : ''}`}
+        ref={node => {
+          row.rowProps.ref(node);
+          const cleanup = rowTargetRef(node);
+          return () => {
+            cleanup?.();
+            row.rowProps.ref(null);
+          };
+        }}
+        onKeyDown={event => {
+          row.rowProps.onKeyDown(event);
+          if (event.defaultPrevented) return;
+          if (!event.altKey && event.target === event.currentTarget && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+            event.preventDefault();
+            const next = lines[i + (event.key === 'ArrowDown' ? 1 : -1)];
+            if (next) focusRow(next.id);
+          }
+        }}
+        className={cn(
+          'group/line relative flex min-h-8 flex-wrap items-start gap-x-0.5 py-1 pl-4 pr-1 text-xs focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring',
+          row.dragging
+            ? 'z-10 rounded-md bg-surface-card-elevated shadow-md ring-1 ring-border-strong forced-active-outline'
+            : 'bg-surface-card hover:bg-surface-row-hover',
+        )}>
+        <span aria-hidden data-grip title={m('highlightReorder')}
+          ref={row.handleProps.ref} onPointerDown={row.handleProps.onPointerDown}
+          className={cn('absolute left-0.5 top-1 flex h-6 w-3.5 cursor-grab touch-none items-center justify-center text-text-muted', lines.length < 2 && quiet, row.dragging && 'cursor-grabbing opacity-100')}>
+          <GripVertical className="size-3.5" />
+        </span>
+
+        <Button type="button" size="icon-xs" variant="ghost" className="size-6"
+          aria-label={line.off ? m('highlightTurnOnLine', { label: displayLabel }) : m('highlightTurnOffLine', { label: displayLabel })}
+          title={line.off ? m('highlightTurnOn') : m('highlightTurnOff')}
+          onClick={() => onSetOff(item.id, !line.off)}>
+          {line.off ? <EyeOff className="size-3.5" aria-hidden /> : <Eye className="size-3.5" aria-hidden />}
+        </Button>
+
+        <span className={cn('flex h-6 items-center', line.off && 'opacity-40')}>
+          <ColorChoice label={displayLabel} color={line.color} usedByOther={usedByOther}
+            onPick={next => { if (next !== line.color) onRecolor(item.id, next); }} />
+        </span>
+
+        <span className={cn('min-w-0 flex-1 break-words break-keep py-1 leading-4', line.off ? 'text-text-muted' : 'text-text-primary')}>
+          {displayLabel}
+        </span>
+
+        {!isRefused && (
+          <span className="inline-flex h-6 shrink-0 items-center tabular-nums text-text-secondary">
+            {item.count === 0 ? (
+              item.status === 'reading' ? (
+                <span className="px-1 text-xs text-text-muted">{m('highlightLoading')}</span>
+              ) : isFailedOrPartial ? (
+                <span className="px-1 text-xs text-text-warning-label">{m('highlightPartial')}</span>
+              ) : (
+                <span className="px-1 text-xs text-text-muted">{m('highlightNoMatch')}</span>
+              )
+            ) : (
+              <>
+                <span className={cn('flex h-6 items-center', item.position === null && quiet)}>
+                  <Button type="button" size="icon-xs" variant="ghost" className="size-5"
+                    aria-label={m('highlightStepPrev', { label: displayLabel })} title={m('highlightStepPrevShort')}
+                    disabled={!item.previousBarId}
+                    onClick={() => { if (item.previousBarId) onStep(item.id, item.previousBarId); }}>
+                    <ChevronLeft className="size-3.5" aria-hidden />
+                  </Button>
+                </span>
+                <span className="min-w-10 text-right text-xs">
+                  {item.position !== null
+                    ? `${formatNumber(item.position, lang)}/${formatNumber(item.count, lang)}`
+                    : m('highlightCount', { count: formatNumber(item.count, lang) })}
+                </span>
+                <span className={cn('flex h-6 items-center', item.position === null && quiet)}>
+                  <Button type="button" size="icon-xs" variant="ghost" className="size-5"
+                    aria-label={m('highlightStepNext', { label: displayLabel })} title={m('highlightStepNextShort')}
+                    disabled={!item.nextBarId}
+                    onClick={() => { if (item.nextBarId) onStep(item.id, item.nextBarId); }}>
+                    <ChevronRight className="size-3.5" aria-hidden />
+                  </Button>
+                </span>
+              </>
+            )}
+          </span>
+        )}
+
+        <span className={cn('flex h-6 items-center', quiet)}>
+          <DropdownMenu modal={false}>
+            <DropdownMenuTrigger asChild>
+              <Button type="button" size="icon-xs" variant="ghost" className="size-5"
+                aria-label={m('highlightMoreLine', { label: displayLabel })} title={m('highlightMore')}>
+                <Ellipsis className="size-3.5" aria-hidden />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem disabled={i === 0} onSelect={() => reorder.move(item.id, 0)}>
+                <ArrowUpToLine className="size-3.5" aria-hidden />{m('highlightMoveTop')}
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={i === lines.length - 1} onSelect={() => reorder.move(item.id, lines.length - 1)}>
+                <ArrowDownToLine className="size-3.5" aria-hidden />{m('highlightMoveBottom')}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </span>
+
+        <span className={cn('flex h-6 items-center', quiet)}>
+          <Button type="button" size="icon-xs" variant="ghost" className="size-5"
+            ref={removal.control(item.id)}
+            aria-label={m('highlightDeleteLine', { label: displayLabel })} title={m('highlightDelete')}
+            onClick={() => onRemove(item.id)}>
+            <X className="size-3.5" aria-hidden />
+          </Button>
+        </span>
+
+        {(isRefused || subDetail || covered || ((item.status === 'reading' || isFailedOrPartial) && item.count > 0)) && (
+          <span className="basis-full pb-0.5 pl-13 pr-2 leading-4">
+            {isRefused && <span className="block text-text-warning-label">{m('highlightNoPermission')}</span>}
+            {item.status === 'reading' && item.count > 0 && <span className="block text-text-muted">{m('highlightLoading')}</span>}
+            {isFailedOrPartial && item.count > 0 && <span className="block text-text-warning-label">{m('highlightPartial')}</span>}
+            {subDetail && <span className="block text-text-muted">{subDetail}</span>}
+            {covered && <span data-covered className="block text-text-secondary">{covered}</span>}
+          </span>
+        )}
+      </li>;
+  })}
+  </ul>;
+
   return <div onKeyDown={handleWindowKeyDown}>
     <FloatingWindow
       area={area}
@@ -394,235 +577,53 @@ export function HighlightWindow(props: HighlightWindowProps) {
         </Button>
       </>}
     >
-      <section ref={bodyRef} aria-label={m('highlightPanelLabel')}
-        className={cn('flex h-full min-h-0 flex-col', scrollBody && 'scrollbar-panel overflow-y-auto')}>
-        {/* Rule 1 / C18: one persistent picker surface and focus home in the window DOM. */}
-        <div
-          ref={pickerSurfaceRef}
-          tabIndex={pickerFocusHome.tabIndex}
-          className="shrink-0 px-3 py-2 outline-none"
-          data-untouched={draft.text.length === 0 ? 'true' : 'false'}
-          onFocus={event => {
-            pickerFocusHome.onFocus(event);
-            if (event.target === event.currentTarget && isFocusUnclaimed(event.currentTarget.ownerDocument)) {
-              focusSearch();
-            }
-          }}
-          onBlur={pickerFocusHome.onBlur}
-          onCompositionStart={() => {
-            composingRef.current = true;
-            ime.onCompositionStart();
-          }}
-          onCompositionEnd={event => {
-            composingRef.current = false;
-            ime.onCompositionEnd(event);
-          }}
-          onPasteCapture={event => {
-            const pasted = event.clipboardData.getData('text');
-            if (!/[\r\n]/.test(pasted)) return;
-            event.preventDefault();
-            const joined = piecesOf(pasted).join(', ');
-            const el = searchInputRef.current;
-            const start = el?.selectionStart ?? draft.text.length;
-            const end = el?.selectionEnd ?? draft.text.length;
-            changeSearch(`${draft.text.slice(0, start)}${joined}${draft.text.slice(end)}`);
-          }}
-        >
-          <SearchInput
-            size="toolbar"
-            role="combobox"
-            aria-autocomplete="list"
-            aria-expanded
-            aria-controls={browser.listId}
-            aria-activedescendant={browser.activeDescendantId}
-            className="w-full"
-            aria-label={m('highlightSearchLabel')}
-            placeholder={m('highlightSearchLabel')}
-            clearLabel={m('highlightClear')}
-            value={draft.text}
-            inputRef={searchInputRef}
-            onKeyDown={event => {
-              if (event.key === 'Escape') {
-                handleEscape(event);
-                return;
-              }
-              if (ime.isComposingEnter(event)) return;
-              browser.handleListKeyDown(event);
-            }}
-            onValueChange={next => {
-              if (ignoreComposingEscapeClear.current) return;
-              changeSearch(next);
-            }}
-          />
-
+      <div className="flex h-full min-h-0 flex-col">
+        <section ref={bodyRef} aria-label={m('highlightPanelLabel')}
+          className={cn('flex min-h-0 flex-1 flex-col', splitPanes ? '@container' : STABLE_SCROLL_PANE)}>
+          {/* Rule 1 / C18: one persistent picker surface and focus home in the window DOM. */}
           <div
-            ref={pickerDropdownRef}
-            data-picker-dropdown=""
-            // eslint-disable-next-line shadcn/no-inline-styles -- space left in the resized window for scrolling candidates
-            style={scrollBody ? undefined : { maxHeight: pickerHeight }}
-            className={cn('mt-1 flex flex-col rounded-md border border-border-subtle bg-surface-card', !scrollBody && 'scrollbar-panel overflow-y-auto')}
-          >
-            <HighlightCandidateBrowser model={browser} surfaceRef={scrollBody ? bodyRef : pickerDropdownRef}
-              sharedScroll={scrollBody} footer={pickerFooter} />
-          </div>
-        </div>
-
-        <div className={cn('flex flex-col', scrollBody ? 'shrink-0' : 'scrollbar-panel min-h-0 flex-1 overflow-y-auto')}>
-        <ul ref={listRef} aria-label={m('highlightListLabel')} className="relative isolate flex-1 border-t border-border-subtle"
+            ref={pickerSurfaceRef}
+            tabIndex={pickerFocusHome.tabIndex}
+            className={cn('shrink-0 outline-none', splitPanes && [STABLE_SCROLL_PANE, 'mb-2 overflow-x-hidden scroll-pt-[84px]'])}
+            // eslint-disable-next-line shadcn/no-inline-styles -- the pane shares available window height with the chosen highlights
+            style={splitPanes ? { maxHeight: pickerHeight } : undefined}
+            data-untouched={draft.text.length === 0 ? 'true' : 'false'}
             onFocus={event => {
-              if (!(event.target instanceof HTMLElement)) return;
-              const rowEl = event.target.closest<HTMLElement>('li[data-rule-id]');
-              if (rowEl?.dataset.ruleId) focusedRow.current = { id: rowEl.dataset.ruleId, element: event.target };
-            }}
-            onBlur={event => {
-              const related = event.relatedTarget;
-              if (related instanceof Node && !event.currentTarget.contains(related)) {
-                focusedRow.current = null;
-              } else if (related === null && event.target instanceof HTMLElement
-                && event.target.isConnected && !event.target.matches(':disabled')
-                && event.target.ownerDocument.activeElement !== event.target) {
-                focusedRow.current = null;
+              pickerFocusHome.onFocus(event);
+              if (event.target === event.currentTarget && isFocusUnclaimed(event.currentTarget.ownerDocument)) {
+                focusSearch();
               }
-            }}>
-            {lines.map((item, i) => {
-            const { line } = item;
-            const isRefused = item.status === 'refused';
-            const displayLabel = rowLabel(item, i);
-            const row = reorder.row(item.id);
-            const usedByOther = new Set(
-              lines.filter(entry => entry.id !== item.id).map(entry => entry.line.color),
-            );
-            const covered = coveredText(item);
-            const subDetail = !isRefused ? item.detail : undefined;
-            const isFailedOrPartial = item.status === 'failed' || item.status === 'partial';
-            const rowTargetRef = removal.target(item.id);
-
-            return <li key={item.id} data-rule={displayLabel} data-rule-id={item.id} tabIndex={0}
-              aria-label={`${displayLabel}${line.off ? ` · ${m('highlightOff')}` : ''}`}
-              ref={node => {
-                row.rowProps.ref(node);
-                const cleanup = rowTargetRef(node);
-                return () => {
-                  cleanup?.();
-                  row.rowProps.ref(null);
-                };
-              }}
-              onKeyDown={event => {
-                row.rowProps.onKeyDown(event);
-                if (event.defaultPrevented) return;
-                if (!event.altKey && event.target === event.currentTarget && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
-                  event.preventDefault();
-                  const next = lines[i + (event.key === 'ArrowDown' ? 1 : -1)];
-                  if (next) focusRow(next.id);
-                }
-              }}
-              className={cn(
-                'group/line relative flex min-h-8 flex-wrap items-start gap-x-0.5 py-1 pl-4 pr-1 text-xs focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring',
-                row.dragging
-                  ? 'z-10 rounded-md bg-surface-card-elevated shadow-md ring-1 ring-border-strong forced-active-outline'
-                  : 'bg-surface-card hover:bg-surface-row-hover',
-              )}>
-              <span aria-hidden data-grip title={m('highlightReorder')}
-                ref={row.handleProps.ref} onPointerDown={row.handleProps.onPointerDown}
-                className={cn('absolute left-0.5 top-1 flex h-6 w-3.5 cursor-grab touch-none items-center justify-center text-text-muted', lines.length < 2 && quiet, row.dragging && 'cursor-grabbing opacity-100')}>
-                <GripVertical className="size-3.5" />
-              </span>
-
-              <Button type="button" size="icon-xs" variant="ghost" className="size-6"
-                aria-label={line.off ? m('highlightTurnOnLine', { label: displayLabel }) : m('highlightTurnOffLine', { label: displayLabel })}
-                title={line.off ? m('highlightTurnOn') : m('highlightTurnOff')}
-                onClick={() => onSetOff(item.id, !line.off)}>
-                {line.off ? <EyeOff className="size-3.5" aria-hidden /> : <Eye className="size-3.5" aria-hidden />}
-              </Button>
-
-              <span className={cn('flex h-6 items-center', line.off && 'opacity-40')}>
-                <ColorChoice label={displayLabel} color={line.color} usedByOther={usedByOther}
-                  onPick={next => { if (next !== line.color) onRecolor(item.id, next); }} />
-              </span>
-
-              <span className={cn('min-w-0 flex-1 break-words break-keep py-1 leading-4', line.off ? 'text-text-muted' : 'text-text-primary')}>
-                {displayLabel}
-              </span>
-
-              {!isRefused && (
-                <span className="inline-flex h-6 shrink-0 items-center tabular-nums text-text-secondary">
-                  {item.count === 0 ? (
-                    item.status === 'reading' ? (
-                      <span className="px-1 text-xs text-text-muted">{m('highlightLoading')}</span>
-                    ) : isFailedOrPartial ? (
-                      <span className="px-1 text-xs text-text-warning-label">{m('highlightPartial')}</span>
-                    ) : (
-                      <span className="px-1 text-xs text-text-muted">{m('highlightNoMatch')}</span>
-                    )
-                  ) : (
-                    <>
-                      <span className={cn('flex h-6 items-center', item.position === null && quiet)}>
-                        <Button type="button" size="icon-xs" variant="ghost" className="size-5"
-                          aria-label={m('highlightStepPrev', { label: displayLabel })} title={m('highlightStepPrevShort')}
-                          disabled={!item.previousBarId}
-                          onClick={() => { if (item.previousBarId) onStep(item.id, item.previousBarId); }}>
-                          <ChevronLeft className="size-3.5" aria-hidden />
-                        </Button>
-                      </span>
-                      <span className="min-w-10 text-right text-xs">
-                        {item.position !== null
-                          ? `${formatNumber(item.position, lang)}/${formatNumber(item.count, lang)}`
-                          : m('highlightCount', { count: formatNumber(item.count, lang) })}
-                      </span>
-                      <span className={cn('flex h-6 items-center', item.position === null && quiet)}>
-                        <Button type="button" size="icon-xs" variant="ghost" className="size-5"
-                          aria-label={m('highlightStepNext', { label: displayLabel })} title={m('highlightStepNextShort')}
-                          disabled={!item.nextBarId}
-                          onClick={() => { if (item.nextBarId) onStep(item.id, item.nextBarId); }}>
-                          <ChevronRight className="size-3.5" aria-hidden />
-                        </Button>
-                      </span>
-                    </>
-                  )}
-                </span>
-              )}
-
-              <span className={cn('flex h-6 items-center', quiet)}>
-                <DropdownMenu modal={false}>
-                  <DropdownMenuTrigger asChild>
-                    <Button type="button" size="icon-xs" variant="ghost" className="size-5"
-                      aria-label={m('highlightMoreLine', { label: displayLabel })} title={m('highlightMore')}>
-                      <Ellipsis className="size-3.5" aria-hidden />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    <DropdownMenuItem disabled={i === 0} onSelect={() => reorder.move(item.id, 0)}>
-                      <ArrowUpToLine className="size-3.5" aria-hidden />{m('highlightMoveTop')}
-                    </DropdownMenuItem>
-                    <DropdownMenuItem disabled={i === lines.length - 1} onSelect={() => reorder.move(item.id, lines.length - 1)}>
-                      <ArrowDownToLine className="size-3.5" aria-hidden />{m('highlightMoveBottom')}
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </span>
-
-              <span className={cn('flex h-6 items-center', quiet)}>
-                <Button type="button" size="icon-xs" variant="ghost" className="size-5"
-                  ref={removal.control(item.id)}
-                  aria-label={m('highlightDeleteLine', { label: displayLabel })} title={m('highlightDelete')}
-                  onClick={() => onRemove(item.id)}>
-                  <X className="size-3.5" aria-hidden />
-                </Button>
-              </span>
-
-              {(isRefused || subDetail || covered || ((item.status === 'reading' || isFailedOrPartial) && item.count > 0)) && (
-                <span className="basis-full pb-0.5 pl-13 pr-2 leading-4">
-                  {isRefused && <span className="block text-text-warning-label">{m('highlightNoPermission')}</span>}
-                  {item.status === 'reading' && item.count > 0 && <span className="block text-text-muted">{m('highlightLoading')}</span>}
-                  {isFailedOrPartial && item.count > 0 && <span className="block text-text-warning-label">{m('highlightPartial')}</span>}
-                  {subDetail && <span className="block text-text-muted">{subDetail}</span>}
-                  {covered && <span data-covered className="block text-text-secondary">{covered}</span>}
-                </span>
-              )}
-            </li>;
-          })}
-          </ul>
-        </div>
+            }}
+            onBlur={pickerFocusHome.onBlur}
+            onCompositionStart={event => {
+              if (event.target !== searchInputRef.current) return;
+              composingRef.current = true;
+              ime.onCompositionStart();
+            }}
+            onCompositionEnd={event => {
+              if (event.target !== searchInputRef.current) return;
+              composingRef.current = false;
+              ime.onCompositionEnd(event);
+            }}
+            onPasteCapture={event => {
+              if (event.target !== searchInputRef.current) return;
+              const pasted = event.clipboardData.getData('text');
+              if (!/[\r\n]/.test(pasted)) return;
+              event.preventDefault();
+              const joined = piecesOf(pasted).join(', ');
+              const el = searchInputRef.current;
+              const start = el?.selectionStart ?? draft.text.length;
+              const end = el?.selectionEnd ?? draft.text.length;
+              changeSearch(`${draft.text.slice(0, start)}${joined}${draft.text.slice(end)}`);
+            }}
+          >
+            <HighlightCandidateBrowser model={browser} surfaceRef={splitPanes ? pickerSurfaceRef : bodyRef}
+              stickyControls={splitPanes} footer={pickerFooter} search={search} />
+          </div>
+          <div className={cn('border-t border-border-subtle', splitPanes ? [SCROLL_PANE, 'min-h-0 flex-1'] : 'shrink-0')}>
+            {selectedHighlights}
+          </div>
+        </section>
 
         <div data-all className="flex h-8 shrink-0 items-center gap-1 border-t border-border-subtle pl-5 pr-3 text-xs">
           <Button type="button" size="icon-xs" variant="ghost" className="size-6"
@@ -639,7 +640,7 @@ export function HighlightWindow(props: HighlightWindowProps) {
         </div>
 
         <div role="status" aria-live="polite" className="sr-only">{announcement}</div>
-      </section>
+      </div>
     </FloatingWindow>
   </div>;
 }

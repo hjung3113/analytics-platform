@@ -37,8 +37,9 @@
   - `window`와 `fill`은 제목과 호출자의 `actions`를 같은 제목줄에 그린다. 이동·크기 조절·위치 메뉴는 `window`에서만 제공한다. `off`는 제목줄을 그리지 않는다.
   - 이동·크기 조절 중 Escape는 끌기를 취소하고 원래 크기와 위치로 돌아간다.
   - `allowOverflow`는 붙어 있는 드롭다운 같은 창 안쪽 표면이 창 가장자리 밖으로 뻗어 나갈 때만 켠다(기본 `false`). 이 경우에도 크기 조절 띠는 창 안쪽 표면보다 위에서 포인터 입력을 받으며, 호출자는 실제 `area` 안에서 모든 조작이 닿도록 높이를 나누고 부족하면 본문 스크롤로 받는다.
-- VirtualList (`@ap/components`, 고정 행 높이 `rowHeight`의 가상 스크롤 목록).
+- VirtualList (`@ap/components`, 기본 행 높이 `rowHeight`의 가상 스크롤 목록).
   - `scrollParentRef`를 넘기면 목록 앞뒤의 내용과 스크롤 영역을 공유한다. 행의 `start`는 목록 안에서의 위치다.
   - 위아래 여백은 CSS 클래스 대신 `padding` prop으로 넘겨 가상화기의 `paddingStart`/`paddingEnd`에 반영한다.
   - 호출자는 `renderItem`이 받은 `start`·`size`로 각 행을 배치하고, `listbox`/`option` 같은 역할과 키보드 처리는 호출자가 소유한다. `pinnedIndex`에 지정한 활성 행은 스크롤 범위 밖에서도 DOM에 유지된다.
+  - 높이가 다른 행이 섞이면 `getRowHeight`에 메모한 크기 함수를 넘긴다. 행을 그룹으로 감쌀 때는 `renderItems`가 받은 현재 렌더링 범위와 `renderItem`을 쓴다. 그룹 안에서 행을 배치할 때는 목록 기준 `start`에서 그룹의 시작 위치를 뺀다.
 
