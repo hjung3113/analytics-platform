@@ -467,7 +467,7 @@ describe('triage panel keeps picked values per VOC across queue changes', () => 
     expect(within(panel).getByRole('radio', { name: '영역 B' })).toHaveAttribute('data-state', 'on');
 
     // Summary card lists only severity as changed, not owner or analytics area.
-    const summarySection = panel.querySelector('[data-anchor="summary"]') as HTMLElement;
+    const summarySection = within(panel).getByTestId('summary-reporter-status').parentElement as HTMLElement;
     expect(within(summarySection).getByText('심각도')).toBeInTheDocument();
     expect(within(summarySection).queryByText('담당자')).toBeNull();
     expect(within(summarySection).queryByText('분석 영역')).toBeNull();

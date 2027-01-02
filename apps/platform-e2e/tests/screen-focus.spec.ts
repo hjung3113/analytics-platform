@@ -66,7 +66,7 @@ for (const by of ['keyboard', 'mouse'] as const) {
   });
 }
 
-test('분류 패널이 다음 VOC로 바뀌면 구역 이동 단추의 초점을 패널이 받는다', async ({ page }, testInfo) => {
+test('분류 패널이 다음 VOC로 바뀌면 본문 링크의 초점을 패널이 받는다', async ({ page }, testInfo) => {
   const at = '2026-07-20T09:00:00.000Z';
   const voc = (n: number) => ({
     id: `d1000000-0000-4000-8000-00000000002${n}`, display_id: `VOC-120${n}`, title: `Sample VOC ${n}`,
@@ -77,7 +77,9 @@ test('분류 패널이 다음 VOC로 바뀌면 구역 이동 단추의 초점을
   const [first, second] = [voc(1), voc(2)];
   const detail = (row: typeof first) => ({
     ...row, similar: { items: [] },
-    description_rich_content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: `${row.title} body` }] }] },
+    description_rich_content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: `${row.title} body` }] }, { type: 'paragraph', content: [
+      { type: 'text', text: `${row.title} link`, marks: [{ type: 'link', attrs: { href: 'https://example.test/' } }] },
+    ] }] },
     next_actions: [], next_reporter_states: { allowed: [], forbidden: {} }, linked_execution: { findingRef: null, taskRef: null, trails: [] },
     conversation_timeline: [], conversation_page: EMPTY_PAGE.page, permission_decisions: {}, attachments: [],
   });
@@ -104,9 +106,9 @@ test('분류 패널이 다음 VOC로 바뀌면 구역 이동 단추의 초점을
   await page.goto('/flow/triage');
   const panel = page.getByTestId('triage-panel-column');
   await expect(panel.getByText(`${first.title} body`)).toBeVisible();
-  const section = panel.getByRole('navigation', { name: '섹션 이동' }).getByRole('button').nth(1);
-  await section.focus();
-  await expect(section).toBeFocused();
+  const link = panel.getByRole('link', { name: `${first.title} link` });
+  await link.focus();
+  await expect(link).toBeFocused();
   gone = true;
   // A tab return after the answers are 30 seconds old reads the list and the detail again.
   await page.clock.fastForward(31_000);

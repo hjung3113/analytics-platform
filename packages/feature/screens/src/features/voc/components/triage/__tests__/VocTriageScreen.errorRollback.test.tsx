@@ -122,8 +122,8 @@ describe('VocTriageScreen — error rollback after auto-advance (REV-1 #5)', () 
     );
 
     // Both rows present at start.
-    expect(screen.getByRole('button', { name: /voc-a/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /voc-b/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /first voc — will fail/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /second voc — auto-advance target/ })).toBeInTheDocument();
 
     clickSeverity();
     await waitFor(() => {
@@ -136,7 +136,7 @@ describe('VocTriageScreen — error rollback after auto-advance (REV-1 #5)', () 
 
     // VOC_A optimistically removed → VocTriageScreen auto-advances to VOC_B.
     await waitFor(() => {
-      expect(screen.queryByRole('button', { name: /voc-a/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /first voc — will fail/ })).not.toBeInTheDocument();
     });
     // Detail panel now shows VOC-B's title.
     // Detail panel re-renders against VOC_B — multiple nodes carry the title
@@ -154,9 +154,9 @@ describe('VocTriageScreen — error rollback after auto-advance (REV-1 #5)', () 
 
     // VOC_A (the failing input.vocId) must be restored — NOT VOC_B.
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /voc-a/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /first voc — will fail/ })).toBeInTheDocument();
     });
-    expect(screen.getByRole('button', { name: /voc-b/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /second voc — auto-advance target/ })).toBeInTheDocument();
   });
 
   it('permission.denied (403) after auto-advance restores VOC_A, not VOC_B', async () => {
@@ -187,7 +187,7 @@ describe('VocTriageScreen — error rollback after auto-advance (REV-1 #5)', () 
     });
 
     await waitFor(() => {
-      expect(screen.queryByRole('button', { name: /voc-a/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /first voc — will fail/ })).not.toBeInTheDocument();
     });
     // Detail panel re-renders against VOC_B — multiple nodes carry the title
     // (PanelTitleBlock + NestedTextBlock), so use getAllByText.
@@ -201,8 +201,8 @@ describe('VocTriageScreen — error rollback after auto-advance (REV-1 #5)', () 
     });
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /voc-a/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /first voc — will fail/ })).toBeInTheDocument();
     });
-    expect(screen.getByRole('button', { name: /voc-b/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /second voc — auto-advance target/ })).toBeInTheDocument();
   });
 });

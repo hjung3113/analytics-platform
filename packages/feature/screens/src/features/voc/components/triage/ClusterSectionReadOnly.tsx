@@ -142,13 +142,13 @@ export function ClusterSectionReadOnly({
   }
 
   return (
-    <div className="mb-8" data-anchor="similar" data-testid="cluster-recommendation-section">
+    <div className="mb-8" data-testid="cluster-recommendation-section">
       <div className="flex items-center justify-between">
         <PanelSectionTitle className="mb-0">{SEMANTIC_VOC_RECOMMENDATIONS_LABEL}</PanelSectionTitle>
         {similarCount > 0 && (
           <span
             data-testid="cluster-similarity-badge"
-            className="inline-flex items-center gap-1 rounded-md bg-accent-primary/12 px-2 py-0.5 text-tiny font-medium text-accent-primary-label"
+            className="inline-flex items-center gap-1 rounded-md bg-surface-card px-2 py-0.5 text-tiny font-medium text-text-secondary shadow-subtle"
           >
             <Layers size={9} aria-hidden="true" />
             {formatSameManagedSystemVocCount(similarCount)}
@@ -156,7 +156,7 @@ export function ClusterSectionReadOnly({
         )}
       </div>
 
-      <div className="bg-surface-canvas rounded-md p-3 mt-3.5 flex flex-col gap-2.5">
+      <div className="bg-surface-card shadow-subtle rounded-md p-3 mt-3.5 flex flex-col gap-2.5">
         <p className="text-sm text-text-secondary leading-relaxed">
           {SEMANTIC_VOC_RECOMMENDATIONS_NOTICE}
         </p>

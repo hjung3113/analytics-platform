@@ -2,12 +2,10 @@
  * VOC inbox columns, copy and cells. Ordinary status is a dot and a word, and only what needs attention
  * («다시 처리 중», «담당자 없음») keeps a filled badge.
  */
-import { RESPONSIBILITY_COPY } from '../../../../lib/copy/tasks';
 import { VOC_INBOX_COPY, managedSystemText } from '../../../../lib/copy/voc';
-import { shortId } from '../../../../lib/identity';
 import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
 import { useFocusHandOver } from '../../../../components/useFocusHandOver';
-import { ReporterStatusBadge, SEVERITY_LABELS, SeverityBadge, UnassignedBadge } from '../../../../ui/index';
+import { UnassignedBadge } from '../../../../ui/index';
 import type { VocListItem } from '@ap/feature-shared';
 import {
   type AvatarUser, Fact, ListTable, ListTableCell, type ListTableColumn, ListTableLoadingRow,
@@ -15,6 +13,7 @@ import {
 } from '@ap/ui';
 import { Paperclip } from 'lucide-react';
 import * as React from 'react';
+import { VocSeverityCell, VocSkeletonCells, VocStatusCell, VocTitleCell, vocOwnerText } from './vocListCells';
 
 const { columns: COLUMN_LABELS } = VOC_INBOX_COPY;
 type Column = keyof typeof COLUMN_LABELS;
@@ -30,9 +29,6 @@ const COLUMNS = [
   { id: 'owner', placement: 'col-start-2 row-start-1 min-w-0 @2xl/list-table:col-start-4 @4xl/list-table:row-span-2' },
 ] satisfies readonly (Omit<ListTableColumn, 'label'> & { id: Column })[];
 const columns = COLUMNS.map((column) => ({ ...column, label: COLUMN_LABELS[column.id] }));
-
-/** A block box: inline boxes would align the mark and word above the other columns. */
-const BADGE_BOX = 'flex w-fit';
 
 export function VocInboxTable({ children, busy = false }: { children: React.ReactNode; busy?: boolean }): React.ReactElement {
   return (
@@ -70,9 +66,10 @@ export function VocInboxRow({
 }: VocInboxRowProps): React.ReactElement {
   const rowRef = React.useRef<HTMLElement>(null);
   useFocusHandOver(rowRef);
+  const ownerText = vocOwnerText(voc, { user: owner?.display_name, team: ownerTeamName, pending: actorsPending });
   const unassigned = voc.owner_user_id === null && voc.owner_team_id === null;
   // The badge already says «담당자 없음», and an empty cell has nothing to name.
-  const namedOwner = voc.owner_team_id != null || voc.owner_user_id != null;
+  const namedOwner = ownerText !== null;
   const name = [
     { column: 'title', includeLabel: false },
     ...(voc.severity != null ? [{ column: 'severity' }] : []),
@@ -83,25 +80,11 @@ export function VocInboxRow({
 
   return (
     <ListTableRow ref={rowRef} name={name} selected={selected} onSelect={onSelect} selectionBarTestId="voc-row-left-bar">
-      <ListTableCell column="title">
-        <span className="line-clamp-2 user-text text-sm font-medium text-text-primary" title={voc.title}>
-          {voc.title}
-        </span>
-      </ListTableCell>
+      <VocTitleCell title={voc.title} />
       <ListTableLowerLine until="2xl">
-        <ListTableCell column="severity" layout={voc.severity != null ? 'fact' : 'column'}>
-          {voc.severity != null && (
-            <SeverityBadge severity={voc.severity} appearance="plain" ariaLabel={SEVERITY_LABELS[voc.severity]} className={BADGE_BOX} />
-          )}
-        </ListTableCell>{' '}
-        <ListTableCell column="status" layout="fact" className="before:top-1/2">
-          <ReporterStatusBadge
-            status={voc.reporter_facing_status}
-            appearance="list"
-            // On the narrow lower line a filled badge stands between facts, so it keeps its padding inside.
-            className={cn(BADGE_BOX, '@max-2xl/list-table:m-0')}
-          />
-        </ListTableCell>{' '}
+        <VocSeverityCell severity={voc.severity} />{' '}
+        {/* On the narrow lower line a filled badge stands between facts, so it keeps its padding inside. */}
+        <VocStatusCell status={voc.reporter_facing_status} badgeClassName="@max-2xl/list-table:m-0" />{' '}
         <ListTableCell column="facts" layout="facts">
           <Fact font="mono">{voc.display_id}</Fact>
           {managedSystem !== null && <Fact>{managedSystemText(managedSystem)}</Fact>}
@@ -124,13 +107,15 @@ export function VocInboxRow({
           <span className="-my-0.5 -ml-2 flex">
             <UnassignedBadge tone={unassignedBadgeTone} />
           </span>
-        ) : voc.owner_team_id != null ? (
-          <OwnerText className="text-text-secondary">
-            {`${RESPONSIBILITY_COPY.teamMark} · ${ownerTeamName ?? `팀 ${shortId(voc.owner_team_id)}`}`}
-          </OwnerText>
-        ) : voc.owner_user_id != null ? (
-          <OwnerText className={personFallbackLabel({ displayName: owner?.display_name, unavailableText: '' }) ? 'text-text-primary' : 'row-meta'}>
-            {personFallbackLabel({ displayName: owner?.display_name, pending: actorsPending })}
+        ) : ownerText !== null ? (
+          <OwnerText
+            className={
+              voc.owner_team_id != null
+                ? 'text-text-secondary'
+                : personFallbackLabel({ displayName: owner?.display_name, unavailableText: '' }) ? 'text-text-primary' : 'row-meta'
+            }
+          >
+            {ownerText}
           </OwnerText>
         ) : null}
       </ListTableCell>
@@ -150,18 +135,7 @@ function OwnerText({ children, className }: { children: string; className: strin
 export function VocInboxRowSkeleton(): React.ReactElement {
   return (
     <ListTableLoadingRow>
-      <ListTableCell column="title" className="flex h-5 items-center">
-        <Skeleton className="h-3.5 w-2/3" shape="rounded" />
-      </ListTableCell>
-      <ListTableCell column="severity">
-        <Skeleton className="h-3 w-12" shape="rounded" />
-      </ListTableCell>
-      <ListTableCell column="status">
-        <Skeleton className="h-3 w-16" shape="rounded" />
-      </ListTableCell>
-      <ListTableCell column="facts" className="col-span-full row-start-2 flex h-4 items-center">
-        <Skeleton className="h-2.5 w-1/3" shape="rounded" />
-      </ListTableCell>
+      <VocSkeletonCells />
       <ListTableCell column="owner">
         <Skeleton className="h-3 w-20" shape="rounded" />
       </ListTableCell>

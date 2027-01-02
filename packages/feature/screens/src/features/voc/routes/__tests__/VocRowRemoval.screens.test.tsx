@@ -635,7 +635,7 @@ describe('loading and next-page controls after removing the only loaded row', ()
       },
       navCounts: () => {
         navCountCalls += 1;
-        return json({ counts: { 'voc.triage': navCountCalls === 1 ? 2 : 1 } });
+        return json({ counts: { 'voc.tab.untriaged': navCountCalls === 1 ? 2 : 1 } });
       },
       detail: (id) =>
         detailRefused
@@ -672,7 +672,7 @@ describe('loading and next-page controls after removing the only loaded row', ()
       expect(within(queue).getByRole('button', { name: /더 / })).toBeInTheDocument();
     });
     expect(within(queue).queryByText(/비어 있습니다|VOC가 없습니다/)).toBeNull();
-    await waitFor(() => expect(screen.getByTestId('triage-queue-total')).toHaveTextContent('1 VOC'));
+    await waitFor(() => expect(screen.getByRole('tab', { name: /^미분류\s*,\s*1$/ })).toBeInTheDocument());
   });
 });
 
@@ -968,7 +968,7 @@ describe('focus stays in the screen when the element that had it leaves with the
       ? await within(listBox).findByRole('button', { name: /^첫 번째 VOC/ })
       : place === 'triage panel'
         ? within(screen.getByTestId('triage-panel-column')).getByRole('button', { name: /확정/ })
-        : (await within(listBox).findByText('첫 번째 VOC')).closest<HTMLElement>('[data-list-row]');
+        : await within(listBox).findByRole('button', { name: /^첫 번째 VOC/ });
     focused?.focus();
     expect(document.activeElement).toBe(focused);
 
@@ -981,8 +981,16 @@ describe('focus stays in the screen when the element that had it leaves with the
   });
 });
 
-describe('the triage panel moves to the next VOC while one of its header controls has the focus (#4819)', () => {
-  it.each(['section button', 'summary header button'] as const)('%s: the panel takes the focus', async (place) => {
+const withLink = (text: unknown) => ({
+  type: 'doc',
+  content: [
+    ...(text as { content: unknown[] }).content,
+    { type: 'paragraph', content: [{ type: 'text', text: '첫 번째 VOC 링크', marks: [{ type: 'link', attrs: { href: 'https://example.test/first' } }] }] },
+  ],
+});
+
+describe('the triage panel moves to the next VOC while one of its controls has the focus (#4819)', () => {
+  it.each(['link in the text', 'summary header button'] as const)('%s: the panel takes the focus', async (place) => {
     const fromSummary = place === 'summary header button';
     let gone = false;
     installTransport({
@@ -990,7 +998,8 @@ describe('the triage panel moves to the next VOC while one of its header control
       detail: (id) => {
         if (id === VOC_2) return json(detailEnvelope(id, '두 번째 VOC'));
         if (gone) return json({ code: 'not_found.record', message: 'gone' }, 404);
-        return json(fromSummary ? summaryEnvelope(id) : detailEnvelope(id, '첫 번째 VOC'));
+        const detail = detailEnvelope(id, '첫 번째 VOC');
+        return json(fromSummary ? summaryEnvelope(id) : { ...detail, description_rich_content: withLink(detail.description_rich_content) });
       },
     });
     mountScreen(<TriageScreen />, { view: 'triage', tab: 'untriaged', managedSystem: MS_A });
@@ -999,7 +1008,7 @@ describe('the triage panel moves to the next VOC while one of its header control
     else await screen.findByText('첫 번째 VOC 본문');
     const control = fromSummary
       ? within(panel).getAllByRole('button')[0]
-      : within(within(panel).getByRole('navigation', { name: '섹션 이동' })).getAllByRole('button')[1];
+      : within(within(panel).getByRole('region', { name: 'VOC 내용' })).getByRole('link', { name: '첫 번째 VOC 링크' });
     control?.focus();
     expect(document.activeElement === control).toBe(true);
 

@@ -9,11 +9,11 @@ import { GLOSSARY } from '../../../../lib/copy/glossary';
 import { VOC_LIST_LOAD_ERROR_LABELS } from '../../../../lib/copy/voc';
 import { VOC_TRIAGE_PAGING_COPY } from '../../../../lib/copy/voc-views';
 import type { VocListItem } from '@ap/feature-shared';
-import { Button, EmptyState, useListMotion } from '@ap/ui';
+import { Button, EmptyState } from '@ap/ui';
 import type * as React from 'react';
 import { useRef, useState } from 'react';
 import { TriageEmpty } from './TriageEmpty';
-import { TriageRow } from './TriageRow';
+import { TriageQueueLoading, TriageQueueTable } from './TriageQueueTable';
 
 export interface TriageQueueProps {
   vocs: VocListItem[];
@@ -52,7 +52,6 @@ export function TriageQueue({
   // a known zero earns the whole-queue success copy; an unknown (or positive)
   // total gets the neutral tab-empty copy.
   const retryFocusTarget = useRef<HTMLElement>(null);
-  const listMotion = useListMotion();
   const context = animationContext ?? activeTab;
   const [settlement, setSettlement] = useState({ context, settled: queueSettled });
   const settledOnce = queueSettled || (settlement.context === context && settlement.settled);
@@ -76,16 +75,16 @@ export function TriageQueue({
     >
       <div
         key={JSON.stringify([context, phase])}
-        ref={listMotion}
-        className="flex flex-col h-full overflow-y-auto"
+        className="flex h-full flex-col overflow-y-auto bg-surface-card"
       >
         {queuePending === true ? (
           // #922 FIX1: <output> carries the implicit "status" role, so the
           // pending cue reaches assistive tech when the tab changes but rows
           // are still loading.
-          <output className="flex items-center justify-center h-full">
-            <span className="text-sm text-text-muted">불러오는 중…</span>
-          </output>
+          <>
+            <output className="sr-only">불러오는 중…</output>
+            <TriageQueueLoading />
+          </>
         ) : queueError === true ? (
           // #935: a failed queue read with no rows must not pass for an empty
           // queue; mirror VocList's error state so the failure is visible and
@@ -112,18 +111,7 @@ export function TriageQueue({
         ) : vocs.length === 0 ? (
           hasMore === true ? null : <TriageEmpty {...(tabScopedEmpty ? { tabScoped: true } : {})} />
         ) : (
-          vocs.map((voc) => (
-            <TriageRow
-              key={voc.id}
-              voc={voc}
-              showPostponedMarker={activeTab !== 'waiting'}
-              {...(activeTab === 'unassigned' ? { unassignedBadgeTone: 'neutral' as const } : {})}
-              selected={voc.id === selectedId}
-              onSelect={() => {
-                onSelect(voc.id);
-              }}
-            />
-          ))
+          <TriageQueueTable vocs={vocs} selectedId={selectedId} showPostponed={activeTab !== 'waiting'} onSelect={onSelect} />
         )}
         {children && phase !== 'pending' && phase !== 'error' && (
           <div className="p-3 text-xs text-text-muted">

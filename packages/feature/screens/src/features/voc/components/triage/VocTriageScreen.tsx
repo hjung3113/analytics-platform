@@ -19,7 +19,7 @@ import type { ReadOutcome } from '../../../../lib/query/useReadOutcome';
 import { vocDetailQueryKey } from '../../../../lib/cross-system/vocQueryKeys';
 import { TRIAGE_STATE_LABELS } from '../../../../lib/copy/enum-labels';
 import { GLOSSARY } from '../../../../lib/copy/glossary';
-import { VOC_TRIAGE_PAGING_COPY, VOC_TRIAGE_QUEUE_TOTAL_LABELS, VOC_TRIAGE_TAB_LABELS } from '../../../../lib/copy/voc-views';
+import { VOC_TRIAGE_PAGING_COPY, VOC_TRIAGE_TAB_LABELS } from '../../../../lib/copy/voc-views';
 import { useHostSeam } from '../../../../lib/host/host-seam';
 import { useFullscreenPanel } from '../../../../lib/panel/useFullscreenPanel';
 import type { VocListItem, VocSummaryEnvelope } from '@ap/feature-shared';
@@ -29,12 +29,11 @@ import {
   DetailPanelReadingColumn,
   Button,
   cn,
-  ListTabs,
+  ListToolbar,
   type ListToolbarTab,
   ToolbarKicker,
 } from '@ap/ui';
 import { useQueryClient } from '@tanstack/react-query';
-import { Flag } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type * as React from 'react';
 import { VocAreaFilterSelect } from '../VocAreaFilterSelect';
@@ -82,13 +81,13 @@ export interface VocTriageScreenProps {
   queueContext?: string;
   /** True only after a successful, non-placeholder queue read, with no fetch in flight. */
   queueSettled?: boolean;
+  /** Every VOC waiting for triage: a tab can be empty while the queue is not. */
   queueTotal?: number;
   /** Selected Managed System, scoping the Area options. */
   managedSystemId?: string;
   /** URL `filter.analytics_area`: absent = all areas, `unset`, or an area id. */
   areaFilter?: string;
   onAreaChange?: (next: string | undefined) => void;
-  queueTotalUnavailableState?: keyof typeof VOC_TRIAGE_QUEUE_TOTAL_LABELS;
   tabCounts?: Partial<Record<TriageTab, number>>;
   processedCount?: number;
   onProcessed?: (delta: 1 | -1) => void;
@@ -134,7 +133,6 @@ export function VocTriageScreen({
   queueContext,
   queueSettled,
   queueTotal,
-  queueTotalUnavailableState,
   managedSystemId,
   areaFilter,
   onAreaChange,
@@ -278,7 +276,7 @@ export function VocTriageScreen({
         : isFullscreen
           ? rootRef.current?.querySelector<HTMLElement>('[data-testid="triage-panel-column"] h2')
           : rootRef.current?.querySelector<HTMLElement>(
-              '[role="tabpanel"] button[aria-selected="true"]',
+              '[role="tabpanel"] [role="row"][aria-selected="true"] button',
             );
     if (!target) return;
     target.focus();
@@ -302,21 +300,12 @@ export function VocTriageScreen({
       ...(badgeCount !== undefined ? { badgeCount } : {}),
     };
   });
-  const queueTotalAccessibleLabel =
-    queueTotal === undefined
-      ? VOC_TRIAGE_QUEUE_TOTAL_LABELS[queueTotalUnavailableState ?? 'unavailable']
-      : `전체 대기열 ${queueTotal} VOC`;
+  const panelShown = selectedId !== null || selectedSummary !== null || panelVoc !== null;
 
   return (
     <div ref={rootRef} className="flex flex-col h-full">
-      {/* Toolbar: kicker (V1 inline identity) + title + tab strip */}
-      {/* V1: ShellHeader removed from WorkbenchShell; route identity lives here as a left-edge kicker. */}
-      <div
-        data-testid="triage-toolbar"
-        className="flex items-center gap-2 px-5 h-toolbar border-b border-border-subtle bg-surface-detail shrink-0"
-        data-toolbar-height="50"
-      >
-        {/* Kicker: "Console · Triage" — absorbs route identity previously held by ShellHeader toolbar prop. */}
+      <div data-testid="triage-toolbar" className="flex shrink-0">
+        {/* The platform page head names the screen; a host without one gets the name here. */}
         {!hostOwnsTitle && (
           <ToolbarKicker
             label={GLOSSARY.console}
@@ -324,64 +313,52 @@ export function VocTriageScreen({
             testId="triage-kicker"
             labelTestId="triage-kicker-console"
             nameTestId="triage-kicker-name"
+            className="ml-5 self-center"
           />
         )}
-        <Flag size={14} className="text-text-warning shrink-0" aria-hidden="true" />
-        <span className="text-sm font-semibold text-text-primary">{GLOSSARY.triageQueue}</span>
-        {/* #680 separates the whole-queue total from the selected tab's count. */}
-        <output
-          data-testid="triage-queue-total"
-          aria-label={queueTotalAccessibleLabel}
-          className="ml-1 inline-flex items-center gap-1 h-5 px-1.5 rounded-sm text-tiny font-medium bg-surface-canvas text-text-muted border border-border-subtle"
-        >
-          {queueTotal === undefined ? '— VOC' : `${queueTotal} VOC`}
-        </output>
-        <span className="text-xs text-text-muted ml-1" title="정렬: 미배정 → 심각도">
-          미배정 → 심각도 순
-        </span>
-        {/* #750: retain the prototype's emerald tone with its AA label token. */}
-        {processedCount > 0 && (
-          <span
-            data-testid="triage-processed-count"
-            className="text-xs text-text-success-label ml-1"
-          >
-            · {processedCount}건 처리됨
-          </span>
-        )}
-
-        {onAreaChange !== undefined && (
-          <VocAreaFilterSelect
-            value={areaFilter}
-            managedSystemId={managedSystemId}
-            onChange={(next) => {
-              setPendingFocus(null);
-              onAreaChange(next);
-            }}
-          />
-        )}
-
-        {/* FO ADR-0022 keeps Triage tabs in the toolbar's right cluster. */}
-        <ListTabs
+        <ListToolbar
+          className="min-w-0 flex-1"
           tabs={tabs}
           activeTab={activeTab}
           onTabChange={(next) => {
             setPendingFocus(null);
             onTabChange(next as TriageTab);
           }}
-          align="end"
+          action={
+            <div className="flex items-center gap-3">
+              {processedCount > 0 && (
+                <span data-testid="triage-processed-count" className="text-xs text-text-muted">
+                  {processedCount}건 처리됨
+                </span>
+              )}
+              {onAreaChange !== undefined && (
+                <VocAreaFilterSelect
+                  value={areaFilter}
+                  managedSystemId={managedSystemId}
+                  onChange={(next) => {
+                    setPendingFocus(null);
+                    onAreaChange(next);
+                  }}
+                />
+              )}
+            </div>
+          }
         />
       </div>
 
       {/* Body: queue (left) + panel (right) */}
-      <div className="flex flex-1 min-h-0 overflow-hidden">
+      <div className="flex flex-1 min-h-0 overflow-hidden bg-surface-detail">
         {/* Left: queue list */}
         <div
           id={TRIAGE_QUEUE_PANEL_ID}
           role="tabpanel"
           aria-labelledby={`triage-tab-${activeTab}`}
-          className={
-            isFullscreen ? 'hidden' : 'flex-1 min-w-0 overflow-y-auto border-r border-border-subtle'
-          }
+          // One width with a VOC beside it and while it loads. An empty or failed queue has nothing beside it and takes the whole width.
+          className={cn(
+            'min-w-0 overflow-y-auto',
+            isFullscreen ? 'hidden' : panelShown || queuePending ? 'w-90' : 'flex-1',
+            !panelShown && queuePending && 'border-r border-border-subtle',
+          )}
           hidden={isFullscreen}
         >
           <TriageQueue
@@ -399,14 +376,15 @@ export function VocTriageScreen({
           >{queueFooter}</TriageQueue>
         </div>
 
-        {(selectedId !== null || selectedSummary !== null || panelVoc !== null) && (
+        {panelShown && (
           <PanelFrame
-            className={isFullscreen ? 'flex-1 min-w-0 bg-surface-detail' : 'w-detail-panel shrink-0'}
+            // Full screen keeps the reading column: without the container the decision stays under the text at any width.
+            className={cn('min-w-80 flex-1 bg-surface-detail', !isFullscreen && '@container/triage-panel')}
             tab={() => rootRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')}
           >
             {selectedSummary === null && panelVoc === null ? (
               <PanelContent key={selectionFailed ? 'failure' : 'status'}>
-                <div className="border-l border-border-subtle p-6">
+                <div className="h-full border-l border-border-subtle p-6">
                   {selectionFailed ? (
                     <div role="alert">
                       <p>{selectionRead.outcome === 'refused' ? VOC_TRIAGE_PAGING_COPY.selectionRefused : VOC_LIST_LOAD_ERROR_LABELS.title}</p>

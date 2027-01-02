@@ -523,7 +523,7 @@ describe('what ends the wait besides the detail', () => {
       expect(screen.queryByText('두 번째 VOC 본문')).toBeNull();
       expect(screen.queryByText('VOC-102')).toBeNull();
       expect(currentSearch.selected).toBe(VOC_1);
-      expect(within(screen.getByRole('tabpanel')).getByRole('button', { name: /VOC-101/ })).toHaveAttribute('aria-selected', 'true');
+      expect(within(screen.getByRole('tabpanel')).getByRole('row', { name: /첫 번째 VOC/ })).toHaveAttribute('aria-selected', 'true');
   });
 });
 

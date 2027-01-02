@@ -8,7 +8,7 @@
 
 import { noticeHost, registerNoticeHost } from '../../../../../test/notice-host';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { useState } from 'react';
 import type * as React from 'react';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
@@ -154,7 +154,7 @@ describe('VocTriageScreen — V1 inline kicker', () => {
     expect(screen.getByRole('tab', { name: VOC_TRIAGE_TAB_LABELS.high })).toBeInTheDocument();
   });
 
-  it('locks the route-owned toolbar to the 50px h-toolbar rhythm', () => {
+  it('puts the tabs and the actions in the shared list toolbar', () => {
     render(
       <Wrapper>
         <VocTriageScreen
@@ -168,8 +168,8 @@ describe('VocTriageScreen — V1 inline kicker', () => {
     );
 
     const toolbar = screen.getByTestId('triage-toolbar');
-    expect(toolbar.className).toContain('h-toolbar');
-    expect(toolbar).toHaveAttribute('data-toolbar-height', '50');
+    expect(within(toolbar).getByRole('tablist')).toBeInTheDocument();
+    expect(toolbar).not.toHaveTextContent('분류 대기열');
   });
 
   it('renders "Console" kicker label in the toolbar', () => {
@@ -211,7 +211,7 @@ describe('VocTriageScreen — V1 inline kicker', () => {
     expect(triageLabel.textContent).toBe('분류');
   });
 
-  it('kicker wrapper precedes the flag icon in DOM order (left-edge placement)', () => {
+  it('kicker wrapper is the first thing in the toolbar (left-edge placement)', () => {
     const { container } = render(
       <Wrapper>
         <VocTriageScreen

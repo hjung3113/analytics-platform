@@ -3,7 +3,7 @@
  *
  * Prototype ref: screen-voc-create.jsx:466-491
  * Token translations (PROTOTYPE-TO-PACK17.md §3.15):
- *   .entity-node rows → bg-surface-canvas shadow-subtle rounded-md
+ *   .entity-node rows → bg-surface-card shadow-subtle rounded-md
  *   active entity-node → bg-accent-primary/6 ring-1 ring-inset ring-accent-primary/40
  *   .entity-node-title → text-xs font-medium text-text-primary
  *   .entity-node-meta → text-caption text-text-muted
@@ -165,7 +165,7 @@ function OwnerRow({
         onClick={onClick}
         disabled={disabled}
         className={cn(
-          'grid items-center gap-2.5 px-3 py-2.5 rounded-md bg-surface-canvas shadow-subtle text-left w-full',
+          'grid items-center gap-2.5 px-3 py-2.5 rounded-md bg-surface-card shadow-subtle text-left w-full enabled:hover:bg-surface-row-hover',
           'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring',
           'disabled:opacity-40 disabled:pointer-events-none',
           isActive && 'bg-accent-primary/5 ring-1 ring-inset ring-accent-primary/40',

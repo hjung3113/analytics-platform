@@ -78,6 +78,33 @@ describe('ListTable', () => {
     expect(cells[3]).not.toHaveAttribute('aria-hidden');
   });
 
+  it('keeps its headings readable without drawing them, and draws them unless asked', () => {
+    const table = (hide: { hideHeadings?: boolean }) => (
+      <ListTable label="Items" columns={columns} gridClassName={grid} {...hide}>
+        <ListTableRow><ListTableCell column="name">Maple</ListTableCell></ListTableRow>
+      </ListTable>
+    );
+    const view = render(table({}));
+    const headings = () => screen.getAllByRole('rowgroup')[0]!;
+    expect(headings()).not.toHaveClass('sr-only');
+    view.rerender(table({ hideHeadings: true }));
+    // Out of sight, still in the table: a reader hears each cell under its column.
+    expect(headings()).toHaveClass('sr-only');
+    expect(within(headings()).getAllByRole('columnheader').map((heading) => heading.textContent)).toEqual(['Name', 'Level', 'Notes', 'Group']);
+    expect(screen.getByRole('row', { name: /^Name Maple/ })).toBeInTheDocument();
+  });
+
+  it('hands over the group that holds the rows, without the heading row', () => {
+    const body = React.createRef<HTMLDivElement>();
+    render(
+      <ListTable label="Items" columns={columns} gridClassName={grid} bodyRef={body}>
+        <ListTableRow><ListTableCell column="name">Maple</ListTableCell></ListTableRow>
+      </ListTable>,
+    );
+    expect(body.current).toBe(screen.getByRole('rowgroup', { name: 'Items' }));
+    expect([...body.current!.children]).toEqual([screen.getByRole('row', { name: /Maple/ })]);
+  });
+
   it('moves lower-line facts into columns without duplicating cell values', () => {
     render(
       <ListTable label="Items" columns={columns} gridClassName={grid}>

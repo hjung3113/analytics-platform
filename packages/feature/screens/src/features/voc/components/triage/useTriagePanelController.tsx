@@ -90,12 +90,6 @@ export function useTriagePanelController({
     retry: (failureCount, error) => !isFinalAnswer(error) && failureCount < 1,
   });
   const actors = ownerCandidatesQuery.data?.actors;
-  // Ref for the scrollable body — used by DetailPanelSectionNav to observe anchors
-  const scrollRef = React.useRef<HTMLDivElement>(null);
-  React.useLayoutEffect(() => {
-    if (scrollRef.current) scrollRef.current.scrollTop = 0;
-  }, [voc.id]);
-
   // The VOC-scoped advisory list shares the mutation eligibility validator.
   const candidates: OwnerCandidate[] = React.useMemo(() => {
     if (!actors) return [];
@@ -322,7 +316,6 @@ export function useTriagePanelController({
     dispatch,
     dirty,
     vocDetailQuery,
-    scrollRef,
     candidates,
     actorMap,
     actorsPending: ownerCandidatesQuery.isPending,

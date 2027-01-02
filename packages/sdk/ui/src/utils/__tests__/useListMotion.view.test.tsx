@@ -138,3 +138,43 @@ it.each(['row', 'pane'])('holds the visible row when the %s resizes without a DO
   });
   expect(list.scrollTop).toBe(510);
 });
+
+// Rows inside a box of the scroller, as in a table: a heading stands above them in the scroll content.
+const HEADING = 40;
+function Nested({ ids, ancestor }: { ids: string; ancestor: boolean }) {
+  const ref = useListMotion(ancestor ? { scroller: 'ancestor' } : undefined);
+  return (
+    <div data-testid="scroller" style={{ overflowY: 'auto' }}>
+      <div data-testid="heading" />
+      <div ref={ref} data-testid="list">
+        {[...ids].map((id) => <div key={id}>{id}</div>)}
+      </div>
+    </div>
+  );
+}
+
+it.each([
+  ['holds the place in the box that scrolls around the list', true, 'adefghij', 250],
+  ['holds nothing in that box unless asked', false, 'adefghij', 450],
+  ['keeps what the reader sees when rows come above', true, 'xyabcdefghij', 650],
+])('%s', async (_, ancestor, ids, expected) => {
+  above = HEADING;
+  const view = render(<Nested ids="abcdefghij" ancestor={ancestor} />);
+  await act(async () => {});
+  const scroller = view.getByTestId('scroller');
+  heights.set(view.getByTestId('heading'), HEADING);
+  heights.set(view.getByTestId('list'), 1000);
+  scroller.scrollTop = 450;
+  fireEvent.scroll(scroller);
+  view.rerender(<Nested ids={ids} ancestor={ancestor} />);
+  await act(async () => {});
+  expect(scroller.scrollTop).toBe(expected);
+});
+
+it('gives the scroller around the list its own anchoring back when the list detaches', () => {
+  const view = render(<Nested ids="ab" ancestor />);
+  const scroller = view.getByTestId('scroller');
+  expect(scroller.style.overflowAnchor).toBe('none');
+  view.rerender(<div />);
+  expect(scroller.style.overflowAnchor).toBe('');
+});

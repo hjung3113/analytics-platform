@@ -76,13 +76,17 @@ interface ListTableProps {
   /** Complete grid track utilities, including any named container variants. */
   gridClassName: string;
   rowSize?: 'two-line' | 'one-line';
+  /** Keeps the column headings for a screen reader and draws none, for a narrow list whose cells say what they are. */
+  hideHeadings?: boolean;
+  /** The group that holds the rows and nothing else, for what acts on the rows together, such as `useListMotion({ scroller: 'ancestor' })`. */
+  bodyRef?: React.Ref<HTMLDivElement>;
   'data-testid'?: string;
   children: React.ReactNode;
 }
 
 /** An operational list with aligned headings and cells that can move onto a lower line at narrower widths. */
 export function ListTable({
-  label, busyLabel, columns, openColumn, gridClassName, rowSize = 'two-line', 'data-testid': testId, children,
+  label, busyLabel, columns, openColumn, gridClassName, rowSize = 'two-line', hideHeadings = false, bodyRef, 'data-testid': testId, children,
 }: ListTableProps) {
   const id = React.useId();
   const layout = React.useMemo<TableLayout>(() => {
@@ -113,7 +117,7 @@ export function ListTable({
   return (
     <TableContext.Provider value={layout}>
       <div role="table" aria-label={label} className="@container/list-table bg-surface-card" data-testid={testId}>
-        <div role="rowgroup">
+        <div role="rowgroup" className={hideHeadings ? 'sr-only' : undefined}>
           <div role="row" className={cn(layout.grid, 'relative border-b border-border-subtle bg-surface-sunken py-2 text-xs font-semibold text-text-secondary')}>
             {columns.map(({ id: column, label: heading, placement, columnAt }, index) => (
               <span
@@ -127,7 +131,7 @@ export function ListTable({
             ))}
           </div>
         </div>
-        <div role="rowgroup" aria-label={busyLabel ?? label}>
+        <div ref={bodyRef} role="rowgroup" aria-label={busyLabel ?? label}>
           <LowerLineContext.Provider value={undefined}>{children}</LowerLineContext.Provider>
         </div>
       </div>

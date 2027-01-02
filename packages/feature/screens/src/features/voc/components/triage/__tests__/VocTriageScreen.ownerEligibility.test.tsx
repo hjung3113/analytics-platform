@@ -129,7 +129,7 @@ describe('owner validation race after optimistic confirm (#1172)', () => {
         ]),
       );
       await waitFor(() =>
-        expect(screen.queryByRole('button', { name: /VOC-A/ })).not.toBeInTheDocument(),
+        expect(screen.queryByRole('button', { name: /첫 번째 VOC/ })).not.toBeInTheDocument(),
       );
       if (count === 2) {
         expect(screen.getAllByText(b.title).length).toBeGreaterThan(0);
@@ -147,7 +147,7 @@ describe('owner validation race after optimistic confirm (#1172)', () => {
         await gate;
       });
       await waitFor(() =>
-        expect(screen.getByRole('button', { name: /VOC-A/ })).toHaveAttribute(
+        expect(screen.getByRole('row', { name: /첫 번째 VOC/ })).toHaveAttribute(
           'aria-selected',
           'true',
         ),
@@ -161,8 +161,8 @@ describe('owner validation race after optimistic confirm (#1172)', () => {
         'true',
       );
       if (count === 2) {
-        fireEvent.click(screen.getByRole('button', { name: /VOC-B/ }));
-        expect(screen.getByRole('button', { name: /VOC-B/ })).toHaveAttribute(
+        fireEvent.click(screen.getByRole('button', { name: /두 번째 VOC/ }));
+        expect(screen.getByRole('row', { name: /두 번째 VOC/ })).toHaveAttribute(
           'aria-selected',
           'true',
         );

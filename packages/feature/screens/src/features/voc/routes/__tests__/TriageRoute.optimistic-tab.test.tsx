@@ -140,7 +140,7 @@ describe('TriageRoute — optimistic exclusion lifetime (#937)', () => {
         </QueryClientProvider>
       );
       const view = render(node());
-      await screen.findByRole('button', { name: /VOC-101/ });
+      await screen.findByRole('button', { name: /Queued VOC/ });
       vi.mocked(fetchNavCounts).mockResolvedValue({
         counts: { 'voc.triage': 1, 'voc.tab.waiting': 1 },
       });
@@ -149,7 +149,7 @@ describe('TriageRoute — optimistic exclusion lifetime (#937)', () => {
       // Nav counts are invalidated only after the forward PATCH succeeds.
       await screen.findByRole('tab', { name: /^보류\s*,\s*1$/ });
       await waitFor(() =>
-        expect(screen.queryByRole('button', { name: /VOC-101/ })).not.toBeInTheDocument(),
+        expect(screen.queryByRole('button', { name: /Queued VOC/ })).not.toBeInTheDocument(),
       );
 
       const toolbar = screen.getByTestId('triage-toolbar');
@@ -170,7 +170,7 @@ describe('TriageRoute — optimistic exclusion lifetime (#937)', () => {
 
       // #994: the first fresh response remounts the cached list boundary, so re-query.
       await waitFor(() =>
-        expect(screen.getByRole('button', { name: /VOC-101/ })).toBeInTheDocument(),
+        expect(screen.getByRole('button', { name: /Queued VOC/ })).toBeInTheDocument(),
       );
       expect(screen.getByRole('heading', { name: 'Queued VOC' })).toBeInTheDocument();
       expect(waitingTab).toHaveFocus();

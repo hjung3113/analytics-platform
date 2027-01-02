@@ -70,7 +70,7 @@ function mockDetail(result: Record<string, unknown>) {
   vi.mocked(useVocDetail).mockReturnValue(result as never);
 }
 
-describe('TriagePanel Overview and grouped navigation', () => {
+describe('TriagePanel text and decision', () => {
   const originalFetch = globalThis.fetch;
 
   beforeEach(() => {
@@ -85,22 +85,18 @@ describe('TriagePanel Overview and grouped navigation', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders exactly the four grouped section nav items in order without overflow', () => {
+  it('keeps the text and the decision in two named regions, without section tabs', () => {
     renderPanel();
-    const overview = screen.getByRole('button', { name: '개요' });
-    const nav = overview.parentElement;
-    expect(nav).not.toBeNull();
-    const labels = within(nav as HTMLElement)
-      .getAllByRole('button')
-      .map((button) => button.textContent?.replace(/\s/g, ''));
+    const text = screen.getByRole('region', { name: 'VOC 내용' });
+    const decision = screen.getByRole('region', { name: '분류 결정' });
+    expect(within(text).getByRole('heading', { level: 2, name: TRIAGE_VOC.title })).toBeInTheDocument();
+    expect(within(text).getByTestId('triage-description-region')).toBeInTheDocument();
     // #592: the recommendation section is named for the FO ADR-0034 surface, without the peer count.
-    expect(labels).toEqual(['개요', '담당배정', '유사VOC추천', '요약·변경사항']);
-    expect(within(nav as HTMLElement).queryByText('더보기')).not.toBeInTheDocument();
-    for (const removed of ['Body', 'Severity', 'Owner', 'Area', 'Cluster']) {
-      expect(
-        within(nav as HTMLElement).queryByRole('button', { name: new RegExp(removed) }),
-      ).not.toBeInTheDocument();
-    }
+    expect(within(text).getByRole('heading', { name: '유사 VOC 추천' })).toBeInTheDocument();
+    expect(within(decision).getAllByRole('heading').map((heading) => heading.textContent)).toEqual([
+      '심각도 결정', '담당자 배정 (선택)', '분석 영역 연결', '요약 · 변경 사항',
+    ]);
+    expect(screen.queryByRole('navigation', { name: '섹션 이동' })).toBeNull();
   });
 
   it('shows fetched description text and renders the title only once outside the description region', () => {
@@ -181,15 +177,17 @@ describe('TriagePanel Overview and grouped navigation', () => {
 
   it('resets scroll position to top when switching VOC while keeping staged draft across same-VOC updates', () => {
     const Wrapper = makeQueryWrapper();
-    const { rerender, container } = render(<Wrapper><TriagePanel voc={TRIAGE_VOC} /></Wrapper>);
-    const scrollContainer = container.querySelector('[data-anchor="overview"]')?.parentElement;
-    if (!scrollContainer) throw new Error('scroll container missing');
-    scrollContainer.scrollTop = 360;
+    const { rerender } = render(<Wrapper><TriagePanel voc={TRIAGE_VOC} /></Wrapper>);
+    const text = screen.getByRole('region', { name: 'VOC 내용' });
+    const decision = screen.getByRole('region', { name: '분류 결정' });
+    // Side by side each of the two scrolls; one under the other the box around both does.
+    const boxes = [text, decision, text.parentElement as HTMLElement];
+    for (const box of boxes) box.scrollTop = 360;
     fireEvent.click(screen.getByRole('button', { name: '낮음' }));
     rerender(<Wrapper><TriagePanel voc={{ ...TRIAGE_VOC, updated_at: '2026-05-02T00:00:00.000Z' }} /></Wrapper>);
-    expect(scrollContainer.scrollTop).toBe(360);
+    expect(boxes.map((box) => box.scrollTop)).toEqual([360, 360, 360]);
     expect(screen.getByTestId('summary-diff-row-Severity')).toHaveTextContent('낮음');
     rerender(<Wrapper><TriagePanel voc={{ ...TRIAGE_VOC, id: 'voc-title-block-next', display_id: 'VOC-TB2' }} /></Wrapper>);
-    expect(scrollContainer.scrollTop).toBe(0);
+    expect(boxes.map((box) => box.scrollTop)).toEqual([0, 0, 0]);
   });
 });
