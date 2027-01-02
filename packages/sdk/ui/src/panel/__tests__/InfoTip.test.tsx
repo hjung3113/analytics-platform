@@ -122,6 +122,39 @@ describe('InfoTip (#2300)', () => {
     expect(changes.at(-1)).toBe(false);
   });
 
+  it('tells the owner of a tooltip about a press outside, not about a press on its own trigger (#4694)', async () => {
+    const user = userEvent.setup();
+    function Owner() {
+      const [open, setOpen] = useState(true);
+      return <><TooltipProvider><Tooltip open={open}>
+        <TooltipTrigger onClickOpen={() => { setOpen(true); }}>설명</TooltipTrigger>
+        <TooltipContent portal onPointerDownOutside={() => { setOpen(false); }}>글</TooltipContent>
+      </Tooltip></TooltipProvider><p>밖</p></>;
+    }
+    render(<Owner />);
+    await user.pointer({ keys: '[MouseLeft>]', target: screen.getByRole('button', { name: '설명' }) });
+    expect(screen.getByRole('tooltip')).toBeInTheDocument();
+    await user.pointer({ keys: '[/MouseLeft]' });
+    await user.click(screen.getByText('밖'));
+    expect(screen.queryByRole('tooltip')).toBeNull();
+  });
+
+  it.each([[false, false], [false, true], [true, false], [true, true]])('keeps the focused button when it starts or stops opening on a click (asChild %s, from %s) (#4694)', async (asChild, from) => {
+    const user = userEvent.setup();
+    const ui = (opens: boolean) => <TooltipProvider><Tooltip>
+      <TooltipTrigger asChild={asChild} onClickOpen={opens ? () => {} : undefined}>{asChild ? <button type="button">설명</button> : '설명'}</TooltipTrigger>
+      <TooltipContent>글</TooltipContent>
+    </Tooltip></TooltipProvider>;
+    const view = render(ui(from));
+    await user.tab();
+    const button = screen.getByRole('button', { name: '설명' });
+    view.rerender(ui(!from));
+    expect(button).toHaveFocus();
+    await user.pointer({ keys: '[MouseLeft>]', target: button });
+    // Without the option a press closes the tooltip, as before.
+    expect(screen.queryAllByRole('tooltip')).toHaveLength(from ? 0 : 1);
+  });
+
   it.each([false, true])('closes when an owner moves the focus or hides the scope inside the press itself (held scope %s) (#4694)', async keepModals => {
     const user = userEvent.setup();
     let during = () => {};

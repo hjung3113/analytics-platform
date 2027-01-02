@@ -38,13 +38,13 @@ export const Tooltip: React.FC<TooltipPrimitive.TooltipProps> = ({ onOpenChange,
     </NoticeOwed.Provider>
   );
 };
-type ClickOpenButtonProps = React.ComponentPropsWithoutRef<'button'> & { asChild: boolean; onPress?: React.PointerEventHandler<HTMLButtonElement> };
-/** The button of an `onClickOpen` trigger. Radix hands it a pointerdown handler that closes the open tooltip; the caller's own handler takes its place. */
-const ClickOpenButton = React.forwardRef<HTMLButtonElement, ClickOpenButtonProps>(({ asChild, onPress, ...props }, ref) => {
+type TriggerButtonProps = React.ComponentPropsWithoutRef<'button'> & { asChild: boolean; opensOnClick: boolean; onPress?: React.PointerEventHandler<HTMLButtonElement> };
+/** The button itself. Radix hands it a pointerdown handler that closes the open tooltip; with `opensOnClick` the caller's own handler takes its place. */
+const TriggerButton = React.forwardRef<HTMLButtonElement, TriggerButtonProps>(({ asChild, opensOnClick, onPress, onPointerDown, ...props }, ref) => {
   const Comp = asChild ? Slot : 'button';
-  return <Comp ref={ref} {...props} onPointerDown={onPress} />;
+  return <Comp ref={ref} {...props} onPointerDown={opensOnClick ? onPress : onPointerDown} />;
 });
-ClickOpenButton.displayName = 'ClickOpenButton';
+TriggerButton.displayName = 'TriggerButton';
 
 export const TooltipTrigger = React.forwardRef<
   React.ElementRef<typeof TooltipPrimitive.Trigger>,
@@ -73,7 +73,7 @@ export const TooltipTrigger = React.forwardRef<
     <TooltipPrimitive.Trigger
       ref={setTrigger}
       {...props}
-      asChild={asChild || opensOnClick}
+      asChild
       onFocus={event => { installOpenEventGuard(); onFocus?.(event); }}
       onPointerMove={event => { installOpenEventGuard(); onPointerMove?.(event); }}
       onBlur={withFlush(onBlur)}
@@ -87,7 +87,7 @@ export const TooltipTrigger = React.forwardRef<
       onPointerDown={opensOnClick ? undefined : onPointerDown}
       onPointerLeave={withFlush(event => { owed.current = false; onPointerLeave?.(event); })}
     >
-      {opensOnClick ? <ClickOpenButton asChild={asChild} onPress={onPointerDown}>{children}</ClickOpenButton> : children}
+      <TriggerButton asChild={asChild} opensOnClick={opensOnClick} onPress={onPointerDown}>{children}</TriggerButton>
     </TooltipPrimitive.Trigger>
   );
 });
@@ -135,8 +135,8 @@ export const TooltipContent = React.forwardRef<
     )}
     {...props}
     onPointerDownOutside={event => {
-      onPointerDownOutside?.(event);
       if (clickOpenTrigger.current?.contains(event.target as Node)) event.preventDefault();
+      else onPointerDownOutside?.(event);
     }}
     asChild
   >
