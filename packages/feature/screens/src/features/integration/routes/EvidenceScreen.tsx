@@ -74,7 +74,7 @@ type Withdrawn = Record<string, EvidenceInventoryItem | number | undefined>;
 /**
  * What the own read of an item last said, where that took its text away. A kept list and its later answers, under any filter, can still hold
  * the old text, so this lives beside them in the cache, outlives the screen, and only the item's own read takes it back (#5016). An item
- * that is gone has no row until the whole list, read again later, still names it: then it has one without its text, so that it can be opened.
+ * that is gone has no row until the list, read again from its start after that, names it on any page: then it has one without its text, so that it can be opened.
  */
 function noteOwnAnswer(client: QueryClient, withdrawnKey: QueryKey, id: string, answer: EvidenceInventoryItem | number): void {
   const withdrawn = typeof answer === 'number' || answer.content_state === 'withheld' ? answer : undefined;
@@ -258,7 +258,7 @@ function EvidenceSession({
     origin.current = null;
   }, [blocked]);
   const lastPage = visiblePages.at(-1)?.page;
-  // A further page does not read the earlier ones again, so only a whole read counts.
+  // A further page does not read the earlier ones again, so the start of the chain counts: every page drawn is at least as new.
   const listStart = readStartOf({ queryKey: listKey, data: list.data });
   const items = blocked ? [] : [
     ...new Map(visiblePages.flatMap(page => page.items.flatMap(item => {

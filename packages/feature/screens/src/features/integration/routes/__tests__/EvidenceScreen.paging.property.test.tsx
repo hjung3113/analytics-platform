@@ -281,7 +281,13 @@ async function checkTimeline(timeline: Command[], atEnd?: () => Promise<void>) {
         onNotice = pressed && inNotice;
         onPaging = pressed && !inNotice && (command === 'more' || command === 'retry');
       }
-      if (onNotice) expect(document.activeElement === document.body).toBe(false);
+      if (onNotice) {
+        const retry = screen.queryAllByRole('button', { name: /^다시 시도$/ }).find((control) => control.closest('[role="alert"]'));
+        const focused = document.activeElement;
+        // The list is the frame around the rows, never another control such as the search.
+        const isList = focused?.getAttribute('tabindex') === '-1' && focused.contains(rowButton(drawn()[0] ?? 0));
+        expect(retry ? focused === retry : isList).toBe(true);
+      }
       if (onPaging) {
         const focused = document.activeElement;
         expect(focused instanceof HTMLButtonElement && /^(더 보기|다시 시도)$/.test(focused.textContent ?? '')).toBe(true);
