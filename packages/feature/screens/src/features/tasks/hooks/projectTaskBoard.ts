@@ -65,19 +65,20 @@ export function projectStatusColumns(
     incoming: [] as TaskDto[],
     added: 0,
   }]));
-  const sources = new Map<string, { task: TaskDto; at: number; column?: TaskStatus | undefined; placement?: TaskStatus }>();
+  const sources = new Map<string, { task: TaskDto; at: number; column?: TaskStatus; placement?: TaskStatus }>();
   for (const { column, rows } of answers.values()) {
     for (const task of rows.values()) {
       const source = sources.get(task.id);
       if (!source || column.at > source.at) sources.set(task.id, { task, at: column.at, column: column.status });
     }
   }
-  for (const task of moved) sources.set(task.id, { task, at: 0, column: view.placements.get(task.id)?.from });
+  for (const task of moved) sources.set(task.id, { task, at: 0 });
   for (const [id, source] of sources) {
-    const status = view.refused(id) ? source.column : view.status(source.task);
-    if (status === undefined || (publicUpdate && status !== source.column && status !== 'released')) continue;
-    // Without an answer for this search the column cannot draw the card, so it waits where it was.
-    const target = [status, source.column].map((place) => place && answers.get(place))
+    if (view.refused(id)) continue;
+    const status = view.status(source.task);
+    if (publicUpdate && status !== source.column && status !== 'released') continue;
+    // Without an answer for this search the column cannot draw the card, so it waits in the last one it passed.
+    const target = [status, source.column, ...(view.placements.get(id)?.path ?? [])].map((place) => place && answers.get(place))
       .find((place) => place && (place.rows.has(id) || (place.column.data && place.column.at >= 0)));
     if (!target) continue;
     source.placement = target.column.status;
@@ -102,11 +103,11 @@ export function projectOpenItems(items: TaskDto[], view: StatusView, moved: read
   const seen = new Set<string>();
   let projected: TaskDto[] | undefined;
   for (const [index, task] of items.entries()) {
-    const status = view.refused(task.id) ? task.status : view.status(task);
-    const duplicate = seen.has(task.id);
+    const status = view.status(task);
+    const hidden = seen.has(task.id) || view.refused(task.id);
     seen.add(task.id);
-    if (duplicate || status !== task.status) projected ??= items.slice(0, index);
-    if (!duplicate && (status === task.status || isOpen(status))) {
+    if (hidden || status !== task.status) projected ??= items.slice(0, index);
+    if (!hidden && (status === task.status || isOpen(status))) {
       projected?.push(projectTaskDetail(task, () => status));
     }
   }

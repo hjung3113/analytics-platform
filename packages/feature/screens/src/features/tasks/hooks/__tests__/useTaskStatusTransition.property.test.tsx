@@ -1,5 +1,5 @@
 import type { ListTasksResponse, TaskDetailDto, TaskDto, TaskStatus } from '@ap/feature-shared';
-import { type InfiniteData, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { act, renderHook } from '@testing-library/react';
 import fc from 'fast-check';
 import type { ReactNode } from 'react';
@@ -71,8 +71,8 @@ function fixtureView(columns: ColumnServerInput[], intents: FixtureMove[]): Stat
     }
   }
   const placements: StatusView['placements'] = new Map(intents.filter(({ id, savedAt }) => (answers.get(id)?.at ?? 0) <= savedAt)
-    .map(({ id, target, at, savedAt }) =>
-      [id, { task: makeTask(id, target), from: 'backlog', at, settled: savedAt, leftOut: 0, confirmed: 0 }]));
+    .map(({ id, target, at }) =>
+      [id, { task: makeTask(id, target), path: ['backlog'], at, leftOut: 0, confirmed: 0 }]));
   return { placements, status: (task) => placements.get(task.id)?.task.status ?? answers.get(task.id)?.task.status ?? task.status,
     refused: () => false };
 }
@@ -211,14 +211,15 @@ type ModelEvent =
   | { kind: 'commit' | 'answer' | 'lost' | 'lost after commit' | 'denied' | 'colleague'; id: TaskId; target: TaskStatus }
   | { kind: 'grant lost' | 'grant back'; id: TaskId; target: TaskStatus }
   | { kind: 'read'; column: number; tail: boolean; hold: Hold }
-  | { kind: 'release' | 'hold exact reads' | 'read detail' | 'refuse detail' | 'session end' };
+  | { kind: 'group by'; statusGrouping: boolean }
+  | { kind: 'release' | 'hold lists' | 'hold exact reads' | 'read detail' | 'refuse detail' | 'session end' };
 
 const statusArb = fc.constantFrom<TaskStatus>('backlog', 'todo', 'doing');
 const idArb = fc.constantFrom<TaskId>('c1', 'c2');
 const pressArb = fc.record({
   kind: fc.constant('press' as const), surface: fc.constantFrom(...SURFACES), id: idArb, target: statusArb,
 });
-const eventArb: fc.Arbitrary<ModelEvent> = fc.oneof(
+const singleArb: fc.Arbitrary<ModelEvent> = fc.oneof(
   { weight: 5, arbitrary: pressArb },
   { weight: 6, arbitrary: fc.record({
     kind: fc.constantFrom('commit' as const, 'answer' as const, 'answer' as const, 'lost' as const, 'lost after commit' as const, 'denied' as const, 'colleague' as const),
@@ -231,8 +232,41 @@ const eventArb: fc.Arbitrary<ModelEvent> = fc.oneof(
     kind: fc.constantFrom('grant lost' as const, 'grant lost' as const, 'grant back' as const), id: idArb, target: statusArb,
   }) },
   { weight: 3, arbitrary: fc.record({ kind: fc.constantFrom('release' as const, 'hold exact reads' as const, 'read detail' as const, 'refuse detail' as const) }) },
+  { weight: 3, arbitrary: fc.record({ kind: fc.constant('group by' as const), statusGrouping: fc.boolean() }) },
   { weight: 1, arbitrary: fc.record({ kind: fc.constant('session end' as const) }) },
 );
+const COLUMNS = ['backlog', 'todo', 'doing'] as const;
+/**
+ * A press the server handles while its target column answers late, with the lists before the receipt. Then the person may
+ * look at another grouping and come back, and may press the card again where it is drawn.
+ */
+const movedArb = fc.record({
+  press: pressArb, hold: fc.constantFrom<Hold>('no', 'answer', 'question'), regroup: fc.boolean(),
+  again: fc.option(fc.record({ press: pressArb, outcome: fc.constantFrom('answer' as const, 'denied' as const) }), { nil: undefined }),
+}).map(({ press, hold, regroup, again }): ModelEvent[] => {
+  const { id, target } = press;
+  const list = (column: number, held: Hold = 'no'): ModelEvent => ({ kind: 'read', column, tail: false, hold: held });
+  const others = [0, 1, 2].filter((column) => COLUMNS[column] !== target);
+  return [
+    press,
+    { kind: 'commit', id, target },
+    list(COLUMNS.findIndex((status) => status === target), hold),
+    ...others.map((column) => list(column)),
+    ...(regroup ? [{ kind: 'group by' as const, statusGrouping: false }] : []),
+    { kind: 'answer', id, target },
+    ...(regroup ? [list(0), { kind: 'group by' as const, statusGrouping: true }] : []),
+    ...(again ? [{ ...again.press, id }, { kind: again.outcome, id, target }] : []),
+  ];
+});
+/** The refusal of a cached or moved Task, before any list answers. */
+const refusedArb = idArb.map((id): ModelEvent[] => [
+  { kind: 'hold lists' }, { kind: 'grant lost', id, target: 'todo' }, { kind: 'read detail' }, { kind: 'release' },
+]);
+const eventsArb = fc.array(fc.oneof(
+  { weight: 12, arbitrary: singleArb.map((event) => [event]) },
+  { weight: 2, arbitrary: movedArb },
+  { weight: 2, arbitrary: refusedArb },
+), { minLength: 3, maxLength: 16 }).map((groups) => groups.flat());
 
 // Every server answer carries the order in which its read started, so the model can judge what the cache holds.
 type Stamped = { seq: number };
@@ -240,11 +274,20 @@ type Stamped = { seq: number };
 type Write = { status: TaskStatus; ifMatch: string; committed?: TaskDto | null; resolve: (value: TaskDetailDto) => void; reject: (error: unknown) => void };
 const HIDDEN = 50;
 
-async function mountModel({ holdFirst = false } = {}) {
+async function mountModel(holdFirst: readonly TaskStatus[]) {
   let currentSession = true;
   configureApiClient({ basePath: '', isSessionCurrent: () => currentSession });
   const client = createFeatureQueryClient();
   client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, retry: false } });
+  const scope: TaskBoardScope = { managedSystem: undefined, q: undefined, publicUpdate: undefined };
+  const filters: TaskBoardServerFilters = {};
+  const caches = { mode: 'status' as const, summaryScope: scope,
+    columnKey: (status: TaskStatus) => taskBoardColumnKey(scope, filters, status) };
+  const openKey = taskBoardColumnKey(scope, filters, 'open');
+  const openCaches = { mode: 'open' as const, summaryScope: scope, openKey };
+  const columnAnswer = (status: TaskStatus) =>
+    client.getQueryData<{ pages: (ListTasksResponse & Stamped)[] }>(caches.columnKey(status))?.pages[0];
+  const openAnswer = () => client.getQueryData<ListTasksResponse & Stamped>(openKey);
   let manualWrites = 0;
   const unsubscribe = client.getQueryCache().subscribe((event) => {
     if (event.type !== 'updated') return;
@@ -252,28 +295,26 @@ async function mountModel({ holdFirst = false } = {}) {
     if (action.type === 'success' && action.manual) manualWrites += 1;
     const id = query.queryKey[1];
     if (query.queryKey[0] === 'task' && typeof id === 'string') {
-      // Only the exact read says that a Task is gone.
       const { error } = query.state;
       if (error instanceof ApiError && refusals.get(id) !== error) {
         refusals.set(id, error);
         refusedAt.set(id, ++seq);
-        placements.delete(id);
+        pressed.delete(id);
+        seen.delete(id);
       }
-      const answer = query.state.data as TaskDetailDto | undefined;
-      const placement = placements.get(id);
-      if (answer && placement && answer.updated_at >= placement.task.updated_at) placement.task = answer;
     }
+    for (const { task } of reads()) see(task);
     if (id === 'board' && action.type === 'success') {
-      const { status } = query.queryKey[2] as { status: TaskStatus };
-      const page = (query.state.data as InfiniteData<ListTasksResponse & Stamped>).pages[0];
-      for (const [moved, placement] of placements) {
-        const row = page?.items.find((task) => task.id === moved);
-        if (row && page && page.seq > (placement.settled ?? Infinity)) placements.delete(moved);
-        else if (row && row.updated_at >= placement.task.updated_at) placement.task = row;
-        else if (!row && [placement.from, placement.task.status, (saving.get(moved) ?? saved.get(moved))?.target].includes(status)) {
-          placement.leftOut = ++seq;
-          leftOut.set(moved, (leftOut.get(moved) ?? 0) + 1);
-        }
+      const { status } = query.queryKey[2] as { status: TaskStatus | 'open' };
+      const answer = query.state.data as ListTasksResponse | { pages: ListTasksResponse[] };
+      const items = 'pages' in answer ? answer.pages.flatMap((page) => page.items) : answer.items;
+      const { board } = hook.result.current;
+      const shown = status === 'open' ? board.openItems : board.columns.find((column) => column.status === status)?.items ?? [];
+      for (const known of ['c1', 'c2'] as const) {
+        if (items.some((task) => task.id === known)) continue;
+        // The person saw the card in this list, and the list now answers without it.
+        if (shown.some((task) => task.id === known)) leftOutAt.set(known, ++seq);
+        if (status === 'open' || been[known].has(status) || targets[known].has(status)) leftOut.set(known, (leftOut.get(known) ?? 0) + 1);
       }
     }
   });
@@ -284,7 +325,7 @@ async function mountModel({ holdFirst = false } = {}) {
   const server: Record<TaskId, TaskDto> = { c1: makeTask('c1', 'backlog'), c2: makeTask('c2', 'todo') };
   const writes = new Map<string, Write[]>();
   const tails = new Set<TaskStatus>();
-  const held = new Map<TaskStatus, Hold>(holdFirst ? [['todo', 'answer']] : []);
+  const held = new Map<TaskStatus | 'open', Hold>(holdFirst.map((status) => [status, 'answer']));
   const revoked = new Set<string>();
   let releases: (() => void)[] = [];
   // What the model knows of a Task beside the reads in the cache.
@@ -292,17 +333,27 @@ async function mountModel({ holdFirst = false } = {}) {
   const saved = new Map<string, { target: TaskStatus; seq: number; version: string }>();
   const refusedAt = new Map<string, number>();
   const refusals = new Map<string, ApiError>();
-  /** A pressed Task keeps its place until an exact read refuses it, or a list read after the save holds it. */
-  const placements = new Map<string, { task: TaskDto; from: TaskStatus; seq: number; moved: boolean; settled?: number; leftOut?: number }>();
+  /** The last press of each Task since it was last refused; `moved` is false when its save failed. */
+  const pressed = new Map<string, { seq: number; moved: boolean }>();
+  /** The newest version the person was ever shown, for a pressed Task that no cached answer holds any more. */
+  const seen = new Map<string, TaskDto>();
+  const see = (task: TaskDto) => {
+    if (newestRead(task.id) && task.updated_at >= (seen.get(task.id)?.updated_at ?? '')) seen.set(task.id, task);
+  };
+  /** When a list on the screen last answered without a card it was showing. */
+  const leftOutAt = new Map<string, number>();
+  /** Every status a Task had on the server. Only these lists, and that of a press, can leave it out. */
+  const been: Record<TaskId, Set<TaskStatus>> = { c1: new Set(['backlog']), c2: new Set(['todo']) };
+  const targets: Record<TaskId, Set<TaskStatus>> = { c1: new Set(), c2: new Set() };
   const leftOut = new Map<string, number>();
   const exact = { calls: new Map<string, number>(), started: new Map<string, number>(), open: new Map<string, number>(), atOnce: 0 };
   const wait = () => new Promise<void>((resolve) => { releases.push(resolve); });
 
-  listTasksMock.mockImplementation(async ({ status } = {}) => {
+  listTasksMock.mockImplementation(async ({ status, status_group: group } = {}) => {
     const started = ++seq;
-    const hold = status && held.get(status);
+    const hold = held.get(status ?? 'open');
     if (hold === 'question') await wait();
-    const items = Object.values(server).filter((task) => task.status === status && !revoked.has(task.id));
+    const items = Object.values(server).filter((task) => (group === 'open' || task.status === status) && !revoked.has(task.id));
     // A long column counts its Tasks, and has them on a page that was not read.
     const tail = status !== undefined && tails.has(status);
     const answer = { seq: started, items: tail ? [] : items, page: { total: items.length + (tail ? HIDDEN : 0), has_more: tail, cursor: 'next' } };
@@ -327,15 +378,12 @@ async function mountModel({ holdFirst = false } = {}) {
     writes.set(id, [...(writes.get(id) ?? []), { status, ifMatch, resolve, reject }]);
   }));
 
-  const scope: TaskBoardScope = { managedSystem: undefined, q: undefined, publicUpdate: undefined };
-  const filters: TaskBoardServerFilters = {};
-  const caches = { mode: 'status' as const, summaryScope: scope,
-    columnKey: (status: TaskStatus) => taskBoardColumnKey(scope, filters, status) };
   const detailKey = ['task', 'c1'] as const;
+  let statusGrouping = true;
   const hook = renderHook(() => {
     const detail = useQuery(taskDetailQueryOptions('c1'));
-    const board = useTaskBoardData({ scope, filters, statusGrouping: true, detail: detail.data });
-    return { board, moves: useTaskStatusTransition(caches), drawer: useTaskStatusTransition({ mode: 'detail', detailKey }) };
+    const board = useTaskBoardData({ scope, filters, statusGrouping, detail: detail.data });
+    return { board, moves: useTaskStatusTransition(statusGrouping ? caches : openCaches, String(statusGrouping)), drawer: useTaskStatusTransition({ mode: 'detail', detailKey }) };
   }, { wrapper: ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   ) });
@@ -345,15 +393,14 @@ async function mountModel({ holdFirst = false } = {}) {
   };
   await settle();
 
-  const columnAnswer = (status: TaskStatus) =>
-    client.getQueryData<{ pages: (ListTasksResponse & Stamped)[] }>(caches.columnKey(status))?.pages[0];
   function reads() {
     const columns = TASK_BOARD_STATUS_COLUMNS.flatMap((status) => {
       const answer = columnAnswer(status);
       return answer ? answer.items.map((task) => ({ task, seq: answer.seq })) : [];
     });
     const details = ['c1', 'c2'].flatMap((id) => client.getQueryData<TaskDetailDto & Stamped>(['task', id]) ?? []);
-    return [...columns, ...details.map((task) => ({ task, seq: task.seq }))];
+    const open = openAnswer();
+    return [...columns, ...(open?.items.map((task) => ({ task, seq: open.seq })) ?? []), ...details.map((task) => ({ task, seq: task.seq }))];
   }
   function newestRead(id: string) {
     return reads().filter((read) => read.task.id === id && read.seq > (refusedAt.get(id) ?? 0))
@@ -374,46 +421,52 @@ async function mountModel({ holdFirst = false } = {}) {
       expect(board.statusView.saving(id)).toBe(saving.has(id));
       expect(saving.has(id)).toBe((writes.get(id)?.length ?? 0) === 1);
     }
-    const expected = new Map(TASK_BOARD_STATUS_COLUMNS.map((status) => [status, { ids: [] as string[], total: columnAnswer(status)?.page?.total }]));
+    const drawn = (id: TaskId) => board.columns.filter(({ items }) => items.some((task) => task.id === id)).map(({ status }) => status);
+    const totals = new Map(TASK_BOARD_STATUS_COLUMNS.map((status) => [status, columnAnswer(status)?.page?.total]));
+    const add = (status: TaskStatus, cards: number) => totals.set(status, (totals.get(status) ?? 0) + cards);
     for (const id of ['c1', 'c2'] as const) {
       const rows = TASK_BOARD_STATUS_COLUMNS.filter((status) => columnAnswer(status)?.items.some((task) => task.id === id));
+      const listed = statusGrouping ? rows.length > 0 : Boolean(openAnswer()?.items.some((task) => task.id === id));
       const refusal = refusedAt.get(id) ?? 0;
-      const save = saving.get(id);
-      const move = save && save.seq > refusal ? save : saved.get(id);
       const read = newestRead(id);
-      const placement = placements.get(id);
-      if (rows.length === 0) {
-        if (!placement) continue;
-        // Nothing but a read of the Task that started after the lists left it out can settle the question.
-        if (placement.leftOut && client.isFetching({ queryKey: ['task', id] }) === 0) {
-          expect(exact.started.get(id) ?? 0).toBeGreaterThan(placement.leftOut);
-        }
+      const refused = refusal > 0 && !read;
+      // The person pressed the card or a list holds it, and nobody has refused it.
+      const wanted = !refused && (pressed.has(id) || listed);
+      const save = saving.get(id);
+      const status = (save && save.seq > refusal ? save : saved.get(id))?.target ?? (read?.task ?? seen.get(id))?.status;
+      if (wanted && !listed && client.isFetching({ queryKey: ['task', id] }) === 0) {
+        // Only a read of the Task that started after a list dropped its card can keep the card.
+        expect(exact.started.get(id) ?? Infinity).toBeGreaterThan(leftOutAt.get(id) ?? 0);
       }
-      const source = rows.toSorted((a, b) => (columnAnswer(a)?.seq ?? 0) - (columnAnswer(b)?.seq ?? 0)).at(-1) ?? placement?.from;
-      const wanted = refusal > 0 && !read ? source : move?.target ?? read?.task.status ?? placement?.task.status;
-      const drawn = [wanted, source].find((status) => status && columnAnswer(status));
-      for (const status of rows) {
-        const column = expected.get(status);
-        if (column && status !== drawn) column.total = (column.total ?? 0) - 1;
+      if (!statusGrouping) {
+        const cards = board.openItems.filter((task) => task.id === id);
+        expect([id, cards.map((task) => task.status)]).toEqual([id, wanted && openAnswer() ? [status] : []]);
+        continue;
       }
-      if (!drawn) continue;
-      const destination = expected.get(drawn);
-      const answer = columnAnswer(drawn);
-      if (!destination || !answer) throw new Error('A drawn card has an answered column');
-      destination.ids.push(id);
-      if (!rows.includes(drawn) && (!answer.page?.has_more || (placement?.moved && answer.seq < placement.seq))) {
-        destination.total = (destination.total ?? 0) + 1;
+      const places = drawn(id);
+      // A Task known only from another grouping has no place while no column it was ever in has answered.
+      const placeable = [...been[id]].some(columnAnswer);
+      if (places.length > 0 || placeable) expect([id, places.length]).toEqual([id, wanted ? 1 : 0]);
+      for (const place of places) {
+        expect(columnAnswer(place)).toBeDefined();
+        if (status && columnAnswer(status)) expect([id, place]).toEqual([id, status]);
+        // The card a page does not hold counts, unless the unread pages of an answer after the press may hold it.
+        const press = pressed.get(id);
+        const answer = columnAnswer(place);
+        if (!rows.includes(place) && (!answer?.page?.has_more || (press?.moved && answer.seq < press.seq))) add(place, 1);
       }
+      for (const row of rows) if (!places.includes(row)) add(row, -1);
     }
     // A Task whose drawer is closed is read only after a list left it out.
     expect(exact.atOnce).toBeLessThanOrEqual(1);
-    expect(exact.calls.get('c2') ?? 0).toBeLessThanOrEqual(leftOut.get('c2') ?? 0);
-    expect(board.columns.map(({ status, items, total }) => ({ status, ids: items.map(({ id }) => id).sort(), total })))
-      .toEqual([...expected].map(([status, { ids, total }]) => ({ status, ids, total })));
+    expect(exact.calls.get('c2') ?? 0).toBeLessThanOrEqual((leftOut.get('c2') ?? 0) + asked);
+    if (statusGrouping) expect(board.columns.map(({ status, total }) => [status, total])).toEqual([...totals]);
+    expect(board.loaded).toHaveLength(statusGrouping ? board.columns.flatMap(({ items }) => items).length : board.openItems.length);
   }
 
   const commit = (id: TaskId, status: TaskStatus) => {
     day += 1;
+    been[id].add(status);
     server[id] = { ...server[id], status, updated_at: new Date(Date.UTC(2026, 11, day)).toISOString() };
     return server[id];
   };
@@ -421,6 +474,7 @@ async function mountModel({ holdFirst = false } = {}) {
   const handle = (id: TaskId, write: Write) =>
     (write.committed ??= !revoked.has(id) && write.ifMatch === server[id].updated_at ? commit(id, write.status) : null);
   const outcomes: { settled: boolean }[] = [];
+  let asked = 0;
 
   async function run(next: ModelEvent) {
     // An answer goes to an open request when there is one.
@@ -433,12 +487,13 @@ async function mountModel({ holdFirst = false } = {}) {
         const task = board.loaded.find((item) => item.id === id);
         if (!task) break;
         forgetCarried();
-        const known = saved.get(id)?.target ?? newestRead(id)?.task.status;
+        const known = saved.get(id)?.target ?? (newestRead(id)?.task ?? seen.get(id))?.status;
         const sends = !saving.has(id) && known !== undefined && known !== target;
         const before = updateTaskStatusMock.mock.calls.length;
         if (sends) {
           saving.set(id, { target, seq: ++seq });
-          placements.set(id, { task: { ...newestRead(id)?.task ?? task, status: known }, from: known, seq, moved: true });
+          pressed.set(id, { seq, moved: true });
+          targets[id].add(target);
         }
         const press = event.surface === 'select' ? drawer : moves;
         const outcome = { settled: false };
@@ -471,9 +526,10 @@ async function mountModel({ holdFirst = false } = {}) {
         const receipt = event.kind === 'answer' || event.kind === 'lost after commit' ? handle(event.id, write) : undefined;
         if (receipt && event.kind === 'answer' && move.seq > (refusedAt.get(event.id) ?? 0)) {
           saved.set(event.id, { ...move, version: receipt.updated_at });
+          seen.set(event.id, receipt);
         }
-        const placement = placements.get(event.id);
-        if (placement) Object.assign(placement, { settled: ++seq, moved: Boolean(receipt) && event.kind === 'answer' });
+        const press = pressed.get(event.id);
+        if (press) press.moved = Boolean(receipt) && event.kind === 'answer';
         await act(async () => {
           if (event.kind === 'denied') write.reject(new ApiError(403, { code: 'permission.denied', message: 'denied' }));
           else if (event.kind !== 'answer') write.reject(new Error('connection lost'));
@@ -485,7 +541,16 @@ async function mountModel({ holdFirst = false } = {}) {
       case 'colleague':
         if (server[event.id].status !== event.target) commit(event.id, event.target);
         break;
+      case 'group by':
+        statusGrouping = event.statusGrouping;
+        hook.rerender();
+        break;
       case 'read': {
+        if (!statusGrouping) {
+          held.set('open', event.hold);
+          await act(async () => { void board.openSet.refetch(); });
+          break;
+        }
         const column = board.columns[event.column as 0 | 1 | 2];
         tails[event.tail ? 'add' : 'delete'](column.status);
         held.set(column.status, event.hold);
@@ -495,6 +560,9 @@ async function mountModel({ holdFirst = false } = {}) {
       case 'grant lost':
       case 'grant back':
         revoked[event.kind === 'grant lost' ? 'add' : 'delete'](event.id);
+        break;
+      case 'hold lists':
+        for (const status of [...TASK_BOARD_STATUS_COLUMNS, 'open'] as const) held.set(status, 'question');
         break;
       case 'hold exact reads':
         holdExact = true;
@@ -511,6 +579,11 @@ async function mountModel({ holdFirst = false } = {}) {
       case 'read detail':
         refuseDetail = event.kind === 'refuse detail';
         await act(async () => { void client.refetchQueries({ queryKey: detailKey, exact: true }); });
+        // Another surface, such as a linked detail, can read the Task the drawer does not show.
+        if (revoked.has('c2')) {
+          asked += 1;
+          await act(async () => { void client.fetchQuery({ ...taskDetailQueryOptions('c2'), staleTime: 0 }).catch(() => undefined); });
+        }
         break;
       case 'session end':
         await act(async () => {
@@ -535,12 +608,21 @@ async function mountModel({ holdFirst = false } = {}) {
   };
 }
 
+const read = (column: number): ModelEvent => ({ kind: 'read', column, tail: false, hold: 'no' });
+const on = (kind: 'commit' | 'answer' | 'denied' | 'colleague', target: TaskStatus): ModelEvent => ({ kind, id: 'c1', target });
+const drag = (target: TaskStatus): ModelEvent => ({ kind: 'press', surface: 'drag', id: 'c1', target });
+/** A colleague moves the card on to To do, which has no first answer, and then Doing drops it. */
+const PASSED_COLUMNS: [ModelEvent[], TaskStatus[]][] = [
+  [[drag('doing'), on('commit', 'doing'), on('answer', 'doing'), read(2), on('colleague', 'todo'), { kind: 'read detail' }, read(2)], ['todo']],
+  [[on('colleague', 'doing'), read(2), read(0), on('colleague', 'todo'), { kind: 'read detail' }, drag('backlog'), on('denied', 'todo')], ['todo']],
+];
+
 describe('one status save per Task', () => {
   beforeEach(() => notifyErrorMock.mockReset());
 
   it('draws the newest known status and never holds a Task without an open request, in any order of events', async () => {
-    await fc.assert(fc.asyncProperty(fc.array(eventArb, { minLength: 3, maxLength: 16 }), fc.boolean(), async (events, holdFirst) => {
-      const model = await mountModel({ holdFirst });
+    await fc.assert(fc.asyncProperty(eventsArb, fc.constantFrom<TaskStatus[]>([], ['todo'], ['todo', 'doing']), async (events, holdFirst) => {
+      const model = await mountModel(holdFirst);
       try {
         model.check();
         for (const event of events) {
@@ -557,6 +639,7 @@ describe('one status save per Task', () => {
         // Every request answers, and the board ends as the server.
         model.openLists();
         await model.run({ kind: 'release' });
+        await model.run({ kind: 'group by', statusGrouping: true });
         for (const id of ['c1', 'c2'] as const) await model.run({ kind: 'answer', id, target: 'todo' });
         await model.readEverything();
         await model.settle();
@@ -570,7 +653,7 @@ describe('one status save per Task', () => {
       } finally {
         await model.dispose();
       }
-    }), { seed: 5005, numRuns: 80 });
+    }), { seed: 5005, numRuns: 80, examples: PASSED_COLUMNS });
   }, 60_000);
 
   it('measures one projectStatusColumns call for 7 columns of 200 cards and 5 intents', () => {

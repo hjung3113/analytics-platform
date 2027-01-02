@@ -864,7 +864,7 @@ describe('TaskBoardRoute keyboard dragging', () => {
       display_id: 'TASK-1001',
       title: 'Other Task',
     };
-    let server = [task, otherTask];
+    let server: BoardTask[] = [task, otherTask];
     vi.mocked(listTasks).mockImplementation(
       async (options) => listBoardTasks(server, options as Record<string, unknown>) as never,
     );
@@ -901,9 +901,8 @@ describe('TaskBoardRoute keyboard dragging', () => {
       expect(screen.queryByRole('button', { name: /TASK-1000:/ })).not.toBeInTheDocument(),
     );
     // A later read that brings the card back in the destination must not pull focus.
-    await act(async () => {
-      setBoardData(client, [{ ...task, status: 'doing' }, otherTask]);
-    });
+    server = [{ ...task, status: 'doing' }, otherTask];
+    await act(async () => { await client.refetchQueries({ queryKey: ['tasks', 'board'] }); });
     await within(screen.getByLabelText('진행 중 열')).findByRole('button', { name: /TASK-1000:/ });
     expect(document.body).toHaveFocus();
   });

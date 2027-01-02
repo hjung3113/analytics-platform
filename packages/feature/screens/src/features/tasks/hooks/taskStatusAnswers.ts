@@ -11,15 +11,14 @@ import { refreshSaveRead } from '../../../lib/query/use-save-frame';
 type Answer = { task: TaskDto; at: number };
 type Save = { from: TaskStatus; status: TaskStatus; at: number };
 
-/** Where a pressed Task may be drawn while no list holds it. Its status is another question. */
+/** Where a pressed Task may be drawn while no list of the board holds it. It lives for the session; only a refusal ends it. */
 export type Placement = {
   /** The newest fields known. */
   task: TaskDto;
-  /** The column it was in before the press. */
-  from: TaskStatus;
+  /** The columns it was known or drawn in, last one first. */
+  path: readonly TaskStatus[];
   /** The press. A failed save moved nothing, so it has none. */
   at?: number | undefined;
-  settled?: number;
   /** When a list last left the Task out, and when the last exact read of it that ended had started. */
   leftOut: number;
   confirmed: number;
@@ -70,9 +69,9 @@ function createStore(client: QueryClient) {
   function noteLeftOut({ queryKey }: Query, reads: Answer[]) {
     if (queryKey[1] !== 'board') return;
     const { status: column } = queryKey[2] as { status: TaskStatus | 'open' };
-    for (const [id, { task, from }] of placements) {
+    for (const [id, { path }] of placements) {
       const drawn = saving.get(id)?.status ?? saved.get(id)?.task.status;
-      if (['open', from, task.status, drawn].includes(column) && !reads.some((read) => read.task.id === id)) {
+      if (['open', ...path, drawn].includes(column) && !reads.some((read) => read.task.id === id)) {
         place(id, { leftOut: nextReadOrder() });
       }
     }
@@ -105,9 +104,9 @@ function createStore(client: QueryClient) {
           const { task } = read;
           if (newest(saved.get(task.id), read) === read) saved.delete(task.id);
           const placement = placements.get(task.id);
-          if (!placement) continue;
-          if (!id && read.at > (placement.settled ?? Infinity)) placements.delete(task.id);
-          else if (task.updated_at >= placement.task.updated_at) place(task.id, { task });
+          if (placement && task.updated_at >= placement.task.updated_at) {
+            place(task.id, { task, path: [...new Set([task.status, ...placement.path])] });
+          }
         }
         if (typeof id === 'string') {
           if (action.type === 'success' || (action.type === 'error' && !isCancelledError(action.error))) {
@@ -159,7 +158,9 @@ function createStore(client: QueryClient) {
     if (!known || known.status === target) return;
     const at = nextReadOrder();
     saving.set(id, { from: known.status, status: target, at });
-    placements.set(id, { task: known, from: known.status, at, leftOut: 0, confirmed: 0 });
+    // The pressed card carries the column that draws it, which can be another one while the known status has no answer.
+    const path = [...new Set([known.status, task.status, ...(placements.get(id)?.path ?? [])])];
+    placements.set(id, { task: known, path, at, leftOut: 0, confirmed: 0 });
     publish();
     return known;
   }
@@ -170,7 +171,7 @@ function createStore(client: QueryClient) {
     const save = saving.get(id);
     if (!save || !ownsSession()) return;
     saving.delete(id);
-    place(id, { settled: nextReadOrder(), ...(version === undefined ? { at: undefined } : {}) });
+    if (version === undefined) place(id, { at: undefined });
     if (version !== undefined && save.at > refusedAt(id)) {
       const receipt = { task: { ...task, status: save.status, updated_at: version }, at: save.at };
       if (newest(latestReads(id).get(id), receipt) === receipt) saved.set(id, receipt);

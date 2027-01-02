@@ -210,6 +210,7 @@ function startServer(initial: TaskDto[], { checkVersions = false } = {}) {
     reply: undefined as Promise<void> | undefined,
     detail: undefined as Promise<void> | undefined,
     failDetail: false,
+    refusal: 404,
     failColumn: new Set<TaskStatus>(),
     failPage: false,
   };
@@ -275,7 +276,7 @@ function startServer(initial: TaskDto[], { checkVersions = false } = {}) {
         if (holds.detail) await holds.detail;
         return found
           ? json({ ...found, source: null })
-          : json({ code: 'not_found.record', message: 'missing' }, 404);
+          : json({ code: holds.refusal === 404 ? 'not_found.record' : 'permission.denied', message: 'missing' }, holds.refusal);
       }
       if (url.pathname === '/milestones') return json({ items: MILESTONES });
       return json({ code: 'not_found.record', message: 'unstubbed' }, 404);
@@ -355,7 +356,9 @@ describe('bounded Task board (#1178)', () => {
     const before = model.boardLists().length;
     await act(async () => { await client.refetchQueries({ queryKey: ['task', moving.id] }); });
     await waitFor(() => expect(cardsIn('todo')).toHaveLength(0));
-    expect(cardsIn('backlog')).toHaveLength(2);
+    // The cached page still holds the refused Task; the board does not draw or count it.
+    expect(cardsIn('backlog').map((card) => card.textContent)).toEqual([expect.stringContaining(stays.title)]);
+    expect(headerCount('backlog')).toHaveTextContent(/^1$/);
     await waitFor(() => expect(model.boardLists().length).toBeGreaterThan(before));
     await act(async () => release());
     await waitFor(() => expect(cardsIn('backlog')).toHaveLength(1));
@@ -555,9 +558,10 @@ describe('bounded Task board (#1178)', () => {
       return { wait, open: () => act(async () => open()) };
     };
     const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
-    async function start(tasks: TaskDto[], props: React.ComponentProps<typeof TaskBoardRoute> = {}, held?: Promise<void>) {
+    async function start(tasks: TaskDto[], props: React.ComponentProps<typeof TaskBoardRoute> = {}, held?: Promise<void>,
+      heldColumns: TaskStatus[] = ['todo']) {
       const model = startServer(tasks, { checkVersions: true });
-      if (held) model.holds.read.set('todo', held);
+      if (held) for (const status of heldColumns) model.holds.read.set(status, held);
       const { client } = mount(props, createFeatureQueryClient());
       await waitFor(() => expect(cardsIn((tasks[0] as TaskDto).status)).not.toHaveLength(0));
       await settle();
@@ -585,6 +589,119 @@ describe('bounded Task board (#1178)', () => {
           .toEqual([status, expected[status] ?? 0, String(expected[status] ?? 0)]);
       }
     };
+
+    const groupBy = async (name: string) => {
+      fireEvent.click(screen.getByRole('button', { name: '그룹화' }));
+      fireEvent.click(await screen.findByRole('radio', { name }));
+      await settle();
+    };
+
+    it.each(['상태 (기본)', '우선순위', '시스템', '담당자'].flatMap((grouping) =>
+      [403, 404].flatMap((refusal) => [true, false].map((pressed) => ({ grouping, refusal, pressed })))))(
+      'C21 hides a refused Task before any list answers: $grouping, $refusal, pressed $pressed',
+      async ({ grouping, refusal, pressed }) => {
+        const moving = makeTask('backlog');
+        const stays = makeTask('backlog', { primary_managed_system_id: OTHER_MS });
+        const { model, readExact } = await start([moving, stays], { selectedParam: moving.id });
+        if (grouping !== '상태 (기본)') await groupBy(grouping);
+        const ids = () => [...document.querySelectorAll<HTMLElement>('[data-task-board-card-id]')]
+          .map((card) => card.dataset.taskBoardCardId).sort();
+        const total = () => screen.getAllByLabelText(/ 열$/)
+          .reduce((sum, { children: [header] }) => sum + Number(header?.querySelector('span:last-child')?.textContent), 0);
+        await waitFor(() => expect(ids()).toEqual([moving.id, stays.id].sort()));
+        expect(total()).toBe(2);
+        model.hold(moving.id);
+        if (pressed) fireEvent.click(await screen.findByRole('button', { name: '다음 상태로 이동' }));
+        await settle();
+        model.grants.delete(MS);
+        model.holds.refusal = refusal;
+        model.holds.lists = true;
+        await readExact(moving.id);
+        await settle();
+        expect(ids()).toEqual([stays.id]);
+        expect(total()).toBe(1);
+        if (grouping === '상태 (기본)') expectBoard({ backlog: 1 });
+        await act(async () => model.holds.release.get(moving.id)?.(false));
+        await settle();
+        expect(ids()).toEqual([stays.id]);
+        // A newer answer that holds the Task brings it back.
+        model.grants.add(MS);
+        await readExact(moving.id);
+        await settle();
+        expect(ids()).toEqual([moving.id, stays.id].sort());
+        expect(total()).toBe(2);
+      },
+    );
+
+    it('C17 keeps the card when another grouping lists the Task and the status lists have not answered yet', async () => {
+      const moving = makeTask('backlog');
+      const { model, read, commit } = await start([moving]);
+      const reply = await commit(moving, 'todo');
+      const destination = gate();
+      model.holds.read.set('todo', destination.wait);
+      await read('backlog');
+      await settle();
+      expectBoard({ todo: 1 });
+      await groupBy('우선순위');
+      await reply.open();
+      await read('open');
+      await settle();
+      expect(document.querySelectorAll('[data-task-board-card-id]')).toHaveLength(1);
+      await groupBy('상태 (기본)');
+      expectBoard({ todo: 1 });
+      await destination.open();
+      await settle();
+      expectBoard({ todo: 1 });
+    });
+
+    it.each(['drag', 'Next'])('C17 keeps the card through a second press from its fallback column: %s', async (surface) => {
+      const moving = makeTask('backlog');
+      const stays = makeTask('backlog');
+      const destinations = gate();
+      const { model, read, commit } = await start([moving, stays], { selectedParam: moving.id }, destinations.wait, ['todo', 'doing']);
+      const reply = await commit(moving, 'todo');
+      await read('backlog');
+      await reply.open();
+      await settle();
+      expect(cardsIn('backlog')).toHaveLength(2);
+      const saved = moving.updated_at;
+      model.hold(moving.id);
+      if (surface === 'drag') await drag({ ...moving, status: 'backlog' }, 'doing');
+      else fireEvent.click(screen.getByRole('button', { name: '다음 상태로 이동' }));
+      await settle();
+      expect(model.patches.at(-1)).toEqual({ id: moving.id, body: { status: 'doing' } });
+      expect(model.versions.at(-1)).toBe(saved);
+      expect(cardsIn('backlog')).toHaveLength(2);
+      expect(headerCount('backlog')).toHaveTextContent(/^2$/);
+      await act(async () => model.holds.release.get(moving.id)?.(false));
+      await settle();
+      expect(cardsIn('backlog')).toHaveLength(2);
+      model.holds.read.clear();
+      await destinations.open();
+      await settle();
+      expectBoard({ backlog: 1, doing: 1 });
+    });
+
+    it.each([['moved by a colleague', 1], ['withdrawn', 0]] as const)(
+      'asks once for a Task that was listed after its save and then leaves every list: %s', async (_change, cards) => {
+        const moving = makeTask('backlog');
+        const { model, read, commit } = await start([moving, makeTask('review', { primary_managed_system_id: OTHER_MS })]);
+        await (await commit(moving, 'todo')).open();
+        await settle();
+        await read('todo');
+        await settle();
+        expectBoard({ todo: 1, review: 1 });
+        const before = model.detailReads.length;
+        if (cards) {
+          moving.status = 'doing';
+          moving.updated_at = '2026-09-01T00:00:00.000Z';
+        } else model.grants.delete(MS);
+        await read('todo');
+        await settle();
+        expect(model.detailReads.slice(before)).toEqual([moving.id]);
+        expectBoard({ doing: cards, review: 1 });
+      },
+    );
 
     const ORDERS: TaskStatus[][] = [['backlog', 'todo'], ['todo', 'backlog']];
     it.each(ORDERS.flatMap((starts) => ORDERS.map((observed) => ({ starts, observed }))))(
