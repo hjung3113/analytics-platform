@@ -140,7 +140,7 @@ describe('triage list refusal (useTriagePages)', () => {
     return { hook, answerFirst, answerLast };
   }
 
-  it('B1: visible 403 first, older hidden 200 last shows no rows and reads fresh on switch', async () => {
+  it('B1: visible 403 first, hidden first read answers 200 last and its rows show on switch', async () => {
     const { hook, answerFirst } = await overlap();
     await answerFirst('b', forbidden());
     expect(hook.result.current.isError).toBe(true);
@@ -151,17 +151,17 @@ describe('triage list refusal (useTriagePages)', () => {
     expect({
       rows: hook.result.current.data?.items.length ?? 0,
       newReads: calls.length - before,
-    }).toEqual({ rows: 0, newReads: 1 });
+    }).toEqual({ rows: 1, newReads: 0 });
   });
 
-  it('B2: hidden 403 first, visible older 200 last asks the visible list again and ignores the older answer', async () => {
+  it('B2: hidden 403 first, visible first read goes on and its 200 shows', async () => {
     const { hook, answerFirst } = await overlap();
     await answerFirst('a', forbidden());
     await answerFirst('b', pageOf(['old-b']));
     expect({
       rows: hook.result.current.data?.items.length ?? 0,
       reads: calls.length,
-    }).toEqual({ rows: 0, reads: 3 });
+    }).toEqual({ rows: 1, reads: 2 });
   });
 
   it('B3: visible has rows, hidden 403 last keeps them and settles on the visible list own newest answer', async () => {
@@ -203,7 +203,7 @@ describe('inbox list refusal (useVocListPages)', () => {
     return { hook, answerFirst, answerLast };
   }
 
-  it('B1 for inbox: visible 403 first, older hidden 200 last shows no rows and reads fresh on switch', async () => {
+  it('B1 for inbox: visible 403 first, hidden first read answers 200 last and its rows show on switch', async () => {
     const { hook, answerFirst } = await overlapInbox();
     await answerFirst(MS_B, forbidden(MS_B));
     expect(hook.result.current.isError).toBe(true);
@@ -215,10 +215,10 @@ describe('inbox list refusal (useVocListPages)', () => {
     expect({
       rows: hook.result.current.data?.pages.flatMap((p) => p.items).length ?? 0,
       newReads: vocCalls.length - before,
-    }).toEqual({ rows: 0, newReads: 1 });
+    }).toEqual({ rows: 1, newReads: 0 });
   });
 
-  it('B2 for inbox: hidden 403 first, visible older 200 last asks the visible list again and ignores the older answer', async () => {
+  it('B2 for inbox: hidden 403 first, visible first read goes on and its 200 shows', async () => {
     const { hook, answerFirst } = await overlapInbox();
     await answerFirst(MS_A, forbidden(MS_A));
     await answerFirst(MS_B, pageOf(['old-b'], { ms: MS_B }));
@@ -226,7 +226,7 @@ describe('inbox list refusal (useVocListPages)', () => {
     expect({
       rows: hook.result.current.data?.pages.flatMap((p) => p.items).length ?? 0,
       reads: vocCalls.length,
-    }).toEqual({ rows: 0, reads: 3 });
+    }).toEqual({ rows: 1, reads: 2 });
   });
 
   it('B3 for inbox: visible has rows, hidden 403 last keeps them and settles on the visible list own newest answer', async () => {
@@ -292,34 +292,30 @@ describe('refused later triage page (useTriagePages)', () => {
 });
 
 describe('bounded requests for two visible lists of one family', () => {
-  it('two visible triage lists that both answer 403 stop after one extra request each', async () => {
+  it('two visible triage lists that both answer 403 to their first read ask nothing more', async () => {
     const hA = renderHook(() => useTriagePages({ view: 'triage', managedSystemId: MS_A, tab: 'unassigned' }), { wrapper });
     const hB = renderHook(() => useTriagePages({ view: 'triage', managedSystemId: MS_B, tab: 'unassigned' }), { wrapper });
     await waitFor(() => expect(calls).toHaveLength(2));
 
-    // A answers 403 first -> B is asked once more.
+    // A answers 403 first -> B's first read goes on.
     await respond(calls.find((c) => c.managedSystemId === MS_A), forbidden(MS_A), 30);
-    await waitFor(() => expect(calls.filter((c) => c.managedSystemId === MS_B)).toHaveLength(2));
 
-    // B's new read also answers 403 -> A is already in error without data, so A is skipped.
+    // B's read also answers 403 -> A is already in error without data, so A is skipped.
     const bCalls = calls.filter((c) => c.managedSystemId === MS_B);
     await respond(bCalls.at(-1), forbidden(MS_B), 60);
 
     expect(hA.result.current.isError).toBe(true);
     expect(hB.result.current.isError).toBe(true);
     expect(calls.filter((c) => c.managedSystemId === MS_A)).toHaveLength(1);
-    expect(calls.filter((c) => c.managedSystemId === MS_B)).toHaveLength(2);
+    expect(calls.filter((c) => c.managedSystemId === MS_B)).toHaveLength(1);
   });
 
-  it('two visible inbox lists that both answer 403 stop after one extra request each', async () => {
+  it('two visible inbox lists that both answer 403 to their first read ask nothing more', async () => {
     const hA = renderHook(() => useVocListPages({ view: 'inbox', managedSystemId: MS_A, tab: 'untriaged' }), { wrapper });
     const hB = renderHook(() => useVocListPages({ view: 'inbox', managedSystemId: MS_B, tab: 'untriaged' }), { wrapper });
     await waitFor(() => expect(calls.filter((c) => c.url.pathname === '/vocs')).toHaveLength(2));
 
     await respond(calls.find((c) => c.url.pathname === '/vocs' && c.managedSystemId === MS_A), forbidden(MS_A), 30);
-    await waitFor(() =>
-      expect(calls.filter((c) => c.url.pathname === '/vocs' && c.managedSystemId === MS_B)).toHaveLength(2),
-    );
 
     const bCalls = calls.filter((c) => c.url.pathname === '/vocs' && c.managedSystemId === MS_B);
     await respond(bCalls.at(-1), forbidden(MS_B), 60);
@@ -327,7 +323,7 @@ describe('bounded requests for two visible lists of one family', () => {
     expect(hA.result.current.isError).toBe(true);
     expect(hB.result.current.isError).toBe(true);
     expect(calls.filter((c) => c.url.pathname === '/vocs' && c.managedSystemId === MS_A)).toHaveLength(1);
-    expect(calls.filter((c) => c.url.pathname === '/vocs' && c.managedSystemId === MS_B)).toHaveLength(2);
+    expect(calls.filter((c) => c.url.pathname === '/vocs' && c.managedSystemId === MS_B)).toHaveLength(1);
   });
 });
 

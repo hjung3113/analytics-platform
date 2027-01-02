@@ -883,8 +883,8 @@ it.each(
     const withheldRow = screen.queryByRole('button', {
       name: /원본 접근 권한 또는 승인 상태가 변경되어 내용을 표시할 수 없습니다/,
     });
-    if (state === 'withheld') expect(withheldRow).toBeVisible();
-    else expect(withheldRow).toBeNull();
+    // A list that came after the item's own answer still names it, so its row stays without the text, also where that answer was 403 or 404.
+    expect(withheldRow).toBeVisible();
 
     deferList = false;
     if (restore === 'other-refetch') {
@@ -1442,6 +1442,44 @@ it('keeps its list when the reader comes back during an outage, and never the te
   expect(await screen.findByText('최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: /다른 근거 메모/ })).toBeInTheDocument();
   expect(screen.queryByText(item.quote_or_summary as string)).toBeNull();
+  // Only a list answer from before the item's own holds it, so it has no row either.
+  expect(screen.queryByRole('button', { name: /원본 접근 권한/ })).toBeNull();
+  client.clear();
+});
+
+it.each([404, 403])('gives an item its own read answered with %s a row without the text once a later list names it, and its text when it opens (#5016)', async (status) => {
+  const text = item.quote_or_summary as string;
+  const other = { ...item, id: PARENT, quote_or_summary: '다른 근거 메모' };
+  let allowed = false;
+  installFetch(
+    () => response({ items: [item, other], page: { has_more: false } }),
+    () => allowed ? response(item) : response({ code: status === 404 ? 'not_found.record' : 'permission.denied', detail: { reason: 'not_reporter' } }, status),
+  );
+  const { client } = await mount();
+  const settled = () => waitFor(() => expect(client.isFetching({ queryKey: ['evidence-inventory'] })).toBe(0));
+  const refresh = async () => {
+    await act(() => client.invalidateQueries({ predicate: ({ queryKey }) => queryKey.includes('list') }));
+    await settled();
+  };
+  const withheld = () => screen.queryByRole('button', { name: /원본 접근 권한 또는 승인 상태가 변경되어/ });
+  fireEvent.click(await screen.findByRole('button', { name: new RegExp(text) }));
+  await screen.findByRole('button', { name: '패널 닫기' });
+  await settled();
+  fireEvent.click(screen.getByRole('button', { name: '패널 닫기' }));
+  await screen.findByRole('button', { name: /다른 근거 메모/ });
+  expect(withheld()).toBeNull();
+  expect(screen.queryByText(text)).toBeNull();
+
+  await refresh();
+  expect(withheld()).toBeVisible();
+  expect(screen.queryByText(text)).toBeNull();
+
+  allowed = true;
+  fireEvent.click(withheld() as HTMLElement);
+  await screen.findByRole('link', { name: 'Finding 보기' });
+  fireEvent.click(screen.getByRole('button', { name: '패널 닫기' }));
+  expect(await screen.findByRole('button', { name: new RegExp(text) })).toBeVisible();
+  expect(withheld()).toBeNull();
   client.clear();
 });
 

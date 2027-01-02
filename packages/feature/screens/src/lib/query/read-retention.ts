@@ -1,4 +1,4 @@
-import { isCancelledError, notifyManager, type Query, type QueryClient, type QueryKey } from '@tanstack/react-query';
+import { isCancelledError, type Query, type QueryClient, type QueryKey } from '@tanstack/react-query';
 
 import type { MeResponse } from '../api/me-query';
 import { isApiPathId } from '../api/path-id';
@@ -74,29 +74,17 @@ const isPermission = ({ queryKey }: Query) => PERMISSION_KEYS.has(queryKey[0]);
 
 /**
  * The server newly refused the reader some content, so every other answer is out of date (#5016): what is mounted is asked again at once, in
- * place, and the rest when it is opened. Each read then decides for itself, as on any other day. `sources` are the reads that brought the
- * refusal. They, and a read that is itself refused or gone, have nothing to doubt, and that is what lets the reads come to rest. The session
- * identity has a check of its own.
+ * place, and the rest when it is opened. Each read then decides for itself, as on any other day, and a first read or a command's read under
+ * way goes on. `sources` are the reads that brought the refusal. They, and a read that is itself refused or gone, have nothing to doubt, and
+ * that is what lets the reads come to rest. The session identity has a check of its own.
  */
 function outdateOthers(client: QueryClient, refusedAs: Map<string, string>, sources: readonly Query[], refusal: string): void {
   const hash = sources[0]?.queryHash;
   if (hash === undefined || refusedAs.get(hash) === refusal) return;
   refusedAs.set(hash, refusal);
-  const isUnderWay = ({ state }: Query) => state.fetchStatus !== 'idle';
-  const others = client.getQueryCache().findAll({
-    predicate: (query) => query.meta?.sessionIdentity !== true &&
-      (isUnderWay(query) || !(sources.includes(query) || (query.state.data === undefined && withdrawsRecord(query.state.error)))),
-  });
-  const underWay = others.filter(isUnderWay);
-  notifyManager.batch(() => {
-    // A read under way may carry an answer from before the refusal, one of a source too. An invalidation would join it while it has no data.
-    for (const query of underWay) {
-      void query.cancel({ silent: true });
-      query.setState({ fetchStatus: 'idle' });
-    }
-    void client.invalidateQueries({ predicate: (query) => others.includes(query) });
-    // An invalidation passes over a read that was started by hand (`enabled: false`).
-    for (const query of underWay) if (query.getObserversCount() > 0) void query.fetch().catch(() => undefined);
+  void client.invalidateQueries({
+    predicate: (query) => query.meta?.sessionIdentity !== true && !sources.includes(query) &&
+      !(query.state.data === undefined && withdrawsRecord(query.state.error)),
   });
 }
 

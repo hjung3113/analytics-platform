@@ -654,7 +654,7 @@ function SearchableList({ initialQ }: { initialQ: string }) {
 }
 
 describe('overlapping searches paused offline and resumed around a 403', () => {
-  it('403 first: drops the inactive search so its older 200 cannot repopulate it without a new read, and visible retry works', async () => {
+  it('403 first: the first read of the inactive search goes on and its 200 shows on return, and visible retry works', async () => {
     const first = deferred<Response>();
     const second = deferred<Response>();
     let firstStarted = false;
@@ -702,7 +702,7 @@ describe('overlapping searches paused offline and resumed around a 403', () => {
     expect(await screen.findByText('불러오기 실패')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '다시 시도' })).toBeInTheDocument();
 
-    // The older first search finishes with 200 afterwards: it must not repopulate the cache.
+    // The older first search finishes with 200 afterwards: the server allowed it when it was asked.
     await act(async () => {
       first.resolve(json({ items: [listItem(ID_1, '첫 번째 VOC')], page: { has_more: false } }));
       await first.promise;
@@ -712,14 +712,13 @@ describe('overlapping searches paused offline and resumed around a 403', () => {
     fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
     expect(await screen.findByRole('button', { name: /네 번째 VOC/ })).toBeInTheDocument();
 
-    // Switching back to the first search must send a new request, never replay the older 200.
+    // Switching back to the first search shows that answer.
     const firstCallsBefore = listRequests().filter((p) => p.includes('q=first')).length;
     fireEvent.change(searchInput, { target: { value: 'first' } });
     fireEvent.keyDown(searchInput, { key: 'Enter' });
 
-    expect(await screen.findByRole('button', { name: /세 번째 VOC/ })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /첫 번째 VOC/ })).toBeNull();
-    expect(listRequests().filter((p) => p.includes('q=first'))).toHaveLength(firstCallsBefore + 1);
+    expect(await screen.findByRole('button', { name: /첫 번째 VOC/ })).toBeInTheDocument();
+    expect(listRequests().filter((p) => p.includes('q=first'))).toHaveLength(firstCallsBefore);
   });
 
   it('403 last: whatever order the answers came in, the search on the screen is asked once more', async () => {
@@ -777,7 +776,7 @@ describe('overlapping searches paused offline and resumed around a 403', () => {
     expect(listRequests().filter((p) => p.includes('q=second'))).toHaveLength(2);
   });
 
-  it('403 on inactive search while visible search is still in-flight: the visible one is asked again, and its older 200 never shows', async () => {
+  it('403 on inactive search while visible search is still in-flight: the visible first read goes on and its 200 shows', async () => {
     const first = deferred<Response>();
     const second = deferred<Response>();
     let firstStarted = false;
@@ -819,15 +818,14 @@ describe('overlapping searches paused offline and resumed around a 403', () => {
       first.resolve(failWith(403, 'permission.denied')());
       await first.promise;
     });
-    expect(await screen.findByRole('button', { name: /네 번째 VOC/ })).toBeInTheDocument();
 
-    // Now the older in-flight second search resolves with 200: it must not overwrite the newer answer.
+    // The server allowed the second search when it was asked, so its first answer is taken and nothing is asked again.
     await act(async () => {
       second.resolve(json({ items: [listItem(ID_2, '두 번째 VOC')], page: { has_more: false } }));
       await second.promise;
     });
-    expect(screen.queryByRole('button', { name: /두 번째 VOC/ })).toBeNull();
-    expect(screen.getByRole('button', { name: /네 번째 VOC/ })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /두 번째 VOC/ })).toBeInTheDocument();
+    expect(listRequests().filter((p) => p.includes('q=second'))).toHaveLength(1);
   });
 });
 

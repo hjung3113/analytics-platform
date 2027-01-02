@@ -291,12 +291,12 @@ describe('a right that is gone', () => {
     vi.stubGlobal('fetch', vi.fn(async () => failWith(503)()));
     await act(async () => { await client.invalidateQueries({ refetchType: 'none' }); });
     let drawn = false;
-    const watch = new MutationObserver(() => { drawn ||= document.body.textContent.includes(ROW.title); });
+    const watch = new MutationObserver(() => { drawn ||= (document.body.textContent ?? '').includes(ROW.title); });
     watch.observe(document.body, { childList: true, subtree: true, characterData: true });
     mount(initial);
     await wait(300);
     watch.disconnect();
-    expect(drawn || document.body.textContent.includes(ROW.title)).toBe(false);
+    expect(drawn || (document.body.textContent ?? '').includes(ROW.title)).toBe(false);
     expect(queryWorkbench()).toBeNull();
   });
 });

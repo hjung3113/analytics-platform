@@ -68,13 +68,15 @@ function denied(error: unknown) {
   return error instanceof ApiError && error.status === 403;
 }
 
-type Withdrawn = Record<string, EvidenceInventoryItem | 'gone' | undefined>;
+/** A withheld item as its own read gave it, or the time when that read said 403 or 404. */
+type Withdrawn = Record<string, EvidenceInventoryItem | number | undefined>;
 /**
  * What the own read of an item last said, where that took its text away. A kept list and its later answers, under any filter, can still hold
- * the old text, so this lives beside them in the cache, outlives the screen, and only the item's own read takes it back (#5016).
+ * the old text, so this lives beside them in the cache, outlives the screen, and only the item's own read takes it back (#5016). An item
+ * that is gone has no row until a later list answer names it again: then it has one without its text, so that it can be opened.
  */
-function noteOwnAnswer(client: QueryClient, withdrawnKey: QueryKey, id: string, answer: EvidenceInventoryItem | 'gone'): void {
-  const withdrawn = answer === 'gone' || answer.content_state === 'withheld' ? answer : undefined;
+function noteOwnAnswer(client: QueryClient, withdrawnKey: QueryKey, id: string, answer: EvidenceInventoryItem | number): void {
+  const withdrawn = typeof answer === 'number' || answer.content_state === 'withheld' ? answer : undefined;
   client.setQueryData<Withdrawn>(withdrawnKey, (known) => known || withdrawn ? { ...known, [id]: withdrawn } : undefined);
 }
 
@@ -196,7 +198,7 @@ function EvidenceSession({
         if (!signal.aborted) noteOwnAnswer(queryClient, withdrawnKey, id, item);
         return item;
       } catch (error) {
-        if (!signal.aborted && error instanceof ApiError && [403, 404].includes(error.status)) noteOwnAnswer(queryClient, withdrawnKey, id, 'gone');
+        if (!signal.aborted && error instanceof ApiError && [403, 404].includes(error.status)) noteOwnAnswer(queryClient, withdrawnKey, id, Date.now());
         throw error;
       }
     },
@@ -257,7 +259,8 @@ function EvidenceSession({
   const items = blocked ? [] : [
     ...new Map(visiblePages.flatMap(page => page.items.flatMap(item => {
       const answer = withdrawn?.[item.id] ?? item;
-      return answer === 'gone' ? [] : [answer];
+      if (typeof answer !== 'number') return [answer];
+      return list.dataUpdatedAt > answer ? [{ ...item, content_state: 'withheld' as const }] : [];
     })).map(item => [item.id, item])).values(),
   ];
   const view = listView({ reads: [list], rows: items.length, gate: scopedPermission, denied: blocked });
@@ -468,7 +471,7 @@ function EvidenceSession({
               loading={
                 !manualRefresh && !safeDetail &&
                 item.id === search.selected &&
-                (detail.isPending || detail.isFetching || detail.isError)
+                (detail.isPending || detail.isFetching || (detail.isError && item.content_state === 'available'))
               }
               rowRef={(node) => {
                 if (node) rows.current.set(item.id, node);
