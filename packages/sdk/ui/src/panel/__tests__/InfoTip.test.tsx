@@ -1,6 +1,6 @@
 /// <reference types="@testing-library/jest-dom" />
 import { useState } from 'react';
-import { flushSync } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import userEvent from '@testing-library/user-event';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -141,6 +141,20 @@ describe('InfoTip (#2300)', () => {
     await user.pointer({ keys: '[/MouseLeft]' });
     await user.click(screen.getByText('밖'));
     expect(screen.queryByRole('tooltip')).toBeNull();
+  });
+
+  it('tells the owner about a press on a panel that the trigger draws elsewhere on the page (#4694)', async () => {
+    const user = userEvent.setup();
+    const outside = vi.fn();
+    render(<TooltipProvider><Tooltip open>
+      <TooltipTrigger onClickOpen={() => {}}>설명{createPortal(<p>다른 판</p>, document.body)}</TooltipTrigger>
+      <TooltipContent portal onPointerDownOutside={outside}>글</TooltipContent>
+    </Tooltip></TooltipProvider>);
+    await user.pointer({ keys: '[MouseLeft>]', target: screen.getByText('다른 판') });
+    expect(outside).toHaveBeenCalledOnce();
+    await user.pointer({ keys: '[/MouseLeft]' });
+    await user.pointer({ keys: '[MouseLeft]', target: screen.getByRole('button', { name: /설명/ }) });
+    expect(outside).toHaveBeenCalledOnce();
   });
 
   it.each([[false, false], [false, true], [true, false], [true, true]])('keeps the focused button when it starts or stops opening on a click (asChild %s, from %s) (#4694)', async (asChild, from) => {

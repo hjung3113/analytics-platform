@@ -79,7 +79,11 @@ export const TooltipTrigger = React.forwardRef<
         owed.current = true;
         onClickOpen();
       }}
-      onPointerDownCapture={event => { if (opensOnClick) ownPress.current = event.nativeEvent; onPointerDownCapture?.(event); }}
+      onPointerDownCapture={event => {
+        // The path the press took, fixed before any handler can redraw it. React also hands over a press in a portal drawn from here; its path does not hold the button.
+        if (opensOnClick && event.nativeEvent.composedPath().includes(event.currentTarget)) ownPress.current = event.nativeEvent;
+        onPointerDownCapture?.(event);
+      }}
       onPointerDown={opensOnClick ? undefined : onPointerDown}
       onPointerLeave={withFlush(event => { owed.current = false; onPointerLeave?.(event); })}
     >
