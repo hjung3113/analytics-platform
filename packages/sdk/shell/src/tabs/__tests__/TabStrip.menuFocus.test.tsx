@@ -25,6 +25,19 @@ describe('TabStrip context menu focus (#5024)', () => {
     await waitFor(() => { expect(button).toHaveFocus(); });
   });
 
+  it('opens, closes and opens the tab menu with each press of its button (#4694)', async () => {
+    const user = userEvent.setup();
+    await start('/mars/a?v=1');
+    await open('b');
+    const button = screen.getByRole('button', { name: /^메뉴 b .* 탭 메뉴$/ });
+    for (const shown of [true, false, true, false]) {
+      await user.click(button);
+      await settle();
+      expect(screen.queryAllByRole('menu')).toHaveLength(shown ? 1 : 0);
+      expect(button).toHaveAttribute('aria-expanded', String(shown));
+    }
+  });
+
   it('has a Tab stop at once when the card with the focus is closed, before the focus is handed on', async () => {
     await start('/mars/a?v=1');
     await open('b');
