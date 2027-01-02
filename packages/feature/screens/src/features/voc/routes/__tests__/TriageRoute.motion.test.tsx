@@ -2,6 +2,7 @@ import { ME_QUERY_KEY } from '../../../../lib/auth/useMe';
 import { permissionCheckQueryKey } from '../../../../lib/cross-system/usePermissionCheckBridge';
 import { TriageRoute } from '../../../../test/screen-host/features/voc/routes/TriageRoute';
 import type { VocListItem } from '@ap/feature-shared';
+import { Toaster, toast } from 'sonner';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   RouterProvider,
@@ -45,6 +46,7 @@ function deferred() {
 let environment: ReturnType<typeof installListMotionEnvironment>;
 let client: QueryClient;
 afterEach(() => {
+  toast.dismiss();
   cleanup();
   client.clear();
   environment.restore();
@@ -66,7 +68,9 @@ function mount({ pin, initialItems = rows, partial, patch }: {
       if (url.pathname === '/me/permissions/check')
         return json({ state: 'approved', decision: { allow: true } });
       if (init?.method === 'PATCH') {
-        processed.add(url.pathname.split('/')[2] as string);
+        const id = url.pathname.split('/')[2] as string;
+        if (JSON.parse(String(init.body)).triage_state === 'untriaged') processed.delete(id);
+        else processed.add(id);
         return patch ?? json({ updated_at: '2026-01-02T00:00:00.000Z' });
       }
       if (url.pathname === '/vocs') {
@@ -173,6 +177,37 @@ it('animates same-context optimistic removal while retaining queue scroll and se
   await screen.findByRole('heading', { name: 'Queue item 3' });
   expect(container.contains(screen.getByRole('button', { name: /Queue item 3/ }))).toBe(true);
   expect(container.scrollTop).toBe(123);
+});
+
+it('animates the last row out of the queue and back in, and reads no empty table beside the empty text', async () => {
+  mount({ initialItems: rows.slice(1, 2) });
+  render(<Toaster />);
+  await screen.findByRole('heading', { name: 'Queue item 2' });
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  const container = queueScroller();
+  const moved = () => environment.animate.mock.contexts.filter((element) =>
+    element instanceof HTMLElement && element.dataset.listRow !== undefined && container.contains(element));
+  environment.animate.mockClear();
+  fireEvent.click(screen.getByRole('button', { name: '낮음' }));
+  fireEvent.click(screen.getByRole('button', { name: /분류 확정/ }));
+  await screen.findByText('이 탭에 해당하는 VOC가 없습니다');
+  await waitFor(() => expect(moved()).toHaveLength(1));
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  // The row is still drawn while it leaves, but it is out of reach.
+  expect(screen.queryByRole('table', { name: '분류 대기열' })).toBeNull();
+  expect(container.querySelector('[data-list-row]')?.closest('[inert]')).not.toBeNull();
+  for (const { value } of environment.animate.mock.results) {
+    for (const [type, finish] of value.addEventListener.mock.calls) if (type === 'finish') finish();
+  }
+  expect(container.querySelector('[data-list-row]')).toBeNull();
+
+  environment.animate.mockClear();
+  fireEvent.click(screen.getByRole('button', { name: '실행 취소' }));
+  const back = (await screen.findByRole('button', { name: /^Queue item 2/ })).closest('[data-list-row]');
+  await waitFor(() => expect(moved()).toContain(back));
+  expect(screen.getByRole('table', { name: '분류 대기열' }).closest('[inert]')).toBeNull();
+  expect(screen.queryByText('이 탭에 해당하는 VOC가 없습니다')).toBeNull();
+  expect(queueScroller()).toBe(container);
 });
 
 it('skips stale cached tab refresh motion, then preserves motion and scroll for settled-context removal', async () => {

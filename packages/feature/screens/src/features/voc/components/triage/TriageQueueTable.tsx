@@ -34,37 +34,48 @@ function QueueTable({ children, ...rest }: Pick<React.ComponentProps<typeof List
   );
 }
 
-export function TriageQueueTable({ vocs, selectedId, showPostponed, onSelect }: {
+interface QueueRowsProps {
   vocs: VocListItem[];
   selectedId: string | null;
   /** False in the «보류» tab, where every row is postponed. */
   showPostponed: boolean;
   onSelect: (id: string) => void;
-}): React.ReactElement {
+}
+
+/**
+ * Stays mounted without rows, so that the last row leaves with motion and a restored one comes back with it. It is out of reach then: a
+ * screen reader has the empty text beside it, not a table with nothing in it.
+ */
+export function TriageQueueTable(rows: QueueRowsProps): React.ReactElement {
   const bodyRef = useListMotion({ scroller: 'ancestor' });
+  const empty = rows.vocs.length === 0 || undefined;
+  return (
+    <div aria-hidden={empty} inert={empty}>
+      <QueueTable bodyRef={bodyRef}>{!empty && <QueueRows {...rows} />}</QueueTable>
+    </div>
+  );
+}
+
+function QueueRows({ vocs, selectedId, showPostponed, onSelect }: QueueRowsProps) {
   const { actors, isPending } = useWorkspaceActors();
   const users = React.useMemo(() => actorLabelsById(actors), [actors]);
   const teams = useResponsibilityIdentityNames(null, [...new Set(vocs.flatMap((voc) => voc.owner_team_id ? [voc.owner_team_id] : []))]);
-  return (
-    <QueueTable bodyRef={bodyRef}>
-      {vocs.map((voc) => (
-        <TriageQueueRow
-          key={voc.id}
-          voc={voc}
-          ownerText={vocOwnerText(voc, {
-            user: voc.owner_user_id ? users.get(voc.owner_user_id) : null,
-            team: voc.owner_team_id ? teams.teamName(voc.owner_team_id) : null,
-            pending: isPending,
-          })}
-          postponed={showPostponed && voc.review_postponed_at != null}
-          selected={voc.id === selectedId}
-          onSelect={() => {
-            onSelect(voc.id);
-          }}
-        />
-      ))}
-    </QueueTable>
-  );
+  return vocs.map((voc) => (
+    <TriageQueueRow
+      key={voc.id}
+      voc={voc}
+      ownerText={vocOwnerText(voc, {
+        user: voc.owner_user_id ? users.get(voc.owner_user_id) : null,
+        team: voc.owner_team_id ? teams.teamName(voc.owner_team_id) : null,
+        pending: isPending,
+      })}
+      postponed={showPostponed && voc.review_postponed_at != null}
+      selected={voc.id === selectedId}
+      onSelect={() => {
+        onSelect(voc.id);
+      }}
+    />
+  ));
 }
 
 function TriageQueueRow({ voc, ownerText, postponed, selected, onSelect }: {

@@ -142,6 +142,21 @@ test('확정과 보류 뒤에는 다음 행이 초점을 갖고, 실행 취소 �
   await evidence(page, testInfo, 'triage-focus');
 });
 
+test('마지막 행이 빠지면 빈 표 대신 빈 안내만 읽히고, 실행 취소하면 행이 돌아온다', async ({ page }, testInfo) => {
+  await openTriage(page, { rows: [{ ...voc(1), reporter_facing_status: 'reviewing' }] });
+  const empty = page.getByText('이 탭에 해당하는 VOC가 없습니다').or(page.getByText('큐가 비었습니다'));
+  await expect(rowOf(page, 1)).toHaveAttribute('aria-selected', 'true');
+  await confirmOf(page).click();
+  await expect(empty).toBeVisible();
+  await expect(queueOf(page)).toHaveCount(0);
+  await expect(page.locator('[data-list-row]')).toHaveCount(0);
+  await evidence(page, testInfo, 'triage-empty');
+
+  await page.getByRole('button', { name: '실행 취소' }).first().click();
+  await expect(rowOf(page, 1)).toBeVisible();
+  await expect(empty).toHaveCount(0);
+});
+
 test('위의 행이 빠지거나 돌아와도 읽던 행이 제자리에 있다', async ({ page }, testInfo) => {
   const rows = Array.from({ length: 40 }, (_, n) => voc(n + 1));
   await page.clock.install();

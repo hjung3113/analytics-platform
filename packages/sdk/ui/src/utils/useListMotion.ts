@@ -19,6 +19,22 @@ function scrollerOf(list: HTMLElement, where: NonNullable<ListMotionOptions['scr
   return box;
 }
 
+const unanchored = new WeakMap<HTMLElement, { lists: number; own: string }>();
+
+/** Turns the browser's own anchoring off in a scroller while any list in it holds the view, and gives its inline value back after the last. */
+function withoutAnchoring(scroller: HTMLElement): () => void {
+  const held = unanchored.get(scroller) ?? { lists: 0, own: scroller.style.overflowAnchor };
+  held.lists += 1;
+  unanchored.set(scroller, held);
+  scroller.style.overflowAnchor = 'none';
+  return () => {
+    held.lists -= 1;
+    if (held.lists > 0) return;
+    unanchored.delete(scroller);
+    scroller.style.overflowAnchor = held.own;
+  };
+}
+
 /**
  * Keeps what the reader sees in place while rows above it come, go or change height. The browser's own anchoring cannot: the exit
  * animation puts a removed row back for a moment, and a row that moves away takes the view along. Of the rows in view, the one that
@@ -28,8 +44,7 @@ function holdView(list: HTMLElement, where: NonNullable<ListMotionOptions['scrol
   const found = scrollerOf(list, where);
   if (found === null) return () => {};
   const scroller = found;
-  const overflowAnchor = scroller.style.overflowAnchor;
-  scroller.style.overflowAnchor = 'none';
+  const giveAnchoringBack = withoutAnchoring(scroller);
   let at = 0;
   let seen: [row: HTMLElement, top: number][] = [];
   // `offsetTop` is the place in the layout, without the transform of a running animation. A leaving row is out of the flow.
@@ -82,7 +97,7 @@ function holdView(list: HTMLElement, where: NonNullable<ListMotionOptions['scrol
     changes.disconnect();
     sizes?.disconnect();
     scroller.removeEventListener('scroll', look);
-    scroller.style.overflowAnchor = overflowAnchor;
+    giveAnchoringBack();
   };
 }
 

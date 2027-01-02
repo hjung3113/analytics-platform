@@ -1,34 +1,45 @@
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
+import type * as React from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useListMotion } from '../useListMotion';
 import { installListMotionEnvironment } from './list-motion-environment';
 
-// jsdom has no layout. A row defaults to 100 px and a leaving row is out of the flow.
+// jsdom has no layout, so blocks are stacked here as a browser does: a box is its rows and its own border, a row is 100 px unless a test
+// says otherwise, and a leaving row is out of the flow. Every offset follows from that, measured from the nearest positioned box.
 const ROW = 100;
 const VIEW = 300;
-/** How far the list stands below its offset parent. Without a position of its own, its rows are measured from there too. */
-let above = 0;
 const heights = new WeakMap<Element, number>();
-const height = (element: Element) => heights.get(element) ?? ROW;
+const inFlow = (box: Element) => ([...box.children] as HTMLElement[]).filter((row) => row.style.position !== 'absolute');
+const border = (box: HTMLElement) => Number.parseFloat(box.style.borderTopWidth) || 0;
+const contentHeight = (box: Element): number => inFlow(box).reduce((sum, row) => sum + height(row), 0);
+const height = (box: HTMLElement): number =>
+  heights.get(box) ?? (box.style.overflowY === 'auto' ? VIEW : box.children.length > 0 ? contentHeight(box) + 2 * border(box) : ROW);
+/** The top of a box on the page, before any scroll. */
+const pageTop = (box: HTMLElement): number => {
+  const parent = box.parentElement;
+  if (parent === null || box === document.body) return 0;
+  const before = inFlow(parent);
+  return pageTop(parent) + border(parent) + before.slice(0, before.indexOf(box)).reduce((sum, row) => sum + height(row), 0);
+};
+const offsetParent = (box: HTMLElement): HTMLElement | null => {
+  let parent = box.parentElement;
+  while (parent !== null && parent !== document.body && !['relative', 'absolute'].includes(parent.style.position)) parent = parent.parentElement;
+  return parent;
+};
 let environment: ReturnType<typeof installListMotionEnvironment>;
-const inFlow = (list: Element) => ([...list.children] as HTMLElement[]).filter((row) => row.style.position !== 'absolute');
 const fake = {
   clientHeight: { get: () => VIEW },
+  clientTop: { get(this: HTMLElement) { return border(this); } },
   offsetHeight: { get(this: HTMLElement) { return height(this); } },
+  offsetParent: { get(this: HTMLElement) { return offsetParent(this); } },
   offsetTop: {
     get(this: HTMLElement) {
-      if (!this.parentElement) return 0;
-      if (this.dataset.testid === 'list') return above;
-      const siblings = inFlow(this.parentElement);
-      return siblings.slice(0, siblings.indexOf(this)).reduce((sum, row) => sum + height(row), above);
+      const origin = offsetParent(this);
+      return origin === null ? 0 : pageTop(this) - pageTop(origin) - border(origin);
     },
   },
-  scrollHeight: {
-    get(this: HTMLElement) {
-      return inFlow(this).reduce((sum, row) => sum + height(row), 0);
-    },
-  },
-} satisfies Record<string, { get(this: HTMLElement): number }>;
+  scrollHeight: { get(this: HTMLElement) { return contentHeight(this); } },
+} satisfies Record<string, { get(this: HTMLElement): unknown }>;
 const real = Object.keys(fake).map((key) => [key, Object.getOwnPropertyDescriptor(HTMLElement.prototype, key)] as const);
 
 beforeEach(() => {
@@ -37,7 +48,6 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
-  above = 0;
   for (const [key, was] of real) {
     if (was) Object.defineProperty(HTMLElement.prototype, key, was);
     else Reflect.deleteProperty(HTMLElement.prototype, key);
@@ -57,12 +67,14 @@ function List({ ids, scrolls = true }: { ids: string; scrolls?: boolean }) {
 }
 
 async function after(scrolledTo: number, ids: string, during?: (list: HTMLElement) => void, scrolls = true) {
-  const view = render(<List ids="abcdefghij" scrolls={scrolls} />);
+  // The page has two rows of its own above the list.
+  const page = (rows: string) => <><div /><div /><List ids={rows} scrolls={scrolls} /></>;
+  const view = render(page('abcdefghij'));
   await act(async () => {});
   const list = view.getByTestId('list');
   list.scrollTop = scrolledTo;
   fireEvent.scroll(list);
-  view.rerender(<List ids={ids} scrolls={scrolls} />);
+  view.rerender(page(ids));
   during?.(list);
   await act(async () => {});
   return list.scrollTop;
@@ -83,7 +95,9 @@ it.each([
 });
 
 it('measures the rows from the list, not from the page above it', async () => {
-  above = 250;
+  // Without motion the list has no position of its own, so its rows are measured from the page.
+  environment.restore();
+  environment = installListMotionEnvironment(true, true);
   expect(await after(450, 'abcefghij')).toBe(350);
 });
 
@@ -141,38 +155,76 @@ it.each(['row', 'pane'])('holds the visible row when the %s resizes without a DO
 
 // Rows inside a box of the scroller, as in a table: a heading stands above them in the scroll content.
 const HEADING = 40;
-function Nested({ ids, ancestor }: { ids: string; ancestor: boolean }) {
+function Rows({ ids, ancestor = true }: { ids: string; ancestor?: boolean }) {
   const ref = useListMotion(ancestor ? { scroller: 'ancestor' } : undefined);
+  return <div ref={ref}>{[...ids].map((id) => <div key={id}>{id}</div>)}</div>;
+}
+const setHeading = (element: HTMLElement | null) => { if (element) heights.set(element, HEADING); };
+function Nested({ ids, ancestor, box }: { ids: string; ancestor?: boolean; box?: React.CSSProperties }) {
   return (
     <div data-testid="scroller" style={{ overflowY: 'auto' }}>
-      <div data-testid="heading" />
-      <div ref={ref} data-testid="list">
-        {[...ids].map((id) => <div key={id}>{id}</div>)}
-      </div>
+      <div ref={setHeading} />
+      <div style={box}><div ref={setHeading} /><Rows ids={ids} {...(ancestor === undefined ? {} : { ancestor })} /></div>
     </div>
   );
 }
 
+const BORDERED = { position: 'relative', borderTopWidth: 7 } as const;
 it.each([
-  ['holds the place in the box that scrolls around the list', true, 'adefghij', 250],
-  ['holds nothing in that box unless asked', false, 'adefghij', 450],
-  ['keeps what the reader sees when rows come above', true, 'xyabcdefghij', 650],
-])('%s', async (_, ancestor, ids, expected) => {
-  above = HEADING;
-  const view = render(<Nested ids="abcdefghij" ancestor={ancestor} />);
+  ['holds the place in the box that scrolls around the list', true, 'adefghij', undefined, 250],
+  ['holds nothing in that box unless asked', false, 'adefghij', undefined, 450],
+  ['keeps what the reader sees when rows come above', true, 'xyabcdefghij', undefined, 650],
+  ['holds the place through a positioned box with a border', true, 'adefghij', BORDERED, 250],
+])('%s', async (_, ancestor, ids, box, expected) => {
+  const nested = (rows: string) => <Nested ids={rows} ancestor={ancestor} {...(box ? { box } : {})} />;
+  const view = render(nested('abcdefghij'));
   await act(async () => {});
   const scroller = view.getByTestId('scroller');
-  heights.set(view.getByTestId('heading'), HEADING);
-  heights.set(view.getByTestId('list'), 1000);
   scroller.scrollTop = 450;
   fireEvent.scroll(scroller);
-  view.rerender(<Nested ids={ids} ancestor={ancestor} />);
+  view.rerender(nested(ids));
   await act(async () => {});
   expect(scroller.scrollTop).toBe(expected);
 });
 
+it('counts the offset and the border of a positioned box when it tells which rows are in view', async () => {
+  // Rows start at 40 + 7 + 40 = 87. At 380 the reader sees c (287 to 387) to f. Without the box, d would seem to be the first:
+  // c then grows by 50 and d moves, while c itself stays where it was.
+  const view = render(<Nested ids="abcdef" box={BORDERED} />);
+  await act(async () => {});
+  const scroller = view.getByTestId('scroller');
+  scroller.scrollTop = 380;
+  fireEvent.scroll(scroller);
+  heights.set(view.getByText('c'), 150);
+  view.rerender(<Nested ids="abcdefg" box={BORDERED} />);
+  await act(async () => {});
+  expect(scroller.scrollTop).toBe(380);
+});
+
+it.each([
+  ['first', ''], ['second', ''], ['first', 'auto'], ['second', 'auto'],
+] as const)('keeps the anchoring of a shared scroller off until both lists left, the %s one first (own value: «%s»)', (leaves, own) => {
+  const pane = document.body.appendChild(document.createElement('div'));
+  pane.style.overflowY = 'auto';
+  pane.style.overflowAnchor = own;
+  const two = (first: boolean, second: boolean) => <>{first && <Rows key="1" ids="ab" />}{second && <Rows key="2" ids="cd" />}</>;
+  const view = render(two(true, true), { container: pane });
+  expect(pane.style.overflowAnchor).toBe('none');
+  view.rerender(two(leaves !== 'first', leaves !== 'second'));
+  expect(pane.style.overflowAnchor).toBe('none');
+  view.rerender(two(false, false));
+  expect(pane.style.overflowAnchor).toBe(own);
+  // A list that comes later starts over.
+  view.rerender(two(true, false));
+  expect(pane.style.overflowAnchor).toBe('none');
+  view.rerender(two(false, false));
+  expect(pane.style.overflowAnchor).toBe(own);
+  view.unmount();
+  pane.remove();
+});
+
 it('gives the scroller around the list its own anchoring back when the list detaches', () => {
-  const view = render(<Nested ids="ab" ancestor />);
+  const view = render(<Nested ids="ab" />);
   const scroller = view.getByTestId('scroller');
   expect(scroller.style.overflowAnchor).toBe('none');
   view.rerender(<div />);
