@@ -490,6 +490,7 @@ describe('MCC name picker (#4922)', () => {
     option.scrollIntoView = reveal;
     list.getBoundingClientRect = () => new DOMRect(0, 0, 320, listHeight);
     option.getBoundingClientRect = () => new DOMRect(0, optionTop, 320, 28);
+    act(() => { list.dispatchEvent(new Event('scroll')); });
     listHeight = 230;
     // The list changes size while the body keeps its own, so only the observers of the list hear of it.
     const ofBody = observed.filter(entry => entry.target === body).map(entry => entry.callback);
@@ -919,6 +920,89 @@ describe('MCC name picker (#4922)', () => {
     // A message inside the list's scroller leaves the view with the list.
     expect(listbox()!.closest('.overflow-y-auto')!.contains(message)).toBe(false);
     expect(picker.contains(body.querySelector('ul'))).toBe(false);
+  });
+
+  it('C3: a failed read with its button stands before the unmatched names of a mixed paste', async () => {
+    load(async req => {
+      if (req.endpoint === 'mcc.waferVisits') return good(packVisits(defaultVisits));
+      if (req.endpoint === 'mcc.waferLinks') return answer('error');
+      return baseFixture(req);
+    });
+    await wait(() => expect(drawn()).toBe(true));
+    const timeline = host.querySelector<HTMLElement>('section[role="region"][aria-label="Motion 시간선"]')!;
+    act(() => { timeline.focus(); });
+    key(timeline, 'ArrowRight');
+    key(timeline, 'Enter');
+    act(() => { highlightTrigger()?.click(); });
+    await wait(() => expect(document.querySelector('[data-picker-messages] button')).toBeTruthy());
+    const retry = document.querySelector<HTMLButtonElement>('[data-picker-messages] button')!;
+
+    setInputValue(searchInput()!, 'VTM1, NO_SUCH_NAME');
+    await wait(() => expect(document.querySelector('[data-missing]')).toBeTruthy());
+    expect(options().some(option => option.textContent?.includes('VTM1'))).toBe(true);
+    // The smallest strip holds its first message only.
+    const messages = [...document.querySelector('[data-picker-messages]')!.children];
+    expect(messages).toHaveLength(2);
+    expect(messages[0]!.contains(retry)).toBe(true);
+    expect(messages[1]!.textContent).toContain('NO_SUCH_NAME');
+  });
+
+  it.each([
+    ['reveals the focused chosen row that a late link failure pushed out of a 160 px dock', false, 1],
+    ['leaves the focused chosen row where the person scrolled it away when a late link failure comes', true, 0],
+  ])('C18: %s', async (_, scrolledAway, reveals) => {
+    const observed: { target: Element; callback: ResizeObserverCallback }[] = [];
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private callback: ResizeObserverCallback) {}
+      observe(target: Element) { observed.push({ target, callback: this.callback }); }
+      unobserve() {}
+      disconnect() {}
+    });
+    // Overlay scrollbars: the body and the list keep their size, and only the picker grows by the message.
+    const pickerHeight = () => document.querySelector('.mcc-highlight-messages') ? 88 : 47;
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      if (this.matches('.mcc-highlight-body')) return 88;
+      if (this.matches('.mcc-highlight-list')) return 47;
+      if (this.matches('.mcc-highlight-picker')) return pickerHeight();
+      return this.querySelector(':scope > ul') ? 32 : 0;
+    });
+    let failLinks: (() => void) | undefined;
+    load(async req => {
+      if (req.endpoint === 'mcc.waferVisits') return good(packVisits(defaultVisits));
+      if (req.endpoint === 'mcc.waferLinks') return new Promise(resolve => { failLinks = () => resolve(answer('error')); });
+      return baseFixture(req);
+    });
+    await wait(() => expect(drawn()).toBe(true));
+    const timeline = host.querySelector<HTMLElement>('section[role="region"][aria-label="Motion 시간선"]')!;
+    act(() => { timeline.focus(); });
+    key(timeline, 'ArrowRight');
+    key(timeline, 'Enter');
+    await wait(() => expect(Boolean(failLinks)).toBe(true));
+    act(() => { highlightTrigger()?.click(); });
+    await wait(() => expect(options().some(option => option.textContent?.includes('Module VTM1'))).toBe(true));
+    act(() => { options().find(option => option.textContent?.includes('Module VTM1'))!.click(); });
+    await wait(() => expect(ruleRows()).toHaveLength(1));
+    await wait(() => expect(document.querySelector('.mcc-highlight-messages')).toBeNull());
+
+    const picker = document.querySelector('.mcc-highlight-picker')!;
+    const pickerResized = () => act(() => {
+      observed.filter(entry => entry.target === picker).forEach(entry => entry.callback([], {} as ResizeObserver));
+    });
+    pickerResized(); // The reading message left.
+    const row = ruleRows()[0]!;
+    const pane = row.closest<HTMLElement>('.overflow-y-auto')!;
+    const reveal = vi.fn();
+    row.scrollIntoView = reveal;
+    pane.getBoundingClientRect = () => new DOMRect(0, pickerHeight() + 8, 320, 33);
+    row.getBoundingClientRect = () => new DOMRect(0, pickerHeight() + 8 - pane.scrollTop, 320, 32);
+    act(() => { row.focus(); });
+    if (scrolledAway) act(() => { pane.scrollTop = 40; pane.dispatchEvent(new Event('scroll')); });
+
+    await act(async () => { failLinks?.(); });
+    await wait(() => expect(document.querySelector('[data-picker-messages] button')).toBeTruthy());
+    pickerResized();
+    expect(document.activeElement === row).toBe(true);
+    expect(reveal).toHaveBeenCalledTimes(reveals);
   });
 
   it('C4: IME gets Escape first, then Escape clears search and closes the window', async () => {

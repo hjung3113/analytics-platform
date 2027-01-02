@@ -34,6 +34,19 @@ const PICKER_BORDER_PX = 2;
 const PICKER_DROPDOWN_HEIGHT_PX = 212;
 const SCROLL_PANE = 'scrollbar-panel overflow-y-auto [overflow-anchor:none]';
 
+/** As much of the target shows as its scroll panes up to the body have room for. */
+function isInSight(target: Element, body: Element) {
+  let { top, bottom, height } = target.getBoundingClientRect();
+  for (let pane = target.parentElement; pane && body.contains(pane); pane = pane.parentElement) {
+    if (!pane.matches('.overflow-y-auto')) continue;
+    const paneTop = pane.getBoundingClientRect().top + pane.clientTop;
+    top = Math.max(top, paneTop);
+    bottom = Math.min(bottom, paneTop + pane.clientHeight);
+    height = Math.min(height, pane.clientHeight);
+  }
+  return bottom - top >= height - 1; // Rects are fractional, clientHeight is not.
+}
+
 function HighlightSwatch({ color, round = false, className }: { color: HighlightColor | 'remainder'; round?: boolean; className?: string }) {
   if (color === 'remainder') {
     return <span aria-hidden className={cn('inline-block size-3 shrink-0 bg-chart-remainder', round ? 'rounded-full' : 'rounded-xs', className)} />;
@@ -183,34 +196,42 @@ export function HighlightWindow(props: HighlightWindowProps) {
     onFocusedSearch?.();
   }, [focusSearch, focusSearchOnOpen, onFocusedSearch]);
 
+  // A layout change can clip what the keyboard is on without firing focus again: reveal it, unless the person had scrolled it away.
   useEffect(() => {
     const body = bodyRef.current;
     const list = pickerListRef.current;
-    if (!body || !list) return;
-    let { clientWidth, clientHeight } = body;
-    let listHeight = list.clientHeight;
-    // A smaller viewport can clip what the keyboard is on without firing focus again: the focused control, or the option the search box points at.
-    const observer = new ResizeObserver(() => {
-      const bodyResized = body.clientWidth !== clientWidth || body.clientHeight !== clientHeight;
-      const previousListHeight = listHeight;
-      ({ clientWidth, clientHeight } = body);
-      listHeight = list.clientHeight;
-      if (!bodyResized && listHeight >= previousListHeight) return;
+    const picker = list?.parentElement;
+    if (!body || !list || !picker) return;
+    const boxes = [body, picker, list];
+    const readSize = () => boxes.map(box => `${box.clientWidth}x${box.clientHeight}`).join();
+    let size = readSize();
+    let scrolledAway: Element | null = null;
+    const keyboardTarget = () => {
       const focused = body.ownerDocument.activeElement;
-      if (!focused || !body.contains(focused)) return;
-      const option = body.ownerDocument.getElementById(focused.getAttribute('aria-activedescendant') ?? '');
-      const target = option ?? focused;
-      if (!bodyResized) {
-        // A message took room from the list: keep in sight what was in sight, and leave a list the person scrolled away from it alone.
-        const top = list.getBoundingClientRect().top;
-        const rect = target.getBoundingClientRect();
-        if (!list.contains(target) || rect.top < top || rect.bottom > top + previousListHeight) return;
-      }
-      target.scrollIntoView?.({ block: 'nearest' });
+      if (!focused || !body.contains(focused)) return null;
+      return body.ownerDocument.getElementById(focused.getAttribute('aria-activedescendant') ?? '') ?? focused;
+    };
+    // A scroll only records; one that comes while a new layout still waits for the observer says nothing about the person.
+    const onScroll = () => {
+      if (readSize() !== size) return;
+      const target = keyboardTarget();
+      scrolledAway = target && !isInSight(target, body) ? target : null;
+    };
+    const observer = new ResizeObserver(() => {
+      const next = readSize();
+      if (next === size) return;
+      size = next;
+      const target = keyboardTarget();
+      if (!target) return;
+      if (target !== scrolledAway) target.scrollIntoView?.({ block: 'nearest' });
+      else if (isInSight(target, body)) scrolledAway = null;
     });
-    observer.observe(body);
-    observer.observe(list);
-    return () => observer.disconnect();
+    boxes.forEach(box => observer.observe(box));
+    body.addEventListener('scroll', onScroll, { capture: true, passive: true });
+    return () => {
+      observer.disconnect();
+      body.removeEventListener('scroll', onScroll, { capture: true });
+    };
   }, []);
 
   const ids = useMemo(() => lines.map(item => item.id), [lines]);
@@ -372,32 +393,39 @@ export function HighlightWindow(props: HighlightWindowProps) {
     item.label ?? m('highlightHiddenRow', { field: item.field, position: formatNumber(index + 1, lang) });
   const quiet = 'opacity-0 group-hover/line:opacity-100 has-[[data-state=open]]:opacity-100 group-has-[:focus-visible]/line:opacity-100 group-focus-visible/line:opacity-100';
 
+  // The smallest strip has room for one message with its button, so those with a button come first.
+  const messages = [
+    browser.limitAlert && {
+      action: null,
+      node: <p key="limit" role="alert" className="text-xs text-text-danger-label">
+        {m('highlightLimitReached', { max: formatNumber(MAX_HIGHLIGHT_LINES, lang) })}
+      </p>,
+    },
+    browser.unmatchedNames.length > 0 && {
+      action: null,
+      node: namesKnown
+        ? <p key="not-found" role="alert" data-missing title={browser.unmatchedNames.join(', ')} className="truncate text-xs text-text-danger-label">
+          {m('highlightNotFound', { names: browser.unmatchedNames.join(', ') })}
+        </p>
+        : <p key="not-checked" role="status" title={browser.unmatchedNames.join(', ')} className="truncate text-xs text-text-secondary">
+          {m('highlightNotChecked', { names: browser.unmatchedNames.join(', ') })}
+        </p>,
+    },
+    ...notices.map(({ kind, text, action }) => ({
+      action,
+      node: <div key={kind} className="flex items-center justify-between gap-2 text-xs text-text-secondary">
+        <span role={kind === 'reading' ? 'status' : undefined} className="min-w-0 break-words">{text}</span>
+        {action && <Button type="button" size="toolbar" variant="outline" className="shrink-0" onClick={action.run}>{action.label}</Button>}
+      </div>,
+    })),
+  ].filter(message => message !== false).sort((a, b) => Number(!a.action) - Number(!b.action));
+
   const pickerMessages = hasPickerMessages || notices.length > 0 ? (
     // The same gutter and width as the list above, so that the two boxes line up.
     <div className={cn('mcc-highlight-messages shrink-0 overflow-x-hidden [scrollbar-gutter:stable]', SCROLL_PANE)}>
       <div className="w-[min(100cqi,calc(100%+8px))] px-3">
         <div data-picker-messages={hasPickerMessages ? '' : undefined} className="grid gap-1 rounded-b-md border border-t-0 border-border-subtle bg-surface-sunken px-2.5 py-1">
-          {browser.limitAlert && (
-            <p role="alert" className="text-xs text-text-danger-label">
-              {m('highlightLimitReached', { max: formatNumber(MAX_HIGHLIGHT_LINES, lang) })}
-            </p>
-          )}
-          {browser.unmatchedNames.length > 0 && !namesKnown && (
-            <p role="status" title={browser.unmatchedNames.join(', ')} className="truncate text-xs text-text-secondary">
-              {m('highlightNotChecked', { names: browser.unmatchedNames.join(', ') })}
-            </p>
-          )}
-          {browser.unmatchedNames.length > 0 && namesKnown && (
-            <p role="alert" data-missing title={browser.unmatchedNames.join(', ')} className="truncate text-xs text-text-danger-label">
-              {m('highlightNotFound', { names: browser.unmatchedNames.join(', ') })}
-            </p>
-          )}
-          {notices.map(({ kind, text, action }) => (
-            <div key={kind} className="flex items-center justify-between gap-2 text-xs text-text-secondary">
-              <span role={kind === 'reading' ? 'status' : undefined} className="min-w-0 break-words">{text}</span>
-              {action && <Button type="button" size="toolbar" variant="outline" className="shrink-0" onClick={action.run}>{action.label}</Button>}
-            </div>
-          ))}
+          {messages.map(message => message.node)}
         </div>
       </div>
     </div>
