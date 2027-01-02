@@ -235,7 +235,7 @@ as the other surfaces.
   requested depth. Changing scope or receiving a refusal starts a new visit. A failed More
   retains loaded rows and offers Retry to the visit that requested the page. Selection keeps
   the visit's depth. Once the drawn pages settle, a selected VOC missing from them gets a
-  separate scoped list read and is drawn once at the top if confirmed by the server. Its failure or refusal stays in the selection panel. A base refusal clears the Triage family.
+  separate scoped list read and is drawn once at the top if confirmed by the server. A transient failure of it, or an answer without the VOC, stays in the selection panel. A 403 from either list read clears the Triage family.
 - Outside Triage, a selected ID absent from loaded pages resolves through its detail endpoint;
   page membership does not prove deletion. Detail 404 or the screen's active
   scope/filter rule reconciles selection. VOC Cluster selections (`/voc-clusters?selected=` and
