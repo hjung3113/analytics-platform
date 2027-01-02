@@ -19,8 +19,11 @@ import {
   resolveApprovedSurveyResponseExcerpts,
   resolveSurveyResponseEvidenceAccess,
 } from '../surveys/evidence-access.js';
-import { captureOutcomeRecovery, finishOutcomeRecovery } from '../surveys/recovery-presentation.js';
-import { assertOpenPoorOutcome } from '../surveys/follow-up.js';
+import {
+  assertOpenPoorOutcome,
+  captureOutcomeRecovery,
+  finishOutcomeRecovery,
+} from '../surveys/recovery-presentation.js';
 import { canReadVocAsSource, selectVocForUpdate } from '../voc/index.js';
 import { incrementFindingEvidenceCount, insertEvidenceHighlight, insertFinding } from './repo.js';
 import { resolveOwner } from './responsibility.js';
