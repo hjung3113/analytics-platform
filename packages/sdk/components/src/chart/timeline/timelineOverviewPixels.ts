@@ -45,9 +45,10 @@ const ALPHA_SHIFT = new Uint8Array(Uint32Array.of(1).buffer)[0] === 1 ? 24 : 0;
 const RGB_MASK = ~(255 << ALPHA_SHIFT);
 
 export type OverviewScratch = { image?: ImageData; pixels?: Uint32Array<ArrayBuffer> };
-export type OverviewInk = { colors: readonly number[]; fallback: number; alphaFloors: Uint8Array };
+/** `edges` holds the pixel of the inner edge of a colour that needs one. */
+export type OverviewInk = { colors: readonly number[]; alphaFloors: Uint8Array; edges: readonly (number | undefined)[] };
 
-export function paintOverview(context: CanvasRenderingContext2D, counts: OverviewCounts, width: number, { colors, fallback, alphaFloors }: OverviewInk, scratch: OverviewScratch = {}) {
+export function paintOverview(context: CanvasRenderingContext2D, counts: OverviewCounts, width: number, { colors, alphaFloors, edges }: OverviewInk, scratch: OverviewScratch = {}) {
   const { cells, size: { height, ratio } } = counts;
   const length = width * height;
   if (!scratch.pixels || scratch.pixels.length < length) {
@@ -62,8 +63,19 @@ export function paintOverview(context: CanvasRenderingContext2D, counts: Overvie
   const pitch = height / Math.max(1, cells.rowCount);
   const laneHeight = pitch - Math.min(ratio, pitch / 4);
   let top = 0, bottom = 0, last = -1;
+  const edgeSize = Math.max(1, Math.round(ratio));
+  /** The runs of colours with an edge in the lane on hand: [from, to) and the edge colour. */
+  let runs: { from: number; to: number; color: number; edge: number }[] = [];
   const repeatLine = () => {
     for (let at = top + width; at < bottom; at += width) pixels.copyWithin(at, top, top + width);
+    for (const { from, to, edge } of runs) for (let line = top, left = bottom - width; line < bottom; line += width, left -= width) {
+      const whole = Math.min(line - top, left - top) < edgeSize * width;
+      for (let x = from; x < to; x++) {
+        // The edge keeps the density of the time it stands in.
+        if (whole || x < from + edgeSize || x >= to - edgeSize) pixels[line + x] = ((pixels[line + x] ?? 0) & ~RGB_MASK) | (edge & RGB_MASK);
+      }
+    }
+    runs = [];
   };
   cells.paint(width, (lane, x, color, strength) => {
     if (lane !== last) {
@@ -73,7 +85,12 @@ export function paintOverview(context: CanvasRenderingContext2D, counts: Overvie
       top = y * width;
       bottom = Math.max(y + 1, Math.round(lane * pitch + laneHeight)) * width;
     }
-    const rgba = colors[color] ?? fallback;
+    const edge = edges[color], run = runs.at(-1);
+    if (edge !== undefined) {
+      if (run?.to === x && run.color === color) run.to++;
+      else runs.push({ from: x, to: x + 1, color, edge });
+    }
+    const rgba = colors[color] ?? 0;
     const opacity = rgba >>> ALPHA_SHIFT & 255;
     const floor = alphaFloors[color] ?? 0;
     const alpha = opacity && Math.max(1, Math.round(floor + strength * (opacity - floor)));

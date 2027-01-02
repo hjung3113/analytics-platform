@@ -3,10 +3,10 @@ import { expect, it } from 'vitest';
 import type { TimelineChunk, TimelinePaint } from '@ap/components';
 import { matchHighlightChunks, paintHighlights } from '../barHighlight';
 
-it('declares the MCC highlight palette variable', () => {
+it('paints a preset in its one catalogue value', () => {
   const match = matchHighlightChunks([], () => false);
   const { paint } = paintHighlights({ palette: [], colorOf: new Map() }, [{ id: 'h1', label: 'Highlight', color: 1, off: false, match }], false);
-  expect(paint.palette[0]).toMatchObject({ colorVariable: '--mcc-highlight-1', emphasis: true });
+  expect(paint.palette[0]).toMatchObject({ colorHex: '#00b4ff', emphasis: true });
 });
 
 it('counts carried bars once and keeps their identity through out-of-order reads', () => {

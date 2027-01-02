@@ -19,7 +19,7 @@ import {
   HighlightCandidateBrowser, piecesOf, useCandidateBrowser,
   type ChosenBarHighlightInfo, type WaferVisitsReadStatus,
 } from './HighlightCandidateBrowser';
-import { highlightColorCss, type HighlightColor } from './highlightColors';
+import { highlightColorHex, type HighlightColor } from './highlightColors';
 import { HighlightColorChoice } from './HighlightColorChoice';
 import type { useHighlightColors } from './useHighlightColors';
 import { MCC_MESSAGES } from './messages';
@@ -37,13 +37,17 @@ const PICKER_BORDER_PX = 2;
 const PICKER_DROPDOWN_HEIGHT_PX = 212;
 const SCROLL_PANE = 'scrollbar-panel overflow-y-auto [overflow-anchor:none]';
 
+/** A text field whose text was edited undoes that text first. Every other control here leaves the keys to the timeline. */
+const keepsOwnUndo = (target: HTMLElement) =>
+  target.matches('input:not([type="color"]), textarea, [contenteditable="true"]') && !target.closest('[data-untouched="true"]');
+
 function HighlightSwatch({ color }: { color: HighlightColor | 'remainder' }) {
   if (color === 'remainder') {
     return <span aria-hidden className="inline-block size-3 shrink-0 rounded-xs bg-chart-remainder" />;
   }
   return <span aria-hidden className="inline-block size-3 shrink-0 rounded-xs border border-border-control"
     // eslint-disable-next-line shadcn/no-inline-styles -- The swatch uses the same resolved colour as timeline paint.
-    style={{ backgroundColor: highlightColorCss(color) }} />;
+    style={{ backgroundColor: highlightColorHex(color) }} />;
 }
 
 /** What the wafer reads say above the list, with what may help. */
@@ -342,8 +346,7 @@ export function HighlightWindow(props: HighlightWindowProps) {
       && !event.repeat
     ) {
       const target = event.target instanceof HTMLElement ? event.target : null;
-      const inEditable = target?.closest('input, textarea, [contenteditable="true"]');
-      if (inEditable && !target?.closest('[data-untouched="true"]')) return;
+      if (target && keepsOwnUndo(target)) return;
       event.preventDefault();
       event.stopPropagation();
       recoverFocusAfterUndo.current = true;

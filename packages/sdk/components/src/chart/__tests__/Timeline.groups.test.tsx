@@ -1220,6 +1220,27 @@ it('recolors retained moving windows on a theme change without weighing bars', a
   expect(drawnPixels(on)).not.toEqual(previous);
 });
 
+it('keeps the edge of a fill like the surface in moving windows without bar names', () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  const create = moving.createTimelineMoving;
+  const plans = vi.fn<ReturnType<typeof create>['plan']>();
+  vi.spyOn(moving, 'createTimelineMoving').mockImplementation(() => {
+    const planner = create(1);
+    return { ...planner, plan: plans.mockImplementation(planner.plan) };
+  });
+  const view = new TimelineViewStore();
+  samplePlot = true;
+  shown({ view, height: 78, paint: { ...sampledPaint, palette: sampledPaint.palette.map(entry => ({ ...entry, colorHex: '#ffffff' as const })) } });
+  const plot = canvas() as HTMLCanvasElement;
+  const edges = () => (logs.get(plot) ?? []).filter(([op]) => op === 'strokeRect').length;
+  expect(edges()).toBeGreaterThan(0);
+  logs.set(plot, []);
+  act(() => { view.set({ time: [0, 320 * S] }); });
+  flush();
+  expect(plans.mock.results.at(-1)?.value.kind).toBe('windows');
+  expect(edges()).toBeGreaterThan(0);
+});
+
 /** The seed after `draws` more draws, so each case of a split sweep keeps the scenes it had as one run. */
 function seedAfter(seed: number, draws: number) {
   for (let i = 0; i < draws; i++) seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
@@ -3588,7 +3609,7 @@ it.each([40_001, 10])('rechecks a resting pointer on exact frames during resize 
   const dense = { ...edgeChunk, to: time[1], from: 0, start: Float64Array.from({ length: count }, (_, i) => i * 10),
     end: Float64Array.from({ length: count }, (_, i) => (i + 1) * 10), barId: (i: number) => `bar-${i}` };
   const describeBar = vi.fn((id: string) => id);
-  shown({ data: { ...edgeData, domain: time, chunks: [dense] }, rows: oneRow(count),
+  shown({ data: { ...edgeData, domain: time, chunks: [dense] }, rows: oneRow(count), paint: { ...paint, colorOf: new Map([[dense.key, new Uint8Array(count)]]) },
     view: new TimelineViewStore({ rowHeight: 4 }), describeBar, describeBarAsName: true });
   act(() => { vi.advanceTimersByTime(10); }); flush();
   const at = { clientX: 400, clientY: 2 };

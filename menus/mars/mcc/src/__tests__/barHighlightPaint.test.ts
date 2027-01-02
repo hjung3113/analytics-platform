@@ -2,6 +2,7 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import type { TimelineChunk, TimelinePaint } from '@ap/components';
 import { matchHighlightChunks, paintHighlights, type PaintHighlightLine } from '../barHighlight';
+import { highlightColorHex } from '../highlightColors';
 import type { HighlightColor } from '../highlightList';
 
 describe('matchHighlightChunks and paintHighlights', () => {
@@ -103,7 +104,7 @@ describe('matchHighlightChunks and paintHighlights', () => {
           expect(result.paint.palette[paletteIdx]).toEqual({
             label: line.label,
             colorToken: 'chart-remainder',
-            colorVariable: `--mcc-highlight-${line.color}`,
+            colorHex: highlightColorHex(line.color),
             emphasis: true,
           });
         }

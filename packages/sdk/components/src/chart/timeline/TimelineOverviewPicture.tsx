@@ -1,10 +1,11 @@
 import { memo, useLayoutEffect, useMemo, useRef, type CSSProperties } from 'react';
 import { useI18n, useMessages } from '@ap/kernel';
+import { itemAt } from '../../itemAt';
 import { reportChartUnavailable } from '../ChartUnavailable';
 import { CHART_MESSAGES } from '../messages';
 import type { TimelineData, TimelinePaint, TimelineRows } from '../timelineTypes';
 import { countOverview, overviewDeviceRow, paintOverview, type OverviewInk, type OverviewScratch } from './timelineOverviewPixels';
-import { timelineOverviewAlphaFloors, timelinePaletteInkKey } from './timelinePalette';
+import { timelineOverviewAlphaFloors } from './timelinePalette';
 import type { OverviewEnvironment } from './timelineRenderer';
 import type { EmptyTime } from './timelineTimes';
 
@@ -67,22 +68,17 @@ export const TimelineOverviewPicture = memo(function TimelineOverviewPicture({ d
     const tokens = basis.paint.palette;
     if (palette.current?.tokens !== tokens || palette.current.environment !== environment) {
       try {
-        const { pixelColor } = environment;
-        const fallback = pixelColor('chart-remainder');
-        const resolved = new Map<string, number>([['chart-remainder', fallback]]);
-        const colors = tokens.map(entry => {
-          const { colorToken, colorVariable, colorHex, soft } = entry;
-          const ink = timelinePaletteInkKey(entry);
-          const key = soft ? `${ink}:soft` : ink;
-          const previous = resolved.get(key);
-          if (previous !== undefined) return previous;
-          const color = colorHex ? pixelColor(colorToken, soft, colorVariable, colorHex)
+        const { pixelColor, edgePixel } = environment;
+        const pixel = ({ colorToken, colorVariable, colorHex }: (typeof tokens)[number], soft = false) =>
+          colorHex ? pixelColor(colorToken, soft, colorVariable, colorHex)
             : colorVariable ? pixelColor(colorToken, soft, colorVariable)
             : soft ? pixelColor(colorToken, true) : pixelColor(colorToken);
-          resolved.set(key, color);
-          return color;
-        });
-        palette.current = { tokens, environment, colors, fallback, alphaFloors: timelineOverviewAlphaFloors(tokens) };
+        const solid = tokens.map(entry => pixel(entry));
+        palette.current = {
+          tokens, environment, alphaFloors: timelineOverviewAlphaFloors(tokens, solid),
+          colors: tokens.length ? tokens.map((entry, i) => entry.soft ? pixel(entry, true) : itemAt(solid, i)) : [pixelColor('chart-remainder')],
+          edges: tokens.map(entry => edgePixel?.(entry)),
+        };
       } catch (cause) {
         reportChartUnavailable(cause);
         element.width = 0;

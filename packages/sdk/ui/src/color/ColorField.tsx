@@ -51,7 +51,7 @@ export function ColorField({
     const parsed = parseHexColor(value);
     if (parsed) onNativeInput(parsed);
   };
-  return <div className="flex items-center gap-2" data-color-field="">
+  return <div className="flex items-center gap-2">
     <input ref={native} type="color" aria-label={pickerLabel} value={color}
       onChange={commitsNatively ? () => {} : event => change(event.currentTarget.value)}
       onInput={commitsNatively ? event => change(event.currentTarget.value) : undefined} onBlur={onNativeBlur}

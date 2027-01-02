@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
+import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import { usePlatformSelector } from '@ap/kernel';
 import { parseHexColor, readLocalStorage, writeLocalStorage, type HexColor } from '@ap/ui';
 import { highlightColorForHex } from './highlightColors';
@@ -27,7 +27,6 @@ function decode(raw: string): readonly HexColor[] {
 export function useHighlightColors() {
   const userId = usePlatformSelector(platform => platform.session.user.id);
   const key = `mcc:own-highlight-colors:v1:${userId}`;
-  const [fallback, setFallback] = useState<{ key: string; raw: string }>();
   const subscribe = useCallback((notify: () => void) => {
     const changed = (event: StorageEvent) => { if (event.key === key || event.key === null) notify(); };
     window.addEventListener('storage', changed);
@@ -37,21 +36,15 @@ export function useHighlightColors() {
       window.removeEventListener(CHANGED, notify);
     };
   }, [key]);
-  const read = () => fallback?.key === key ? fallback.raw : rawColors(key);
-  const raw = useSyncExternalStore(subscribe, read, emptySnapshot);
+  const raw = useSyncExternalStore(subscribe, () => rawColors(key), emptySnapshot);
   const ownColors = useMemo(() => decode(raw), [raw]);
-  const edit = (color: HexColor, keep: boolean) => {
-    const current = decode(read());
-    if (current.includes(color) === keep) return;
-    const next = JSON.stringify(keep ? [...current, color] : current.filter(value => value !== color));
-    if (writeLocalStorage(key, next)) {
-      setFallback(undefined);
-      window.dispatchEvent(new Event(CHANGED));
-    } else setFallback({ key, raw: next });
+  // One operation on the list as it is stored now. A refused write changes nothing, so a colour that was not kept is not offered.
+  const edit = (change: (current: readonly HexColor[]) => readonly HexColor[]) => {
+    if (writeLocalStorage(key, JSON.stringify(change(decode(rawColors(key)))))) window.dispatchEvent(new Event(CHANGED));
   };
   return {
     ownColors,
-    addOwn: (color: HexColor) => edit(color, true),
-    removeOwn: (color: HexColor) => edit(color, false),
+    addOwn: (color: HexColor) => edit(current => current.includes(color) ? current : [...current, color]),
+    removeOwn: (color: string) => edit(current => current.filter(value => value !== color)),
   };
 }

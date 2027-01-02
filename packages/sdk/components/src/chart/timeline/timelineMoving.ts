@@ -18,7 +18,7 @@ type ShownWindow = MovingWindow & { frame: StripFrame };
 type Exact = { kind: 'exact'; weighed: number };
 export type WindowPicture = {
   kind: 'windows'; level: number; weighed: number; windows: MovingWindow[]; row: (row: number) => Strip;
-  nameRows: () => Iterable<Strip>;
+  keptRows: () => Iterable<Strip>;
   boxes: (place: BarPlace) => { x: number; y: number; width: number; height: number }[];
   /** The shown columns that sample `edgeColumns` of the windows. */
   edgeColumns: (place: BarPlace, edge: 'start' | 'end') => Columns[];
@@ -228,7 +228,7 @@ export function createTimelineMoving(limit = LIMIT) {
         if (kept?.lines[0]?.row !== row) kept = sampleRow(layout, hits, frame, shown, row, keepOwners);
         return kept;
       },
-      *nameRows() {
+      *keptRows() {
         if (!keepOwners) return;
         for (let row = visible.first; row < visible.last; row++) yield sampleRow(layout, hits, frame, shown, row, true);
       },

@@ -1,20 +1,22 @@
 import type { ThemeColorToken } from '@ap/ui/theme';
+import { chartColorContrast } from '../chartColorContrast';
+import { strokeTimelineRect } from '../chartMarks';
+import { segmentLabelInk } from '../chartValueLabels';
 import type { TimelinePaint } from '../timelineTypes';
+import type { Strip } from './timelineStrip';
 
 type Entry = Pick<TimelinePaint['palette'][number], 'colorToken' | 'colorVariable' | 'colorHex' | 'soft'>;
 export type TimelineColor = (token: ThemeColorToken, variable?: Entry['colorVariable']) => string;
-export const timelinePaletteInkKey = ({ colorHex, colorToken, colorVariable }: Entry) =>
-  (colorHex && HEX.test(colorHex) ? colorHex : undefined) ?? (colorVariable ? `${colorVariable}:${colorToken}` : colorToken);
 export const TIMELINE_SURFACE: ThemeColorToken = 'surface-card';
 const SOFT_SURFACE_PERCENT = 40;
 
-/** Busy-time ink starts above the strongest contribution the soft shade can make. */
-export function timelineOverviewAlphaFloors(palette: TimelinePaint['palette']) {
-  const soft = new Set(palette.filter(entry => entry.soft).map(timelinePaletteInkKey));
-  const solid = new Set(palette.filter(entry => !entry.soft).map(timelinePaletteInkKey));
+/** Busy-time ink starts above the strongest contribution the soft shade of the same resolved colour can make. */
+export function timelineOverviewAlphaFloors(palette: TimelinePaint['palette'], solidPixels: readonly number[]) {
+  const shades = (soft: boolean) => new Set(solidPixels.filter((_, i) => Boolean(palette[i]?.soft) === soft));
+  const soft = shades(true), solid = shades(false);
   const separationPercent = 10;
   const floor = Math.round(255 * (100 - SOFT_SURFACE_PERCENT + separationPercent) / 100);
-  return Uint8Array.from(palette, entry => soft.has(timelinePaletteInkKey(entry)) && solid.has(timelinePaletteInkKey(entry)) ? floor : 0);
+  return Uint8Array.from(solidPixels, pixel => soft.has(pixel) && solid.has(pixel) ? floor : 0);
 }
 
 export function timelinePaletteCss({ colorHex, colorToken, soft }: Entry, resolved?: string) {
@@ -45,10 +47,47 @@ export function timelinePaletteRgb(entry: Entry, color: TimelineColor): string {
   return rgb ? `rgb(${rgb[0]},${rgb[1]},${rgb[2]})` : color(entry.colorToken, entry.colorVariable);
 }
 
+/** Under this contrast an edge cannot be told from what it lies on. The ink has 4.5:1 on the fill, so 3:1 or more on a surface this close to it. */
+const TOLD_APART = 1.5;
+/**
+ * An edge that cannot be told from what it lies on is drawn in the text ink of the fill. `against` is the other side of that edge: the
+ * surface around the fill, or the outline drawn on it. Undefined when the two can be told apart, or when the fill is unreadable, which the painter reports.
+ */
+export function timelineEdgeInk(entry: Entry, color: TimelineColor, against: ThemeColorToken): string | undefined {
+  if (!blendedChannels(entry, color)) return undefined;
+  const fill = timelinePaletteRgb(entry, color);
+  return chartColorContrast(color(against), fill) < TOLD_APART ? segmentLabelInk(fill, entry.colorToken, color) : undefined;
+}
+
+/** A 1 px inner edge around each painted run of a fill that has an edge ink. */
+export function drawTimelineEdges(ctx: CanvasRenderingContext2D, { width, lines, pixels, frame: { dpr } }: Strip, origin: number, edges: readonly (string | undefined)[]) {
+  ctx.save();
+  ctx.setLineDash([]);
+  for (const [i, { top, height }] of lines.entries()) for (let from = 0, line = i * width; from < width;) {
+    const fill = pixels[line + from] ?? 0, ink = edges[fill - 1];
+    let to = from + 1;
+    while (to < width && pixels[line + to] === fill) to++;
+    if (ink) {
+      const wide = (to - from) / dpr, high = height / dpr, edge = Math.min(1, wide, high);
+      ctx.strokeStyle = ink; ctx.lineWidth = edge;
+      strokeTimelineRect(ctx, (origin + from) / dpr, top / dpr, wide, high, edge / 2);
+    }
+    from = to;
+  }
+  ctx.restore();
+}
+
 /** Resolve a palette shade before the overview applies its independent busy-time alpha. */
 export function timelinePalettePixel(entry: Entry, color: TimelineColor) {
   const rgb = blendedChannels(entry, color);
   if (!rgb) throw new Error(`Invalid timeline colour: ${entry.colorToken}`);
-  const [r, g, b] = rgb;
+  return pixelOf(rgb);
+}
+/** The same pixel form of a resolved `rgb(...)` ink. */
+export function timelinePixel(rgb: string) {
+  const [, r, g, b] = RGB.exec(rgb) ?? [];
+  return pixelOf([Number(r), Number(g), Number(b)]);
+}
+function pixelOf([r, g, b]: readonly [number, number, number]) {
   return LITTLE_ENDIAN ? (255 << 24) | (b << 16) | (g << 8) | r : (r << 24) | (g << 16) | (b << 8) | 255;
 }

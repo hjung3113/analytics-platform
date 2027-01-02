@@ -6173,6 +6173,122 @@ it.each([
   expect(samples).toContainEqual([...ink.slice(4, -1).split(',').map(Number), 255]);
 });
 
+describe('an edge that cannot be told from what it lies on', () => {
+  const themed = (tokens: Record<string, string>) => {
+    const getStyle = window.getComputedStyle.bind(window);
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) => {
+      const style = getStyle(element, pseudo), resolve = style.getPropertyValue.bind(style);
+      style.getPropertyValue = name => tokens[name] ?? resolve(name);
+      return style;
+    });
+  };
+  const filled = (colorHex: `#${string}`): TimelinePaint => ({
+    ...paint, palette: [{ label: 'Own', colorToken: 'chart-remainder', colorHex, emphasis: true }, ...paint.palette.slice(1)],
+  });
+  /** Each stroked box with the colour and width it was stroked in. */
+  const strokes = (target: HTMLCanvasElement) => {
+    let color: unknown, width: unknown;
+    return (logs.get(target) ?? []).flatMap(([op, ...args]) => {
+      if (op === '=strokeStyle') color = args[0];
+      if (op === '=lineWidth') width = args[0];
+      return op === 'strokeRect' ? [{ color, width, box: args }] : [];
+    });
+  };
+  const plot = () => canvas() as HTMLCanvasElement;
+  const overlay = () => plot().nextElementSibling as HTMLCanvasElement;
+  const ink = (token: 'text-primary' | 'chart-selection-outline') => readColorToken(token, region());
+  const asCss = (color: string) => { const probe = document.createElement('span'); probe.style.borderColor = color; return probe.style.borderColor; };
+  const sample = (label: string) => screen.getByText(label, { exact: true }).querySelector<HTMLElement>('[data-legend-sample]');
+
+  it.each(['#ffffff', '#f4f4f4'] as const)('draws a 1 px inner edge on a %s fill in the plot, legend and overview', fill => {
+    shown({ paint: filled(fill), overview: true });
+    // Bar a stands in row 0, seconds 10 to 40, and bar c in row 1, seconds 200 to 300. Each ends 1 px early for the next.
+    expect(strokes(plot())).toEqual([
+      { color: ink('text-primary'), width: 1, box: [GUTTER + 10.5, expect.any(Number), 28, expect.any(Number)] },
+      { color: ink('text-primary'), width: 1, box: [GUTTER + 200.5, expect.any(Number), 98, expect.any(Number)] },
+    ]);
+    expect(sample('Own')?.style.borderColor).toBe(asCss(ink('text-primary')));
+    expect(sample('Late')?.style.borderColor).toBe('');
+    const strip = screen.getByRole('slider').querySelector('canvas')!;
+    const [r, g, b] = ink('text-primary').slice(4, -1).split(',').map(Number);
+    const pixels = picturePixels(strip);
+    expect(pixels.at(20, 0).slice(0, 3)).toEqual([r, g, b]);
+    expect(pixels.at(10, 2).slice(0, 3)).toEqual([r, g, b]);
+    expect(pixels.at(20, 2).slice(0, 3)).toEqual([1, 3, 5].map(at => Number.parseInt(fill.slice(at, at + 2), 16)));
+  });
+
+  it('keeps the edge on every frame while the time moves and with bar names', () => {
+    const view = new TimelineViewStore({ rowHeight: 40 });
+    shown({ view, paint: filled('#ffffff'), barLabels: ['A'] });
+    logs.forEach(ops => { ops.length = 0; });
+    act(() => { view.set({ time: [0, 212 * S] }); }); flush();
+    expect(strokes(plot()).map(({ box }) => box[0])).toEqual([GUTTER + 20.5, GUTTER + 400.5]);
+  });
+
+  it('draws no edge on a fill that stands out from the surface', () => {
+    shown({ paint: filled('#9cc9fa'), overview: true });
+    expect(strokes(plot())).toEqual([]);
+    expect(sample('Own')?.style.borderColor).toBe('');
+  });
+
+  it('draws the edge on a dark fill when the surface is dark', () => {
+    themed({ '--surface-card': '24 28 36', '--text-primary': '232 238 246' });
+    shown({ paint: filled('#500060') });
+    expect(strokes(plot()).map(({ color }) => color)).toEqual(['rgb(232,238,246)', 'rgb(232,238,246)']);
+    expect(sample('Own')?.style.borderColor).toBe('rgb(232, 238, 246)');
+  });
+
+  it('shows the edge in the tooltip and the overlap list', async () => {
+    const both = { ...chunk, start: Float64Array.of(10 * S, 10 * S), end: Float64Array.of(40 * S, 40 * S), barId: (i: number) => itemAt(['a', 'b'], i) };
+    shown({ paint: { ...filled('#ffffff'), colorOf: new Map([['k', Uint8Array.of(0, 0)]]) }, data: { ...data, chunks: [both] },
+      rows: { rows: rows.rows, placements: new Map([['k', { row: Uint32Array.of(0, 0) }]]) }, view: new TimelineViewStore({ rowHeight: 4 }) });
+    fireEvent.pointerMove(canvas(), { clientX: GUTTER + 20, clientY: 1 });
+    const edge = asCss(ink('text-primary'));
+    expect(document.querySelector<HTMLElement>('[role="tooltip"] [data-legend-sample]')?.style.borderColor).toBe(edge);
+    fireEvent.pointerDown(canvas(), { clientX: GUTTER + 20, clientY: 1, pointerId: 1, button: 0 });
+    fireEvent.pointerUp(canvas(), { clientX: GUTTER + 20, clientY: 1, pointerId: 1, button: 0 });
+    const list = await screen.findByRole('menu');
+    expect([...list.querySelectorAll<HTMLElement>('[data-legend-sample]')].map(mark => mark.style.borderColor)).toEqual([edge, edge]);
+  });
+
+  it.each([
+    ['#1428a0', 'rgb(255,255,255)'],
+    ['#9cc9fa', undefined],
+  ] as const)('outlines the chosen bar on a %s fill in a colour that shows', (fill, color) => {
+    shown({ paint: filled(fill), selectedBarId: 'a' });
+    expect(strokes(overlay()).map(stroke => stroke.color)).toEqual([color ?? ink('chart-selection-outline')]);
+  });
+
+  it('keeps the selection colour where its outline lies outside the bar', () => {
+    shown({ paint: filled('#1428a0'), selectedBarId: 'a', view: new TimelineViewStore({ rowHeight: 16 }),
+      overlays: [{ kind: 'segments', id: 'match', segmentIds: ['a'], style: 'outline' }] });
+    expect(strokes(overlay()).at(-1)?.color).toBe(ink('chart-selection-outline'));
+  });
+});
+
+it.each([
+  ['hex text', { colorHex: '#A00010' }, { colorHex: '#a00010' }],
+  ['a variable and a hex', { colorVariable: '--timeline-test-palette' }, { colorHex: '#a00010' }],
+] as const)('keeps one busy-time floor for one colour given as %s', (_, strong, soft) => {
+  const getStyle = window.getComputedStyle.bind(window);
+  vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) => {
+    const style = getStyle(element, pseudo), resolve = style.getPropertyValue.bind(style);
+    style.getPropertyValue = name => name === '--timeline-test-palette' ? '160 0 16' : resolve(name);
+    return style;
+  });
+  // Bar a is an instant, so its density alone would leave it at a quarter of the ink.
+  const instant = { ...chunk, start: Float64Array.of(10 * S, 50 * S), end: Float64Array.of(10 * S, 90 * S) };
+  shown({ overview: true, data: { ...data, chunks: [instant] },
+    rows: { rows: rows.rows.slice(0, 1), placements: new Map([['k', { row: Uint32Array.of(0, 0) }]]) },
+    paint: { palette: [
+      { label: 'Strong', colorToken: 'chart-remainder', emphasis: false, ...strong },
+      { label: 'Soft', colorToken: 'chart-remainder', emphasis: false, soft: true, ...soft },
+    ], colorOf: new Map([['k', Uint8Array.of(0, 1)]]) } });
+  const pixel = picturePixels(screen.getByRole('slider').querySelector('canvas')!).at(10, 0);
+  expect(pixel.slice(0, 3)).toEqual([160, 0, 16]);
+  expect(pixel[3]).toBeGreaterThan(0.7 * 255);
+});
+
 it('renders optional toolbarStart right after the title without changing DOM when omitted', () => {
   const { unmount } = shown({});
   const headingWithout = screen.getByRole('heading', { name: 'Bars' });

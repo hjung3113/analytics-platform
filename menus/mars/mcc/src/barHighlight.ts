@@ -1,6 +1,6 @@
 import type { TimelineChunk, TimelinePaint } from '@ap/components';
 import type { MccWaferVisitRow } from './endpoints';
-import { resolveHighlightColor, type HighlightColor } from './highlightColors';
+import { highlightColorHex, type HighlightColor } from './highlightColors';
 import { MCC_LINK_STATE, type MccWaferLinks, type MccWaferVisits } from './waferLinks';
 
 export type HighlightTarget = { field: 'wafer' | 'Lot' | 'Module' | 'Motion'; value: string; name: string };
@@ -180,7 +180,8 @@ export function paintHighlights(
     if (!line) continue;
     palette.push({
       label: line.label,
-      ...resolveHighlightColor(line.color),
+      colorToken: 'chart-remainder',
+      colorHex: highlightColorHex(line.color),
       emphasis: true,
     });
   }

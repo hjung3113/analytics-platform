@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { useI18n, useMessages } from '@ap/kernel';
 import { Button, ColorPalette, type HexColor } from '@ap/ui';
-import { highlightColorCss, highlightColorForHex, highlightColorGrid, highlightColorHex, highlightPalette, type HighlightColor } from './highlightColors';
+import { highlightColorForHex, highlightColorGrid, highlightColorHex, highlightPalette, type HighlightColor } from './highlightColors';
 import { MCC_MESSAGES } from './messages';
 import type { useHighlightColors } from './useHighlightColors';
 
@@ -19,6 +19,10 @@ export function HighlightColorChoice({ label, color, usedByOther, colors, onPick
   const preview = useRef(onPreview);
   const row = useRef<HTMLElement | null>(null);
   const name = typeof color === 'string' ? color : tx(highlightPalette[color - 1]?.name ?? MCC_MESSAGES.highlightColorGroup);
+  const entry = (id: HighlightColor, text: string) => {
+    const used = usedByOther.has(id);
+    return { id: String(id), name: used ? m('highlightColorUsed', { name: text }) : text, color: highlightColorHex(id), used };
+  };
   useLayoutEffect(() => { preview.current = onPreview; }, [onPreview]);
   useEffect(() => () => preview.current(null), []);
   return <ColorPalette
@@ -26,15 +30,12 @@ export function HighlightColorChoice({ label, color, usedByOther, colors, onPick
     trigger={<Button ref={button => { row.current = button?.closest('li') ?? null; }}
       type="button" size="icon-xs" variant="ghost" className="size-6" aria-description={name}
       aria-label={m('highlightChangeColorLine', { label })} title={m('highlightChangeColor')}>{children}</Button>}
-    palette={highlightColorGrid.map(({ id, name }) => ({
-      id: String(id), name: usedByOther.has(id) ? m('highlightColorUsed', { name: tx(name) }) : tx(name),
-      color: highlightColorCss(id), used: usedByOther.has(id),
-    }))}
-    ownColors={colors.ownColors} value={String(color)} seed={highlightColorHex(color)}
+    palette={highlightColorGrid.map(({ id, name }) => entry(id, tx(name)))}
+    ownColors={colors.ownColors.map(hex => entry(hex, hex))} value={String(color)} seed={highlightColorHex(color)}
     labels={{
       popover: m('highlightColorGroupLine', { label }), grid: m('highlightColorGroup'), add: m('highlightColorAdd'),
       pick: m('highlightColorPick'), hex: m('highlightColorHex'), apply: m('highlightColorApply'),
-      remove: own => m('highlightColorRemove', { color: own }),
+      remove: color => m('highlightColorRemove', { color }),
     }}
     onPick={id => onPick(id.startsWith('#') ? id as HexColor : Number(id))}
     onOwnPick={hex => {
