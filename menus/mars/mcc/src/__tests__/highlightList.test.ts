@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { oklab, rgbOf } from '@ap/ui/theme';
 import type { HighlightTarget } from '../barHighlight';
 import {
   EMPTY_HIGHLIGHT_LIST,
@@ -60,10 +61,10 @@ describe('highlightList', () => {
     const r5 = addHighlight(r4.list, target('wafer', 'W1'));
     expect(r5.line?.color).toBe(5);
 
-    // Sixth line: all 5 colours used once -> picks least used, lowest number first (1)
+    // Sixth line: the original five are used, so the next palette colour is chosen.
     const r6 = addHighlight(r5.list, target('Motion', 'Process'));
     expect(r6.status).toBe('added');
-    expect(r6.line?.color).toBe(1);
+    expect(r6.line?.color).toBe(24); // Pink is farthest from the five colours in use.
 
     // Fill up to 50 lines
     let list = r6.list;
@@ -153,4 +154,17 @@ describe('highlightList', () => {
     expect(rCap.full).toBe(true);
     expect(rCap.added).toHaveLength(MAX_HIGHLIGHT_LINES - 3);
   });
+});
+
+it('uses all 24 palette colours before repeating and defers colours already in the chart', () => {
+  const result = addHighlights(
+    EMPTY_HIGHLIGHT_LIST,
+    Array.from({ length: 26 }, (_, i) => target('Motion', String(i))),
+    ['#0b7f75', '#2e6bd9'].map(hex => oklab(rgbOf(hex))),
+  );
+  const colors = result.added.map(line => line.color);
+  expect(colors.slice(0, 5)).toEqual([1, 2, 3, 4, 5]);
+  expect(new Set(colors.slice(0, 24)).size).toBe(24);
+  expect(colors.slice(5, 9)).toEqual([24, 9, 23, 14]);
+  expect(colors.slice(22)).toEqual([16, 19, 1, 2]);
 });

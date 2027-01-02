@@ -29,7 +29,7 @@ import { DEFAULT_ROW, handRowHeight, LEAST_HAND_ROW, LEAST_ROW, storeOf, type Mo
 
 export type OverviewEnvironment = {
   ratio: number;
-  pixelColor: (token: ThemeColorToken, soft?: boolean, colorVariable?: `--${string}`) => number;
+  pixelColor: (token: ThemeColorToken, soft?: boolean, colorVariable?: `--${string}`, colorHex?: `#${string}`) => number;
 };
 
 export type OverviewDisplay = {
@@ -989,8 +989,8 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   let overviewDisplay: OverviewDisplay | undefined;
   let lastPlotWidth: number | undefined;
   function publishOverviewEnvironment(ratio: number) {
-    overviewDisplay = { environment: { ratio, pixelColor: (colorToken, soft, colorVariable) =>
-      timelinePalettePixel({ colorToken, soft, colorVariable }, host.paletteColor) }, view, frame: frameSource };
+    overviewDisplay = { environment: { ratio, pixelColor: (colorToken, soft, colorVariable, colorHex) =>
+      timelinePalettePixel({ colorToken, soft, colorVariable, colorHex }, host.paletteColor) }, view, frame: frameSource };
     state.onOverviewDisplay?.(overviewDisplay);
   }
   function paintMarkFrame(frame: TimelineFrame | null) {

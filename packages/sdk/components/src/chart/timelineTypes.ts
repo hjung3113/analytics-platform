@@ -88,6 +88,8 @@ export type TimelinePaint = {
     colorToken: ThemeColorToken;
     /** Optional consumer CSS variable containing three whitespace-separated integers from 0 to 255. `colorToken` is the fallback. */
     colorVariable?: `--${string}`;
+    /** Optional opaque sRGB fill, six hex digits with #. Takes precedence over the CSS variable and token. */
+    colorHex?: `#${string}`;
     label: string;
     emphasis: boolean;
     /** Mix with the chart's card surface while keeping the palette entry opaque. */

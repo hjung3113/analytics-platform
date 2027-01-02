@@ -1352,7 +1352,7 @@ it('returns to each of two live MCC tabs with its own list, selected line and un
   openTabHighlights();
   await wait(() => expect(Boolean(namedButton('Module VTM1 색 바꾸기'))).toBe(true));
   pressMcc('Module VTM1 색 바꾸기');
-  const color = document.querySelector<HTMLButtonElement>('button[aria-label="색 4"]');
+  const color = document.querySelector<HTMLButtonElement>('button[aria-label="진한 빨강"]');
   expect(Boolean(color)).toBe(true);
   act(() => { color?.click(); });
   pressMcc('Motion Transfer 끄기');
@@ -1439,7 +1439,7 @@ it('keeps the later selected highlight line when undoing an earlier list edit, a
   openTabHighlights();
   await wait(() => expect(Boolean(namedButton('Module VTM1 색 바꾸기'))).toBe(true));
   pressMcc('Module VTM1 색 바꾸기');
-  const color = document.querySelector<HTMLButtonElement>('button[aria-label="색 4"]');
+  const color = document.querySelector<HTMLButtonElement>('button[aria-label="진한 빨강"]');
   expect(Boolean(color)).toBe(true);
   act(() => { color?.click(); });
   await wait(() => expect(legendEntries().find(entry => entry.label === 'Module VTM1')?.color).toBe('rgb(160, 0, 16)'));
@@ -1464,4 +1464,105 @@ it('keeps the later selected highlight line when undoing an earlier list edit, a
   ctrlZFromFocus();
   await wait(() => expect(legendEntries().some(entry => entry.label === 'Motion Transfer')).toBe(false));
   expect(hasHighlight('Module VTM1')).toBe(true);
+});
+
+it('opens 24 named colours in a two-dimensional keyboard grid', async () => {
+  await selectSharedBar();
+  chooseHighlight('Module VTM1 강조');
+  openTabHighlights();
+  pressMcc('Module VTM1 색 바꾸기');
+  const grid = document.querySelector('[role="radiogroup"][aria-label="색"]');
+  const options = Array.from(grid?.querySelectorAll<HTMLButtonElement>('[role="radio"]') ?? []);
+  expect(options).toHaveLength(24);
+  expect(options.filter(button => button.tabIndex === 0)).toHaveLength(1);
+  const selected = grid?.querySelector<HTMLButtonElement>('[aria-checked="true"]');
+  expect(selected?.getAttribute('aria-label')).toBe('하늘색');
+  act(() => {
+    options[5]?.focus();
+    options[5]?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
+  });
+  expect(document.activeElement === options[21]).toBe(true);
+  act(() => options[21]?.click());
+  await act(async () => vi.advanceTimersToNextFrame());
+  expect(document.activeElement === namedButton('Module VTM1 색 바꾸기')).toBe(true);
+  ctrlZFromFocus();
+  expect(legendEntries().find(entry => entry.label === 'Module VTM1')?.color).toBe('rgb(0, 180, 255)');
+});
+
+it('persists an own colour and paints it with one undo step after native preview', async () => {
+  await selectSharedBar();
+  chooseHighlight('Module VTM1 강조');
+  openTabHighlights();
+  pressMcc('Module VTM1 색 바꾸기');
+  const add = document.querySelector<HTMLButtonElement>('button[aria-label="내 색 추가"]');
+  expect(Boolean(add)).toBe(true);
+  act(() => add?.click());
+  const input = document.querySelector<HTMLInputElement>('input[type="color"][aria-label="색 고르기"]');
+  expect(Boolean(input)).toBe(true);
+  act(() => {
+    input!.value = '#bd3469';
+    input!.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await wait(() => expect(countRgbPixels([189, 52, 105])).toBeGreaterThan(0));
+  act(() => {
+    input!.value = '#23714a';
+    input!.dispatchEvent(new Event('input', { bubbles: true }));
+    input!.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await wait(() => expect(countRgbPixels([35, 113, 74])).toBeGreaterThan(0));
+  expect(legendEntries().find(entry => entry.label === 'Module VTM1')?.color).toBe('rgb(35, 113, 74)');
+  ctrlZFromFocus();
+  expect(legendEntries().find(entry => entry.label === 'Module VTM1')?.color).toBe('rgb(0, 180, 255)');
+
+  await act(async () => root.render(null));
+  await selectSharedBar();
+  chooseHighlight('Module VTM1 강조');
+  openTabHighlights();
+  pressMcc('Module VTM1 색 바꾸기');
+  const saved = document.querySelector<HTMLButtonElement>('button[aria-label="#23714a"]');
+  expect(Boolean(saved)).toBe(true);
+  act(() => document.querySelector<HTMLButtonElement>('button[aria-label="내 색 추가"]')?.click());
+  const duplicate = document.querySelector<HTMLInputElement>('input[type="color"][aria-label="색 고르기"]');
+  expect(Boolean(duplicate)).toBe(true);
+  act(() => {
+    duplicate!.value = '#23714a';
+    duplicate!.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  pressMcc('Module VTM1 색 바꾸기');
+  expect(document.querySelectorAll('button[aria-label="#23714a"]')).toHaveLength(1);
+  const remove = document.querySelector<HTMLButtonElement>('button[aria-label="#23714a 지우기"]');
+  expect(Boolean(remove)).toBe(true);
+  act(() => remove?.click());
+  expect(document.querySelector('button[aria-label="#23714a"]') === null).toBe(true);
+  expect(legendEntries().find(entry => entry.label === 'Module VTM1')?.color).toBe('rgb(35, 113, 74)');
+});
+
+it('refuses malformed hex, cancels with Escape, and selects a matching preset without saving a duplicate', async () => {
+  await selectSharedBar();
+  chooseHighlight('Module VTM1 강조');
+  openTabHighlights();
+  pressMcc('Module VTM1 색 바꾸기');
+  const addOwn = () => act(() => document.querySelector<HTMLButtonElement>('button[aria-label="내 색 추가"]')?.click());
+  const hexInput = () => document.querySelector<HTMLInputElement>('input[aria-label="색 코드"]');
+  const enter = (text: string) => act(() => {
+    const input = hexInput()!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  });
+  addOwn();
+  expect(Boolean(hexInput())).toBe(true);
+  enter('#123xyz');
+  expect(hexInput()?.getAttribute('aria-invalid')).toBe('true');
+  expect(legendEntries().find(entry => entry.label === 'Module VTM1')?.color).toBe('rgb(0, 180, 255)');
+  act(() => hexInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+  expect(hexInput() === null).toBe(true);
+  expect(document.activeElement?.getAttribute('aria-checked')).toBe('true');
+
+  addOwn();
+  enter('#A00010');
+  await wait(() => expect(legendEntries().find(entry => entry.label === 'Module VTM1')?.color).toBe('rgb(160, 0, 16)'));
+  pressMcc('Module VTM1 색 바꾸기');
+  expect(document.querySelector('button[aria-label="#a00010"]') === null).toBe(true);
+  expect(document.querySelector('button[aria-label="진한 빨강"]')?.getAttribute('aria-checked')).toBe('true');
 });

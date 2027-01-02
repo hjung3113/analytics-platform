@@ -7,7 +7,8 @@ import { formatNumber } from '@ap/contracts';
 import { useI18n, useMessages } from '@ap/kernel';
 import { Checkbox, cn, ToggleGroup, ToggleGroupItem } from '@ap/ui';
 import { highlightUsesWaferData, type HighlightTarget } from './barHighlight';
-import { MAX_HIGHLIGHT_LINES, type AddHighlightsResult, type HighlightColor } from './highlightList';
+import { highlightColorCss, type HighlightColor } from './highlightColors';
+import { MAX_HIGHLIGHT_LINES, type AddHighlightsResult } from './highlightList';
 import type { HighlightLineView } from './highlightLineView';
 import {
   buildExactHighlightIndex, findHighlightCandidatesInIndex, HIGHLIGHT_KINDS, suggestHighlightCandidates,
@@ -59,9 +60,9 @@ type OptionRowDescriptor = {
 };
 
 function Swatch({ color, off }: { color: HighlightColor; off: boolean }) {
-  return <span aria-hidden className={cn('inline-block size-2.5 shrink-0 rounded-xs', off && 'opacity-40')}
-    // eslint-disable-next-line shadcn/no-inline-styles -- MCC highlight palette variables (--mcc-highlight-1..5)
-    style={{ backgroundColor: `rgb(var(--mcc-highlight-${color}))` }} />;
+  return <span aria-hidden className={cn('inline-block size-2.5 shrink-0 rounded-xs border border-border-control', off && 'opacity-40')}
+    // eslint-disable-next-line shadcn/no-inline-styles -- The swatch uses the same resolved colour as timeline paint.
+    style={{ backgroundColor: highlightColorCss(color) }} />;
 }
 
 const ACTIVE_OPTION = 'popup-search-option-active outline-1 -outline-offset-1 outline-focus-ring forced-active-outline';

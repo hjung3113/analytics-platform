@@ -59,8 +59,8 @@ export function createHighlightState(view: TimelineView) {
       select: (askedLineId: string) => {
         if (!controller.signal.aborted && state.askedLineId !== askedLineId) publish({ ...state, askedLineId });
       },
-      addMany: (targets: readonly HighlightTarget[]): AddHighlightsResult => {
-        const result = addHighlights(state.list, targets);
+      addMany: (targets: readonly HighlightTarget[], legend?: Parameters<typeof addHighlights>[2]): AddHighlightsResult => {
+        const result = addHighlights(state.list, targets, legend);
         commit(result.list, result.added);
         return result;
       },

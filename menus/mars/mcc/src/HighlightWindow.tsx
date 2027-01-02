@@ -8,10 +8,10 @@ import { formatNumber } from '@ap/contracts';
 import { useI18n, useMessages } from '@ap/kernel';
 import {
   Button, cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
-  Popover, PopoverContent, PopoverTrigger, SearchInput, ToggleGroup, ToggleGroupItem, isFocusUnclaimed, useFocusHome, useImeEnterGuard, useRowRemoval,
+  SearchInput, isFocusUnclaimed, useFocusHome, useImeEnterGuard, useRowRemoval,
 } from '@ap/ui';
 import { type HighlightTarget } from './barHighlight';
-import { HIGHLIGHT_COLORS, MAX_HIGHLIGHT_LINES, type AddHighlightsResult, type HighlightColor } from './highlightList';
+import { MAX_HIGHLIGHT_LINES, type AddHighlightsResult } from './highlightList';
 import { type HighlightLineView, type WaferProblem } from './highlightLineView';
 import { HIGHLIGHT_WINDOW_MIN, type HighlightCandidate } from './highlightSearch';
 import { CHOSEN_LOADING_HEIGHT_PX, PICKER_KINDS_HEIGHT, PICKER_ROW_HEIGHT, SEARCH_BLOCK_HEIGHT_PX } from './pickerLayout';
@@ -19,6 +19,9 @@ import {
   HighlightCandidateBrowser, piecesOf, useCandidateBrowser,
   type ChosenBarHighlightInfo, type WaferVisitsReadStatus,
 } from './HighlightCandidateBrowser';
+import { highlightColorCss, type HighlightColor } from './highlightColors';
+import { HighlightColorChoice } from './HighlightColorChoice';
+import type { useHighlightColors } from './useHighlightColors';
 import { MCC_MESSAGES } from './messages';
 
 export type HighlightSearchDraft = {
@@ -34,13 +37,13 @@ const PICKER_BORDER_PX = 2;
 const PICKER_DROPDOWN_HEIGHT_PX = 212;
 const SCROLL_PANE = 'scrollbar-panel overflow-y-auto [overflow-anchor:none]';
 
-function HighlightSwatch({ color, round = false, className }: { color: HighlightColor | 'remainder'; round?: boolean; className?: string }) {
+function HighlightSwatch({ color }: { color: HighlightColor | 'remainder' }) {
   if (color === 'remainder') {
-    return <span aria-hidden className={cn('inline-block size-3 shrink-0 bg-chart-remainder', round ? 'rounded-full' : 'rounded-xs', className)} />;
+    return <span aria-hidden className="inline-block size-3 shrink-0 rounded-xs bg-chart-remainder" />;
   }
-  return <span aria-hidden className={cn('inline-block size-3 shrink-0', round ? 'rounded-full' : 'rounded-xs', className)}
-    // eslint-disable-next-line shadcn/no-inline-styles -- MCC highlight palette variables (--mcc-highlight-1..5)
-    style={{ backgroundColor: `rgb(var(--mcc-highlight-${color}))` }} />;
+  return <span aria-hidden className="inline-block size-3 shrink-0 rounded-xs border border-border-control"
+    // eslint-disable-next-line shadcn/no-inline-styles -- The swatch uses the same resolved colour as timeline paint.
+    style={{ backgroundColor: highlightColorCss(color) }} />;
 }
 
 /** What the wafer reads say above the list, with what may help. */
@@ -74,6 +77,8 @@ export type HighlightWindowProps = {
   onAddChosenBarTarget: (target: HighlightTarget) => AddHighlightsResult;
   onMove: (id: string, beforeId: string | null) => void;
   onRecolor: (id: string, color: HighlightColor) => void;
+  colors: ReturnType<typeof useHighlightColors>;
+  onPreviewColor: (id: string, color: HighlightColor | null) => void;
   onSetOff: (id: string, off: boolean) => void;
   onRemove: (id: string) => void;
   onRemoveMany: (ids: readonly string[]) => void;
@@ -81,54 +86,12 @@ export type HighlightWindowProps = {
   onStep: (lineId: string, barId: string) => void;
 };
 
-function ColorChoice({
-  label, color, usedByOther, onPick,
-}: {
-  label: string;
-  color: HighlightColor;
-  usedByOther: ReadonlySet<HighlightColor>;
-  onPick: (color: HighlightColor) => void;
-}) {
-  const m = useMessages(MCC_MESSAGES);
-  const [open, setOpen] = useState(false);
-  return <Popover open={open} onOpenChange={setOpen}>
-    <PopoverTrigger asChild>
-      <Button type="button" size="icon-xs" variant="ghost" className="size-6"
-        aria-label={m('highlightChangeColorLine', { label })} title={m('highlightChangeColor')}>
-        <HighlightSwatch color={color} />
-      </Button>
-    </PopoverTrigger>
-    <PopoverContent align="start" padding="compact" className="w-auto" aria-label={m('highlightColorGroupLine', { label })}>
-      <div className="p-1 pb-2">
-        <ToggleGroup type="single" appearance="swatch" arrowSelects={false} aria-label={m('highlightColorGroup')}
-          value={String(color)}
-          onValueChange={next => {
-            const parsed = Number(next) as HighlightColor;
-            if (HIGHLIGHT_COLORS.includes(parsed)) onPick(parsed);
-            setOpen(false);
-          }}>
-          {HIGHLIGHT_COLORS.map(swatch => {
-            const used = usedByOther.has(swatch);
-            const name = used
-              ? m('highlightColorUsed', { index: swatch })
-              : m('highlightColorItem', { index: swatch });
-            return <ToggleGroupItem key={swatch} value={String(swatch)} aria-label={name} title={name} className="relative">
-              <HighlightSwatch color={swatch} round className="size-full" />
-              {used && <span aria-hidden data-used-dot className="absolute -bottom-1.5 size-1 rounded-full bg-text-muted" />}
-            </ToggleGroupItem>;
-          })}
-        </ToggleGroup>
-      </div>
-    </PopoverContent>
-  </Popover>;
-}
-
 export function HighlightWindow(props: HighlightWindowProps) {
   const {
     area, geometry, onGeometryChange, onClose, view, focusSearchOnOpen = true, onFocusedSearch,
     draft, onDraftChange, lines, grey, candidates, namesKnown, waferDenied, waferVisitsStatus,
     chosenBar, notices,
-    onAddMany, onAddChosenBarTarget, onMove, onRecolor, onSetOff, onRemove, onRemoveMany, onSetGrey, onStep,
+    onAddMany, onAddChosenBarTarget, onMove, colors, onRecolor, onPreviewColor, onSetOff, onRemove, onRemoveMany, onSetGrey, onStep,
   } = props;
   const m = useMessages(MCC_MESSAGES);
   const { lang, t } = useI18n();
@@ -528,8 +491,10 @@ export function HighlightWindow(props: HighlightWindowProps) {
         </Button>
 
         <span className={cn('flex h-6 items-center', line.off && 'opacity-40')}>
-          <ColorChoice label={displayLabel} color={line.color} usedByOther={usedByOther}
-            onPick={next => { if (next !== line.color) onRecolor(item.id, next); }} />
+          <HighlightColorChoice label={displayLabel} color={line.color} usedByOther={usedByOther} colors={colors}
+              onPreview={next => onPreviewColor(item.id, next)} onPick={next => onRecolor(item.id, next)}>
+              <HighlightSwatch color={line.color} />
+            </HighlightColorChoice>
         </span>
 
         <span className={cn('min-w-0 flex-1 break-words break-keep py-1 leading-4', line.off ? 'text-text-muted' : 'text-text-primary')}>

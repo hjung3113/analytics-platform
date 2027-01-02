@@ -1,7 +1,8 @@
 import type { HighlightTarget } from './barHighlight';
 
-export const HIGHLIGHT_COLORS = [1, 2, 3, 4, 5] as const;
-export type HighlightColor = (typeof HIGHLIGHT_COLORS)[number];
+import { pickHighlightColor, type HighlightColor } from './highlightColors';
+
+export type { HighlightColor } from './highlightColors';
 export const MAX_HIGHLIGHT_LINES = 50;
 
 export type HighlightLine = {
@@ -33,15 +34,7 @@ export type AddHighlightsResult = {
 let nextLineId = 0;
 const createLineId = () => `hl-${++nextLineId}`;
 
-function pickColor(lines: readonly HighlightLine[]): HighlightColor {
-  const counts = [0, 0, 0, 0, 0, 0];
-  for (const line of lines) counts[line.color] = (counts[line.color] ?? 0) + 1;
-  let best: HighlightColor = 1;
-  for (const color of HIGHLIGHT_COLORS) {
-    if ((counts[color] ?? 0) < (counts[best] ?? 0)) best = color;
-  }
-  return best;
-}
+type LegendColors = Parameters<typeof pickHighlightColor>[1];
 
 export function addHighlight(list: HighlightList, target: HighlightTarget): AddHighlightResult {
   const result = addHighlights(list, [target]);
@@ -53,7 +46,7 @@ export function addHighlight(list: HighlightList, target: HighlightTarget): AddH
   return { status: 'existing', list, line };
 }
 
-export function addHighlights(list: HighlightList, targets: readonly HighlightTarget[]): AddHighlightsResult {
+export function addHighlights(list: HighlightList, targets: readonly HighlightTarget[], legend: LegendColors = []): AddHighlightsResult {
   let current = list.lines;
   let changed = false;
   const added: HighlightLine[] = [];
@@ -61,6 +54,8 @@ export function addHighlights(list: HighlightList, targets: readonly HighlightTa
   const resultLines: HighlightLine[] = [];
   let full = false;
   const seen = new Set<string>();
+  const counts = new Map<HighlightColor, number>();
+  for (const { color } of current) counts.set(color, (counts.get(color) ?? 0) + 1);
 
   for (const target of targets) {
     const key = `${target.field}\0${target.value}`;
@@ -89,9 +84,10 @@ export function addHighlights(list: HighlightList, targets: readonly HighlightTa
     const line: HighlightLine = {
       id: createLineId(),
       target,
-      color: pickColor([...added, ...current]),
+      color: pickHighlightColor(counts, legend),
       off: false,
     };
+    counts.set(line.color, (counts.get(line.color) ?? 0) + 1);
     added.push(line);
     resultLines.push(line);
     changed = true;

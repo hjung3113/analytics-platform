@@ -4,7 +4,7 @@ import { reportChartUnavailable } from '../ChartUnavailable';
 import { CHART_MESSAGES } from '../messages';
 import type { TimelineData, TimelinePaint, TimelineRows } from '../timelineTypes';
 import { countOverview, overviewDeviceRow, paintOverview, type OverviewInk, type OverviewScratch } from './timelineOverviewPixels';
-import { timelineOverviewAlphaFloors } from './timelinePalette';
+import { timelineOverviewAlphaFloors, timelinePaletteInkKey } from './timelinePalette';
 import type { OverviewEnvironment } from './timelineRenderer';
 import type { EmptyTime } from './timelineTimes';
 
@@ -70,11 +70,14 @@ export const TimelineOverviewPicture = memo(function TimelineOverviewPicture({ d
         const { pixelColor } = environment;
         const fallback = pixelColor('chart-remainder');
         const resolved = new Map<string, number>([['chart-remainder', fallback]]);
-        const colors = tokens.map(({ colorToken, colorVariable, soft }) => {
-          const key = colorVariable ? `${colorVariable}:${colorToken}:${!!soft}` : soft ? `${colorToken}:soft` : colorToken;
+        const colors = tokens.map(entry => {
+          const { colorToken, colorVariable, colorHex, soft } = entry;
+          const ink = timelinePaletteInkKey(entry);
+          const key = soft ? `${ink}:soft` : ink;
           const previous = resolved.get(key);
           if (previous !== undefined) return previous;
-          const color = colorVariable ? pixelColor(colorToken, soft, colorVariable)
+          const color = colorHex ? pixelColor(colorToken, soft, colorVariable, colorHex)
+            : colorVariable ? pixelColor(colorToken, soft, colorVariable)
             : soft ? pixelColor(colorToken, true) : pixelColor(colorToken);
           resolved.set(key, color);
           return color;

@@ -238,7 +238,8 @@ function renderHighlightWindow(
       view={view} draft={EMPTY_HIGHLIGHT_DRAFT} onDraftChange={vi.fn()} lines={[]} grey={false}
       candidates={[candidate('Module', 'Fixture Module'), candidate('Motion', 'Fixture Motion')]}
       namesKnown waferDenied={false} waferVisitsStatus="ready" chosenBar={chosenBar} notices={[]}
-      onAddMany={vi.fn()} onAddChosenBarTarget={vi.fn()} onMove={vi.fn()} onRecolor={vi.fn()} onSetOff={vi.fn()}
+      onAddMany={vi.fn()} onAddChosenBarTarget={vi.fn()} onMove={vi.fn()} onRecolor={vi.fn()} onPreviewColor={vi.fn()}
+      colors={{ ownColors: [], addOwn: vi.fn(), removeOwn: vi.fn() }} onSetOff={vi.fn()}
       onRemove={vi.fn()} onRemoveMany={vi.fn()} onSetGrey={vi.fn()} onStep={vi.fn()} {...over} />;
   }
   act(() => root.render(<I18nProvider><WindowFixture /></I18nProvider>));
@@ -708,7 +709,7 @@ describe('MCC name picker (#4922)', () => {
         geometry={{ x: 0, y: 0, width: 320, height: 360 }} onGeometryChange={vi.fn()} onClose={vi.fn()}
         view={view} draft={EMPTY_HIGHLIGHT_DRAFT} onDraftChange={vi.fn()} lines={[]} grey={false}
         candidates={[]} namesKnown waferDenied={false} waferVisitsStatus="ready" chosenBar={null} notices={[]}
-        onAddMany={vi.fn()} onAddChosenBarTarget={vi.fn()} onMove={vi.fn()} onRecolor={vi.fn()} onSetOff={vi.fn()}
+        onAddMany={vi.fn()} onAddChosenBarTarget={vi.fn()} onMove={vi.fn()} onRecolor={vi.fn()} onPreviewColor={vi.fn()} colors={{ ownColors: [], addOwn: vi.fn(), removeOwn: vi.fn() }} onSetOff={vi.fn()}
         onRemove={vi.fn()} onRemoveMany={vi.fn()} onSetGrey={vi.fn()} onStep={vi.fn()}
         onFocusedSearch={() => {
           view.recordUndo?.(first, owner.signal);

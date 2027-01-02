@@ -31,11 +31,11 @@ function FramePointMenuContent({ menu, menuAnchor, menuActions, pointMenuOpen, m
     } }))} />;
 }
 
-type ChartMenuChoice = { id: string; label: string; note?: string; disabled?: boolean; disabledReason?: string; onSelect: () => void };
+type ChartMenuChoice = { id: string; label: string; note?: string; sample?: ReactNode; disabled?: boolean; disabledReason?: string; onSelect: () => void };
 type ChartMenuGroup = { id: string; label: string; title: string; items: readonly ChartMenuChoice[] };
 export type ChartMenuItem = ChartMenuChoice | ChartMenuGroup;
 type ChartMenuEntryGroup = {
-  id: string; label: string; note?: string; title: string;
+  id: string; label: string; note?: string; sample?: ReactNode; title: string;
   items: readonly ChartMenuEntry[];
   onOpenChange?: (open: boolean) => void;
 };
@@ -45,7 +45,7 @@ function ChartActionChoice({ action }: { action: ChartMenuChoice }) {
   if (action.disabledReason) return <PanelListRows presentation="named-menu"
     rows={[{ id: action.id, label: action.label, reason: action.disabledReason }]} />;
   return <DropdownMenuItem disabled={action.disabled} className="focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring"
-    onSelect={action.onSelect}>{action.note ? <span className="min-w-0 break-words">{action.label}
+    onSelect={action.onSelect}>{action.sample}{action.note ? <span className="min-w-0 break-words">{action.label}
       <span className="block text-xs text-text-secondary">{action.note}</span>
     </span> : action.label}</DropdownMenuItem>;
 }
@@ -71,7 +71,7 @@ function ChartActionGroup({ action }: { action: ChartMenuEntryGroup }) {
     setTriggerRevision(revision => revision + 1);
   };
   return <DropdownMenuSub open={open} onOpenChange={handleOpenChange}>
-    <DropdownMenuSubTrigger key={triggerRevision} ref={trigger} className="[&>svg]:shrink-0">{action.note ? <span className="min-w-0 break-words">{action.label}
+    <DropdownMenuSubTrigger key={triggerRevision} ref={trigger} className="[&>svg]:shrink-0">{action.sample}{action.note ? <span className="min-w-0 break-words">{action.label}
       <span className="block text-xs text-text-secondary">{action.note}</span>
     </span> : action.label}</DropdownMenuSubTrigger>
     <DropdownMenuPortal>

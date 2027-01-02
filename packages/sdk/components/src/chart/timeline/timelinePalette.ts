@@ -1,31 +1,35 @@
 import type { ThemeColorToken } from '@ap/ui/theme';
 import type { TimelinePaint } from '../timelineTypes';
 
-type Entry = Pick<TimelinePaint['palette'][number], 'colorToken' | 'colorVariable' | 'soft'>;
+type Entry = Pick<TimelinePaint['palette'][number], 'colorToken' | 'colorVariable' | 'colorHex' | 'soft'>;
 export type TimelineColor = (token: ThemeColorToken, variable?: Entry['colorVariable']) => string;
-const inkKey = ({ colorToken, colorVariable }: Entry) => colorVariable ? `${colorVariable}:${colorToken}` : colorToken;
+export const timelinePaletteInkKey = ({ colorHex, colorToken, colorVariable }: Entry) =>
+  (colorHex && HEX.test(colorHex) ? colorHex : undefined) ?? (colorVariable ? `${colorVariable}:${colorToken}` : colorToken);
 export const TIMELINE_SURFACE: ThemeColorToken = 'surface-card';
 const SOFT_SURFACE_PERCENT = 40;
 
 /** Busy-time ink starts above the strongest contribution the soft shade can make. */
 export function timelineOverviewAlphaFloors(palette: TimelinePaint['palette']) {
-  const soft = new Set(palette.filter(entry => entry.soft).map(inkKey));
-  const solid = new Set(palette.filter(entry => !entry.soft).map(inkKey));
+  const soft = new Set(palette.filter(entry => entry.soft).map(timelinePaletteInkKey));
+  const solid = new Set(palette.filter(entry => !entry.soft).map(timelinePaletteInkKey));
   const separationPercent = 10;
   const floor = Math.round(255 * (100 - SOFT_SURFACE_PERCENT + separationPercent) / 100);
-  return Uint8Array.from(palette, entry => soft.has(inkKey(entry)) && solid.has(inkKey(entry)) ? floor : 0);
+  return Uint8Array.from(palette, entry => soft.has(timelinePaletteInkKey(entry)) && solid.has(timelinePaletteInkKey(entry)) ? floor : 0);
 }
 
-export function timelinePaletteCss({ colorToken, soft }: Entry, resolved?: string) {
-  const color = resolved ?? `rgb(var(--${colorToken}))`;
+export function timelinePaletteCss({ colorHex, colorToken, soft }: Entry, resolved?: string) {
+  const color = (colorHex && HEX.test(colorHex) ? colorHex : undefined) ?? resolved ?? `rgb(var(--${colorToken}))`;
   return soft ? `color-mix(in srgb, ${color}, rgb(var(--${TIMELINE_SURFACE})) ${SOFT_SURFACE_PERCENT}%)` : color;
 }
 
 const RGB = /^rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$/;
+const HEX = /^#[\da-f]{6}$/i;
 const LITTLE_ENDIAN = new Uint8Array(Uint32Array.of(1).buffer)[0] === 1;
 
 function blendedChannels(entry: Entry, color: TimelineColor): [number, number, number] | null {
-  const base = RGB.exec(color(entry.colorToken, entry.colorVariable));
+  const { colorHex } = entry;
+  const hex = colorHex && HEX.test(colorHex) ? Number.parseInt(colorHex.slice(1), 16) : undefined;
+  const base = hex === undefined ? RGB.exec(color(entry.colorToken, entry.colorVariable)) : [0, hex >> 16, (hex >> 8) & 255, hex & 255];
   const surface = entry.soft ? RGB.exec(color(TIMELINE_SURFACE)) : undefined;
   if (!base || surface === null) return null;
   const channel = (index: number) => {

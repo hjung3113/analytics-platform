@@ -505,17 +505,18 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     const colorBtn = ruleRows()[0]?.querySelector<HTMLButtonElement>('button[aria-label*="색 바꾸기"]');
     expect(colorBtn).toBeTruthy();
     act(() => colorBtn?.click());
-    const swatches = [...document.querySelectorAll<HTMLButtonElement>('[role="radio"][aria-label*="색"]')];
-    expect(swatches).toHaveLength(5);
-    // Another line uses colour 2 -> swatch 2 has used indicator
+    const swatches = [...document.querySelectorAll<HTMLButtonElement>('[role="radiogroup"][aria-label="색"] [role="radio"]')];
+    expect(swatches).toHaveLength(24);
+    // Another line uses colour 2.
     expect(swatches.some(s => s.getAttribute('aria-label')?.includes('다른 강조가 사용 중'))).toBe(true);
     // ArrowRight does NOT pick colour
+    const selectedSwatch = swatches.find(swatch => swatch.getAttribute('aria-label') === '하늘색');
     act(() => {
-      swatches[0]?.focus();
-      swatches[0]?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+      selectedSwatch?.focus();
+      selectedSwatch?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
     });
-    expect(swatches[0]?.getAttribute('data-state')).toBe('on');
-    // Click swatch 3 picks colour 3
+    expect(selectedSwatch?.getAttribute('aria-checked')).toBe('true');
+    // Click Gold.
     act(() => swatches[2]?.click());
     await wait(() => expect(legendEntries().find(e => e.label === 'Module VTM1')?.color).toBe('rgb(245, 180, 0)'));
 
@@ -679,12 +680,12 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     // Recolor VTM1, open colour picker, focus swatch, press Cmd+Z -> surviving line reverts colour
     const colorBtn = ruleRows()[0]?.querySelector<HTMLButtonElement>('button[aria-label*="색 바꾸기"]');
     act(() => colorBtn?.click());
-    const swatches = [...document.querySelectorAll<HTMLButtonElement>('[role="radio"][aria-label*="색"]')];
+    const swatches = [...document.querySelectorAll<HTMLButtonElement>('[role="radiogroup"][aria-label="색"] [role="radio"]')];
     act(() => swatches[2]?.click());
     await wait(() => expect(legendEntries().find(e => e.label === 'Module VTM1')?.color).toBe('rgb(245, 180, 0)'));
 
     act(() => colorBtn?.click());
-    const swatchAfter = document.querySelector<HTMLButtonElement>('[role="radio"][aria-label*="색"]');
+    const swatchAfter = document.querySelector<HTMLButtonElement>('[role="radiogroup"][aria-label="색"] [role="radio"]');
     expect(swatchAfter).toBeTruthy();
     act(() => {
       swatchAfter?.focus();

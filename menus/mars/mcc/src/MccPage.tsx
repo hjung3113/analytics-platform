@@ -4,11 +4,12 @@ import { ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Highlighter, Inbox,
 import { formatDateTime, formatNumber, formatPeriodLength, isAnswered, wallClockEpochMs, type ApiResponse, type ColumnarRows } from '@ap/contracts';
 import {
   DataTrustIndicator, DeclaredWorkspace, LoadingBlock, OutcomeView, PageKeyWarning, PlatformPage, QueryView, StateMessage, Timeline,
-  declaredWorkspace, panelSlots, tabs, usePageKeyRules, useTimelineViewWithState, useWorkspacePanels, TIMELINE_NO_ROW,
+  declaredWorkspace, panelSlots, tabs, timelinePaletteRgb, usePageKeyRules, useTimelineViewWithState, useWorkspacePanels, TIMELINE_NO_ROW,
   type AxisRange, type ChartMenuItem, type FloatingArea, type FloatingGeometry, type TimelineChunk, type TimelineProps, type TimelineView,
 } from '@ap/components';
 import { useI18n, useMenuQuery, useMessages, usePageParam, usePlatformSelector, useProtectedChunks, useQueryContext, type QueryState } from '@ap/kernel';
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, Popover, PopoverContent, PopoverTrigger, isFocusUnclaimed, useFocusHome } from '@ap/ui';
+import { oklab, readColorToken } from '@ap/ui/theme';
 import { DEFAULT_MCC_BASIS, MCC_BASES, MCC_BASIS_KEY, isMccScreenBasis, type MccScreenBasis } from './basis';
 import { MCC_RANGE_KEY, formatMccRange, parseMccRange } from './range';
 import { RangeControl } from './RangeControl';
@@ -34,6 +35,8 @@ import {
   projectHighlightLineContent, projectHighlightLineWalk, WAFER_CAUSES, waferProblems,
   type BarLineProjectionData, type HighlightLineContent, type HighlightLineView, type WaferLineProjectionData,
 } from './highlightLineView';
+import type { HighlightColor } from './highlightColors';
+import { useHighlightColors } from './useHighlightColors';
 import { createHighlightState, useHighlightList, useHighlightMatcher } from './useHighlightList';
 import {
   buildHighlightCandidates, chooseHighlightWindowGeometry, HIGHLIGHT_WINDOW_DEFAULT, type HighlightBarRect,
@@ -346,6 +349,7 @@ function MccTimeline({
   const readKey = JSON.stringify([generation, summary.revision]);
   const waferIdentity = useWaferReadIdentity(readKey);
   const { askedLineId, select: setAskedLineId } = highlights;
+  const colors = useHighlightColors();
   const [waferNoticeChunk, setWaferNoticeChunk] = useState<string>();
   const [menuRead, setMenuRead] = useState<string>();
   const [menuOwner, setMenuOwner] = useState(waferIdentity);
@@ -389,6 +393,19 @@ function MccTimeline({
     return waferWords(result, waferOn ? index : candidate?.index ?? index, visits.visits, lang);
   }, [waferOn, selectedId, candidate, waferDenied, waferChunks, refused, visits.visits, lang]);
   const layers = useTimelineLayers(parts, summary, domain, owner, basis, lang, { rows: wafer.rows, words });
+  const [previewColor, setPreviewColor] = useState<{ id: string; color: HighlightColor } | null>(null);
+  const legendColors = () => layers.timeline.paint.palette.map(entry => {
+    const rgb = timelinePaletteRgb(entry, token => readColorToken(token, chartHome.current ?? undefined));
+    const [r = 0, g = 0, b = 0] = rgb.slice(4, -1).split(',').map(Number);
+    return oklab([r, g, b]);
+  });
+  const previewLineColor = (id: string, color: HighlightColor | null) => {
+    setPreviewColor(current => {
+      if (color === null) return current?.id === id ? null : current;
+      return current?.id === id && current.color === color ? current : { id, color };
+    });
+  };
+
   const visibleFrom = wallClockEpochMs(first[0]), visibleTo = wallClockEpochMs(first[1]);
   const awaitingVisible = waferOn && !wafer.denied && visibleFrom !== null && visibleTo !== null && summary.chunks.some(({ key, params }) =>
     waferTimeTouches(params, [visibleFrom, visibleTo]) &&
@@ -629,7 +646,7 @@ function MccTimeline({
   };
   /** Shared bar-ID highlight action used by both the bar right-click menu and the picker's chosen-bar rows (Rule 2 / C2). */
   const applyBarHighlight = (barId: string, target: HighlightTarget) => {
-    const result = highlights.addMany([target]);
+    const result = highlights.addMany([target], legendColors());
     const line = result.lines[0];
     if (line) {
       const lineId = line.id;
@@ -786,14 +803,14 @@ function MccTimeline({
       paintLines.push({
         id: item.id,
         label: item.label,
-        color: item.line.color,
+        color: previewColor?.id === item.id ? previewColor.color : item.line.color,
         off: item.line.off,
         match: item.match,
       });
     }
     if (!paintLines.some(line => !line.off) && !highlights.list.grey) return undefined;
     return paintHighlights(layers.timeline.paint, paintLines, highlights.list.grey, m('highlightAll'));
-  }, [lineContents, highlights.list.grey, layers.timeline.paint, m]);
+  }, [lineContents, previewColor, highlights.list.grey, layers.timeline.paint, m]);
   const summaryByLineId = useMemo(
     () => new Map(painted?.lines.map(entry => [entry.id, entry]) ?? []),
     [painted],
@@ -1089,15 +1106,15 @@ function MccTimeline({
         ? [...highlightNotices, { kind: 'reading', text: m('highlightVisitsLoading'), action: null }]
         : highlightNotices}
       onAddMany={targets => {
-        const result = highlights.addMany(targets);
+        const result = highlights.addMany(targets, legendColors());
         if (result.lines[0]) setAskedLineId(result.lines[0].id);
         return result;
       }}
       onAddChosenBarTarget={target => (
-        chosenBar ? applyBarHighlight(chosenBar.barId, target) : highlights.addMany([target])
+        chosenBar ? applyBarHighlight(chosenBar.barId, target) : highlights.addMany([target], legendColors())
       )}
       onMove={highlights.move}
-      onRecolor={highlights.recolor}
+      onRecolor={highlights.recolor} colors={colors} onPreviewColor={previewLineColor}
       onSetOff={highlights.setOff}
       onRemove={highlights.remove}
       onRemoveMany={highlights.removeMany}

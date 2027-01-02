@@ -708,6 +708,17 @@ export function Timeline(props: TimelineProps) {
     return [paletteLabel, more].filter(Boolean).join(' · ') || rowLabel || id;
   }
 
+  function paintSample(entry: TimelinePaint['palette'][number], index: number) {
+    return <ChartLegendSample kind="rect" rx={CHART_MARKS.legendSwatchRadius}
+      fill={timelinePaletteCss(entry, entry.colorVariable ? paletteColors[index] : undefined)} fixed />;
+  }
+
+  function barPaintSample({ chunk, bar }: TimelineBarPlace) {
+    const index = colorAt(paint, chunk, bar);
+    const entry = paint.palette[index];
+    return entry?.emphasis ? paintSample(entry, index) : undefined;
+  }
+
   function chooserBarNote({ chunk, bar }: TimelineBarPlace) {
     const times = timesText(itemAt(chunk.start, bar), itemAt(chunk.end, bar));
     // A name that is the description alone leaves the palette label out, so an emphasised bar says it here.
@@ -812,7 +823,7 @@ export function Timeline(props: TimelineProps) {
   const paletteLegendEntry = ({ entry, i }: (typeof entries)[number]): TimelineLegendEntry => ({
     key: `p-${i}`,
     label: entry.label,
-    sample: <ChartLegendSample kind="rect" rx={CHART_MARKS.legendSwatchRadius} fill={timelinePaletteCss(entry, entry.colorVariable ? paletteColors[i] : undefined)} fixed />,
+    sample: paintSample(entry, i),
   });
   const emptyLegendEntries: TimelineLegendEntry[] = !unavailable
     ? (['gap', 'failed', 'loading'] as const)
@@ -917,6 +928,7 @@ export function Timeline(props: TimelineProps) {
             id: bar.chunk.barId(bar.bar),
             label: chooserLabel(bar, row),
             note: chooserBarNote(bar),
+            sample: barPaintSample(bar),
             onSelect: () => { engine.current?.choosePlace(bar); },
           };
         })
@@ -925,10 +937,11 @@ export function Timeline(props: TimelineProps) {
           const id = bar.chunk.barId(bar.bar);
           const label = chooserLabel(bar, row);
           const note = chooserBarNote(bar);
+          const sample = barPaintSample(bar);
           const items = barActions?.items(...barItemArgs(bar));
           if (barActions && items?.length) {
             return {
-              id, label, note,
+              id, label, note, sample,
               title: barActions.title(...barItemArgs(bar)),
               items,
               onOpenChange: open => {
@@ -937,9 +950,9 @@ export function Timeline(props: TimelineProps) {
             };
           }
           if (onBarMenu) {
-            return { id, label, note, onSelect: () => { onBarMenu(id, menuKey.point); } };
+            return { id, label, note, sample, onSelect: () => { onBarMenu(id, menuKey.point); } };
           }
-          return { id, label, note, disabled: true, onSelect: () => {} };
+          return { id, label, note, sample, disabled: true, onSelect: () => {} };
         });
       return <ChartAnchoredActionMenu anchor={anchor} open={barMenuOpen} close={closeBarMenu} label={chooserTitle}>
         <ChartActionMenuContent anchor={anchor} contentRef={barMenu.contentRef} onCloseAutoFocus={barMenu.onCloseAutoFocus}
@@ -963,6 +976,9 @@ export function Timeline(props: TimelineProps) {
     {overlayLines.length > 0 && <ul aria-label={m('laneMarkedTimes')} className="sr-only">{overlayLines.map((line, i) => <li key={i}>{line}</li>)}</ul>}
     <p id={summaryId} role="status" aria-live="polite" className="sr-only">{spokenText}</p>
     <ChartTrustFooter trust={props.trust} assessments={props.assessments} />
-    <BodyTooltipPortal domRef={tooltip} hidden className="pointer-events-none fixed z-50 max-w-xs whitespace-pre-line break-words rounded border border-border-subtle bg-surface-card px-3 py-2 text-xs text-text-primary shadow-lg">{hoverText && wholeDays(hoverText)}</BodyTooltipPortal>
+    <BodyTooltipPortal domRef={tooltip} hidden className="pointer-events-none fixed z-50 max-w-xs whitespace-pre-line break-words rounded border border-border-subtle bg-surface-card px-3 py-2 text-xs text-text-primary shadow-lg">{hoverText && <>
+      {hover?.kind === 'bar' && <span className="mr-1 empty:hidden">{barPaintSample(hover.target)}</span>}
+      {wholeDays(hoverText)}
+    </>}</BodyTooltipPortal>
   </section>;
 }
