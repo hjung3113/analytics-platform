@@ -52,6 +52,8 @@ interface Model {
   orphanPublishes: number[];
   /** A confirmation the server accepted and whose answer is on its way. */
   confirming: boolean;
+  /** The addresses whose queue was last refused: the same refusal again is no news. */
+  refusedQueues: Set<Address>;
 }
 interface Real { drafts: Drafts; node: HTMLElement | null }
 type Command = fc.AsyncCommand<Model, Real>;
@@ -60,7 +62,7 @@ const unread = (): Read => ({ systems: null, attempt: 'held', failedBefore: fals
 const newModel = (): Model => ({
   address: 'A', a: 'allow', b: 'allow',
   reads: { a: { systems: 'a', attempt: 'answered', failedBefore: false }, b: unread(), scope: unread() }, queue: 'allow', actor: ACTOR_1, left: VOCS_A.length, draft: null, publishes: 0,
-  orphanUploads: [], orphanPublishes: [], confirming: false,
+  orphanUploads: [], orphanPublishes: [], confirming: false, refusedQueues: new Set(),
 });
 
 /** What the point check of A says: the draft asks no other read, whatever the address is. */
@@ -114,6 +116,18 @@ function refusePublish(m: Model): void {
   refresh(m);
   if (accessOfA(m) === 'lost') endDraft(m);
 }
+/**
+ * A queue that is newly refused makes every check out of date: those on screen ask again, and the answer of A arms nothing until then. A
+ * check that was itself refused has nothing to doubt.
+ */
+function noteQueue(m: Model): void {
+  if (!gateOpen(m)) return;
+  if (m.queue === 'allow') { m.refusedQueues.delete(m.address); return; }
+  if (m.refusedQueues.has(m.address)) return;
+  m.refusedQueues.add(m.address);
+  if (m.reads.a.systems !== null) m.reads.a.invalidated = true;
+  for (const key of ['a', 'b', 'scope'] as const) if (watched(m, key) && m.reads[key].attempt !== 'refused') ask(m, key);
+}
 function openDraft(m: Model): void {
   m.draft = {
     vocId: VOCS_A[VOCS_A.length - m.left - 1] ?? '', text: VOC_TRIAGE_PUBLIC_UPDATE_COPY.prefill, sent: null, status: 'reviewing',
@@ -164,6 +178,7 @@ function command(name: string, check: (m: Model) => boolean, run: (m: Model, r: 
     async run(m, r) {
       await run(m, r);
       await r.drafts.settle();
+      noteQueue(m);
       await verify(m, r);
     },
     toString: () => name,
@@ -333,6 +348,7 @@ const restoreQueue = command('queue allowed', (m) => m.queue === 'refuse' && gat
 const changeActor = command('new actor', (m) => !m.confirming, async (m, r) => {
   endDraft(m);
   m.actor = m.actor === ACTOR_1 ? ACTOR_2 : ACTOR_1;
+  m.refusedQueues.clear();
   await r.drafts.changeActor(m.actor);
 });
 
@@ -361,6 +377,7 @@ afterEach(() => { vi.unstubAllGlobals(); });
 describe('the life of a post-confirm answer (#5010)', () => {
   it.each<[string, Command[]]>([
     ['a refused queue', [open, type, pick('progress'), attach, refuseQueue, answerUpload(true), press, answerPublish('ok')]],
+    ['a refused queue while its own check waits', [open, type, setAccess('a', 'hold'), refuseQueue, type, setAccess('a', 'allow'), press]],
     ['a refused check of another System', [open, type, attach, setAccess('b', 'refuse'), go('B'), answerUpload(true), press, answerPublish('ok')]],
     ['a failed check of another System', [open, type, setAccess('b', 'fail'), go('B'), press, type, answerPublish('ok'), press]],
     ['a refused check of another System, asked again', [open, go('B'), setAccess('b', 'refuse'), setAccess('b', 'hold')]],

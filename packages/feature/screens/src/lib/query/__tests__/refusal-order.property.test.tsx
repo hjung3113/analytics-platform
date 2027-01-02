@@ -9,12 +9,13 @@ import { useScopedEmptyListPermission } from '../../cross-system/useListDenial';
 import { createFeatureQueryClient } from '../query-client';
 
 /*
- * The one rule (#5016): when the reader is newly refused, the cache starts again. What it holds after that was asked for after that.
+ * The one rule (#5016): a refusal of the reader makes every other answer of the server out of date, and each read then decides for itself.
+ * So nothing shown goes, except by its own refusal; what is mounted is asked again once, the rest when it is opened; and an answer that was
+ * asked for before the refusal is never taken for a new one.
  *
  * Reads 0 and 1 answer one value, read 2 answers pages, read 3 is an open record, read 4 is a permission scope, and read 5 is the permission
- * check that explains an empty list. An open record may stay in place for as long as it is open, because a form lives in it, and so may a scope.
- * A refused scope is no refusal of content.
- * The oracle knows no query fields: it notes when each answer was asked for and when it came.
+ * check that explains an empty list. A refused scope is no refusal of content.
+ * The oracle knows no flag of a query: it notes when each answer was asked for and when it came.
  */
 const READS = [0, 1, 2, 3, 4] as const;
 type Read = typeof READS[number];
@@ -44,7 +45,24 @@ async function play(events: readonly Event[]) {
   const client = createFeatureQueryClient();
   let now = 0;
   const waiting: Request[] = [];
-  const refusals: Given[] = [];
+  /** When the last news of a refusal came. */
+  let refused = 0;
+  /** The reads that have not settled since then. Once mounted, each is under way. */
+  const owed = new Set<Read>();
+  const held = new Map<Read, Given[]>();
+  const spread = (source: number) => {
+    refused = ++now;
+    // A read that was itself refused has nothing to doubt.
+    for (const other of READS) if (other !== source && last.get(other) !== 'refuse') owed.add(other);
+  };
+  /** A denial counts once, when the empty list it explains is on the screen. */
+  let listIsEmpty = false;
+  let noted = false;
+  const noteDenial = () => {
+    if (!listIsEmpty || noted || last.get(CHECK) !== 'refuse') return;
+    noted = true;
+    spread(CHECK);
+  };
   /** What each read last settled as: the same refusal again is no news. */
   const last = new Map<number, string>();
 
@@ -55,8 +73,11 @@ async function play(events: readonly Event[]) {
         read, asked,
         settle(outcome) {
           const came = ++now;
-          if (outcome === 'refuse' && read !== SCOPE && last.get(read) !== 'refuse') refusals.push({ asked, came });
+          owed.delete(read as Read);
+          const news = last.get(read) !== outcome;
           last.set(read, outcome);
+          if (read === CHECK) { if (news) noted = false; noteDenial(); }
+          else if (news && outcome === 'refuse' && read !== SCOPE) spread(read);
           if (outcome === 'answer') resolve(give({ asked, came }));
           else if (outcome === 'fail') reject(outage());
           else refuse(reject, resolve);
@@ -79,17 +100,19 @@ async function play(events: readonly Event[]) {
   vi.stubGlobal('fetch', (_url: string, init?: RequestInit) =>
     ask<Response>(CHECK, init?.signal, () => check(true), (_reject, resolve) => resolve(check(false))));
 
+  // An answer counts as fresh for good, so only the refusal can make an opened read ask again.
+  const options = { retry: false, staleTime: Infinity };
   const observers = [
-    new QueryObserver<unknown>(client, { queryKey: ['one'], queryFn: readFn(0), retry: false }),
-    new QueryObserver<unknown>(client, { queryKey: ['another family'], queryFn: readFn(1), retry: false }),
+    new QueryObserver<unknown>(client, { queryKey: ['one'], queryFn: readFn(0), ...options }),
+    new QueryObserver<unknown>(client, { queryKey: ['another family'], queryFn: readFn(1), ...options }),
     new InfiniteQueryObserver<unknown>(client, {
-      queryKey: ['pages'], queryFn: readFn(2), retry: false, initialPageParam: 0, getNextPageParam: (_last, all) => all.length,
+      queryKey: ['pages'], queryFn: readFn(2), ...options, initialPageParam: 0, getNextPageParam: (_last, all) => all.length,
     }),
     new QueryObserver<unknown>(client, {
-      queryKey: ['record'], retry: false,
+      queryKey: ['record'], ...options,
       queryFn: ({ signal }) => ask<unknown>(RECORD, signal, (given) => ({ id: 'record', ...given }), (reject) => reject(refusal())),
     }),
-    new QueryObserver<unknown>(client, { queryKey: ['permission-scope', 'voc.read'], queryFn: readFn(SCOPE), retry: false }),
+    new QueryObserver<unknown>(client, { queryKey: ['permission-scope', 'voc.read'], queryFn: readFn(SCOPE), ...options }),
   ] as const;
   const stops = new Map<number, () => void>();
   const gate = renderHook(({ empty }) => useScopedEmptyListPermission({ capability: 'finding.read', managedSystemId: SYSTEM, emptyLists: [empty && ['empty list']] }), {
@@ -102,13 +125,17 @@ async function play(events: readonly Event[]) {
     if (data === undefined) return [];
     return read === 2 ? (data as { pages: Given[] }).pages : [data as Given];
   };
-  const look = () => {
-    // The cache, not only the screen: what is kept there is shown at the next mount.
-    for (const read of READS) for (const given of answers(read)) {
-      for (const refused of refusals) {
-        const stays = (read === RECORD || read === SCOPE) && stops.has(read) && given.came < refused.came;
-        expect(stays || given.asked > refused.came, `read ${read} holds an answer asked for before a refusal`).toBe(true);
+  const look = (step?: Event) => {
+    for (const read of READS) {
+      const now = answers(read);
+      const before = held.get(read) ?? [];
+      if (before.length > 0 && now.length === 0) expect(step, `read ${read} went without a refusal of its own`).toEqual({ do: 'refuse', read });
+      for (const given of now) {
+        if (!before.some(({ asked }) => asked === given.asked)) expect(given.asked, `read ${read} took an answer from before the refusal`).toBeGreaterThan(refused);
       }
+      held.set(read, now);
+      expect(waiting.filter((request) => request.read === read).length, `read ${read} is asked once at a time`).toBeLessThanOrEqual(1);
+      if (owed.has(read) && stops.has(read)) expect(observers[read].getCurrentResult().fetchStatus, `read ${read} is asked again`).not.toBe('idle');
     }
   };
 
@@ -119,7 +146,11 @@ async function play(events: readonly Event[]) {
         else if (step.do === 'next page') {
           if (stops.has(2) && observers[2].getCurrentResult().hasNextPage) void observers[2].fetchNextPage();
         }
-        else if (step.read === CHECK && (step.do === 'mount' || step.do === 'leave')) gate.rerender({ empty: step.do === 'mount' });
+        else if (step.read === CHECK && (step.do === 'mount' || step.do === 'leave')) {
+          listIsEmpty = step.do === 'mount';
+          noteDenial();
+          gate.rerender({ empty: listIsEmpty });
+        }
         else if (step.do === 'mount') { if (!stops.has(step.read)) stops.set(step.read, observers[step.read as Read].subscribe(() => {})); }
         else if (step.do === 'leave') { stops.get(step.read)?.(); stops.delete(step.read); }
         else if (step.do === 'start') {
@@ -131,7 +162,7 @@ async function play(events: readonly Event[]) {
         }
       });
       await settle();
-      look();
+      look(step);
     }
     // Everything mounted ends as answered, refused or failed.
     onlineManager.setOnline(true);
@@ -153,8 +184,8 @@ async function play(events: readonly Event[]) {
   }
 }
 
-it('never shows an answer from before a refusal, in any order of reads', async () => {
-  await fc.assert(fc.asyncProperty(fc.array(event, { maxLength: 24 }), play), { numRuns: 250 });
+it('keeps what each read holds and asks it again after a refusal, in any order of reads', async () => {
+  await fc.assert(fc.asyncProperty(fc.array(event, { maxLength: 24, size: 'max' }), play), { numRuns: 120 });
 }, 120_000);
 
 it.each<[string, Event[]]>([
@@ -175,10 +206,13 @@ it.each<[string, Event[]]>([
   ['the late first answer of a permission scope', [
     { do: 'mount', read: SCOPE }, { do: 'mount', read: 1 }, { do: 'refuse', read: 1 }, { do: 'answer', read: SCOPE },
   ]],
-  ['a cached answer behind a scoped decision', [
-    { do: 'mount', read: 0 }, { do: 'answer', read: 0 }, { do: 'leave', read: 0 }, { do: 'mount', read: CHECK }, { do: 'refuse', read: CHECK },
+  ['a cached answer behind a scoped decision, when it is opened', [
+    { do: 'mount', read: 0 }, { do: 'answer', read: 0 }, { do: 'leave', read: 0 }, { do: 'mount', read: CHECK }, { do: 'refuse', read: CHECK }, { do: 'mount', read: 0 },
   ]],
-])('withdraws %s', async (_name, events) => { await play(events); });
+  ['an answer whose reader left while it was asked again, when it is opened', [
+    { do: 'mount', read: 0 }, { do: 'answer', read: 0 }, { do: 'mount', read: 1 }, { do: 'refuse', read: 1 }, { do: 'leave', read: 0 }, { do: 'mount', read: 0 },
+  ]],
+])('asks again, and keeps until then: %s', async (_name, events) => { await play(events); });
 
 it('asks nothing again when a refusal repeats, and asks what is mounted once when it is new', async () => {
   const client = createFeatureQueryClient();
@@ -202,12 +236,16 @@ it('asks nothing again when a refusal repeats, and asks what is mounted once whe
 it.each([
   ['the reporter only', { reason: 'not_reporter' }, '/vocs'],
   ['no reason, for one record', undefined, `/findings/${SYSTEM}`],
-])('keeps the lists when the refusal is about one record: %s', async (_name, detail, path) => {
+])('asks no list again when the refusal is about one record: %s', async (_name, detail, path) => {
   const client = createFeatureQueryClient();
-  await client.fetchQuery({ queryKey: ['list'], queryFn: () => 'kept' });
+  let asked = 0;
+  const stop = new QueryObserver(client, { queryKey: ['list'], queryFn: () => ++asked }).subscribe(() => {});
+  await turn();
   const error = Object.assign(new ApiError(403, { code: 'permission.denied', message: 'no', ...(detail && { detail }) }), { path });
   await client.fetchQuery({ queryKey: ['record'], queryFn: () => Promise.reject(error) }).catch(() => undefined);
-  expect(client.getQueryData(['list'])).toBe('kept');
+  await turn();
+  expect(asked).toBe(1);
+  stop();
   client.clear();
 });
 
@@ -240,53 +278,96 @@ it('comes to rest when two lists are refused together', async () => {
 });
 
 it.each([
-  ['left while it is asked again', false],
-  ['cancelled and then left', true],
-])('does not bring back a record that was %s, when it is opened again during an outage', async (_name, cancel) => {
-  const client = createFeatureQueryClient();
-  let answer: 'record' | 'nothing yet' | 'outage' = 'record';
-  const options = {
-    queryKey: ['record'], retry: false,
-    queryFn: ({ signal }: { signal: AbortSignal }) => new Promise((resolve, reject) => {
-      signal.addEventListener('abort', () => { reject(new DOMException('aborted', 'AbortError')); });
-      if (answer === 'record') resolve({ id: 'record' });
-      if (answer === 'outage') reject(outage());
-    }),
-  };
-  const open = new QueryObserver(client, options);
-  const leave = open.subscribe(() => {});
-  await turn();
-  answer = 'nothing yet';
-  await client.fetchQuery({ queryKey: ['refused'], queryFn: () => Promise.reject(noGrant()) }).catch(() => undefined);
-  await turn();
-  expect(open.getCurrentResult().data).toEqual({ id: 'record' });
-  if (cancel) await client.cancelQueries({ queryKey: ['record'] });
-  leave();
-  await turn();
-  answer = 'outage';
-  const again = new QueryObserver(client, options);
-  const stop = again.subscribe(() => {});
-  await turn();
-  expect(again.getCurrentResult()).toMatchObject({ data: undefined, status: 'error' });
-  stop();
-  client.clear();
-});
-
-it('keeps an open record with the notice when its own read fails after a refusal, and takes it when that read is refused', async () => {
+  ['a list', { items: ['row'] }],
+  ['a record', { id: 'record' }],
+  ['a form', { survey: { id: 'survey' }, questions: [] }],
+])('keeps %s with the notice when its own read fails after a refusal, and takes only it when that read is refused', async (_name, answer) => {
   const client = createFeatureQueryClient();
   let fails: (() => Error) | undefined;
-  const record = new QueryObserver(client, {
-    queryKey: ['record'], retry: false, queryFn: async () => { if (fails) throw fails(); return { id: 'record' }; },
+  const read = (name: string) => new QueryObserver(client, {
+    queryKey: [name], retry: false, queryFn: async () => { if (fails) throw fails(); return answer; },
   });
-  const stop = record.subscribe(() => {});
+  const [shown, other] = [read('shown'), read('other')];
+  const stops = [shown, other].map((each) => each.subscribe(() => {}));
   await turn();
   fails = outage;
   await client.fetchQuery({ queryKey: ['refused'], queryFn: () => Promise.reject(noGrant()) }).catch(() => undefined);
   await turn();
-  expect(record.getCurrentResult()).toMatchObject({ data: { id: 'record' }, isRefetchError: true });
-  fails = noGrant;
-  await record.refetch();
-  expect(record.getCurrentResult().data).toBeUndefined();
+  expect(shown.getCurrentResult()).toMatchObject({ data: answer, isRefetchError: true });
+  let refuse = true;
+  fails = () => { const error = refuse ? noGrant() : outage(); refuse = false; return error; };
+  await shown.refetch();
+  await turn();
+  expect(shown.getCurrentResult().data).toBeUndefined();
+  expect(other.getCurrentResult()).toMatchObject({ data: answer, isRefetchError: true });
+  for (const stop of stops) stop();
+  client.clear();
+});
+
+it('asks a list nobody shows again when it is opened, and shows its rows with the notice when that fails', async () => {
+  const client = createFeatureQueryClient();
+  let down = false;
+  let asked = 0;
+  const options = {
+    queryKey: ['list'], retry: false, staleTime: Infinity,
+    queryFn: async () => { asked++; if (down) throw outage(); return { items: ['row'] }; },
+  };
+  await client.fetchQuery(options);
+  await client.fetchQuery({ queryKey: ['refused'], queryFn: () => Promise.reject(noGrant()) }).catch(() => undefined);
+  await turn();
+  expect(asked).toBe(1);
+  down = true;
+  const opened = new QueryObserver(client, options);
+  const stop = opened.subscribe(() => {});
+  expect(opened.getCurrentResult().data).toEqual({ items: ['row'] });
+  await turn();
+  expect(asked).toBe(2);
+  expect(opened.getCurrentResult()).toMatchObject({ data: { items: ['row'] }, isRefetchError: true });
+  stop();
+  client.clear();
+});
+
+it('reads both pages of a list again and keeps them meanwhile', async () => {
+  const client = createFeatureQueryClient();
+  const asked: number[] = [];
+  const list = new InfiniteQueryObserver(client, {
+    queryKey: ['pages'], initialPageParam: 0, getNextPageParam: (_last: string, all) => all.length,
+    queryFn: async ({ pageParam }) => { asked.push(pageParam); return `page ${pageParam}`; },
+  });
+  const seen: (number | undefined)[] = [];
+  const stop = list.subscribe(({ data }) => { seen.push(data?.pages.length); });
+  await turn();
+  await list.fetchNextPage();
+  await turn();
+  seen.length = 0;
+  asked.length = 0;
+  await client.fetchQuery({ queryKey: ['refused'], queryFn: () => Promise.reject(noGrant()) }).catch(() => undefined);
+  await turn();
+  expect(asked).toEqual([0, 1]);
+  expect(seen.length).toBeGreaterThan(0);
+  expect(new Set(seen)).toEqual(new Set([2]));
+  stop();
+  client.clear();
+});
+
+it('asks again a read that was started by hand and was under way', async () => {
+  const client = createFeatureQueryClient();
+  const answers: ((value: string) => void)[] = [];
+  const preview = new QueryObserver(client, {
+    queryKey: ['preview'], enabled: false, queryFn: () => new Promise<string>((resolve) => { answers.push(resolve); }),
+  });
+  const stop = preview.subscribe(() => {});
+  void preview.refetch();
+  await turn();
+  await client.fetchQuery({ queryKey: ['refused'], queryFn: () => Promise.reject(noGrant()) }).catch(() => undefined);
+  await turn();
+  answers[0]?.('before the refusal');
+  await turn();
+  expect(preview.getCurrentResult().data).toBeUndefined();
+  answers[1]?.('after the refusal');
+  await turn();
+  expect(preview.getCurrentResult().data).toBe('after the refusal');
+  expect(answers).toHaveLength(2);
   stop();
   client.clear();
 });
@@ -295,19 +376,22 @@ it.each([
   ['a check', ['permission-check', 'voc.triage', SYSTEM], { decision: { allow: true } }, { decision: { allow: false } }],
   ['a scope', ['permission-scope', 'voc.triage'], { scope: { kind: 'scoped', managed_system_ids: ['a', 'b'] } }, { scope: { kind: 'scoped', managed_system_ids: ['b'] } }],
   ['a refused scope', ['permission-scope', 'voc.triage'], { scope: { kind: 'all' } }, undefined],
-])('%s that takes a right away does not start the cache again: it is no content', async (_name, queryKey, before, after) => {
+])('%s that takes a right away makes no other answer out of date: it is no content', async (_name, queryKey, before, after) => {
   const client = createFeatureQueryClient();
   const ask = (answer: unknown) => client.fetchQuery({ queryKey, queryFn: async () => { if (answer === undefined) throw noGrant(); return answer; } });
   await ask(before);
-  client.setQueryData(['queue'], 'kept');
+  let queueAsked = 0;
+  const stop = new QueryObserver(client, { queryKey: ['queue'], queryFn: () => ++queueAsked }).subscribe(() => {});
+  await turn();
   await ask(after).catch(() => undefined);
   await turn();
   expect(client.getQueryData(queryKey)).toEqual(after);
-  expect(client.getQueryData(['queue'])).toBe('kept');
+  expect(queueAsked).toBe(1);
+  stop();
   client.clear();
 });
 
-it('ends a first permission read under way at a refusal, asks a failed one again, and drops an unconfirmed one with its last reader', async () => {
+it('ends a first permission read under way at a refusal, asks a failed one again, and keeps one that cannot be confirmed', async () => {
   const client = createFeatureQueryClient();
   let serve = (): unknown => 'before the refusal';
   let release = () => {};
@@ -332,8 +416,7 @@ it('ends a first permission read under way at a refusal, asks a failed one again
   expect(failed.observer.getCurrentResult().data).toBe('after the refusal');
   expect(known.observer.getCurrentResult().data).toBe('known');
   for (const { stop } of [late, failed, known]) stop();
-  expect(client.getQueryData(['permission-scope', 'known'])).toBeUndefined();
-  expect(client.getQueryData(['permission-scope', 'late'])).toBe('after the refusal');
+  expect(client.getQueryData(['permission-scope', 'known'])).toBe('known');
   client.clear();
 });
 
@@ -389,24 +472,5 @@ it('ends a read under way of the empty list a decision is about, so its rows fro
   expect(gate.result.current.state).toBe('blocked');
   gate.unmount();
   stop();
-  client.clear();
-});
-
-it('keeps an open form whose answer has no id of its own in place, also when its next read fails', async () => {
-  const client = createFeatureQueryClient();
-  let down = false;
-  const form = new QueryObserver(client, {
-    queryKey: ['form'], meta: { openRecord: true }, retry: false,
-    queryFn: () => (down ? Promise.reject(new Error('down')) : Promise.resolve({ survey: { id: 'survey' }, questions: [] })),
-  });
-  const stop = form.subscribe(() => {});
-  await turn();
-  down = true;
-  await client.fetchQuery({ queryKey: ['refused'], queryFn: () => Promise.reject(noGrant()) }).catch(() => undefined);
-  await turn();
-  expect(form.getCurrentResult().isError).toBe(true);
-  expect(form.getCurrentResult().data).toEqual({ survey: { id: 'survey' }, questions: [] });
-  stop();
-  expect(client.getQueryData(['form'])).toBeUndefined();
   client.clear();
 });

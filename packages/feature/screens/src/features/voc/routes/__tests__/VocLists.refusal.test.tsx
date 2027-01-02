@@ -139,8 +139,8 @@ describe('TriageScreen later page refusal', () => {
   });
 });
 
-describe('InboxScreen denial, evictDeniedVocRead, focus, and [guard] C9', () => {
-  it('evicts cached VOC data, closes the selected detail, and focuses the denial on visible 403', async () => {
+describe('InboxScreen denial, focus, and [guard] C9', () => {
+  it('leaves cached VOC data out of date, closes the selected detail, and focuses the denial on visible 403', async () => {
     let deny = false;
     vi.stubGlobal(
       'fetch',
@@ -197,7 +197,7 @@ describe('InboxScreen denial, evictDeniedVocRead, focus, and [guard] C9', () => 
 
     await waitFor(() => expect(screen.queryByText('수신함 VOC')).toBeNull());
     await waitFor(() => expect(currentSearch.selected).toBeUndefined());
-    await waitFor(() => expect(client.getQueryData(['voc', VOC_1])).toBeUndefined());
+    expect(client.getQueryState(['voc', VOC_1])).toMatchObject({ data: { title: '캐시된 상세' }, isInvalidated: true });
     await waitFor(() => {
       const heading = screen.getByRole('heading', { name: /VOC 처리함/ });
       const card = heading.closest('[tabindex="-1"]');
@@ -346,20 +346,11 @@ describe('InboxScreen sibling replacement under real host seam', () => {
         ?.resolve(json({ items: [row(VOC_2, 'B 이전 행', MS_B)], page: { has_more: false } }));
     });
     expect(await screen.findByText('B 이전 행')).toBeInTheDocument();
+
+    // A returns 403; B's replacement starts and is held pending while A's visible denial closes its drawer.
     await act(async () => {
       pendingVocCalls
         .find((c) => c.managedSystemId === MS_A)
-        ?.resolve(json({ items: [row(VOC_1, 'A 이전 행', MS_A)], page: { has_more: false } }));
-    });
-    expect(await screen.findByText('A 이전 행')).toBeInTheDocument();
-    await act(async () => {
-      void client.refetchQueries({ queryKey: ['vocs', 'inbox'], predicate: (query) => JSON.stringify(query.queryKey).includes(MS_A) });
-    });
-    await waitFor(() => expect(pendingVocCalls).toHaveLength(3));
-
-    // A is asked again and returns 403; B's replacement starts and is held pending while A's visible denial closes its drawer.
-    await act(async () => {
-      pendingVocCalls[2]
         ?.resolve(
           json(
             {
@@ -373,20 +364,20 @@ describe('InboxScreen sibling replacement under real host seam', () => {
     });
 
     await screen.findByRole('heading', { name: /VOC 처리함/ });
-    await waitFor(() => expect(pendingVocCalls).toHaveLength(4));
-    const replacement = pendingVocCalls[3];
+    await waitFor(() => expect(pendingVocCalls).toHaveLength(3));
+    const replacement = pendingVocCalls[2];
     expect(replacement?.managedSystemId).toBe(MS_B);
     expect(replacement?.signal?.aborted).toBe(false);
-    expect(screen.queryByText('B 이전 행')).toBeNull();
+    expect(screen.getByText('B 이전 행')).toBeInTheDocument();
 
     await act(async () => {
       replacement?.resolve(json({ items: [row(VOC_3, 'B 최신 행', MS_B)], page: { has_more: false } }));
     });
     expect(await screen.findByText('B 최신 행')).toBeInTheDocument();
-    expect(pendingVocCalls.map((c) => c.managedSystemId)).toEqual([MS_A, MS_B, MS_A, MS_B]);
+    expect(pendingVocCalls.map((c) => c.managedSystemId)).toEqual([MS_A, MS_B, MS_B]);
   });
 
-  it('shows loading instead of empty state during an offline inbox replacement, then renders the answer after reconnect', async () => {
+  it('keeps the rows during an offline inbox replacement, then renders the answer after reconnect', async () => {
     const pendingVocCalls: PendingVocCall[] = [];
     vi.stubGlobal(
       'fetch',
@@ -458,8 +449,8 @@ describe('InboxScreen sibling replacement under real host seam', () => {
       );
     });
 
-    await waitFor(() => expect(screen.queryByText('B 이전 행')).toBeNull());
-    expect(screen.getByRole('rowgroup', { name: 'VOC 목록 로딩 중' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText('A 행')).toBeNull());
+    expect(screen.getByText('B 이전 행')).toBeInTheDocument();
     expect(screen.queryByText('큐가 비었습니다')).toBeNull();
 
     // Reconnect: B's replacement runs and renders its own fresh answer.

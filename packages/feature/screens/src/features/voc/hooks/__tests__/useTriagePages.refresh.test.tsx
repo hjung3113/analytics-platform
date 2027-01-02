@@ -221,7 +221,7 @@ it('settles one base queue even when another scope fails its invalidated read', 
   expect(result.current.markedStale).toBe(false);
 });
 
-it('withdraws a cached selection when its base read is refused', async () => {
+it('draws no selection when its base read is refused, and both come back with the next answer', async () => {
   apiClient.mockReset().mockResolvedValueOnce(listAnswer('a')).mockResolvedValueOnce(listAnswer('p'))
     .mockRejectedValueOnce(forbidden()).mockResolvedValueOnce(listAnswer('p')).mockResolvedValueOnce(listAnswer('new-base')).mockResolvedValueOnce(listAnswer('p'));
   const client = createFeatureQueryClient();
@@ -231,7 +231,6 @@ it('withdraws a cached selection when its base read is refused', async () => {
   await act(async () => { await result.current.refetch(); });
   await waitFor(() => expect(result.current.isError).toBe(true));
   expect(result.current.data).toBeUndefined();
-  expect(client.getQueriesData({ queryKey: ['vocs', 'triage', 'selected'] }).every(([, data]) => data === undefined)).toBe(true);
   // The selection was asked again at once, and ended with the list it belongs to.
   expect(apiClient).toHaveBeenCalledTimes(4);
   await act(async () => { await result.current.refetch(); });

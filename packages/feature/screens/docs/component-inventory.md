@@ -258,6 +258,8 @@ in every state but a refusal, so it can keep its focus when the rows are gone. A
 and a record feed place their parts themselves; `list-body-guard.node.test.ts` names each with its reason.
 They still take `more` from `listView`. Filter choices and counts go in as `beside` reads: the same notice tells
 their failure, and one press asks each failed key once.
+A refusal of one read takes only its own rows. The other lists stay in place while they are asked again, and a
+failure of that read shows the notice over the rows.
 
 A part that leaves with the focus in it hands the focus to the nearest named frame around it through
 `useFocusHandOver`: a failed first read, and the board columns when every one of them is empty. A focus the

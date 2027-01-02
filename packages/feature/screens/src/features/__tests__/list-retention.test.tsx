@@ -1032,10 +1032,10 @@ describe.each(SCREENS)('$name keeps what it was told (#5016)', (spec) => {
 const named = (name: string) => SCREENS.find((spec) => spec.name === name) as ScreenCase;
 
 it.each([
-  ['TaskRequestsScreen', (query: URLSearchParams) => query.get('limit') === '1'],
-  ['TaskRequestsScreen', (query: URLSearchParams) => query.get('limit') !== '1'],
-  ['TaskBoardScreen', (query: URLSearchParams) => query.get('status') === 'doing'],
-] as const)('%s: a role refused to one read takes the rows of the others along, through later failures', async (name, refused) => {
+  ['TaskRequestsScreen', 'the count', (query: URLSearchParams) => query.get('limit') === '1', true],
+  ['TaskRequestsScreen', 'the pages', (query: URLSearchParams) => query.get('limit') !== '1', false],
+  ['TaskBoardScreen', 'a column', (query: URLSearchParams) => query.get('status') === 'doing', true],
+] as const)('%s: a role refused to %s closes the list, and a later failure shows what the other reads kept', async (name, _read, refused, kept) => {
   const spec = named(name);
   const server = installServer(spec);
   const { client } = renderScreen(spec);
@@ -1046,8 +1046,8 @@ it.each([
   server.setMode('503');
   await reread(client, spec);
   await waitFor(() => expect(client.isFetching()).toBe(0));
-  expect(queryRow(spec)).toBeNull();
-  expect(notices()).toHaveLength(0);
+  expect(queryRow(spec) !== null).toBe(kept);
+  expect(notices()).toHaveLength(kept ? 1 : 0);
 });
 
 it.each([

@@ -315,7 +315,7 @@ describe('public VOC list follows final answers at once', () => {
 });
 
 describe('public VOC list itself handles final vs non-final answers', () => {
-  it('clears all cached public list queries without retrying when a list re-read returns 403', async () => {
+  it('takes its own rows without retrying, and leaves another public list out of date, when a list re-read returns 403', async () => {
     seedOtherListQuery();
     render(
       <QueryClientProvider client={client}>
@@ -339,10 +339,10 @@ describe('public VOC list itself handles final vs non-final answers', () => {
     expect(await screen.findByText('불러오기 실패')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /첫 번째 VOC/ })).toBeNull();
     expect(listRequests()).toHaveLength(callsBefore + 1);
-    expect(client.getQueryData(OTHER_LIST_KEY)).toBeUndefined();
+    expect(client.getQueryState(OTHER_LIST_KEY)).toMatchObject({ data: expect.anything(), isInvalidated: true });
   });
 
-  it('clears all cached public list queries without retrying when loading a later page returns 403', async () => {
+  it('takes its own rows without retrying, and leaves another public list out of date, when loading a later page returns 403', async () => {
     seedOtherListQuery();
     render(
       <QueryClientProvider client={client}>
@@ -365,7 +365,7 @@ describe('public VOC list itself handles final vs non-final answers', () => {
     expect(screen.queryByRole('button', { name: /첫 번째 VOC/ })).toBeNull();
     expect(screen.queryByText('볼 수 있는 VOC가 없습니다')).toBeNull();
     expect(listRequests()).toHaveLength(callsBefore + 1);
-    expect(client.getQueryData(OTHER_LIST_KEY)).toBeUndefined();
+    expect(client.getQueryState(OTHER_LIST_KEY)).toMatchObject({ data: expect.anything(), isInvalidated: true });
   });
 
   it.each([400, 422])('keeps the loaded rows and other cached queries when a later page returns %s', async (status) => {

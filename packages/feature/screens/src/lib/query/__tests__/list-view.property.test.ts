@@ -37,8 +37,8 @@ function after(reader: Reader, event: Event): Reader {
   switch (event) {
     case '200 rows': case 'retry rows': return { ...NEWCOMER, told: 'rows', lender: 'rows' };
     case '200 empty': return { ...NEWCOMER, told: 'empty', lender: 'empty' };
-    // A refusal is about the reader, so the other searches go too.
-    case '403': return { ...NEWCOMER, trouble: 'refused' };
+    // A refusal takes only its own answer. The rows of another search stay, as after any other failure.
+    case '403': return { ...NEWCOMER, trouble: 'refused', lender };
     case '404': return { ...NEWCOMER, trouble: 'gone', lender };
     case '503': case 'retry 503': return { ...NEWCOMER, told, trouble: 'outage', lender };
     // Nothing was asked, so nothing was learned.

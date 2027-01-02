@@ -8,7 +8,7 @@ export type VocListFamilyName = 'triage' | 'inbox';
 
 /** How many refusals each family has seen. It counts and does not use the clock, which can be set back. */
 const refusalEpochs = new WeakMap<QueryClient, Map<VocListFamilyName, number>>();
-/** The epoch in which a list got its rows. A refusal empties every cached list, so an older epoch means a list the cache had already let go. */
+/** The epoch in which a list got its rows. Rows from before a refusal stay under their own key; they never stand in for another one. */
 const answeredIn = new WeakMap<object, number>();
 const refusalListeners = new WeakMap<QueryClient, Map<VocListFamilyName, Set<() => void>>>();
 
@@ -56,8 +56,8 @@ function notifyVocListRefusal(client: QueryClient, family: VocListFamilyName): v
 }
 
 /**
- * Notifies mounted list hooks in the same operator family when a 403 clears cached answers,
- * so retained pages, placeholder data and later-page requests reset immediately.
+ * Notifies mounted list hooks in the same operator family when a 403 refuses one of them,
+ * so placeholder data and later-page requests reset immediately.
  */
 export function useVocListRefusalEpoch(client: QueryClient, family: VocListFamilyName | null): number {
   return useSyncExternalStore(
@@ -71,8 +71,8 @@ export function useVocListRefusalEpoch(client: QueryClient, family: VocListFamil
 }
 
 /**
- * Runs one page read of an operator VOC list. A non-aborted 403 settles the query at once, and the cache listener withdraws what was known
- * before. The mounted hooks of the `family` (`null` for `my`, which stands alone) hear of it, because they keep rows of their own. The
+ * Runs one page read of an operator VOC list. A non-aborted 403 settles the query at once, and the cache listener has the other reads
+ * asked again. The mounted hooks of the `family` (`null` for `my`, which stands alone) hear of it, because they can show rows of another key. The
  * triage chain, refused while it was extending, still held its first page, so like any visible list with rows it is asked once more.
  */
 export async function readVocList<T>(

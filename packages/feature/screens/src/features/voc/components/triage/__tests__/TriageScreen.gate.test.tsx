@@ -585,16 +585,17 @@ describe('the queue is read again', () => {
     });
   });
 
-  it('withdraws the other tabs of the queue too', async () => {
+  it('keeps the other tabs of the queue, with the notice when they cannot be read again', async () => {
     await openQueue();
     act(() => setSearch({ view: 'triage', tab: 'high', selected: VOC }));
     await waitFor(() => expect(rows()).not.toHaveLength(0));
     await refuseQueue();
     queue = failWith(503);
     act(() => setSearch({ view: 'triage', tab: 'untriaged', selected: VOC }));
-    expect(rows()).toHaveLength(0);
+    expect(rows()).not.toHaveLength(0);
     await wait(1500);
-    expectLoadError();
+    expect(rows()).not.toHaveLength(0);
+    expect(screen.getByText('최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.')).toBeInTheDocument();
   });
 
   it('withdraws every page when a later page is refused, and opens on a good read', async () => {

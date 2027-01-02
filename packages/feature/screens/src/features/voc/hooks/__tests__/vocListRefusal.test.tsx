@@ -137,7 +137,7 @@ describe('triage list refusal (useTriagePages)', () => {
         await new Promise((ok) => setTimeout(ok, 30));
       });
     };
-    return { hook, hidden, answerFirst, answerLast };
+    return { hook, answerFirst, answerLast };
   }
 
   it('B1: visible 403 first, older hidden 200 last shows no rows and reads fresh on switch', async () => {
@@ -164,15 +164,12 @@ describe('triage list refusal (useTriagePages)', () => {
     }).toEqual({ rows: 0, reads: 3 });
   });
 
-  it('B3: visible has rows, hidden 403 last clears and settles on the visible list own newest answer', async () => {
-    const { hook, hidden, answerFirst, answerLast } = await overlap();
+  it('B3: visible has rows, hidden 403 last keeps them and settles on the visible list own newest answer', async () => {
+    const { hook, answerFirst, answerLast } = await overlap();
     await answerFirst('b', pageOf(['old-b']));
     expect(hook.result.current.data?.items.map((item) => item.id)).toEqual(['old-b']);
-    await answerFirst('a', pageOf(['old-a']));
-    hidden.rerender({ enabled: true });
-    await act(async () => { void hidden.result.current.refetch(); });
-    await answerLast('a', forbidden());
-    expect(hook.result.current.data?.items.length ?? 0).toBe(0);
+    await answerFirst('a', forbidden());
+    expect(hook.result.current.data?.items.map((item) => item.id)).toEqual(['old-b']);
     await waitFor(() => expect(calls.filter((c) => c.tab === 'b')).toHaveLength(2));
     await answerLast('b', pageOf(['fresh-b']));
     expect(hook.result.current.isSuccess).toBe(true);
@@ -232,16 +229,12 @@ describe('inbox list refusal (useVocListPages)', () => {
     }).toEqual({ rows: 0, reads: 3 });
   });
 
-  it('B3 for inbox: visible has rows, hidden 403 last settles on the visible list own newest answer', async () => {
+  it('B3 for inbox: visible has rows, hidden 403 last keeps them and settles on the visible list own newest answer', async () => {
     const { hook, answerFirst, answerLast } = await overlapInbox();
     await answerFirst(MS_B, pageOf(['old-b'], { ms: MS_B }));
     expect(hook.result.current.data?.pages.flatMap((p) => p.items).map((i) => i.id)).toEqual(['old-b']);
-    await answerFirst(MS_A, pageOf(['old-a'], { ms: MS_A }));
-    await act(async () => {
-      void client.getQueryCache().findAll({ queryKey: ['vocs', 'inbox'] }).find((query) => !query.isActive())?.fetch().catch(() => undefined);
-    });
-    await answerLast(MS_A, forbidden(MS_A));
-    expect(hook.result.current.data?.pages.flatMap((p) => p.items).length ?? 0).toBe(0);
+    await answerFirst(MS_A, forbidden(MS_A));
+    expect(hook.result.current.data?.pages.flatMap((p) => p.items).map((i) => i.id)).toEqual(['old-b']);
     await waitFor(() =>
       expect(calls.filter((c) => c.url.pathname === '/vocs' && c.managedSystemId === MS_B)).toHaveLength(2),
     );
@@ -304,7 +297,7 @@ describe('bounded requests for two visible lists of one family', () => {
     const hB = renderHook(() => useTriagePages({ view: 'triage', managedSystemId: MS_B, tab: 'unassigned' }), { wrapper });
     await waitFor(() => expect(calls).toHaveLength(2));
 
-    // A answers 403 first -> B is cleared and asked once.
+    // A answers 403 first -> B is asked once more.
     await respond(calls.find((c) => c.managedSystemId === MS_A), forbidden(MS_A), 30);
     await waitFor(() => expect(calls.filter((c) => c.managedSystemId === MS_B)).toHaveLength(2));
 
@@ -338,8 +331,8 @@ describe('bounded requests for two visible lists of one family', () => {
   });
 });
 
-describe('offline-paused reads cleared on refusal', () => {
-  it('shows no rows from before the refusal after reconnect', async () => {
+describe('offline-paused reads on refusal', () => {
+  it('keeps the rows of the other list until it is asked again after reconnect', async () => {
     renderHook(() => useTriagePages({ view: 'triage', managedSystemId: MS_A, tab: 'unassigned' }), { wrapper });
     const hB = renderHook(() => useTriagePages({ view: 'triage', managedSystemId: MS_B, tab: 'unassigned' }), { wrapper });
     await waitFor(() => expect(calls).toHaveLength(2));
@@ -364,15 +357,14 @@ describe('offline-paused reads cleared on refusal', () => {
 
     // A's running read answers 403 while B is paused offline.
     await respond(calls.at(-1), forbidden(MS_A), 30);
-    expect(hB.result.current.data).toBeUndefined();
+    expect(hB.result.current.data?.items.map((i) => i.id)).toEqual(['b1']);
 
-    // Reconnect: B asks fresh and never shows b1.
+    // Reconnect: B asks fresh.
     const bBeforeReconnect = calls.filter((c) => c.managedSystemId === MS_B).length;
     act(() => onlineManager.setOnline(true));
     await waitFor(() =>
       expect(calls.filter((c) => c.managedSystemId === MS_B)).toHaveLength(bBeforeReconnect + 1),
     );
-    expect(hB.result.current.data).toBeUndefined();
 
     const bCalls = calls.filter((c) => c.managedSystemId === MS_B);
     await respond(bCalls.at(-1), pageOf(['b2'], { ms: MS_B }), 20);
@@ -574,7 +566,7 @@ describe('placeholder continuity across ordinary GC and refusal', () => {
     }
   });
 
-  it('triage drops rows across pin changes after a family refusal', async () => {
+  it('triage keeps its own rows across pin changes after a family refusal', async () => {
     const { shortClient, wrapper: shortWrapper } = shortGcWrapper();
     try {
       const hook = renderHook(
@@ -594,7 +586,7 @@ describe('placeholder continuity across ordinary GC and refusal', () => {
 
       hook.rerender({ pinVocId: 'pin-3' });
       await settle(20);
-      expect(hook.result.current.data).toBeUndefined();
+      expect(hook.result.current.data?.items.map((i) => i.id)).toEqual(['t1']);
       sibling.unmount();
     } finally {
       shortClient.clear();
