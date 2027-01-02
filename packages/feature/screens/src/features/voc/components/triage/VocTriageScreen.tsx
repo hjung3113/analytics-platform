@@ -44,6 +44,7 @@ import { TriageQueue } from './TriageQueue';
 import { useVocTriageScreenController } from './useVocTriageScreenController';
 import { type TriageOwnWrites, shownRow, useTriageOwnWrites } from '../../hooks/useTriageOwnWrites';
 import type { TriagePanelDrafts } from '../../hooks/useTriagePanelState';
+import type { TriageInput } from '../../lib/triage-types';
 
 export type TriageTab = 'unassigned' | 'untriaged' | 'high' | 'waiting';
 
@@ -94,8 +95,8 @@ export interface VocTriageScreenProps {
   onAdvanceVoc?: (id: string | null) => void;
   onSelectVoc: (id: string) => void;
   onTabChange: (tab: TriageTab) => void;
-  onConfirmSuccess?: (voc: VocListItem, dismissUndo: () => void) => void;
-  onUndoConfirm?: (vocId: string) => void;
+  onConfirmSuccess?: (voc: VocListItem, dismissUndo: () => void, confirmation: TriageInput) => void;
+  onUndoConfirm?: (confirmation: TriageInput) => void;
   onPublicUpdateHoldChange?: (held: boolean) => void;
 }
 

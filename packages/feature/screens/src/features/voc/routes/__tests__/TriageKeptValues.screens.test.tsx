@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FeatureScreenRoot } from '../../../../global-screens/FeatureScreenRoot';
 import type { HostNotice, HostSeam } from '../../../../lib/host/host-seam';
 import { createFeatureQueryClient } from '../../../../lib/query/query-client';
+import { useJsdomRangeGeometry } from '../../../../test/realEditor';
 import { TriageScreen } from '../../components/triage/TriageScreen';
 
 const MS_A = '10000000-0000-4000-8000-000000000001';
@@ -271,6 +272,8 @@ afterEach(() => {
 });
 
 describe('triage panel keeps picked values per VOC across queue changes', () => {
+  useJsdomRangeGeometry();
+
   it.each([
     { field: 'severity', reopen: 'selection' },
     { field: 'severity', reopen: 'url' },

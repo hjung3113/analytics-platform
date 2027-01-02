@@ -61,8 +61,8 @@ export function useTriagePanelController({
   ) => void;
   onOptimisticRemove?: (vocId: string) => void;
   onOptimisticPostpone?: (vocId: string) => boolean | undefined;
-  onConfirmSuccess?: (voc: VocListItem, dismissUndo: () => void) => void;
-  onUndoConfirm?: (vocId: string) => void;
+  onConfirmSuccess?: (voc: VocListItem, dismissUndo: () => void, confirmation: TriageInput) => void;
+  onUndoConfirm?: (confirmation: TriageInput) => void;
   onProcessed?: (delta: 1 | -1) => void;
   onMutationFailure?: (vocId: string) => void;
   onArchived?: (vocId: string) => void;
@@ -140,25 +140,18 @@ export function useTriagePanelController({
 
   // The notice of the call that is still undoable. A newer call replaces the current call, which makes the earlier
   // notice's undo inert (token guard in useUndoableMutation), so the earlier notice is dismissed when the newer call starts.
-  const liveNoticeRef = React.useRef<string | null>(null);
-  const liveNoticeVocIdRef = React.useRef<string | null>(null);
+  const liveNoticeRef = React.useRef<{ id: string; input: TriageInput } | null>(null);
   const supersedeNotice = React.useCallback(() => {
-    if (liveNoticeRef.current !== null) dismiss(liveNoticeRef.current);
+    if (liveNoticeRef.current !== null) dismiss(liveNoticeRef.current.id);
     liveNoticeRef.current = null;
-    liveNoticeVocIdRef.current = null;
   }, [dismiss]);
   const handleConfirmSuccess = React.useCallback(
-    (confirmedVoc: VocListItem): void => {
+    (confirmedVoc: VocListItem, input: TriageInput): void => {
       onConfirmSuccess?.(confirmedVoc, () => {
-        if (liveNoticeVocIdRef.current !== confirmedVoc.id || liveNoticeRef.current === null) {
-          return;
-        }
-        dismiss(liveNoticeRef.current);
-        liveNoticeRef.current = null;
-        liveNoticeVocIdRef.current = null;
-      });
+        if (liveNoticeRef.current?.input === input) supersedeNotice();
+      }, input);
     },
-    [dismiss, onConfirmSuccess],
+    [onConfirmSuccess, supersedeNotice],
   );
 
   // ── mutation setup ──────────────────────────────────────────────────────────
@@ -233,15 +226,14 @@ export function useTriagePanelController({
           // REV-3 Cluster X: pass the token so undoLast no-ops if this is
           // a stale toast (a newer mutation has since started).
           onAction: () => {
-            if (kind === 'confirm') onUndoConfirm?.(voc.id);
+            if (kind === 'confirm') onUndoConfirm?.(input);
             undoLastRef.current(callToken);
             dismiss(successToastId);
           },
         },
         variant: 'undo',
       });
-      liveNoticeRef.current = successToastId;
-      liveNoticeVocIdRef.current = voc.id;
+      liveNoticeRef.current = { id: successToastId, input };
 
       onAct?.(kind, {
         vocId: voc.id,
@@ -304,8 +296,7 @@ export function useTriagePanelController({
       },
       variant: 'undo',
     });
-    liveNoticeRef.current = successToastId;
-    liveNoticeVocIdRef.current = voc.id;
+    liveNoticeRef.current = { id: successToastId, input };
 
     onAct?.('skip');
   }, [

@@ -5,7 +5,7 @@ import { type MeResponse, useMeBridge } from '../../../lib/api/me';
 import { type CapabilityScope, fetchCapabilityScopeViaClient } from '../../../lib/api/permission-reads';
 import { usePermissionCheckBridge } from '../../../lib/cross-system/usePermissionCheckBridge';
 import { type OutcomeRead, useReadOutcome } from '../../../lib/query/useReadOutcome';
-import { type WriteAccess, readAccess } from './usePublicUpdateAccess';
+import { type PublishAccess, readAccess, readFailure } from './usePublicUpdateAccess';
 
 const admits = (scope: CapabilityScope | undefined): boolean =>
   scope?.kind === 'all' || (scope?.kind === 'scoped' && scope.managed_system_ids.length > 0);
@@ -61,9 +61,9 @@ export function useTriageGate(managedSystemId: string | undefined) {
    * What the workspace-wide reads say about one System. `undefined` leaves the question to that System's own check: a selected System
    * answers only for itself, and an approved workspace does not name the Systems it is denied in.
    */
-  const scopeAccess = (systemId: string | undefined): WriteAccess | undefined => {
+  const scopeAccess = (systemId: string | undefined): PublishAccess | undefined => {
     if (!needsScope || systemId === undefined) return undefined;
-    if (checked === 'refused') return 'lost';
+    if (checked === 'refused') return { state: 'lost', failure: null };
     return readAccess(scoped, scope, ({ scope: held }) => held.kind === 'all' || held.managed_system_ids.includes(systemId));
   };
 
@@ -102,5 +102,5 @@ export function useTriageGate(managedSystemId: string | undefined) {
       for (const read of unanswered) void read.refetch();
     },
   };
-  return { state, allowed, failure, check, scopeAccess, me: me.data as MeResponse | undefined, confirmedMe: me.confirmed ?? null };
+  return { state, allowed, failure, check, scopeAccess, sessionFailure: me.isError ? readFailure(me) : null, me: me.data as MeResponse | undefined, confirmedMe: me.confirmed ?? null };
 }

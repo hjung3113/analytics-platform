@@ -19,11 +19,13 @@ import {
   DirtyConfirmation,
   type TipTapDoc,
 } from '@ap/ui';
+import type { RereadFailure } from '../../../../components/RereadFailedNotice';
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type * as React from 'react';
 import { canUsePublicComposer } from '../../hooks/useComposerVisibility';
-import { type WriteAccess, usePublicUpdateAccess } from '../../hooks/usePublicUpdateAccess';
+import { type PublishAccess, endPublishRefusal, usePublicUpdateAccess } from '../../hooks/usePublicUpdateAccess';
+import type { TriageInput } from '../../lib/triage-types';
 
 interface ComposerState {
   id: number;
@@ -37,6 +39,8 @@ interface PublicUpdateSession {
   actorId: string;
   vocId: string;
   managedSystemId: string | undefined;
+  /** The confirmation that opened it. Only its own Undo ends the draft, not that of another one of the same VOC. */
+  confirmation: TriageInput;
   dismissUndo: () => void;
   composer: ComposerState | null;
   discardConfirmationOpen: boolean;
@@ -102,7 +106,7 @@ export function useTriagePublicUpdate({ me, confirmedMe }: { me?: MeResponse | n
       closeComposer: (sessionId: number, composerId: number): void =>
         stepSession(sessionId, (current) => (current.composer?.id === composerId ? null : current)),
       /** Undo of the triage that opened the draft. */
-      dismiss: (vocId: string): void => store.step((current) => (current?.vocId === vocId ? null : current)),
+      dismiss: (confirmation: TriageInput): void => store.step((current) => (current?.confirmation === confirmation ? null : current)),
       setDiscardOpen: (sessionId: number, isOpen: boolean): void =>
         stepSession(sessionId, (current) =>
           current.discardConfirmationOpen === isOpen ? current : { ...current, discardConfirmationOpen: isOpen }),
@@ -133,14 +137,16 @@ export function useTriagePublicUpdate({ me, confirmedMe }: { me?: MeResponse | n
 
   const openingActorId = canUsePublicComposer(confirmedMe) ? confirmedMe?.actor.id : undefined;
   const open = useCallback(
-    (voc: VocListItem, dismissUndo: () => void): void => {
+    (voc: VocListItem, dismissUndo: () => void, confirmation: TriageInput): void => {
       if (openingActorId === undefined || store.read() !== null) return;
       void queryClient.invalidateQueries({ queryKey: vocDetailQueryKey(voc.id), exact: true, refetchType: 'none' });
+      endPublishRefusal(queryClient, openingActorId, voc.primary_managed_system_id);
       store.step((current) => current ?? {
         id: store.nextId(),
         actorId: openingActorId,
         vocId: voc.id,
         managedSystemId: voc.primary_managed_system_id,
+        confirmation,
         dismissUndo,
         composer: newComposer(),
         discardConfirmationOpen: false,
@@ -156,13 +162,16 @@ export function TriagePublicUpdateDialog({
   controller,
   me,
   confirmedMe = me,
+  sessionFailure,
   scopeAccess,
 }: {
   controller: ReturnType<typeof useTriagePublicUpdate>;
   me?: MeResponse | null;
   confirmedMe?: MeResponse | null;
+  /** The session read that failed (`useTriageGate`). */
+  sessionFailure?: RereadFailure | null;
   /** What the screen's workspace-wide reads say about a System (`useTriageGate`). */
-  scopeAccess?: (managedSystemId: string | undefined) => WriteAccess | undefined;
+  scopeAccess?: (managedSystemId: string | undefined) => PublishAccess | undefined;
 }): React.ReactElement {
   const { session, held, close, closeComposer, endComposer, patchComposer, setDiscardOpen, settle, startComposer } = controller;
   const publicUpdateId = session?.vocId ?? null;
@@ -170,13 +179,13 @@ export function TriagePublicUpdateDialog({
   const readResult = useQueryReadResult(detailQuery, { queryKey: vocDetailQueryKey(publicUpdateId) });
   const voc = detailQuery.data !== undefined && 'description_rich_content' in detailQuery.data ? (detailQuery.data as VocDetailEnvelope) : null;
   const managedSystemId = session === null ? undefined : voc?.primary_managed_system_id ?? session.managedSystemId;
-  const access = usePublicUpdateAccess({ managedSystemId, me, confirmedMe, scopeAccess: scopeAccess?.(managedSystemId) });
+  const access = usePublicUpdateAccess({ managedSystemId, me, confirmedMe, sessionFailure, scopeAccess: scopeAccess?.(managedSystemId) });
   const activeComposer = session?.composer ?? null;
   const keepOnStatusChange = activeComposer !== null && (activeComposer.sending || activeComposer.dirty || activeComposer.keptAfterSuccess);
   const dialogOpen =
     session !== null &&
     !held &&
-    access !== 'lost' &&
+    access.state !== 'lost' &&
     (keepOnStatusChange ||
       detailQuery.isPending ||
       detailQuery.isFetching ||
@@ -185,7 +194,7 @@ export function TriagePublicUpdateDialog({
 
   useEffect(() => {
     if (session === null) return;
-    if (access === 'lost') {
+    if (access.state === 'lost') {
       close(session.id);
       return;
     }
@@ -198,7 +207,7 @@ export function TriagePublicUpdateDialog({
     const isStillReceived = detailQuery.data?.reporter_facing_status === 'received';
     if (!isStillReceived && !keepOnStatusChange) close(session.id);
     else if (isStillReceived && voc !== null) startComposer(session.id);
-  }, [access, close, detailQuery.data?.reporter_facing_status, detailQuery.isFetching, detailQuery.isPending, detailQuery.isSuccess, endComposer, keepOnStatusChange, session, startComposer, voc]);
+  }, [access.state, close, detailQuery.data?.reporter_facing_status, detailQuery.isFetching, detailQuery.isPending, detailQuery.isSuccess, endComposer, keepOnStatusChange, session, startComposer, voc]);
 
   let content: React.ReactNode = null;
   if (session !== null && session.composer !== null && voc !== null && (voc.reporter_facing_status === 'received' || keepOnStatusChange)) {
@@ -209,7 +218,8 @@ export function TriagePublicUpdateDialog({
         key={composerId}
         voc={voc}
         me={me}
-        submissionBlocked={access !== 'allowed' || !readResult.confirmed || !detailQuery.isFetchedAfterMount || detailQuery.isFetching}
+        access={access}
+        submissionBlocked={!readResult.confirmed || !detailQuery.isFetchedAfterMount || detailQuery.isFetching}
         initialNextStatus="reviewing"
         initialDraftDoc={initialPublicUpdateDoc()}
         focusOnOpen
@@ -217,7 +227,6 @@ export function TriagePublicUpdateDialog({
         onDirtyChange={(dirty) => patchComposer(sessionId, composerId, { dirty })}
         onSendingChange={(sending) => patchComposer(sessionId, composerId, { sending })}
         onRouteDiscard={() => closeComposer(sessionId, composerId)}
-        onPublishRefused={() => closeComposer(sessionId, composerId)}
       />
     );
   } else if (detailQuery.isPending || (session?.composer === null && voc?.reporter_facing_status === 'received')) {

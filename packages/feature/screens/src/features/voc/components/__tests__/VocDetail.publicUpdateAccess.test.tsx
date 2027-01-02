@@ -1,6 +1,6 @@
 // The detail's Public Update is armed by the same access answer as the post-confirm dialog: the one about its VOC's Managed System (#5010).
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 vi.mock('@ap/ui', async (importActual) => ({
@@ -31,12 +31,15 @@ const ALLOW = () => Response.json({ state: 'approved', decision: { allow: true }
 const DENY = () => Response.json({ state: 'request_access', decision: { allow: false } });
 
 let client: QueryClient;
-let check: () => Response;
+let check: () => Response | Promise<Response>;
+/** What the check answers once a publish was refused. */
+let afterPublish: typeof check;
 let publishes: number;
 
 beforeEach(() => {
   client = createFeatureQueryClient();
   check = ALLOW;
+  afterPublish = DENY;
   publishes = 0;
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'http://localhost');
@@ -51,7 +54,7 @@ beforeEach(() => {
     if (url.pathname === `/vocs/${VOC}`) return Response.json(DETAIL);
     if (url.pathname === `/vocs/${VOC}/public-updates` && init?.method === 'POST') {
       publishes += 1;
-      check = DENY;
+      check = afterPublish;
       return problem(403, 'permission.denied');
     }
     return Response.json({ items: [], actors: [], teams: [], page: { has_more: false }, total: 0 });
@@ -104,5 +107,41 @@ it('asks for the access again when its own write is refused', async () => {
   await waitFor(() => expect(publishes).toBe(1));
   await waitFor(() => expect(client.getQueryData(['permission-check', 'voc.triage', MS])).toMatchObject({ state: 'request_access' }));
   expect(publish()).toBeDisabled();
+  expect(editor).toHaveValue(TEXT);
+});
+
+it('stays off after its own refused write until a check that started later answers', async () => {
+  const editor = await write();
+  await waitFor(() => expect(publish()).toBeEnabled());
+  let answer!: (response: Response) => void;
+  const held = new Promise<Response>((resolve) => { answer = resolve; });
+  afterPublish = () => held.then((response) => response.clone());
+  fireEvent.click(publish());
+  await waitFor(() => expect(publishes).toBe(1));
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  expect(publish()).toBeDisabled();
+  fireEvent.click(publish());
+  expect(publishes).toBe(1);
+  expect(editor).toBeInTheDocument();
+  expect(editor).toHaveValue(TEXT);
+  answer(ALLOW());
+  await waitFor(() => expect(publish()).toBeEnabled());
+});
+
+it('offers the failed check again beside Publish, also in the preview and after a refused write', async () => {
+  const editor = await write();
+  await waitFor(() => expect(publish()).toBeEnabled());
+  afterPublish = () => problem(503, 'internal.unexpected');
+  fireEvent.click(publish());
+  expect(await screen.findByText('분류 권한을 확인하지 못했습니다')).toBeInTheDocument();
+  expect(publish()).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: '미리보기' }));
+  const preview = within(await screen.findByRole('dialog'));
+  expect(preview.getByRole('button', { name: '답변 공개' })).toBeDisabled();
+  check = ALLOW;
+  await act(() => client.refetchQueries({ queryKey: ['permission-check', 'voc.triage', MS], exact: true }).then(() => undefined));
+  fireEvent.click(preview.getByRole('button', { name: '다시 확인' }));
+  await waitFor(() => expect(preview.getByRole('button', { name: '답변 공개' })).toBeEnabled());
+  expect(preview.queryByRole('button', { name: '다시 확인' })).toBeNull();
   expect(editor).toHaveValue(TEXT);
 });

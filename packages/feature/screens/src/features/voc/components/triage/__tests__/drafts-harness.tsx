@@ -53,11 +53,15 @@ export function mountDrafts(start: Address = 'A') {
     /** The workspace-wide question: `deny` makes the gate ask for the scope. */
     workspace: 'deny' as Access,
     queue: 'allow' as 'allow' | 'refuse',
+    session: 'allow' as 'allow' | 'fail',
     status: new Map<string, string>(),
     triaged: new Set<string>(),
   };
   const publishes: PublishRequest[] = [];
   const uploads: UploadRequest[] = [];
+  /** Permission reads without an answer. */
+  let heldReads: (() => void)[] = [];
+  const undos: (() => void)[] = [];
   const notifyError = vi.fn<(message: string) => void>();
   let publishSeq = 0;
   let setSearch!: (next: Record<string, string>) => void;
@@ -74,8 +78,12 @@ export function mountDrafts(start: Address = 'A') {
     linked_execution: { findingRef: null, taskRef: null }, conversation_timeline: [], conversation_page: { has_more: false },
     permission_decisions: {}, attachments: [],
   });
-  const answerCheck = (access: Access): Response | Promise<Response> => {
-    if (access === 'hold') return new Promise<Response>(() => undefined);
+  /** A held read is answered by `releaseReads`, with what the server says then. */
+  const hold = (ask: () => Response | Promise<Response>) =>
+    new Promise<Response>((resolve) => { heldReads.push(() => resolve(ask())); });
+  const answerCheck = (read: () => Access): Response | Promise<Response> => {
+    const access = read();
+    if (access === 'hold') return hold(() => answerCheck(read));
     if (access === 'fail') return problem(503, 'internal.unexpected');
     if (access === 'refuse') return problem(403, 'permission.denied');
     return Response.json(access === 'allow'
@@ -85,7 +93,8 @@ export function mountDrafts(start: Address = 'A') {
   /** One scope answer for both Systems: an outage or a refusal of either is that of the read. */
   const answerScope = (): Response | Promise<Response> => {
     const modes = [server.access[MS_A], server.access[MS_B]];
-    for (const mode of ['hold', 'refuse', 'fail'] as const) if (modes.includes(mode)) return answerCheck(mode);
+    if (modes.includes('hold')) return hold(answerScope);
+    for (const mode of ['refuse', 'fail'] as const) if (modes.includes(mode)) return answerCheck(() => mode);
     return Response.json({ scope: { kind: 'scoped', managed_system_ids: [MS_A, MS_B].filter((id) => server.access[id] === 'allow') } });
   };
 
@@ -94,13 +103,14 @@ export function mountDrafts(start: Address = 'A') {
     const method = (init?.method ?? 'GET').toUpperCase();
     const system = url.searchParams.get('managed_system_id');
     if (url.pathname === '/me') {
+      if (server.session === 'fail') return problem(503, 'internal.unexpected');
       return Response.json({
         actor: { id: server.actor, external_id: server.actor, email: 'a@x.test', display_name: server.actor.slice(-3), role_level: 'developer' },
         workspace_id: 'ws',
       });
     }
     if (url.pathname === '/me/permissions/check') {
-      return answerCheck(system === null ? server.workspace : server.access[system] ?? 'deny');
+      return answerCheck(() => (system === null ? server.workspace : server.access[system] ?? 'deny'));
     }
     if (url.pathname === '/me/permissions/scope') {
       return url.searchParams.get('capability') === 'voc.triage'
@@ -181,7 +191,10 @@ export function mountDrafts(start: Address = 'A') {
       useNavigate: () => (to) => set(Object.fromEntries(new URL(to, 'http://localhost').searchParams)),
       useHere: () => '/vocs?view=triage',
       useTitle: () => undefined,
-      notify: () => 'notice',
+      notify: ({ action, variant }) => {
+        if (variant === 'undo' && action) undos.push(action.onAction);
+        return `notice-${undos.length}`;
+      },
       dismiss: () => undefined,
       notifyError,
       notifySuccess: vi.fn(),
@@ -196,7 +209,7 @@ export function mountDrafts(start: Address = 'A') {
   const statusBox = () => within(within(dialog()).getByTestId('reporter-status-change-block')).getByRole('combobox');
 
   return {
-    client, server, publishes, uploads, notifyError, editor, publishButton, statusBox, settle,
+    client, server, publishes, uploads, undos, notifyError, editor, publishButton, statusBox, settle,
     async open(): Promise<HTMLTextAreaElement> {
       const confirm = await screen.findByRole('button', { name: /분류 확정/ });
       await waitFor(() => { if ((confirm as HTMLButtonElement).disabled) throw new Error('confirm is not ready'); });
@@ -242,6 +255,13 @@ export function mountDrafts(start: Address = 'A') {
       });
       await settle();
     },
+    async releaseReads() {
+      const reads = heldReads;
+      heldReads = [];
+      for (const answer of reads) answer();
+      await settle();
+    },
+    recheckButton: () => within(dialog()).queryByRole<HTMLButtonElement>('button', { name: '다시 확인' }),
     async rereadQueue() {
       await act(async () => { await client.refetchQueries({ queryKey: ['vocs', 'triage'], type: 'active' }); });
       await settle();

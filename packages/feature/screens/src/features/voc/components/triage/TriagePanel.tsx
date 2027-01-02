@@ -47,6 +47,7 @@ import {
 import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
 import type { TriagePanelDrafts } from '../../hooks/useTriagePanelState';
 import type { TriageOwnWrites } from '../../hooks/useTriageOwnWrites';
+import type { TriageInput } from '../../lib/triage-types';
 import { VocHeaderActions } from '../detail/DetailHeader';
 import { ClusterSectionReadOnly } from './ClusterSectionReadOnly';
 import { OwnerPicker } from './OwnerPicker';
@@ -83,9 +84,9 @@ export interface TriagePanelProps {
   onOptimisticRemove?: (vocId: string) => void;
   onOptimisticPostpone?: (vocId: string) => boolean | undefined;
   /** Called after a successful, non-undone confirm for a received VOC. */
-  onConfirmSuccess?: (voc: VocListItem, dismissUndo: () => void) => void;
+  onConfirmSuccess?: (voc: VocListItem, dismissUndo: () => void, confirmation: TriageInput) => void;
   /** Closes a matching Public Update editor before triage compensation starts. */
-  onUndoConfirm?: (vocId: string) => void;
+  onUndoConfirm?: (confirmation: TriageInput) => void;
   /** Count only successfully committed actions in the mounted screen session. */
   onProcessed?: (delta: 1 | -1) => void;
   /**

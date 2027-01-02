@@ -196,7 +196,7 @@ export function useVocDetailPanelController({
     ownerTeamName: voc.owner_team_id != null ? identity.teamName(voc.owner_team_id) : null,
     analyticsAreasById,
     canTriage,
-    publicUpdateBlocked: publicUpdateAccess !== 'allowed',
+    publicUpdateAccess,
     noFollowUpScope: `${vocId}:${voc.primary_managed_system_id}:${permissionManagedSystemId}:${canTriage}:${voc.follow_up?.can_record}:${voc.follow_up?.can_withdraw}`,
     linkedTask,
     requestTaskIsPending: requestTaskMutation.isPending,

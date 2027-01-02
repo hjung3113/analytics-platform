@@ -67,13 +67,12 @@ import {
   isForbiddenTransition,
   useReporterStatusTransitions,
 } from '../../hooks/useReporterStatusTransitions';
+import { type PublishAccess, recordPublishRefusal } from '../../hooks/usePublicUpdateAccess';
 import { useVocPublicUpdateMutation } from '../../hooks/useVocPublicUpdateMutation';
 import { vocConversationPrefixKey, vocDetailQueryKey } from '../../../../lib/cross-system/vocQueryKeys';
 import { mapUnknownError } from '../../../../lib/api/errorMapper';
 import type { MeResponse } from '../../../../lib/api/me';
-import { permissionScopeKey } from '../../../../lib/api/permission-reads';
 import { type ApiError, isPermissionDenied } from '../../../../lib/api/types';
-import { permissionCheckRootKey } from '../../../../lib/cross-system/usePermissionCheckBridge';
 import { REPORTER_STATUS_LABELS } from '../../../../lib/copy/reporter-status-labels';
 import { useHostSeam } from '../../../../lib/host/host-seam';
 import {
@@ -91,6 +90,7 @@ import { ComposerAttachmentDropzone } from './ComposerAttachmentDropzone';
 import { ComposerFooter } from './ComposerFooter';
 import { ComposerPublicPreview } from './ComposerPublicPreview';
 import { ReporterStatusChangeBlock } from './ReporterStatusChangeBlock';
+import { PublishAccessNotice } from './PublishAccessNotice';
 import { PublicUpdateToolbar } from './rich-toolbars/PublicUpdateToolbar';
 import { useComposerHold } from './useComposerHold';
 
@@ -131,9 +131,9 @@ export interface PublicUpdateComposerProps {
   discardGeneration?: number;
   /** Called when a confirmed route discard drops this standalone composer. */
   onRouteDiscard?: () => void;
-  /** The server refused this composer's own publish for lack of permission. */
-  onPublishRefused?: () => void;
-  /** Parent gate for writes: the access of this VOC (`usePublicUpdateAccess`) and, in triage, a fresh VOC version. */
+  /** The access of this VOC (`usePublicUpdateAccess`). Publish is off unless it is allowed, and a failed read says so beside it. */
+  access?: PublishAccess;
+  /** Parent gate for writes: in triage, a fresh VOC version. */
   submissionBlocked?: boolean;
 }
 
@@ -177,7 +177,7 @@ export function PublicUpdateComposer({
   onHeldChange,
   discardGeneration = 0,
   onRouteDiscard,
-  onPublishRefused,
+  access,
   submissionBlocked = false,
   initialDraftDoc,
   initialNextStatus,
@@ -213,7 +213,7 @@ export function PublicUpdateComposer({
     status: voc.reporter_facing_status,
     updatedAt: voc.updated_at,
   });
-  const sentVocIdRef = useRef<string | null>(null);
+  const sentToRef = useRef<{ vocId: string; managedSystemId: string; actorId: string | undefined } | null>(null);
   useLayoutEffect(() => {
     latestVocRef.current = {
       id: voc.id,
@@ -361,7 +361,7 @@ export function PublicUpdateComposer({
       submitInFlightRef.current = false;
       draftRevision.markSucceeded(vars.idempotencyKey);
       const sameGeneration = draftRevision.isSentGenerationCurrent();
-      const sentVocId = sentVocIdRef.current;
+      const sentVocId = sentToRef.current?.vocId ?? null;
       const latestVoc = latestVocRef.current;
       const sameVoc = sentVocId !== null && sentVocId === latestVoc.id;
       const receiptStatus =
@@ -410,10 +410,8 @@ export function PublicUpdateComposer({
       if (getComposerErrorTone(error.code) == null) {
         notifyError(mapUnknownError(error).message);
       }
-      if (isPermissionDenied(error)) {
-        void queryClient.invalidateQueries({ queryKey: permissionCheckRootKey });
-        void queryClient.invalidateQueries({ queryKey: permissionScopeKey });
-        onPublishRefused?.();
+      if (isPermissionDenied(error) && sentToRef.current !== null) {
+        recordPublishRefusal(queryClient, sentToRef.current.actorId, sentToRef.current.managedSystemId);
       }
     },
   });
@@ -425,6 +423,7 @@ export function PublicUpdateComposer({
   const isTransitionBlocked = isForbiddenSelected && !draftRevision.hasUnknownOutcome;
   const isSubmitBlocked =
     submissionBlocked ||
+    (access !== undefined && access.state !== 'allowed') ||
     isEmpty ||
     mutation.isPending ||
     isGateBlocked ||
@@ -437,7 +436,7 @@ export function PublicUpdateComposer({
     submitInFlightRef.current = true;
     setHasStartedSend(true);
     onSendingChange?.(true);
-    sentVocIdRef.current = voc.id;
+    sentToRef.current = { vocId: voc.id, managedSystemId: voc.primary_managed_system_id, actorId: me?.actor.id };
     const snapshot = {
       body: draftDoc,
       status: nextStatus,
@@ -568,6 +567,8 @@ export function PublicUpdateComposer({
         </div>
       )}
 
+      {access?.failure && <PublishAccessNotice failure={access.failure} />}
+
       {/* ComposerFooter — shared across all three composer surfaces */}
       <ComposerFooter
         submitLabel="답변 공개"
@@ -592,6 +593,7 @@ export function PublicUpdateComposer({
           nextStatus={nextStatus}
           draftDoc={draftDoc}
         />
+        {access?.failure && <PublishAccessNotice failure={access.failure} />}
         <div className="flex justify-end gap-2 border-t border-border-subtle pt-3">
           <Button type="button" variant="secondary" size="sm" onClick={() => setPreviewOpen(false)}>
             이어서 편집

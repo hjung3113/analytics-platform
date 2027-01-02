@@ -1,5 +1,5 @@
 // A post-confirm answer is published, kept or closed by one access answer: the one about its own VOC's Managed System (#5010).
-import { screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@ap/ui', async (importActual) => ({
@@ -7,6 +7,7 @@ vi.mock('@ap/ui', async (importActual) => ({
   RichEditor: (await import('./textarea-editor')).TextareaEditor,
 }));
 
+import { REPORTER_STATUS_LABELS } from '../../../../../lib/copy/reporter-status-labels';
 import { ACTOR_2, type Address, type Drafts, MS_A, MS_B, mountDrafts, VOCS_A } from './drafts-harness';
 
 const TEXT = '작성 중인 답변';
@@ -78,12 +79,107 @@ describe('the access of the draft is that of its own VOC', () => {
     expect(await screen.findByRole('heading', { name: '분류', level: 2 })).toBeInTheDocument();
   });
 
+  it('opens the next draft after a refused write once a confirmation of that System is accepted, without an old refusal in the way', async () => {
+    await write();
+    await drafts.press();
+    drafts.server.access[MS_A] = 'hold';
+    await drafts.publishes[0]?.answer('refuse');
+    expect(drafts.editor()).toBeNull();
+    drafts.server.access[MS_A] = 'allow';
+    await drafts.rereadAccess();
+    expect(await drafts.open()).toBeInTheDocument();
+    await waitFor(() => expect(drafts.publishButton()).toBeEnabled());
+  });
+
+  it.each(['A', 'all'] as const)('says why Publish is off after a failed check and asks that read again (address %s)', async (address) => {
+    const editor = await write(address);
+    await drafts.pickStatus(REPORTER_STATUS_LABELS.progress);
+    await drafts.attach();
+    await drafts.uploads[0]?.answer('10000000-0000-4000-8000-000000000701');
+    expect(drafts.recheckButton()).toBeNull();
+    drafts.server.access[MS_A] = 'fail';
+    await drafts.rereadAccess();
+    const dialog = within(screen.getByTestId('triage-public-update-dialog'));
+    expect(dialog.getByRole('alert')).toHaveTextContent('분류 권한을 확인하지 못했습니다');
+    expect(drafts.publishButton()).toBeDisabled();
+
+    const asked = () => vi.mocked(fetch).mock.calls.map(([url]) => String(url)).filter((url) => url.includes('/me/permissions/'));
+    const before = asked().length;
+    drafts.server.access[MS_A] = 'hold';
+    const button = drafts.recheckButton();
+    act(() => button?.focus());
+    fireEvent.click(button as HTMLButtonElement);
+    await drafts.settle();
+    fireEvent.click(button as HTMLButtonElement);
+    await drafts.settle();
+    expect(asked().slice(before)).toEqual([expect.stringContaining(address === 'A' ? `managed_system_id=${MS_A}` : '/scope?capability=voc.triage')]);
+    expect(dialog.queryByRole('alert')).toBeNull();
+    expect(button).toHaveFocus();
+    expect(drafts.publishButton()).toBeDisabled();
+
+    drafts.server.access[MS_A] = 'allow';
+    await drafts.releaseReads();
+    await waitFor(() => expect(drafts.publishButton()).toBeEnabled());
+    expect(drafts.recheckButton()).toBeNull();
+    expect(screen.getByTestId('triage-public-update-dialog')).toHaveFocus();
+    expect(drafts.editor()).toBe(editor);
+    await drafts.press();
+    expect(drafts.publishes[0]).toMatchObject({ text: TEXT, status: 'progress', attachmentIds: ['10000000-0000-4000-8000-000000000701'] });
+  });
+
+  it('shows no failure while the first check of the scope only waits', async () => {
+    await write();
+    drafts.server.access[MS_A] = 'hold';
+    await drafts.go('all');
+    expect(drafts.publishButton()).toBeDisabled();
+    expect(drafts.recheckButton()).toBeNull();
+    drafts.server.access[MS_A] = 'allow';
+    await drafts.releaseReads();
+    await waitFor(() => expect(drafts.publishButton()).toBeEnabled());
+  });
+
+  it('says so when the session read behind the answer failed, and asks that read again', async () => {
+    const editor = await write();
+    drafts.server.session = 'fail';
+    await act(async () => { await drafts.client.refetchQueries({ queryKey: ['me'], exact: true }); });
+    await waitFor(() => expect(drafts.publishButton()).toBeDisabled());
+    drafts.server.session = 'allow';
+    fireEvent.click(drafts.recheckButton() as HTMLButtonElement);
+    await waitFor(() => expect(drafts.publishButton()).toBeEnabled());
+    expect(drafts.editor()).toBe(editor);
+  });
+
   it('keeps the draft when its write fails without a verdict', async () => {
     const editor = await write();
     await drafts.press();
     await drafts.publishes[0]?.answer('fail');
     expect(drafts.editor()).toBe(editor);
     expect(editor).toHaveValue(TEXT);
+  });
+});
+
+describe('an Undo belongs to its confirmation', () => {
+  it('leaves a newer draft of the same VOC to its own Undo', async () => {
+    drafts = mountDrafts();
+    await drafts.open();
+    await drafts.discard();
+    // The VOC comes back to the queue, and another visit of the queue has a panel of its own.
+    await drafts.go('B');
+    drafts.server.triaged.clear();
+    await drafts.go('A');
+    await drafts.rereadQueue();
+    fireEvent.click((await screen.findAllByText('VOC 101'))[0] as HTMLElement);
+    const editor = await drafts.open();
+    drafts.type(TEXT);
+    expect(drafts.undos).toHaveLength(2);
+    act(() => drafts.undos[0]?.());
+    await drafts.settle();
+    expect(drafts.editor()).toBe(editor);
+    expect(editor).toHaveValue(TEXT);
+    await drafts.press();
+    expect(drafts.publishes[0]?.vocId).toBe(VOCS_A[0]);
+    act(() => drafts.undos[1]?.());
+    await waitFor(() => expect(drafts.editor()).toBeNull());
   });
 });
 
