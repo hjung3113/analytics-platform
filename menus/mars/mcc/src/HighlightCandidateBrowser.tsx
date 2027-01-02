@@ -386,10 +386,13 @@ export function HighlightCandidateBrowser({
     const surface = surfaceRef.current;
     const start = resultsStart.current;
     if (!surface || !start) return;
-    // Align the results below the sticky controls, then reveal the strip and first row in the body.
+    // Align the results below the sticky controls, then reveal the first row in the body.
     surface.scrollTop += start.getBoundingClientRect().top
       - surface.getBoundingClientRect().top - surface.clientTop - SEARCH_BLOCK_HEIGHT_PX;
     start.scrollIntoView?.({ block: 'nearest' });
+    // In a short window the strip scrolls with the list; a move by arrow key keeps the focused kind in sight.
+    const focused = surface.ownerDocument.activeElement;
+    if (focused?.getAttribute('role') === 'radio' && surface.contains(focused)) focused.scrollIntoView?.({ block: 'nearest' });
   };
 
   useLayoutEffect(() => {
@@ -464,14 +467,14 @@ export function HighlightCandidateBrowser({
   // over both lists. Its content column supplies their space in the normal flow.
   // A classic scrollbar can use 8 px of the picker's right inset, leaving 4 px for the search focus ring.
   return <div className="grid w-[min(100cqi,calc(100%+8px))] grid-cols-1">
-    <div className="sticky top-0 z-20 h-11 self-start bg-surface-card px-3 pt-2 [grid-area:1/1]">
+    <div className="mcc-highlight-sticky sticky top-0 z-20 h-11 self-start bg-surface-card px-3 pt-2 [grid-area:1/1]">
       {search}
     </div>
     {!model.isMultiPaste && (
       <div className="pointer-events-none z-10 px-3 [grid-area:1/1]"
         // eslint-disable-next-line shadcn/no-inline-styles -- the strip starts after the chosen names and is reachable deep within them
         style={{ paddingTop: SEARCH_BLOCK_HEIGHT_PX + 1 + (pastFirstPage ? 0 : chosenHeight) }}>
-        <div data-highlight-kinds="" className="@container/kinds pointer-events-auto sticky top-11 mx-px flex h-10 items-center border-b border-border-subtle bg-surface-card px-1">
+        <div data-highlight-kinds="" className="mcc-highlight-sticky @container/kinds pointer-events-auto sticky top-11 mx-px flex h-10 items-center border-b border-border-subtle bg-surface-card px-1">
           <ToggleGroup
             type="single" size="sm" appearance="filter" aria-label={m('highlightKindGroup')}
             value={model.effectiveKind} onValueChange={chooseKind}

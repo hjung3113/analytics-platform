@@ -8,8 +8,29 @@
   --mcc-highlight-5: 30 210 150;
 }
 
+.mcc-highlight-body {
+  container: mcc-highlight-body / size;
+}
+
 /* Keep search, kinds, and one result above the gap and a chosen row. */
 .mcc-highlight-picker {
   min-height: 114px;
   max-height: min(var(--mcc-picker-opening), calc(100% - 41px));
+}
+
+/* Too short for these minimums: search and kinds scroll with their list, so the picker needs only the search box and a chosen row stays in sight. */
+@container mcc-highlight-body (height < 155px) {
+  .mcc-highlight-picker {
+    min-height: 47px;
+    scroll-padding-top: 0;
+  }
+
+  .mcc-highlight-sticky {
+    position: relative;
+    top: 0;
+  }
+
+  .mcc-highlight-picker [role="option"] {
+    scroll-margin-top: 0;
+  }
 }

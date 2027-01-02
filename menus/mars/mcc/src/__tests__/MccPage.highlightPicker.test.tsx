@@ -458,6 +458,31 @@ describe('MCC name picker (#4922)', () => {
     expect(reveal).toHaveBeenCalledTimes(1);
   });
 
+  it('reveals the option the search box points at when the body shrinks', async () => {
+    const observers = new Map<Element, ResizeObserverCallback>();
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private callback: ResizeObserverCallback) {}
+      observe(target: Element) { observers.set(target, this.callback); }
+      unobserve() {}
+      disconnect() {}
+    });
+    const body = renderHighlightWindow(420, 4);
+    const search = searchInput()!;
+    act(() => search.focus());
+    key(search, 'ArrowDown');
+    const option = document.getElementById(search.getAttribute('aria-activedescendant') ?? '')!;
+    expect(option.getAttribute('role')).toBe('option');
+    const revealOption = vi.fn();
+    const revealSearch = vi.fn();
+    option.scrollIntoView = revealOption;
+    search.scrollIntoView = revealSearch;
+    Object.defineProperty(body, 'clientHeight', { value: 150 });
+    act(() => { observers.get(body)?.([], {} as ResizeObserver); });
+    expect(document.activeElement === search).toBe(true);
+    expect(revealOption).toHaveBeenCalledExactlyOnceWith({ block: 'nearest' });
+    expect(revealSearch).not.toHaveBeenCalled();
+  });
+
   it('keeps the picker above the selected names and offers undo in the window', async () => {
     load(defaultQuery());
     await wait(() => expect(drawn()).toBe(true));

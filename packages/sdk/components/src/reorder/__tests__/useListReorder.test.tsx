@@ -501,6 +501,17 @@ describe('useListReorder', () => {
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'up b' }));
   });
 
+  it('keeps the moved row in sight when a move by key leaves the focus on it (#4694)', () => {
+    render(<ReorderHarness />);
+    const checkB = screen.getByRole('checkbox', { name: 'check b' });
+    const reveal = vi.fn();
+    checkB.scrollIntoView = reveal;
+    checkB.focus();
+    fireEvent.keyDown(checkB, { key: 'ArrowUp', altKey: true });
+    expect(document.activeElement).toBe(checkB);
+    expect(reveal).toHaveBeenCalledExactlyOnceWith({ block: 'nearest' });
+  });
+
   it('moves up and down by Alt+ArrowUp / Alt+ArrowDown with focus retention and ignores text inputs', () => {
     const onMove = vi.fn();
     render(<ReorderHarness onMoveSpy={onMove} withTextInput />);

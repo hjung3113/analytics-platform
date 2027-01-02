@@ -332,6 +332,10 @@ export function useListReorder({ ids, onMove, animate = false }: ListReorderOpti
     idsRef.current = ids;
     onMoveRef.current = onMove;
 
+    // A row that moves under its own focus gets no scroll from the browser. Ask before the animation below draws the row at its old place.
+    const plan = focusPlan.current;
+    if (idsChanged && plan?.held && plan.node.ownerDocument.activeElement === plan.node) plan.node.scrollIntoView?.({ block: 'nearest' });
+
     if (activeDragIds.current !== null && !sameIds(activeDragIds.current, ids)) {
       inCommitRef.current = true;
       stop();

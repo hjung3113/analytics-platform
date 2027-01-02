@@ -187,12 +187,14 @@ export function HighlightWindow(props: HighlightWindowProps) {
     const body = bodyRef.current;
     if (!body) return;
     let { clientWidth, clientHeight } = body;
-    // A smaller viewport can clip an already focused control without firing focus again.
+    // A smaller viewport can clip what the keyboard is on without firing focus again: the focused control, or the option the search box points at.
     const observer = new ResizeObserver(() => {
       if (body.clientWidth === clientWidth && body.clientHeight === clientHeight) return;
       ({ clientWidth, clientHeight } = body);
-      const target = body.ownerDocument.activeElement;
-      if (target instanceof HTMLElement && body.contains(target)) target.scrollIntoView?.({ block: 'nearest' });
+      const focused = body.ownerDocument.activeElement;
+      if (!focused || !body.contains(focused)) return;
+      const option = body.ownerDocument.getElementById(focused.getAttribute('aria-activedescendant') ?? '');
+      (option ?? focused).scrollIntoView?.({ block: 'nearest' });
     });
     observer.observe(body);
     return () => observer.disconnect();
@@ -588,7 +590,7 @@ export function HighlightWindow(props: HighlightWindowProps) {
     >
       <div className="flex h-full min-h-0 flex-col">
         <section ref={bodyRef} aria-label={m('highlightPanelLabel')}
-          className={cn('flex min-h-0 flex-1 flex-col @container', SCROLL_PANE)}>
+          className={cn('mcc-highlight-body flex min-h-0 flex-1 flex-col', SCROLL_PANE)}>
           <div
             ref={pickerSurfaceRef}
             tabIndex={pickerFocusHome.tabIndex}
