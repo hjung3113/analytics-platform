@@ -120,7 +120,7 @@ export function TabStrip({ ref, sheets, entryId, onScreen, names, marks, flash, 
           <span className={cn('flex shrink-0',
             !menuOpen && 'pointer-events-none opacity-0 group-hover/tab:pointer-events-auto group-hover/tab:opacity-100 group-focus-within/tab:pointer-events-auto group-focus-within/tab:opacity-100',
             id === stopId && '[@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100')}>
-            <Button type="button" variant="ghost" size="icon-xs" tabIndex={focusedCard === id ? 0 : -1}
+            <Button type="button" variant="ghost" size="icon-xs" data-tab-menu={id} tabIndex={focusedCard === id ? 0 : -1}
               aria-label={text.menuOf(name?.full ?? '')} title={text.menuOf(name?.full ?? '')} aria-haspopup="menu" aria-expanded={menuOpen}
               onClick={event => { if (menuOpen) setMenuAt(null); else openAtButton(event.currentTarget); }}
               onContextMenu={event => {
@@ -142,8 +142,8 @@ export function TabStrip({ ref, sheets, entryId, onScreen, names, marks, flash, 
     <DropdownMenu modal={false} open={menuSheet !== null} onOpenChange={open => { if (!open) setMenuAt(null); }}>
       <DropdownMenuTrigger asChild><span aria-hidden className="pointer-events-none fixed left-(--tab-menu-x) top-(--tab-menu-y) size-0" style={{ '--tab-menu-x': `${menuAt?.x ?? 0}px`, '--tab-menu-y': `${menuAt?.y ?? 0}px` } as CSSProperties} /></DropdownMenuTrigger>
       {menuSheet && <DropdownMenuContent align="start" aria-labelledby={undefined} aria-label={text.menuOf(names.get(menuSheet.id)?.full ?? '')}
-        // The button that opened the menu closes it itself: its press and its focus are not outside.
-        onInteractOutside={event => { if (menuAt?.button?.contains(event.target as Node)) event.preventDefault(); }}
+        // The button of this tab closes the menu itself, however it was opened: its press and its focus are not outside.
+        onInteractOutside={event => { if ((event.target as Element).closest('[data-tab-menu]')?.getAttribute('data-tab-menu') === menuSheet.id) event.preventDefault(); }}
         // The key that opened the menu can send its `contextmenu` here, where focus is by then.
         onContextMenu={event => { event.preventDefault(); }}
         onCloseAutoFocus={event => {

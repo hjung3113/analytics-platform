@@ -38,6 +38,20 @@ describe('TabStrip context menu focus (#5024)', () => {
     }
   });
 
+  it.each(['a right click', 'Shift+F10'])('closes a tab menu opened by %s with one press of its button (#4694)', async how => {
+    const user = userEvent.setup();
+    await start('/mars/a?v=1');
+    await open('b');
+    if (how === 'a right click') fireEvent.contextMenu(card('메뉴 b'));
+    else { act(() => card('메뉴 b').focus()); fireEvent.keyDown(card('메뉴 b'), { key: 'F10', shiftKey: true }); }
+    await screen.findByRole('menu');
+    const button = screen.getByRole('button', { name: /^메뉴 b .* 탭 메뉴$/, hidden: true });
+    await user.click(button);
+    await settle();
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+  });
+
   it('has a Tab stop at once when the card with the focus is closed, before the focus is handed on', async () => {
     await start('/mars/a?v=1');
     await open('b');

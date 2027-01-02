@@ -479,10 +479,13 @@ describe('apply conditions across tab panes with real PlatformProvider (#4523)',
           const mainHasMore = !!within(screen.getByRole('main')).queryByRole('button', { name: '더보기' });
           // While a scoped main page is still validating, its overflow trigger is withheld; open the side pane's menu instead.
           const pane = wantMain && mainHasMore ? MAIN_PANE : sid ?? MAIN_PANE;
-          const container = pane === MAIN_PANE ? screen.getByRole('main') : document.getElementById(`platform-side-${pane}`);
-          if (!container) return;
           // The main page shows no ⋯ while its Scope is checked; a side always gets one, once its code is there.
           if (pane === MAIN_PANE && !mainHasMore) return;
+          const container = pane === MAIN_PANE ? screen.getByRole('main') : await waitFor(() => {
+            const side = document.getElementById(`platform-side-${pane}`);
+            expect(side).not.toBeNull();
+            return side!;
+          });
           const more = await within(container).findByRole('button', { name: '더보기' });
           await act(async () => { fireEvent.click(more); });
           activeRow = await screen.findByRole('button', { name: '이 조건을 모든 칸에 적용' });
