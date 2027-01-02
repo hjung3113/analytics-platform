@@ -35,8 +35,8 @@ export function useResponsibilityIdentityNames(actorId: string | null, teamIds: 
     queryFn: ({ signal }) =>
       resolveActors({ actorIds: actorId ? [actorId] : [], teamIds: [...teamIds] }, signal),
     staleTime: 60_000,
-    // Names are found by id, so a known name stays while a changed set of ids is read.
-    placeholderData: (previous) => previous,
+    // A team name is found by id, so a known one stays while a changed set of ids is read. A person is always read again: a failed read withdraws the name.
+    placeholderData: (previous) => previous && { ...previous, actors: [] },
   });
   return {
     actorName: (id: string) => {
