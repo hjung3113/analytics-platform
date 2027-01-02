@@ -15,7 +15,6 @@ import { SummaryPermissionBody } from '../detail/SummaryPermissionView';
 import { VOC_LIST_LOAD_ERROR_LABELS } from '../../../../lib/copy/voc';
 import { type VocDetailResult, useVocDetail } from '../../../../lib/cross-system/useVocDetail';
 import { withdrawsRecord } from '../../../../lib/query/refused-read';
-import { useQueryReadResult } from '../../../../lib/query/use-read';
 import type { ReadOutcome } from '../../../../lib/query/useReadOutcome';
 import { vocDetailQueryKey } from '../../../../lib/cross-system/vocQueryKeys';
 import type { MeResponse } from '../../../../lib/api/me';
