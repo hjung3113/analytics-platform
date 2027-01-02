@@ -93,17 +93,19 @@ const reread = () => act(async () => {
   await new Promise((resolve) => setTimeout(resolve, 5));
 });
 
-it.each([['excludes the System', DENY], ['fails', () => problem(503, 'internal.unexpected')]])(
-  'turns Publish off and keeps the text when the check %s', async (_name, answer) => {
+it.each([['excludes the System', DENY, /권한이 없어/], ['fails', () => problem(503, 'internal.unexpected'), /확인하지 못했습니다/]])(
+  'turns Publish off, says why and keeps the text when the check %s', async (_name, answer, reason) => {
     const editor = await write();
     await waitFor(() => expect(publish()).toBeEnabled());
     check = answer;
     await reread();
     expect(publish()).toBeDisabled();
+    expect(screen.getByText(reason)).toBeVisible();
     expect(editor).toHaveValue(TEXT);
     check = ALLOW;
     await reread();
     await waitFor(() => expect(publish()).toBeEnabled());
+    expect(screen.queryByText(reason)).toBeNull();
   },
 );
 

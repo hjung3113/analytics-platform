@@ -571,7 +571,7 @@ export function PublicUpdateComposer({
         </div>
       )}
 
-      {access?.failure && <PublishAccessNotice failure={access.failure} />}
+      {access && <PublishAccessNotice access={access} />}
 
       {/* ComposerFooter — shared across all three composer surfaces */}
       <ComposerFooter
@@ -597,7 +597,7 @@ export function PublicUpdateComposer({
           nextStatus={nextStatus}
           draftDoc={draftDoc}
         />
-        {access?.failure && <PublishAccessNotice failure={access.failure} />}
+        {access && <PublishAccessNotice access={access} />}
         <div className="flex justify-end gap-2 border-t border-border-subtle pt-3">
           <Button type="button" variant="secondary" size="sm" onClick={() => setPreviewOpen(false)}>
             이어서 편집
