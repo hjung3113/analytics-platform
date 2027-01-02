@@ -183,10 +183,53 @@ describe('home improvement assignments (#1328 e2)', () => {
       }
       return reply(2);
     });
-    await screen.findByRole('alert');
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('요청이 너무 많습니다. 10초 후 다시 시도해 주세요.');
     const retry = await screen.findByRole('button', { name: '다시 시도' });
     fireEvent.click(retry);
     expect(await screen.findByRole('link', { name: /담당 개선 아이템 2건/ })).toBeTruthy();
+  });
+
+  it.each([false, true])('keeps one focused Retry through partial settlement (offline=%s)', async offline => {
+    let settleSlow!: (value: ApiResponse<unknown>) => void;
+    const slow = new Promise<ApiResponse<unknown>>(resolve => { settleSlow = resolve; });
+    const sent = { assigned: 0, waiting: 0 };
+    mount(async request => {
+      const counter = (request.params as ListParams).filters?.some(f => f.id === 'status' && f.op === 'in') ? 'waiting' : 'assigned';
+      if (++sent[counter] === 1) return { ...reply(0), outcome: 'error', data: null };
+      return counter === 'waiting' ? slow : reply(2);
+    });
+    const retry = await screen.findByRole('button', { name: '다시 시도' });
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    try {
+      if (offline) act(() => { window.dispatchEvent(new Event('offline')); });
+      retry.focus();
+      await act(async () => retry.click());
+      if (offline) {
+        expect(sent).toEqual({ assigned: 1, waiting: 1 });
+        expect(screen.queryByRole('button', { name: '다시 시도' }) === retry).toBe(true);
+        expect(document.activeElement === retry).toBe(true);
+        await act(async () => { window.dispatchEvent(new Event('online')); });
+      }
+      // The fast count has answered, but the query observers have not delivered their updates.
+      retry.click();
+      expect(sent).toEqual({ assigned: 2, waiting: 2 });
+      expect(retry.getAttribute('aria-busy')).toBe('true');
+      expect(retry.getAttribute('aria-disabled')).toBe('true');
+      expect(document.activeElement === retry).toBe(true);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      expect(screen.queryByRole('button', { name: '다시 시도' }) === retry).toBe(true);
+      expect(retry.getAttribute('aria-busy')).toBe('true');
+      await act(async () => {
+        settleSlow(reply(0));
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(screen.queryByRole('button', { name: '다시 시도' }) === null).toBe(true);
+    } finally {
+      settleSlow(reply(0));
+      vi.useRealTimers();
+      if (offline) act(() => { window.dispatchEvent(new Event('online')); });
+    }
   });
 
   it('keeps the same busy, focusable Retry button without sending twice while held (#4694 C3)', async () => {

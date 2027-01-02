@@ -10,10 +10,11 @@
 // 5. Denial card or reporter layout only when every source is refused, or the scope check says denied for an otherwise empty panel.
 
 export type WorkSourceOutcome = 'pending' | 'failed' | 'refused' | 'answered';
+type RetryRead = () => unknown;
 
 export type WorkFailedRead = {
   id: string;
-  retry?: (() => void) | undefined;
+  retry?: RetryRead | undefined;
 };
 
 export type WorkSource<TRow = unknown> =
@@ -39,7 +40,7 @@ export type WorkPrerequisiteInput = {
   /** True while the prerequisite holds an approved/valid cached answer (including during a transient refresh failure). */
   approved: boolean;
   errorMessage?: string | undefined;
-  retry?: (() => void) | undefined;
+  retry?: RetryRead | undefined;
 };
 
 export type WorkSourceInput<TRow> = {
@@ -50,7 +51,7 @@ export type WorkSourceInput<TRow> = {
   failed: boolean;
   refused: boolean;
   errorMessage?: string | undefined;
-  retry?: (() => void) | undefined;
+  retry?: RetryRead | undefined;
   prerequisite?: WorkPrerequisiteInput | undefined;
 };
 
@@ -61,7 +62,7 @@ export type WorkScopeCheck =
 export type WorkPanelFailure = {
   messages: readonly string[];
   failedIds: readonly string[];
-  canRetry: boolean;
+  retryReads: readonly RetryRead[];
   retry: () => void;
 };
 
@@ -190,13 +191,13 @@ export function joinWorkSources<TRow>(
   let failure: WorkPanelFailure | null = null;
   if (failedReads.size > 0) {
     const readList = [...failedReads.values()];
-    const canRetry = readList.some((read) => read.retry !== undefined);
+    const retryReads = readList.flatMap(read => read.retry ? [read.retry] : []);
     failure = {
       messages,
       failedIds: [...failedReads.keys()],
-      canRetry,
+      retryReads,
       retry: () => {
-        for (const read of readList) read.retry?.();
+        for (const retry of retryReads) void retry();
       },
     };
   }

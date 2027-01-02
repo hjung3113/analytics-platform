@@ -13,7 +13,7 @@ import { PermissionGate } from '../../../admin/permissions/permission-gate';
 import { permissionRequestsReviewKey } from '../../../admin/permissions/useDecidePermissionRequest';
 import { NAV_COUNTS_QUERY_KEY } from '../../../../lib/query/navCounts';
 import { type HostLinkProps, type HostSeam, HostSeamProvider } from '../../../../lib/host/host-seam';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HomeTodoPanel } from '../HomeTodoPanel';
@@ -1301,5 +1301,70 @@ describe('HomeTodoPanel joined rendering and closed-gate retry (#4694 C8, C10)',
     const retry = await screen.findByRole('button', { name: '다시 시도' });
     fireEvent.click(retry);
     expect(await screen.findByRole('link', { name: /설문 1/ })).toBeTruthy();
+  });
+
+  it.each([false, true])('keeps Retry focused from the first failed read through settlement (offline=%s)', async offline => {
+    answers.surveys = 'fail';
+    mount(new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnReconnect: false } } }));
+    const retry = await screen.findByRole('button', { name: '다시 시도' });
+    const read = held();
+    answers.surveys = read.promise;
+    const sends = () => urls.filter(({ url }) => url.includes('/me/answerable-surveys')).length;
+    if (offline) act(() => onlineManager.setOnline(false));
+    try {
+      retry.focus();
+      fireEvent.click(retry);
+      await waitFor(() => {
+        expect(screen.queryByRole('button', { name: '다시 시도' }) === retry).toBe(true);
+        expect(retry).toHaveAttribute('aria-busy', 'true');
+        expect(retry).toHaveAttribute('aria-disabled', 'true');
+      });
+      expect(document.activeElement === retry).toBe(true);
+      fireEvent.click(retry);
+      expect(sends()).toBe(offline ? 1 : 2);
+      if (offline) act(() => onlineManager.setOnline(true));
+      await waitFor(() => expect(sends()).toBe(2));
+      expect(document.activeElement === retry).toBe(true);
+      await act(async () => read.resolve(surveysOf(1)));
+      await screen.findByRole('link', { name: /설문 1/ });
+      expect(screen.queryByRole('button', { name: '다시 시도' }) === null).toBe(true);
+      expect(sends()).toBe(2);
+    } finally {
+      act(() => onlineManager.setOnline(true));
+    }
+  });
+
+  it('rejects a second press after one read settles ahead of observer delivery', async () => {
+    answers.surveys = 'fail';
+    answers.notifications = 'fail';
+    const { client } = mount();
+    await settleQueries(client);
+    const retry = await screen.findByRole('button', { name: '다시 시도' });
+    const slow = held();
+    answers.surveys = surveysOf(1);
+    answers.notifications = slow.promise;
+    const sends = (path: string) => urls.filter(({ url }) => url.includes(path)).length;
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    try {
+      retry.focus();
+      await act(async () => retry.click());
+      expect(client.isFetching()).toBe(1);
+      retry.click();
+      expect(sends('/me/answerable-surveys')).toBe(2);
+      expect(sends('/notifications')).toBe(2);
+      expect(retry).toHaveAttribute('aria-busy', 'true');
+      expect(document.activeElement === retry).toBe(true);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      expect(screen.queryByRole('button', { name: '다시 시도' }) === retry).toBe(true);
+      expect(retry).toHaveAttribute('aria-busy', 'true');
+      await act(async () => {
+        slow.resolve(empty().notifications);
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(screen.queryByRole('button', { name: '다시 시도' }) === null).toBe(true);
+    } finally {
+      slow.resolve(empty().notifications);
+      vi.useRealTimers();
+    }
   });
 });

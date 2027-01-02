@@ -1,6 +1,6 @@
 import { useMessages, type HomeTodoSlot, type HomeTodoState, type MenuEntry, type PageProps, PlatformLink, useI18n, useMenuQuery, usePlatform, useRecentLinks } from '@ap/kernel';
 import { HOME_MESSAGES } from '../messages';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Clock3, Megaphone, Star, X } from 'lucide-react';
 import { groupHomeSpaces, type HomeLauncherGroup, type HomeLauncherSpaceNames } from '../launcher-groups';
 import { noticesEndpoint } from '../endpoints';
@@ -159,6 +159,12 @@ export function summarizeHomeTodoState(states: readonly HomeTodoState[], settled
   return { allNone, anyReading, anyShown, showEmpty, showSkeleton, showCheckingEmpty };
 }
 
+type Publication = {
+  Todo: HomeTodoSlot['sources'][number]['Todo'];
+  mount: object;
+  word: HomeTodoState;
+};
+
 function SourceSlot({
   id,
   Todo,
@@ -167,11 +173,18 @@ function SourceSlot({
 }: {
   id: string;
   Todo: HomeTodoSlot['sources'][number]['Todo'];
-  onReport: (id: string, state: HomeTodoState) => void;
-  onUnmount: (id: string) => void;
+  onReport: (id: string, publication: Publication) => void;
+  onUnmount: (id: string, mount: object) => void;
 }) {
-  const onState = useCallback((state: HomeTodoState) => onReport(id, state), [id, onReport]);
-  useEffect(() => () => onUnmount(id), [id, onUnmount]);
+  const [publication, setPublication] = useState<Publication>(() => ({ Todo, mount: {}, word: 'reading' }));
+  if (publication.Todo !== Todo) setPublication({ Todo, mount: {}, word: 'reading' });
+  const { mount } = publication;
+  // A publisher writes to its own mount. Only the slot's committed state can reach Home.
+  const onState = useCallback((word: HomeTodoState) => {
+    setPublication(current => current.mount === mount && current.word !== word ? { ...current, word } : current);
+  }, [mount]);
+  useLayoutEffect(() => () => onUnmount(id, mount), [id, mount, onUnmount]);
+  useLayoutEffect(() => { onReport(id, publication); }, [id, onReport, publication]);
   return <Todo onState={onState} />;
 }
 
@@ -180,22 +193,25 @@ function HomeWork({ sources }: { sources: HomeTodoSlot['sources'] }) {
   const titleId = useId();
   // The panel outlives every row and button the publishers draw, so it keeps the focus of one that leaves.
   const focusHome = useFocusHome<HTMLElement>();
-  const [states, setStates] = useState<Readonly<Record<string, HomeTodoState>>>({});
+  const [states, setStates] = useState<ReadonlyMap<string, Publication>>(() => new Map());
   const [settled, setSettled] = useState(false);
 
-  const onReport = useCallback((id: string, state: HomeTodoState) => {
-    setStates(prev => (prev[id] === state ? prev : { ...prev, [id]: state }));
+  const onReport = useCallback((id: string, publication: Publication) => {
+    setStates(prev => prev.get(id) === publication ? prev : new Map(prev).set(id, publication));
   }, []);
-  const onUnmount = useCallback((id: string) => {
+  const onUnmount = useCallback((id: string, mount: object) => {
     setStates(prev => {
-      if (!(id in prev)) return prev;
-      const next = { ...prev };
-      delete next[id];
+      if (prev.get(id)?.mount !== mount) return prev;
+      const next = new Map(prev);
+      next.delete(id);
       return next;
     });
   }, []);
 
-  const summary = summarizeHomeTodoState(sources.map(source => states[source.id] ?? 'reading'), settled);
+  const summary = summarizeHomeTodoState(sources.map(source => {
+    const publication = states.get(source.id);
+    return publication?.Todo === source.Todo ? publication.word : 'reading';
+  }), settled);
   if (!summary.anyReading && !settled) setSettled(true);
 
   return (

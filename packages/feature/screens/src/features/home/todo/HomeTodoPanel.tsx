@@ -1,6 +1,6 @@
 // HomeTodoPanel — the platform home's `내 할 일` section (platform ADR-0070 decision 8, #657): one count line for
 // accessible permission-review and VOC-triage queues, plus surveys to answer, my VOC updates, and my permission
-// requests. It owns its reads, failures, retries and focus, and reports one word to Home when composed.
+// requests. It owns its reads, failures and retries, and reports one word to Home when composed.
 //
 // Bridge-safe: no router, no `../../../lib/api` barrel, no `lib/auth`, no `sonner`; links go through the host seam.
 
@@ -27,7 +27,7 @@ import {
   type PermissionRequestStatus,
 } from '@ap/feature-shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Button, SkeletonRows } from '@ap/ui';
+import { Button, SkeletonRows, useActionBatch } from '@ap/ui';
 import { ChevronRight } from 'lucide-react';
 import * as React from 'react';
 import { HomeTodoLoadingCard } from './HomeTodoLoadingCard';
@@ -57,13 +57,13 @@ const PERMISSION_REVIEW_QUEUE_TO = '/admin/permissions/requests';
 export type HomeTodoState = 'reading' | 'none' | 'empty' | 'shown';
 
 type Row = { key: string; to: string; title: string; meta: React.ReactNode };
-type Group = { id: string; title: string; source: WorkSource<Row>; moreTo: string | null; hasOverflow?: boolean; retrying: boolean };
+type Group = { id: string; title: string; source: WorkSource<Row>; moreTo: string | null; hasOverflow?: boolean };
 
 const isTerminalReadError = (error: unknown): boolean =>
   error instanceof ApiError && (error.status === 413 || error.detail?.retryable === false);
 
-const retryIfRecoverable = (failed: boolean, error: unknown, refetch: (opts: { cancelRefetch: false }) => unknown) =>
-  failed && !isTerminalReadError(error) ? () => { void refetch({ cancelRefetch: false }); } : undefined;
+const retryIfRecoverable = (failed: boolean, error: unknown, refetch: (opts: { cancelRefetch: false }) => Promise<unknown>) =>
+  failed && !isTerminalReadError(error) ? () => refetch({ cancelRefetch: false }) : undefined;
 
 function useSurveyGroup(): Group {
   const COPY = useHomeTodoCopy();
@@ -95,7 +95,6 @@ function useSurveyGroup(): Group {
     id: 'surveys',
     title: COPY.surveys,
     source,
-    retrying: retry !== undefined && fetching,
     moreTo: source.outcome === 'failed' || items.length > MAX_ROWS || page?.page.has_more === true ? SURVEYS_ALL : null,
   };
 }
@@ -147,7 +146,7 @@ function useVocGroup(): Group {
     errorMessage: readErrorMessage(query.error, COPY.loadError, lang),
     retry,
   });
-  return { id: 'vocs', title: COPY.vocs, source, moreTo, hasOverflow: moreTo === NOTIFICATIONS_ALL, retrying: retry !== undefined && fetching };
+  return { id: 'vocs', title: COPY.vocs, source, moreTo, hasOverflow: moreTo === NOTIFICATIONS_ALL };
 }
 
 function permissionRows(requests: readonly MinePermissionRequestRow[], now: number, lang: 'ko' | 'en'): { rows: Row[]; more: boolean } {
@@ -197,7 +196,7 @@ function usePermissionGroup(): Group {
     errorMessage: readErrorMessage(query.error, COPY.loadError, lang),
     retry,
   });
-  return { id: 'permission-requests', title: COPY.permissionRequests, source, moreTo: more || failed ? PERMISSION_REQUESTS_ALL : null, retrying: retry !== undefined && fetching };
+  return { id: 'permission-requests', title: COPY.permissionRequests, source, moreTo: more || failed ? PERMISSION_REQUESTS_ALL : null };
 }
 
 function TodoRow({ row }: { row: Row }) {
@@ -300,13 +299,11 @@ export function HomeTodoPanel({
     ...(canLinkTriage ? [triageSource] : []),
   ];
   const groups = [useSurveyGroup(), useVocGroup(), usePermissionGroup()];
-  const retrying = (adminRetry !== undefined && admin.fetching)
-    || (reviewRetry !== undefined && reviewRequestsQuery.fetchStatus !== 'idle')
-    || (triageRetry !== undefined && navCountsQuery.fetchStatus !== 'idle')
-    || groups.some((group) => group.retrying);
-
   const allSources = [...queueSources, ...groups.map((group) => group.source)];
   const panel = joinWorkSources(allSources);
+  const retryReads = panel.failure?.retryReads ?? [];
+  const retry = useActionBatch(retryReads);
+  const showRetry = retryReads.length > 0 || retry.running;
   const anyRefused = allSources.some((source) => source.outcome === 'refused');
   const rows = [
     ...queueSources.flatMap((source) => source.rows.map((row) => ({ key: row.key, row }))),
@@ -319,7 +316,7 @@ export function HomeTodoPanel({
     }),
   ];
 
-  const hasContent = rows.length > 0 || panel.failure !== null || (Boolean(onState) && anyRefused);
+  const hasContent = rows.length > 0 || panel.failure !== null || showRetry || (Boolean(onState) && anyRefused);
   const state: HomeTodoState = hasContent ? 'shown' : panel.pending ? 'reading' : 'empty';
 
   React.useLayoutEffect(() => {
@@ -333,20 +330,18 @@ export function HomeTodoPanel({
           {rows.map(({ key, row }) => <TodoRow key={key} row={row} />)}
         </ul>
       )}
-      {panel.failure !== null && (
-        <div role="alert" className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+      {(panel.failure !== null || showRetry) && (
+        <div role={panel.failure ? 'alert' : undefined} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
           <div className="space-y-1 text-sm text-text-secondary">
-            {panel.failure.messages.map((message) => <p key={message}>{message}</p>)}
+            {panel.failure?.messages.map((message) => <p key={message}>{message}</p>)}
           </div>
-          {panel.failure.canRetry && (
+          {showRetry && (
             <Button
               type="button"
               size="sm"
               variant="secondary"
-              aria-busy={retrying || undefined}
-              aria-disabled={retrying || undefined}
               className="aria-disabled:opacity-50"
-              onClick={() => { if (!retrying) panel.failure?.retry(); }}
+              {...retry.buttonProps}
             >
               {COPY.retry}
             </Button>
@@ -366,7 +361,7 @@ export function HomeTodoPanel({
     );
   }
 
-  if (rows.length === 0 && panel.failure === null) {
+  if (!hasContent) {
     return panel.loading ? <HomeTodoLoadingCard /> : null;
   }
   return (

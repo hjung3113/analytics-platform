@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { useEffect, useLayoutEffect, useState, Suspense } from 'react';
+import { useEffect, useLayoutEffect, useState, StrictMode, Suspense } from 'react';
 import { createHomeComponent } from '../launcher';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -265,11 +265,16 @@ describe('platform home launcher', () => {
     const words: readonly HomeTodoState[] = ['reading', 'none', 'empty', 'shown'];
 
     const reporters = new Map<string, (state: HomeTodoState) => void>();
+    const retired = new Set<(state: HomeTodoState) => void>();
     const makeTodo = (id: string): NonNullable<PlatformSlots['homeTodo']>['sources'][number]['Todo'] =>
       function SeededPublisher({ onState }) {
         useLayoutEffect(() => {
+          retired.delete(onState); // Strict Mode can replay the same mount's effect.
           reporters.set(id, onState);
-          return () => { reporters.delete(id); };
+          return () => {
+            retired.add(onState);
+            reporters.delete(id);
+          };
         }, [onState]);
         return <span data-pub={id} />;
       };
@@ -280,13 +285,16 @@ describe('platform home launcher', () => {
       homeTodo: { sources: allSources.filter(s => ids.includes(s.id)) },
     });
     window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
-    const view = render(
-      <I18nProvider>
-        <PlatformProvider equipmentAxes={equipmentAxes} adapter={adapter(BOTH)} registry={registry} slots={currentSlots(activeIds)}>
-          <OperationsHome />
-        </PlatformProvider>
-      </I18nProvider>,
+    const page = (ids: string[]) => (
+      <StrictMode>
+        <I18nProvider>
+          <PlatformProvider equipmentAxes={equipmentAxes} adapter={adapter(BOTH)} registry={registry} slots={currentSlots(ids)}>
+            <OperationsHome />
+          </PlatformProvider>
+        </I18nProvider>
+      </StrictMode>
     );
+    const view = render(page(activeIds));
     await screen.findByRole('heading', { name: '플랫폼 홈' });
 
     const modelStates = new Map<string, HomeTodoState>();
@@ -300,48 +308,70 @@ describe('platform home launcher', () => {
       }
       expect(work !== null, `seed=${seed} step=${stepIndex}: work should be mounted`).toBe(true);
       const states = activeIds.map(id => modelStates.get(id) ?? 'reading');
-      const expected = summarizeHomeTodoState(states, modelSettled);
-      expect(work!.hidden, `seed=${seed} step=${stepIndex} states=${states.join(',')}`).toBe(expected.allNone);
+      const visible = states.filter(word => word !== 'none');
+      const reading = visible.includes('reading');
+      const body = visible.length === 0 ? 'hidden'
+        : visible.includes('shown') ? 'content'
+          : !reading ? 'empty'
+            : modelSettled ? 'checking' : 'skeleton';
+      const at = `seed=${seed} step=${stepIndex} states=${states.join(',')}`;
+      expect(work!.hidden, at).toBe(body === 'hidden');
       const panel = work!.querySelector('section')!;
       const status = panel.querySelector('[role="status"]')!;
       expect(status.closest('[aria-busy="true"]') === null, `seed=${seed} step=${stepIndex}: status must stay outside aria-busy`).toBe(true);
-      expect(status.textContent ?? '', `seed=${seed} step=${stepIndex}`).toContain(!expected.allNone && expected.anyReading ? '내 할 일 불러오는 중' : '');
-      if (expected.allNone || !expected.anyReading) expect(status.textContent).toBe('');
-      expect(panel.querySelector('[aria-busy="true"]') !== null, `seed=${seed} step=${stepIndex}`).toBe(!expected.allNone && expected.anyReading);
-      expect(within(panel as HTMLElement).queryByText('할 일이 없습니다') !== null, `seed=${seed} step=${stepIndex}`).toBe(expected.showEmpty);
-      expect(panel.querySelector('.animate-pulse') !== null, `seed=${seed} step=${stepIndex}`).toBe(expected.showSkeleton);
-      expect(within(panel as HTMLElement).queryByText('내 할 일 불러오는 중', { selector: 'p' }) !== null, `seed=${seed} step=${stepIndex}`).toBe(expected.showCheckingEmpty);
+      expect(status.textContent, at).toBe(reading ? '내 할 일 불러오는 중' : '');
+      expect(panel.querySelector('[aria-busy="true"]') !== null, at).toBe(reading);
+      expect(within(panel as HTMLElement).queryByText('할 일이 없습니다') !== null, at).toBe(body === 'empty');
+      expect(panel.querySelector('.animate-pulse') !== null, at).toBe(body === 'skeleton');
+      expect(within(panel as HTMLElement).queryByText('내 할 일 불러오는 중', { selector: 'p' }) !== null, at).toBe(body === 'checking');
     };
+
+    const renderIds = (ids: string[]) => {
+      for (const id of activeIds) if (!ids.includes(id)) modelStates.delete(id);
+      activeIds = ids;
+      if (ids.length === 0) modelSettled = false;
+      else if (ids.every(id => modelStates.has(id) && modelStates.get(id) !== 'reading')) modelSettled = true;
+      view.rerender(page(ids));
+    };
+    const report = (id: string, word: HomeTodoState) => {
+      modelStates.set(id, word);
+      act(() => { reporters.get(id)!(word); });
+      if (activeIds.every(active => modelStates.has(active) && modelStates.get(active) !== 'reading')) modelSettled = true;
+    };
+
+    checkInvariants(-10);
+    report('s1', 'empty');
+    report('s2', 'empty');
+    checkInvariants(-9);
+    renderIds(['s2']);
+    const late = [...retired].at(-1)!;
+    act(() => late('shown'));
+    checkInvariants(-8);
+    renderIds(['s1', 's2']);
+    checkInvariants(-7);
+    act(() => late('empty'));
+    checkInvariants(-6);
+    report('s1', 'none');
+    checkInvariants(-5);
+    renderIds([]);
+    checkInvariants(-4);
+    act(() => late('empty'));
+    renderIds(['s1', 's2']);
+    checkInvariants(-3);
 
     for (let step = 0; step < 100; step += 1) {
       const action = nextInt(10);
       if (action < 7 && activeIds.length > 0) {
         const id = activeIds[nextInt(activeIds.length)]!;
-        const word = words[nextInt(words.length)]!;
-        modelStates.set(id, word);
-        act(() => { reporters.get(id)?.(word); });
-      } else if (action < 9 && activeIds.length > 1) {
-        const removeIdx = nextInt(activeIds.length);
-        const removed = activeIds[removeIdx]!;
-        activeIds = activeIds.filter(id => id !== removed);
-        modelStates.delete(removed);
-        view.rerender(
-          <I18nProvider>
-            <PlatformProvider equipmentAxes={equipmentAxes} adapter={adapter(BOTH)} registry={registry} slots={currentSlots(activeIds)}>
-              <OperationsHome />
-            </PlatformProvider>
-          </I18nProvider>,
-        );
+        report(id, words[nextInt(words.length)]!);
+      } else if (action < 9 && activeIds.length > 0) {
+        const removed = activeIds[nextInt(activeIds.length)]!;
+        renderIds(activeIds.filter(id => id !== removed));
       } else if (activeIds.length < 3) {
         const candidate = allSources.find(s => !activeIds.includes(s.id))!.id;
-        activeIds = [...activeIds, candidate];
-        view.rerender(
-          <I18nProvider>
-            <PlatformProvider equipmentAxes={equipmentAxes} adapter={adapter(BOTH)} registry={registry} slots={currentSlots(activeIds)}>
-              <OperationsHome />
-            </PlatformProvider>
-          </I18nProvider>,
-        );
+        renderIds([...activeIds, candidate]);
+      } else {
+        act(() => [...retired][nextInt(retired.size)]!(words[nextInt(words.length)]!));
       }
       const statesNow = activeIds.map(id => modelStates.get(id) ?? 'reading');
       if (statesNow.length > 0 && statesNow.every(s => s !== 'reading')) modelSettled = true;

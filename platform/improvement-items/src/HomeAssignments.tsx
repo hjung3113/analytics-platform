@@ -1,8 +1,8 @@
 import { useLayoutEffect } from 'react';
-import { type HomeTodoState, useMessages, PlatformLink, useMenuQuery, usePlatform } from '@ap/kernel';
+import { type HomeTodoState, useI18n, useMessages, PlatformLink, useMenuQuery, usePlatform } from '@ap/kernel';
 import { ChevronRight } from 'lucide-react';
-import { Button } from '@ap/ui';
-import { START_MESSAGES, useStartCopy } from './start-text';
+import { Button, formatRetryAfterSeconds, rateLimitedMessage, useActionBatch } from '@ap/ui';
+import { START_COPY, START_MESSAGES } from './start-text';
 import { itemsEndpoint, IMPROVEMENT_ITEMS_MENU_ID, type ListParams } from './endpoints';
 import { filtersForView } from './model';
 import { myAssignmentsLink } from './links';
@@ -12,7 +12,8 @@ const pending: ListParams = { ...mine, filters: [...filtersForView('mine').filte
 
 export default function HomeAssignments({ onState }: { onState?: (state: HomeTodoState) => void } = {}) {
   const m = useMessages(START_MESSAGES);
-  const c = useStartCopy();
+  const { lang } = useI18n();
+  const c = START_COPY[lang];
   const { canOpen, linkTo } = usePlatform();
   const allowed = canOpen(IMPROVEMENT_ITEMS_MENU_ID);
   const assigned = useMenuQuery(itemsEndpoint, mine, allowed);
@@ -30,13 +31,20 @@ export default function HomeAssignments({ onState }: { onState?: (state: HomeTod
   const waiting = count(done);
   const hasRow = (total ?? 0) > 0 || (waiting ?? 0) > 0;
   const refused = allowed && queries.some(q => q.response?.outcome === 'forbidden');
-  const failed = allowed && queries.some(isError);
+  const failures = allowed ? queries.filter(isError) : [];
+  const messages = new Set(failures.map(({ response }) => {
+    const capacity = response?.capacity;
+    return capacity?.reason === 'rate_limit'
+      ? rateLimitedMessage(formatRetryAfterSeconds(capacity.retryAfterSeconds, lang), lang)
+      : c.homeFailed;
+  }));
   const loading = allowed && queries.some(isReading);
-  const retryTargets = allowed
-    ? queries.filter(q => isError(q) && q.response?.outcome !== 'too_large' && q.response?.recovery?.retryable !== false)
-    : [];
-  const retrying = retryTargets.some(isReading);
-  const state: HomeTodoState = !allowed ? 'none' : (hasRow || failed || refused) ? 'shown' : loading ? 'reading' : 'empty';
+  const retryReads = failures
+    .filter(q => q.response?.outcome !== 'too_large' && q.response?.recovery?.retryable !== false)
+    .map(q => q.refetchAndWait);
+  const retry = useActionBatch(retryReads);
+  const showRetry = retryReads.length > 0 || retry.running;
+  const state: HomeTodoState = !allowed ? 'none' : (hasRow || failures.length > 0 || refused || showRetry) ? 'shown' : loading ? 'reading' : 'empty';
 
   useLayoutEffect(() => { onState?.(state); }, [onState, state]);
 
@@ -65,18 +73,18 @@ export default function HomeAssignments({ onState }: { onState?: (state: HomeTod
       )}
       {!onState && loading && <p role="status">{c.loading}</p>}
       {refused && <p className="px-4 py-3 text-sm text-text-secondary">{c.homeDenied}</p>}
-      {failed && (
-        <div role="alert" className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
-          <p className="text-sm text-text-secondary">{c.homeFailed}</p>
-          {retryTargets.length > 0 && (
+      {(failures.length > 0 || showRetry) && (
+        <div role={failures.length > 0 ? 'alert' : undefined} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+          <div className="space-y-1 text-sm text-text-secondary">
+            {[...messages].map(message => <p key={message}>{message}</p>)}
+          </div>
+          {showRetry && (
             <Button
               type="button"
               variant="secondary"
               size="sm"
-              aria-busy={retrying || undefined}
-              aria-disabled={retrying || undefined}
               className="aria-disabled:opacity-50"
-              onClick={() => { if (!retrying) for (const q of retryTargets) q.refetch(); }}
+              {...retry.buttonProps}
             >
               {c.retry}
             </Button>

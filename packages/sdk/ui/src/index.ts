@@ -32,6 +32,8 @@ export { SurfacePauseScope, useSurfacePaused } from './SurfacePauseScope';
 export { useMovableHost } from './useMovableHost';
 export { canTakeFocus, isFocusUnclaimed, listenForFocusClaim, notifyFocusLayoutSettled, setLastFocusHolder } from './focusHome';
 export { useFocusHome } from './useFocusHome';
+export { useActionBatch } from './useActionBatch';
+export { formatRetryAfterSeconds, rateLimitedMessage, RATE_LIMIT_TITLE } from './rate-limit-copy';
 export { useRowRemoval } from './useRowRemoval';
 
 // Layout shells (ADR-0020 — exactly three shells), panel, toolbar, forms, feedback: moved from FeedbackOps (#442, ADR-0046).
