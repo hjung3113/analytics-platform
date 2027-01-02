@@ -4,12 +4,17 @@ import { useLayoutEffect, useRef, useState } from 'react';
 export function useActionBatch(actions: readonly (() => unknown)[]) {
   const active = useRef<object | null | undefined>(undefined);
   const [running, setRunning] = useState(false);
+  const [settled, setSettled] = useState<object | null>(null);
 
   useLayoutEffect(() => {
     active.current = null;
     setRunning(false);
     return () => { active.current = undefined; };
   }, []);
+  // The next press waits for the commit: until then the button on screen is the busy one, with the actions of the last press.
+  useLayoutEffect(() => {
+    if (settled !== null && active.current === settled) active.current = null;
+  }, [settled]);
 
   const onClick = () => {
     if (active.current !== null || actions.length === 0) return;
@@ -19,7 +24,7 @@ export function useActionBatch(actions: readonly (() => unknown)[]) {
     // Start every action synchronously. A throw in one action must not skip its siblings.
     void Promise.allSettled(actions.map(async action => action())).then(() => {
       if (active.current !== batch) return;
-      active.current = null;
+      setSettled(batch);
       setRunning(false);
     });
   };
