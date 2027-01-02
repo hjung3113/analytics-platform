@@ -6,6 +6,9 @@
     "pnpm-workspace.yaml",
     ".nvmrc"
   ],
+  "globalEnv": [
+    "RUNNER_ARCH"
+  ],
   "globalPassThroughEnv": [
     "VITEST_MAX_WORKERS",
     "FEATURE_LINT_BASE"

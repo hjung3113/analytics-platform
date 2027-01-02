@@ -276,6 +276,7 @@ export const HW_TIME_RANGE_MESSAGES = {
   ...HW_TIME_ANSWER_LABELS,
   entirePeriod: { ko: '전체 기간', en: 'Full period' },
   rangeClear: { ko: '구간 지우기', en: 'Clear range' },
+  rangeEmpty: { ko: '이 구간에는 회차가 없습니다.', en: 'No runs in this range.' },
   nextAnalysis: { ko: '다음 분석', en: 'Next analysis' },
   distributionLinked: { ko: '{panel} 연결됨', en: '{panel} linked' },
   distributionUnlinked: { ko: '{panel} 연결 해제됨', en: '{panel} unlinked' },
