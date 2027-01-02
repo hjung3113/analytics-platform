@@ -17,9 +17,18 @@ vi.mock('../../../../lib/api/nav', () => ({
   fetchNavCounts: vi.fn(),
 }));
 
-const useVocListMock = vi.fn();
-vi.mock('../../hooks/useVocList', () => ({
-  useVocList: (...args: unknown[]) => useVocListMock(...args),
+const useTriagePagesMock = vi.fn();
+vi.mock('../../hooks/useTriagePages', () => ({
+  // The paging fields the hook adds for the screen; the rows and the read state come from the mock.
+  useTriagePages: (...args: unknown[]) => ({
+    isFetching: false,
+    markedStale: false,
+    hasMore: false,
+    isFetchingNextPage: false,
+    isFetchNextPageError: false,
+    loadMore: vi.fn(),
+    ...useTriagePagesMock(...args),
+  }),
 }));
 
 vi.mock('../../../../lib/cross-system/useWorkspaceActors', () => ({
@@ -101,7 +110,7 @@ describe('TriageRoute — pending tab keeps the screen mounted (#922)', () => {
   beforeEach(() => {
     searchState = { view: 'triage' };
     navigateMock.mockClear();
-    useVocListMock.mockReset();
+    useTriagePagesMock.mockReset();
     vi.mocked(fetchNavCounts)
       .mockReset()
       .mockResolvedValue({ counts: { 'voc.triage': 7 } });
@@ -115,7 +124,7 @@ describe('TriageRoute — pending tab keeps the screen mounted (#922)', () => {
       },
     } as unknown as ReturnType<typeof usePermissionCheck>);
     // The default tab is cached; every other tab is still loading.
-    useVocListMock.mockImplementation((params: { tab?: string }) =>
+    useTriagePagesMock.mockImplementation((params: { tab?: string }) =>
       params.tab === undefined || params.tab === 'unassigned'
         ? {
             data: { items: [QUEUED_VOC], next_cursor: undefined },
@@ -169,7 +178,7 @@ describe('TriageRoute — pending tab keeps the screen mounted (#922)', () => {
   it('never shows the missing-target notice while a deep link resolves', async () => {
     searchState = { view: 'triage', selected: QUEUED_VOC.id };
     // Uncached deep link: the list request starts and stays unresolved.
-    useVocListMock.mockImplementation(() => ({
+    useTriagePagesMock.mockImplementation(() => ({
       data: undefined,
       isLoading: true,
       error: null,
@@ -185,7 +194,7 @@ describe('TriageRoute — pending tab keeps the screen mounted (#922)', () => {
     );
 
     // The request resolves with the pinned VOC present.
-    useVocListMock.mockImplementation(() => ({
+    useTriagePagesMock.mockImplementation(() => ({
       data: { items: [QUEUED_VOC], next_cursor: undefined },
       isLoading: false,
       error: null,

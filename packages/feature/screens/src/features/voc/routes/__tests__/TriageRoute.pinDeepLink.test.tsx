@@ -14,15 +14,23 @@ const navigateMock = vi.fn();
 let searchState: Record<string, unknown> = {};
 
 // Capture the exact params TriageRoute hands the list hook.
-const useVocListSpy = vi.fn((_params: Record<string, unknown>) => ({
+const useTriagePagesSpy = vi.fn((_params: Record<string, unknown>) => ({
   data: { items: [], next_cursor: undefined },
   isLoading: false,
   error: null,
   refetch: vi.fn(),
 }));
 
-vi.mock('../../hooks/useVocList', () => ({
-  useVocList: (params: unknown) => useVocListSpy(params as Record<string, unknown>),
+vi.mock('../../hooks/useTriagePages', () => ({
+  useTriagePages: (params: unknown) => ({
+    isFetching: false,
+    markedStale: false,
+    hasMore: false,
+    isFetchingNextPage: false,
+    isFetchNextPageError: false,
+    loadMore: vi.fn(),
+    ...useTriagePagesSpy(params as Record<string, unknown>),
+  }),
 }));
 
 vi.mock('../../../../lib/cross-system/useWorkspaceActors', () => ({
@@ -84,7 +92,7 @@ describe('TriageRoute — re-triage deep link (#383)', () => {
       isPending: false,
       isError: false,
     } as unknown as ReturnType<typeof usePermissionCheck>);
-    useVocListSpy.mockClear();
+    useTriagePagesSpy.mockClear();
     searchState = {};
   });
 
@@ -93,7 +101,7 @@ describe('TriageRoute — re-triage deep link (#383)', () => {
 
     renderRoute();
 
-    const params = useVocListSpy.mock.calls[0]?.[0] as Record<string, unknown>;
+    const params = useTriagePagesSpy.mock.calls[0]?.[0] as Record<string, unknown>;
     expect(params.view).toBe('triage');
     expect(params.pinVocId).toBe('00000000-0000-4000-8000-0000000000aa');
   });
@@ -103,7 +111,7 @@ describe('TriageRoute — re-triage deep link (#383)', () => {
 
     renderRoute();
 
-    const params = useVocListSpy.mock.calls[0]?.[0] as Record<string, unknown>;
+    const params = useTriagePagesSpy.mock.calls[0]?.[0] as Record<string, unknown>;
     expect(params).not.toHaveProperty('pinVocId');
   });
 });

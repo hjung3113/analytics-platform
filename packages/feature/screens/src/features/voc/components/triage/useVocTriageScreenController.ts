@@ -1,5 +1,5 @@
 import type { FindingSeverity, VocListItem } from '@ap/feature-shared';
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { useTriageQueue } from '../../hooks/useTriageQueue';
 
 export interface VocTriageScreenControllerArgs {
@@ -14,7 +14,6 @@ export interface VocTriageScreenControllerArgs {
 export interface VocTriageScreenController {
   liveQueue: VocListItem[];
   selectedVoc: VocListItem | null;
-  deepLinkTargetMissing: boolean;
   createFindingTarget: {
     vocId: string;
     managedSystemId: string;
@@ -61,29 +60,7 @@ export function useVocTriageScreenController({
     defaultSeverity: FindingSeverity;
   } | null>(null);
 
-  // Keep session history in a ref because a refetch removes the item from both
-  // `items` and the live queue before selection can determine whether it was
-  // previously present.
-  const everInQueueRef = useRef<Set<string>>(new Set());
-  useEffect(() => {
-    for (const voc of items) everInQueueRef.current.add(voc.id);
-  }, [items]);
-
-  const removedSelectionRef = useRef<{ vocId: string; nextId: string | null } | null>(null);
-  const selectedInQueue = liveQueue.find((voc) => voc.id === selectedId) ?? null;
-  // Preserve the distinction between a previously queued selection, which may
-  // auto-advance after removal, and a missing deep link, which must not fall
-  // back to a different VOC.
-  const deepLinkTargetMissing =
-    selectedId !== null &&
-    selectedInQueue === null &&
-    !items.some((voc) => voc.id === selectedId) &&
-    !everInQueueRef.current.has(selectedId);
-  const actionFallback =
-    removedSelectionRef.current?.vocId === selectedId
-      ? (liveQueue.find((voc) => voc.id === removedSelectionRef.current?.nextId) ?? null)
-      : (liveQueue[0] ?? null);
-  const selectedVoc = deepLinkTargetMissing ? null : (selectedInQueue ?? actionFallback);
+  const selectedVoc = (selectedId === null ? liveQueue[0] : liveQueue.find((voc) => voc.id === selectedId)) ?? null;
 
   function handleAct(
     kind: 'confirm' | 'finding' | 'skip',
@@ -109,7 +86,6 @@ export function useVocTriageScreenController({
   function advance(vocId: string, removing: boolean): void {
     const index = liveQueue.findIndex((voc) => voc.id === vocId);
     const next = liveQueue[index + 1] ?? liveQueue.find((voc) => voc.id !== vocId);
-    if (removing) removedSelectionRef.current = { vocId, nextId: next?.id ?? null };
     // A singleton mark keeps its row and selection; removal clears the pin.
     if (next || removing) onAdvanceVoc(next?.id ?? null);
   }
@@ -131,7 +107,6 @@ export function useVocTriageScreenController({
   return {
     liveQueue,
     selectedVoc,
-    deepLinkTargetMissing,
     createFindingTarget,
     handleAct,
     handleOptimisticRemove,

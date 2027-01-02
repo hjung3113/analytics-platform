@@ -6,7 +6,7 @@ import { hashKey, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/r
 import { useState } from 'react';
 import { isVocListAnswerAfterRemoval, useVocListRemovalRevision } from '../../../lib/cross-system/vocListRemoval';
 import { vocListPagesKey } from '../lib/voc-list-pages-cache';
-import { type UseVocListParams, type VocListPage, fetchVocListPage } from './useVocList';
+import { type UseVocListParams, type VocListPage, fetchVocListPage } from './vocListTransport';
 import { isVocListAnswerAfterRefusal, readVocList, useVocListRefusalEpoch } from './withdrawVocLists';
 
 export const VOC_PAGE_SIZE = 50;
@@ -57,7 +57,7 @@ export type UseVocListPagesParams = Pick<
  * Inbox and 내 VOC: cursor pages of 50 (same pattern as `useFindingsPages`).
  * The cursor never enters the URL or the query key; any key change restarts at
  * page one, and only a `q`-only change keeps the loaded pages as placeholder.
- * Triage keeps its single working page on `useVocList`.
+ * Triage has one chain of its own in `useTriagePages`.
  */
 export function useVocListPages(params: UseVocListPagesParams) {
   const { view, managedSystemId, tab, q, filters, sort } = params;

@@ -1,6 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query';
 
-export const vocListPagesKey = (view: 'inbox' | 'my') => ['vocs', view, 'pages'] as const;
+export const vocListPagesKey = (view: 'inbox' | 'my' | 'triage') => ['vocs', view, 'pages'] as const;
 
 export function refreshInboxPagesAfterOwnershipChange(queryClient: QueryClient): void {
   const queryKey = vocListPagesKey('inbox');

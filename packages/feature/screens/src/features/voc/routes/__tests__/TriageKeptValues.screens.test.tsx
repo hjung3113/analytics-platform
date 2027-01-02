@@ -304,7 +304,7 @@ describe('triage panel keeps picked values per VOC across queue changes', () => 
       });
 
       mountTriage({ view: 'triage', tab: 'untriaged', managedSystem: MS_A, selected: VOC_1 });
-      const panel = await screen.findByTestId('triage-panel-column');
+      let panel = await screen.findByTestId('triage-panel-column');
       await screen.findByText('첫 번째 VOC 본문');
       await within(panel).findByRole('button', { name: /담당자 A/ });
       await within(panel).findByTestId('triage-aa-picker');
@@ -320,12 +320,15 @@ describe('triage panel keeps picked values per VOC across queue changes', () => 
         expect(within(panel).getByRole('radio', { name: '영역 B' })).toHaveAttribute('data-state', 'on');
       }
 
-      // Queue drops VOC_1 -> panel moves to VOC_2 with VOC_2's own saved values.
+      // The selection is missing until the operator opens VOC_2.
       rows = [voc2];
       await act(async () => {
         await client.refetchQueries({ queryKey: ['vocs', 'triage'], type: 'active' });
       });
+      await screen.findByTestId('triage-deeplink-missing');
+      fireEvent.click(within(screen.getByRole('tabpanel')).getByText('두 번째 VOC'));
       await screen.findByText('두 번째 VOC 본문');
+      panel = screen.getByTestId('triage-panel-column');
       expect(within(panel).getByRole('button', { name: '낮음' })).toHaveAttribute('aria-pressed', 'true');
       expect(within(panel).getByRole('button', { name: '높음' })).toHaveAttribute('aria-pressed', 'false');
       expect(within(panel).getByRole('button', { name: /담당자 B/ })).toHaveAttribute('aria-pressed', 'true');
@@ -428,20 +431,20 @@ describe('triage panel keeps picked values per VOC across queue changes', () => 
     });
 
     mountTriage({ view: 'triage', tab: 'untriaged', managedSystem: MS_A, selected: VOC_1 });
-    const panel = await screen.findByTestId('triage-panel-column');
+    const originalPanel = await screen.findByTestId('triage-panel-column');
     await screen.findByText('첫 번째 VOC 본문');
-    await within(panel).findByRole('button', { name: /담당자 B/ });
-    await within(panel).findByTestId('triage-aa-picker');
+    await within(originalPanel).findByRole('button', { name: /담당자 B/ });
+    await within(originalPanel).findByTestId('triage-aa-picker');
 
     // Touch only severity.
-    fireEvent.click(within(panel).getByRole('button', { name: '심각' }));
+    fireEvent.click(within(originalPanel).getByRole('button', { name: '심각' }));
 
     // Leave queue briefly while colleague updates owner and analytics area.
     rows = [voc2];
     await act(async () => {
       await client.refetchQueries({ queryKey: ['vocs', 'triage'], type: 'active' });
     });
-    await screen.findByText('두 번째 VOC 본문');
+    await screen.findByTestId('triage-deeplink-missing');
 
     voc1 = listRow(VOC_1, '첫 번째 VOC', {
       severity: 'medium',
@@ -454,6 +457,7 @@ describe('triage panel keeps picked values per VOC across queue changes', () => 
     });
     await screen.findByText('첫 번째 VOC 본문');
 
+    const panel = screen.getByTestId('triage-panel-column');
     // Picked severity stays; colleague's owner and area show as current saved values.
     expect(within(panel).getByRole('button', { name: '심각' })).toHaveAttribute('aria-pressed', 'true');
     expect(within(panel).getByRole('button', { name: /담당자 B/ })).toHaveAttribute('aria-pressed', 'true');
@@ -596,7 +600,8 @@ describe('triage panel keeps picked values per VOC across queue changes', () => 
       if (outcome === 'summary') {
         await within(panel).findByText(/권한 요청이 필요/);
       } else {
-        await screen.findByText('두 번째 VOC 본문');
+        await screen.findByTestId('triage-deeplink-missing');
+        expect(screen.queryByText('두 번째 VOC 본문')).toBeNull();
       }
 
       // Readable again: refetch queue and detail, reopen VOC_1 -> saved 'medium' shows.
@@ -1185,8 +1190,8 @@ describe('triage panel keeps picked values per VOC across queue changes', () => 
     });
 
     mountTriage({ view: 'triage', tab: 'untriaged', managedSystem: MS_A, selected: VOC_1 });
-    // Initial 403 removes VOC_1 and falls back to VOC_2.
-    await screen.findByText('두 번째 VOC 본문');
+    // The initial refusal removes VOC_1 without changing the selection.
+    await screen.findByTestId('triage-deeplink-missing');
 
     // VOC_1 becomes readable again.
     detailMode = 'readable';
@@ -1420,8 +1425,8 @@ describe('triage panel keeps picked values per VOC across queue changes', () => 
       });
 
       mountTriage({ view: 'triage', tab: 'untriaged', managedSystem: MS_A, selected: VOC_1 });
-      // Initial refusal removes VOC_1 from the queue and falls back to VOC_2.
-      await screen.findByText('두 번째 VOC 본문');
+      // The initial refusal removes VOC_1 without changing the selection.
+      await screen.findByTestId('triage-deeplink-missing');
 
       // Access returns and a queue read brings VOC_1's row back; its next detail read is held.
       detailMode = 'held';
@@ -1484,7 +1489,7 @@ describe('triage panel keeps picked values per VOC across queue changes', () => 
     });
 
     mountTriage({ view: 'triage', tab: 'untriaged', managedSystem: MS_A, selected: VOC_1 });
-    await screen.findByText('두 번째 VOC 본문');
+    await screen.findByTestId('triage-deeplink-missing');
 
     detailMode = 'held';
     await act(async () => {

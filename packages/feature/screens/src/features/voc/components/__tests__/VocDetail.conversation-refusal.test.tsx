@@ -32,7 +32,7 @@ import { tanstackHost } from '../../../../test/host-adapters/lib/host/tanstack-h
 import { VocDetailPanel } from '../../../../test/host-adapters/features/voc/components/detail/VocDetailPanel';
 import { useVocConversation } from '../../hooks/useVocConversation';
 import * as withdrawVocRecordModule from '../../hooks/withdrawVocRecord';
-import { useVocList } from '../../hooks/useVocList';
+import { useTriagePages } from '../../hooks/useTriagePages';
 import { useVocListPages } from '../../hooks/useVocListPages';
 import { VocReadingPane } from '../public/VocReadingPane';
 import { ReporterVocDetail } from '../reporter/ReporterVocDetail';
@@ -204,7 +204,7 @@ function mount(element: React.ReactElement) {
 
 function ListsAndOperatorDetail({ vocId, onClose = () => undefined }: { vocId: string; onClose?: () => void }) {
   const inbox = useVocListPages({ view: 'inbox' });
-  const triage = useVocList({ view: 'triage' });
+  const triage = useTriagePages({ view: 'triage' });
   const my = useVocListPages({ view: 'my' });
   const inboxItems = inbox.data?.pages.flatMap((p) => p.items) ?? [];
   const triageItems = triage.data?.items ?? [];

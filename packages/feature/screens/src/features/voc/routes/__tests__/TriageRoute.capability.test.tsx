@@ -29,9 +29,18 @@ function renderWithQc(node: React.ReactElement) {
 const navigateMock = vi.fn();
 let searchState: Record<string, unknown> = {};
 
-const useVocListMock = vi.fn();
-vi.mock('../../hooks/useVocList', () => ({
-  useVocList: (...args: unknown[]) => useVocListMock(...args),
+const useTriagePagesMock = vi.fn();
+vi.mock('../../hooks/useTriagePages', () => ({
+  // The paging fields the hook adds for the screen; the rows and the read state come from the mock.
+  useTriagePages: (...args: unknown[]) => ({
+    isFetching: false,
+    markedStale: false,
+    hasMore: false,
+    isFetchingNextPage: false,
+    isFetchNextPageError: false,
+    loadMore: vi.fn(),
+    ...useTriagePagesMock(...args),
+  }),
 }));
 
 vi.mock('../../../../lib/cross-system/useWorkspaceActors', () => ({
@@ -110,8 +119,8 @@ describe('TriageRoute capability gate (REV-2 #9 + NEW-3)', () => {
   beforeEach(() => {
     searchState = { view: 'triage' };
     navigateMock.mockClear();
-    useVocListMock.mockClear();
-    useVocListMock.mockReturnValue({
+    useTriagePagesMock.mockClear();
+    useTriagePagesMock.mockReturnValue({
       data: { items: [], next_cursor: undefined },
       isLoading: false,
       error: null,
@@ -151,7 +160,7 @@ describe('TriageRoute capability gate (REV-2 #9 + NEW-3)', () => {
       },
     } as unknown as ReturnType<typeof usePermissionCheck>);
 
-    useVocListMock.mockReturnValue({
+    useTriagePagesMock.mockReturnValue({
       data: {
         items: [
           {
@@ -200,10 +209,10 @@ describe('TriageRoute capability gate (REV-2 #9 + NEW-3)', () => {
 
     renderWithQc(<TriageRoute />);
 
-    // useVocList must have been called with enabled:false (or not at all
+    // useTriagePages must have been called with enabled:false (or not at all
     // executing the query). We assert on the queryFn never firing by checking
     // that the hook was called with enabled === false.
-    const call = useVocListMock.mock.calls[0];
+    const call = useTriagePagesMock.mock.calls[0];
     expect(call).toBeDefined();
     const params = call?.[0] as { enabled?: boolean } | undefined;
     expect(params?.enabled).toBe(false);
