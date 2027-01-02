@@ -698,3 +698,34 @@ it.each(visitSteps)('keeps request and row ownership through %s', (step) =>
       client.clear();
     }
   }), { numRuns: 2, examples: [[false], [true]] }));
+
+it('keeps the selected row of an empty tab on screen while the list is read again and after that read fails', async () => {
+  const selected = id('untriaged', 1);
+  reads = [];
+  searchState = { view: 'triage', managedSystem: MS, tab: 'untriaged', selected };
+  client = createFeatureQueryClient();
+  client.setDefaultOptions({ queries: { retryDelay: 1 } });
+  const view = render(ui());
+  const open = (pin: string | null) => pending().find((read) => read.pin === pin);
+  const reply = async (pin: string | null, response: Response) => {
+    await waitFor(() => expect(open(pin)).toBeDefined());
+    const read = open(pin);
+    if (read) answer(read, response);
+    await flush();
+  };
+  const down = () => json({ code: 'internal.unavailable', message: 'down' }, 503);
+  try {
+    await reply(null, json({ items: [], page: { has_more: false } }));
+    await reply(selected, json({ items: [row(selected)], page: { has_more: false } }));
+    await waitFor(() => expect(drawn()).toEqual([selected]));
+    const node = region()?.querySelector('button[data-list-row]');
+    await act(async () => { void client.invalidateQueries({ queryKey: ['vocs', 'triage', 'pages'] }); });
+    await flush();
+    expect(open(null)).toBeDefined();
+    expect(drawn()).toEqual([selected]);
+    await reply(null, down());
+    await reply(null, down());
+    expect(region()?.querySelector('button[data-list-row]')).toBe(node);
+    expect(await screen.findByRole('button', { name: '다시 시도' })).toBeInTheDocument();
+  } finally { view.unmount(); client.clear(); }
+});

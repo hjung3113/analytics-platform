@@ -483,11 +483,15 @@ function EvidenceSession({
                   variant="subtle"
                   size="sm"
                   disabled={list.isFetching}
-                  onClick={() => write((previous) => ({
-                    ...previous,
-                    cursor: lastPage.cursor,
-                    pagePosition: `${visiblePages.length + 1}:${root ?? ''}`,
-                  }))}
+                  onClick={() => {
+                    write((previous) => ({
+                      ...previous,
+                      cursor: lastPage.cursor,
+                      pagePosition: `${visiblePages.length + 1}:${root ?? ''}`,
+                    }));
+                    // A page that failed before Back left its error on the list. This press owns a fresh attempt.
+                    if (loadedPages === visiblePages.length && list.isFetchNextPageError) void fetchNextPage({ cancelRefetch: false });
+                  }}
                 >
                   {COPY.more}
                 </Button>

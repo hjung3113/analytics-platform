@@ -150,7 +150,7 @@ export function TriageScreen(): React.ReactElement {
   // target as `selected`. Already-triaged VOCs are excluded by the queue
   // predicate, so the target must be pinned explicitly or the queue cannot show
   // it. Out-of-scope / unknown ids are dropped server-side.
-  const { data, baseEmpty, selectionRead, isSuccess, isFetching, fetchStatus, isError, error, refetch, markedStale, hasMore, pageError, isFetchingNextPage, loadMore, retryPage } =
+  const { data, selectionRead, isSuccess, isFetching, fetchStatus, isError, error, refetch, markedStale, hasMore, pageError, isFetchingNextPage, loadMore, retryPage } =
     useTriagePages({
       view: 'triage',
       ...(search.managedSystem !== undefined ? { managedSystemId: search.managedSystem } : {}),
@@ -203,7 +203,7 @@ export function TriageScreen(): React.ReactElement {
   // #935: a failed queue read shows the load-error state only when there are
   // no rows to show — a failed background refetch over cached rows keeps
   // showing them (same rule as VocList).
-  const queueError = isError && baseEmpty;
+  const queueError = isError && items.length === 0;
   // The nav-count endpoint ignores Analytics Area, so its numbers would not match a
   // filtered queue: omit them (unknown-total presentation) until the filter is cleared.
   const areaFiltered = area !== undefined;
@@ -367,7 +367,7 @@ export function TriageScreen(): React.ReactElement {
   // handed to the screen and rendered inside the queue column instead; the
   // route-level loading state above stays only for the first answers of the gate.
   const queueReading = fetchStatus !== 'idle';
-  const queuePending = unanswered || (baseEmpty && queueReading);
+  const queuePending = unanswered || (items.length === 0 && queueReading);
   return (
     <VocTriageScreen
       panelDrafts={panelDrafts}

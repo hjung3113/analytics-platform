@@ -16,15 +16,17 @@ function holdView(list: HTMLElement): () => void {
   let seen: [row: HTMLElement, top: number][] = [];
   // `offsetTop` is the place in the layout, without the transform of a running animation. A leaving row is out of the flow.
   const rows = () => ([...list.children] as HTMLElement[]).filter((row) => row.style.position !== 'absolute');
+  // Without a position of its own, the list and its rows are both measured from the same ancestor.
+  const topOf = (row: HTMLElement) => row.offsetTop - (row.offsetParent === list ? 0 : list.offsetTop + list.clientTop);
   const look = () => {
     at = list.scrollTop;
     seen = rows()
-      .filter((row) => row.offsetTop + row.offsetHeight > at && row.offsetTop < at + list.clientHeight)
-      .map((row) => [row, row.offsetTop]);
+      .filter((row) => topOf(row) + row.offsetHeight > at && topOf(row) < at + list.clientHeight)
+      .map((row) => [row, topOf(row)]);
   };
   const hold = () => {
     const now = new Set(rows());
-    const moves = seen.filter(([row]) => now.has(row)).map(([row, top]) => row.offsetTop - top);
+    const moves = seen.filter(([row]) => now.has(row)).map(([row, top]) => topOf(row) - top);
     // Treat the old position clamped to the new end as untouched, even if the screen scrolled there in the same update.
     const untouched = list.scrollTop === Math.min(at, list.scrollHeight - list.clientHeight);
     if (at > 0 && untouched && moves.length > 0) {

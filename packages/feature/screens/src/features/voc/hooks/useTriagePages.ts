@@ -84,7 +84,6 @@ export function useTriagePages({ managedSystemId, tab, filters, pinVocId, enable
     { data: pin.error === null ? pin.confirmed : undefined, isError: pin.error !== null, error: pin.error },
     hashKey([scope, id]),
   );
-  const baseEmpty = items.length === 0;
   const selected = id !== undefined && outcome === 'answered' ? pin.shown?.items.find((item) => item.id === id) : undefined;
   if (selected) items.unshift(selected);
   const error = list.isFetchNextPageError && !extensionFailed ? null : list.error;
@@ -92,7 +91,6 @@ export function useTriagePages({ managedSystemId, tab, filters, pinVocId, enable
   return {
     ...list,
     data: last === undefined ? undefined : { ...last, items },
-    baseEmpty,
     selectionRead: id === undefined ? undefined : { outcome, busy: pin.fetchStatus !== 'idle', refetch: pin.refetch },
     error,
     isError: error !== null,

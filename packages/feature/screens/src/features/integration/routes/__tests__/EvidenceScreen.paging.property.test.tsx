@@ -212,7 +212,13 @@ async function checkTimeline(timeline: Command[]) {
           // A failed re-read keeps every page that was on screen.
           if (beforeReread !== null) { chain = beforeReread; beforeReread = null; }
           break;
-        case 'more': pressed = await click(/^더 보기$/); break;
+        case 'more': {
+          const rows = drawn().length;
+          pressed = await click(/^더 보기$/);
+          // A press brings the next page or asks for it: an earlier failure is not its answer.
+          if (pressed) expect(pending().length === 1 || drawn().length > rows).toBe(true);
+          break;
+        }
         case 'retry': pressed = await click(/^다시 시도$/); break;
         case 'startOver': pressed = await click(/^처음부터 보기$/); break;
         case 'refresh': pressed = await click(/^새로고침$/); break;
@@ -297,7 +303,7 @@ afterEach(() => {
 it('keeps the address and the drawn page one over any sequence of cursor rotation, shorter lists, failed extensions and Back', async () => {
   await fc.assert(
     fc.asyncProperty(fc.array(fc.constantFrom(...commands), { maxLength: 10 }), checkTimeline),
-    { numRuns: 60, examples: [[['more', 'answer', 'refresh', 'rotate', 'answer']]] },
+    { numRuns: 60, examples: [[['more', 'answer', 'refresh', 'rotate', 'answer']], [['more', 'fail', 'back', 'more', 'answer']]] },
   );
 });
 

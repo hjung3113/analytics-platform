@@ -6,6 +6,8 @@ import { installListMotionEnvironment } from './list-motion-environment';
 // jsdom has no layout. A row defaults to 100 px and a leaving row is out of the flow.
 const ROW = 100;
 const VIEW = 300;
+/** How far the list stands below its offset parent. Without a position of its own, its rows are measured from there too. */
+let above = 0;
 const heights = new WeakMap<Element, number>();
 const height = (element: Element) => heights.get(element) ?? ROW;
 let environment: ReturnType<typeof installListMotionEnvironment>;
@@ -16,8 +18,9 @@ const fake = {
   offsetTop: {
     get(this: HTMLElement) {
       if (!this.parentElement) return 0;
+      if (this.dataset.testid === 'list') return above;
       const siblings = inFlow(this.parentElement);
-      return siblings.slice(0, siblings.indexOf(this)).reduce((sum, row) => sum + height(row), 0);
+      return siblings.slice(0, siblings.indexOf(this)).reduce((sum, row) => sum + height(row), above);
     },
   },
   scrollHeight: {
@@ -34,6 +37,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  above = 0;
   for (const [key, was] of real) {
     if (was) Object.defineProperty(HTMLElement.prototype, key, was);
     else Reflect.deleteProperty(HTMLElement.prototype, key);
@@ -76,6 +80,11 @@ it.each([
   ['nothing the reader saw is left', 'abcdij', 450],
 ])('keeps what the reader sees in place when %s', async (_, ids, expected) => {
   expect(await after(450, ids)).toBe(expected);
+});
+
+it('measures the rows from the list, not from the page above it', async () => {
+  above = 250;
+  expect(await after(450, 'abcefghij')).toBe(350);
 });
 
 it('stays at the top, where a new first row is what the reader came for', async () => {
